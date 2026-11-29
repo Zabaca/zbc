@@ -46,6 +46,17 @@ export const updateCommand = defineCommand({
       type: 'string',
       description: 'zbc-core ref to pull (default: the tag matching this CLI version)',
     },
+    'overwrite-engine-edits': {
+      type: 'boolean',
+      description: "Copy mode: replace engine files the project edited with this CLI's",
+      default: false,
+    },
+    'overwrite-edits': {
+      type: 'boolean',
+      description:
+        "Copy mode: replace edited engine files and edited or own built-in-named modules with this CLI's",
+      default: false,
+    },
     strict: {
       type: 'boolean',
       description: `Exit non-zero if ${VENDOR_PREFIX}/ holds files zbc-core does not ship`,
@@ -138,9 +149,36 @@ export const updateCommand = defineCommand({
         console.error(`✗ ${(err as Error).message}`)
         process.exit(1)
       }
-      const result = await refreshCopiedTemplates(projectRoot)
+      const result = await refreshCopiedTemplates(projectRoot, {
+        overwriteEngine: args['overwrite-engine-edits'] || args['overwrite-edits'],
+        overwriteModules: args['overwrite-edits'],
+      })
+      if (result.editedEngine.length > 0) {
+        console.error("✗ The engine in packages/infra/src has edits of this project's own:")
+        for (const file of result.editedEngine) console.error(`    ${file}`)
+        console.error(
+          '  No version of zbc shipped these files as they read here, and the engine cannot be\n' +
+            '  refreshed in part. Nothing was changed. Move the edits out of packages/infra/src,\n' +
+            "  or run `zbc update --overwrite-engine-edits` to replace them with this CLI's files.",
+        )
+        process.exit(1)
+      }
       for (const skip of result.skipped) console.log(`  skip ${skip.path} (${skip.reason})`)
       for (const gone of result.removed) console.log(`  remove ${gone} (no longer shipped)`)
+      for (const kept of result.kept) {
+        console.log(
+          `  keep ${kept.path} (${kept.files.join(', ')} ${kept.files.length === 1 ? 'matches' : 'match'} no version zbc shipped)`,
+        )
+      }
+      for (const file of result.own) console.log(`  yours, left in place: ${file}`)
+      if (result.kept.length > 0) {
+        console.log('')
+        console.log(
+          "  Kept modules are this project's own or edited copies. They stay at their vintage,\n" +
+            '  so check they still load against the refreshed engine.\n' +
+            '  `zbc update --overwrite-edits` replaces them with the built-ins.',
+        )
+      }
       if (result.refreshed.length === 0) {
         console.log('  nothing to refresh (no copied engine or built-in modules found)')
       }
@@ -151,6 +189,11 @@ export const updateCommand = defineCommand({
         console.log(
           `    cd packages/infra && bun add ${missing.map(([n, v]) => `${n}@${v}`).join(' ')}`,
         )
+      }
+      if (result.missingModules.length > 0) {
+        console.log('')
+        console.log('  Refreshed modules import libraries this project does not have:')
+        for (const name of result.missingModules) console.log(`    zbc add ${name}`)
       }
       await writeStamp(projectRoot, { mode: 'copy', cliVersion: pkg.version })
       console.log(

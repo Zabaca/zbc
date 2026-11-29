@@ -48,6 +48,7 @@ when the app declares one.
 
 ```bash
 zbc update [--strict] [--core-url <url>] [--core-ref <ref>]
+zbc update [--overwrite-engine-edits] [--overwrite-edits]   # copy mode
 ```
 
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
@@ -55,9 +56,20 @@ zbc update [--strict] [--core-url <url>] [--core-ref <ref>]
   `vendor/zbc/` that zbc-core does not ship. `--strict` turns that into an
   error.
 - **Copy mode**: needs a clean tree. Re-copies `packages/infra/src/` and the
-  built-in modules the project already has, and deletes files that are no
-  longer shipped. It leaves the project's own modules alone. It names any npm
-  dependencies a refreshed module needs but does not install them.
+  built-in modules the project already has, and deletes files of zbc's that
+  are no longer shipped. It replaces only what some version of zbc shipped
+  (formatting and comments aside):
+  - A module under a built-in's name that the project wrote or edited is kept
+    whole and printed as `keep`. It stays at its vintage, so check that it
+    still loads against the refreshed engine.
+  - An edited file in `packages/infra/src/` stops the update with nothing
+    changed. Move the edit out of that folder, or pass
+    `--overwrite-engine-edits` to take zbc's engine.
+  - `--overwrite-edits` replaces edited engine files and kept modules alike.
+  - A file of the project's own beside zbc's is never deleted; it is printed
+    as `yours, left in place`.
+  - It names, and does not install, npm dependencies and sibling libraries
+    (`zbc add <name>`) a refreshed module needs.
 
 To move to a specific version, run that version of the CLI:
 `bunx @zabaca/zbc@0.22.0 update`.
