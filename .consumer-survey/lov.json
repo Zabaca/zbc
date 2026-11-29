@@ -3,14 +3,15 @@
   "repo": "Zabaca/lov",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "902dc42754331b9e45246c35435b0dd571a5422f",
-  "surveyedAt": "2026-10-19T14:12:26.803Z",
+  "ref": "e09972fc2a5471cb92519810f64c097bb8eb823d",
+  "surveyedAt": "2026-11-29T21:00:42.806Z",
   "environments": {
     "production": [
       "lov",
       "lov-access-token",
       "lov-access",
-      "lov-access-oauth"
+      "lov-access-oauth",
+      "lov-email"
     ]
   },
   "modules": [
@@ -78,6 +79,33 @@
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
     },
     {
+      "name": "cloudflare-email",
+      "location": "own",
+      "path": "packages/infra/modules/cloudflare-email/index.ts",
+      "lines": 533,
+      "configKeys": [
+        "accountId",
+        "zoneId",
+        "domain",
+        "enableSending",
+        "enableRouting",
+        "catchAll",
+        "addresses"
+      ],
+      "outputKeys": [
+        "sendingEnabled",
+        "routingEnabled",
+        "dnsStatus",
+        "addresses",
+        "accountId",
+        "domain"
+      ],
+      "upstreamFirstSeen": "2026-07-15",
+      "verdict": "current",
+      "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
+    },
+    {
       "name": "cloudflare-access",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-access/index.ts",
@@ -104,11 +132,12 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",

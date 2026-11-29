@@ -3,16 +3,14 @@
   "repo": "Zabaca/foothill-metabolic",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "1e391b904a740e53aa3be496eaecf45621aba136",
-  "surveyedAt": "2026-10-19T14:12:17.474Z",
+  "ref": "1637bc0ef5fecd7d1668d2bfc1aa0d84ca24c5c3",
+  "surveyedAt": "2026-11-29T21:00:32.994Z",
   "environments": {
     "production": [
       "gcal",
-      "foothill-inbox",
       "foothill-email",
       "turso",
       "foothill-inbox-raw",
-      "foothill-inbox-auth-db",
       "foothill-metabolic-cf"
     ],
     "preview": [
@@ -153,6 +151,7 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "scripts/check-orphan-previews.sh",

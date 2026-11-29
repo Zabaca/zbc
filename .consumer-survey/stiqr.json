@@ -3,8 +3,8 @@
   "repo": "Zabaca/stiqr",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "e5da706fc9f613a2d9f0391336603517e27e42b6",
-  "surveyedAt": "2026-10-19T14:12:23.145Z",
+  "ref": "606da27b48f6daba29db5433d6d50801a8abff35",
+  "surveyedAt": "2026-11-29T21:00:38.888Z",
   "environments": {
     "production": [
       "web"
@@ -38,6 +38,7 @@
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",

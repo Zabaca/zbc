@@ -3,8 +3,8 @@
   "repo": "Zabaca/railmid",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "2216089ecf84384d69ae593dbd65c63721b5284a",
-  "surveyedAt": "2026-10-19T14:12:25.622Z",
+  "ref": "5c829727e29a99f1942fb6c9a3d88e32421a2a8a",
+  "surveyedAt": "2026-11-29T21:00:41.530Z",
   "environments": {
     "production": [
       "railmid-sponsors",
@@ -507,115 +507,8 @@
       "similarity": 0.602
     }
   ],
+  "apps": [],
   "escapeHatches": [
-    {
-      "file": "packages/infra/test/email.ts",
-      "line": 38,
-      "tool": "wrangler",
-      "snippet": "const wranglerPath = path.join(repoRoot, 'apps/server/wrangler.jsonc')"
-    },
-    {
-      "file": "packages/infra/test/email.ts",
-      "line": 80,
-      "tool": "wrangler",
-      "snippet": "console.log('\\nwrangler.jsonc declares the binding, and the address is at that domain')"
-    },
-    {
-      "file": "packages/infra/test/email.ts",
-      "line": 81,
-      "tool": "wrangler",
-      "snippet": "const src = fs.readFileSync(wranglerPath, 'utf8')"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 58,
-      "tool": "wrangler",
-      "snippet": "const wrangler = JSON.parse("
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 59,
-      "tool": "wrangler",
-      "snippet": "stripTrailingCommas(stripJsoncComments(read('apps/server/wrangler.jsonc'))),"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 61,
-      "tool": "wrangler",
-      "snippet": "const hosts = declaredCustomDomains(wrangler)"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 129,
-      "tool": "wrangler",
-      "snippet": "check(wrangler.workers_dev === false, 'workers_dev is explicitly false: no workers.dev hostname serves this Worker', JSON.stringify(wrangler.workers_dev))"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 130,
-      "tool": "wrangler",
-      "snippet": "check(wrangler.preview_urls === false, 'and preview_urls is explicitly false: no preview hostname does either', JSON.stringify(wrangler.preview_urls))"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 155,
-      "tool": "wrangler",
-      "snippet": "const vars = (wrangler.vars ?? {}) as Record<string, unknown>"
-    },
-    {
-      "file": "packages/infra/test/redirect.ts",
-      "line": 157,
-      "tool": "wrangler",
-      "snippet": "'and neither value is in wrangler.jsonc vars, where every wrangler dev would read it with no Access in front')"
-    },
-    {
-      "file": "packages/infra/test/tapes.ts",
-      "line": 48,
-      "tool": "wrangler",
-      "snippet": "const wranglerPath = path.join(repoRoot, 'apps/server/wrangler.jsonc')"
-    },
-    {
-      "file": "packages/infra/test/tapes.ts",
-      "line": 141,
-      "tool": "wrangler",
-      "snippet": "console.log('\\nwrangler.jsonc survives the transform a deploy puts it through')"
-    },
-    {
-      "file": "packages/infra/test/tapes.ts",
-      "line": 142,
-      "tool": "wrangler",
-      "snippet": "const src = fs.readFileSync(wranglerPath, 'utf8')"
-    },
-    {
-      "file": "packages/infra/test/d1.ts",
-      "line": 48,
-      "tool": "wrangler",
-      "snippet": "const wranglerPath = path.join(repoRoot, 'apps/server/wrangler.jsonc')"
-    },
-    {
-      "file": "packages/infra/test/d1.ts",
-      "line": 98,
-      "tool": "wrangler",
-      "snippet": "console.log('\\nwrangler.jsonc survives the transform a deploy puts it through')"
-    },
-    {
-      "file": "packages/infra/test/d1.ts",
-      "line": 99,
-      "tool": "wrangler",
-      "snippet": "const src = fs.readFileSync(wranglerPath, 'utf8')"
-    },
-    {
-      "file": "packages/infra/test/d1.ts",
-      "line": 138,
-      "tool": "wrangler",
-      "snippet": "console.log('\\nthe schema wrangler will apply')"
-    },
-    {
-      "file": "packages/infra/test/d1.ts",
-      "line": 144,
-      "tool": "wrangler",
-      "snippet": "'numbered consecutively from 0001 -- wrangler applies them in this order and remembers which ran',"
-    },
     {
       "file": "packages/infra/package.json",
       "line": 13,
@@ -630,25 +523,25 @@
     },
     {
       "file": ".github/workflows/ci.yml",
-      "line": 403,
+      "line": 442,
       "tool": "wrangler",
       "snippet": "log=\"$RUNNER_TEMP/wrangler-e2e.log\""
     },
     {
       "file": ".github/workflows/ci.yml",
-      "line": 405,
+      "line": 444,
       "tool": "wrangler",
       "snippet": "bunx wrangler dev --port 3099 --ip \"$LOOPBACK\" --var SPEED:25 > \"$log\" 2>&1 &"
     },
     {
       "file": ".github/workflows/ci.yml",
-      "line": 413,
+      "line": 452,
       "tool": "wrangler",
       "snippet": "echo \"--- wrangler dev said ---\"; cat \"$log\";"
     },
     {
       "file": ".github/workflows/ci.yml",
-      "line": 424,
+      "line": 463,
       "tool": "wrangler",
       "snippet": "echo \"the sped-up wrangler dev never served /health.\""
     }

@@ -3,8 +3,8 @@
   "repo": "Zabaca/claude-mitm-proxy",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "9b46f8fe79fc62e5a139d68b25eee7277569ae43",
-  "surveyedAt": "2026-10-19T14:12:28.011Z",
+  "ref": "83a56a727e13538353be70ad0a4bd7c5247b374b",
+  "surveyedAt": "2026-11-29T21:00:44.146Z",
   "environments": {
     "production": [
       "fleet-access",
@@ -396,7 +396,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     },
@@ -464,42 +464,25 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
-      "file": "scripts/install-omniroute.sh",
-      "line": 76,
-      "tool": "sops",
-      "snippet": "DASH_PW=$(cd \"$REPO_DIR\" && sops decrypt --extract '[\"OMNIROUTE_DASHBOARD_PASSWORD\"]' secrets.yaml) ||"
-    },
-    {
       "file": "scripts/install-proxy.sh",
-      "line": 104,
+      "line": 108,
       "tool": "sops",
       "snippet": "TOKEN=$(cd \"$REPO_DIR\" && sops decrypt --extract \"[\\\"$TOKEN_KEY\\\"]\" secrets.yaml)"
     },
     {
       "file": "scripts/install-proxy.sh",
-      "line": 108,
+      "line": 112,
       "tool": "sops",
       "snippet": "FLEET_TOKEN=$(cd \"$REPO_DIR\" && sops decrypt --extract '[\"FLEET_PROXY_TOKEN\"]' packages/infra/environments/production/secrets.yaml)"
     },
     {
       "file": "scripts/fleet.ts",
-      "line": 108,
+      "line": 92,
       "tool": "sops",
       "snippet": "return execFileSync(\"sops\", args, { encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"pipe\"] }).trim();"
-    },
-    {
-      "file": "scripts/install-memory-server.sh",
-      "line": 86,
-      "tool": "sops",
-      "snippet": "TOKEN=$(cd \"$REPO_DIR\" && sops decrypt --extract \"[\\\"$TOKEN_KEY\\\"]\" secrets.yaml)"
-    },
-    {
-      "file": "scripts/install-memory-server.sh",
-      "line": 91,
-      "tool": "sops",
-      "snippet": "PG_PASSWORD=$(cd \"$REPO_DIR\" && sops decrypt --extract '[\"CLAUDE_MEM_POSTGRES_PASSWORD\"]' secrets.yaml 2>/dev/null || true)"
     }
   ]
 }

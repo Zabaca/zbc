@@ -4,8 +4,8 @@
   "root": "deploy",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "68236a6dc2c479eb9eced5d35887b8d65d31ce32",
-  "surveyedAt": "2026-10-19T14:12:30.502Z",
+  "ref": "49249ebe5f9a2dddf46ab16dcf3db727be9a23d0",
+  "surveyedAt": "2026-11-29T21:00:46.785Z",
   "environments": {
     "production": [
       "varnick-site"
@@ -42,6 +42,7 @@
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "deploy/packages/infra/package.json",

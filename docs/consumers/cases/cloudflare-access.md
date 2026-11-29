@@ -1,85 +1,162 @@
 # cloudflare-access — upgrade
 
-**Consumers:** ceo, leeandco, qom, lov  ·  **Deployed in production by:** ceo, leeandco, qom, lov
-**Independent implementations:** 3 (ceo, leeandco, lov); qom's workaround is two built-in instances.
+**Consumers:** ceo, claude-mitm-proxy, employee-hr, leeandco, lov, qom  ·  **Declared in production by:** all six
+**Independent implementations:** 3. leeandco's own module; ceo's Access inline in its `cloudflare` fork, which employee-hr ported; lov's patch module beside the built-in. qom and claude-mitm-proxy run the built-in.
 
-*main* is `packages/cli/templates/infra/modules/cloudflare-access/index.ts` at 0ef349d.
+*main* is `packages/cli/templates/infra/modules/cloudflare-access/index.ts` at
+a38b837.
 
 ## What they needed
 
-Deciding in the repo who may reach a hostname, before it serves anything. Main's module does all of it but create the organisation, a console step (main :996-998), and cedarpad, claude-mitm-proxy, games, lov, qom, railmid and web run it unedited in production. All nine repos are Zabaca-run; leeandco and qom are in clients' Cloudflare accounts, the other seven in Zabaca's, which has one Zero Trust organisation.
+Deciding in the repo who may reach a hostname, before it serves anything.
+Main's module does that for one hostname per application, and since the last
+run two gaps closed:
 
-### 1. One application over several hosts (open: leeandco, qom)
+- closed by #193: a path Access steps aside for, as `bypass: true` on a
+  path-scoped application (main :303, :329), which ceo's `bypassPaths` asked
+  for;
+- closed by #193: the credential from `secrets.yaml`, as
+  `apiToken: { secret }` (main :105-108), which was ceo's and employee-hr's
+  reason for not importing a minted token and one of lov's two reasons for its
+  `secret-token` shim ([cloudflare-token](./cloudflare-token.md)).
 
-leeandco's cutover left `/admin` answering 403 on the apex and `www` until `additionalDomains` (2471ce2, 2026-10-07). qom, a week earlier and barred from editing its vendored copy, added a second application and audience in its Worker, as the next PUT would wipe a dashboard-added hostname. railmid and web redirect to one host instead; qom also redirects, but gates its apex in case the redirect goes. Main writes one `domain` (main :148) and no `destinations` (main :627-644).
-
-### 2. A service token with its own lifecycle (partly closed: leeandco, ceo)
-
-Main mints a token inline, rotating only under `rotate: true` (main :184-197, :1049-1076), for railmid and web in production and cedarpad's workspace, and admits one minted elsewhere (main :175-183).
-
-- **No built-in mints a token apart from an application**: sharing one means referencing another application instance's `serviceTokenId` (main :803). leeandco's module mints one alone, in production but unused since its CLI was deleted on 2026-09-09. Main fixes the duration at 8760h (main :1055) and the printed key names (main :769-773) and outputs no expiry; ceo names its pairs per application and notes expiry in comments.
-- **A missing name is minted** and printed (main :1052-1060). ceo mints in the dashboard and refuses unknown names; foundry got that refusal from main until 2026-09-09 by withholding Service Tokens Write, against main's instructions (main :83-85).
-- **Revocation is all or nothing.** ceo's empty list deletes just the token policy (1de85e3, after an empty list left production admitting a token) and leaves other policies alone, household-ledger's hand-added token policy among them. Main reports those as DRIFT on every apply, and `allowDelete` deletes them all (main :1162-1184).
-
-`clientSecret` is printed (main :769-773) and returned undeclared (main :807, :1215): no `secretOutputs` entry, so no `rotates: 'never'` (40ef706). That is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
-
-### 3. The Zero Trust organisation (partly closed: ceo, leeandco, qom)
-
-Main compares `teamDomain` with the live `auth_domain`, refusing a mismatch, and writes only `orgName`, echoing that domain (main :38-44, :854-861, :867-895; [ADR-0016, zone and Access](../../adr/0016-zone-and-access-do-not-belong-in-the-deploying-module.md):53). Only ceo writes `auth_domain`, replacing the team name Cloudflare generated, `falling-snow-60b6` (0ac806d).
-
-- **Every application instance carries the organisation fields** (main :29-36), the arrangement ADR :33 rejected for `cloudflare`: two different `orgName`s rename the organisation on every apply. Conventions hold: ceo declares the organisation on one instance, qom on both with a test pinning them equal, railmid (copied by games and cedarpad), claude-mitm-proxy and lov only `teamDomain`, and web, in Zabaca's account, `identityProviders` too. So recon, "the only instance using Access" by its own comment, alone writes the name and `auth_domain` that six other repos' Workers take their issuer from.
-- **`identityProviders` accepts only `onetimepin`** (main :139), the one provider needing no configuration by main's comment (main :129-132); leeandco relies on `cloudflare` too, saying the same of it. Neither claim has been checked against the API.
-
-### 4. Managed OAuth for an MCP client (open: lov)
-
-lov's MCP server signs people in through Access Managed OAuth, which `cloudflare-access` has no key for. Its seven-field body (main :627-644) is PUT on every apply (main :1018-1025), a full replace by its own comment (main :212-214), so lov assumes `oauth_configuration` is dropped and has a second instance, importing `lov-access`, re-PUT the application with it set. Neither repo tests the drop, and main, comparing only the body's keys, would not report it (main :669-684). lov's own targeted applies never run that instance (`packages/cli/src/engine/resolve.ts:37-55`), and a full apply, ordering siblings as discovered (`discover.ts:25-29`), deploys the Worker before it on lov's machine.
-
-### 5. A path Access steps aside for (open: ceo)
-
-recon's runner cannot hold a browser session, so ceo's `bypassPaths` makes `recon.zabaca.com/api/runner` its own application with a `bypass` policy over `everyone`, and the Worker checks a bearer token. ceo's module calls a service token "the tighter answer", skipped because the secret is shown once (2d480e5) and still skipped once a4d7037 admitted hand-minted ones. claude-mitm-proxy, with machine paths on its gated host too, gates only the browser path. Main cannot express a bypass: `decisionFor` returns `allow` or `non_identity` (main :392-394), a matched policy deciding `bypass` (`index.test.ts:155-160`) or including `everyone` (main :304-324) is rewritten, and an application with no principal is refused (main :239-252), the limit foundry's census also records ([engine-undeclared-state](./engine-undeclared-state.md)). The tighter answer works on main, a path-scoped application (main :143-148) admitting a service token, once the runner and recon's deploy script send its headers.
-
-### 6. Access before the deploy, and `aud` into the Worker (closed by composition: ceo)
-
-ceo moved its Access ahead of `wrangler deploy` and deploys `aud` as `CF_ACCESS_AUD`, which tax's Worker checks (ae11c05, 2026-10-09). Main does it by import, per ADR-0016 (ed8ce39; ADR :27): imports apply first (`resolve.ts:159-203`), `aud` (main :784) reaches the Worker as a `workerVars` reference (`templates/infra/modules/cloudflare/index.ts:165-180`, `:725`), and a blank one fails at the importer (`templates/infra/src/context.ts:79-83`). Eight repos wired it, five through `workerVars` and railmid through `workerSecrets`, copied by games and cedarpad, yet nothing documents it (`packages/cli/plugin/skills/zbc/wiring.md:109-111` names `cloudflare-access` only as an `apiToken` example) or flags a routed Worker that imports no Access instance.
+Six needs are left.
 
 ## The interface, from 3 implementations
 
-ceo's Access, inline in its `cloudflare` fork (ad586ad, 2026-07-30), and leeandco's module (62f2288, 2026-08-14) were written apart, with different code and names, by one operator. Main's began as foundry's machine-only module (04a73e1, 2026-08-19) and took leeandco's design in 7600753, so leeandco and main count once, and both `divergent` verdicts are convergence comparisons. lov's module only sets one application field (§4).
+leeandco's module agrees with main on `teamDomain` compared and echoed,
+`orgName`, the `identityProviders` enum, `serviceTokens` as references,
+`allowDelete` defaulting to false with undeclared policies reported, and no
+`destroy`. It is not a copy (similarity 0.331); which was written first is not
+established.
 
-**Agreed by ceo and leeandco, kept by main:** the application found by `host/path`, PUT idempotently, never destroyed; people on an `allow` policy of emails, machines on a separate `non_identity` one, each found by name; a service token created once, matched by exact name, never rolled by an apply, its secret shown once and stored by hand in `secrets.yaml`; the Worker verifying the assertion against the application's `aud`.
+### 1. One application over several hosts (leeandco, qom)
 
-**Where they part** is §1 to §5, plus `apiToken`: ceo reads `CLOUDFLARE_API_TOKEN` from `secrets.yaml`, where leeandco and main take only an import (main :87; [cloudflare-token](./cloudflare-token.md)). ceo has not moved to the built-in. leeandco could, given `additionalDomains`, by pinning `appLauncherVisible: false` and `serviceTokenPolicyName: 'the CLI'`, where main's defaults differ (main :219, :617-624).
+leeandco's `additionalDomains` lists further `host/path`s, sent with `domain`
+as Cloudflare's `destinations`, so the apex and `www` share one `aud`. It is
+the stated reason its site cannot use the vendored module, which its `space`
+environment does use, at four applications and four `aud`s. qom, not allowed to
+edit its vendored copy, declares a second application for its apex and has its
+Worker accept a second audience; a hostname added in the dashboard would be
+wiped by the next apply's PUT.
+
+### 2. Service tokens (ceo, employee-hr, leeandco)
+
+Three positions, two lineages and main:
+
+| | Mints | A name not found | Secret | Duration |
+|---|---|---|---|---|
+| main, inline `serviceTokenName` | yes, in the application's apply | minted | printed and emitted as `clientSecret` | fixed, one year |
+| leeandco, a standalone module | once, apart from any application | minted | printed once under configurable key names, never an output | `duration` key; `expiresAt` output |
+| ceo, employee-hr `serviceTokens` | never; tokens are minted by hand | hard error | not handled | written in a comment |
+
+ceo and employee-hr also treat an empty list as "delete the token policy",
+leaving every other policy alone. Capturing the shown-once secret is
+[engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
+
+### 3. The Zero Trust organisation (claude-mitm-proxy, leeandco, qom)
+
+Main reads the organisation, refuses a `teamDomain` mismatch and renames to
+`orgName`; it never creates one. radiolo, railmid and leeandco each created
+theirs by hand, outside any apply. claude-mitm-proxy withholds the organisation scopes
+from its token, so the module warns and skips the comparison, and one-time PIN
+is enabled by hand. qom declares the organisation fields on both its instances
+and pins them equal with a test, since every instance may carry them. leeandco
+relies on the `cloudflare` login provider beside one-time PIN and cannot
+declare it.
+
+### 4. Managed OAuth for an MCP client (lov)
+
+lov's `access-managed-oauth` re-PUTs the application with
+`oauth_configuration` set after every `lov-access` apply, because the built-in
+PUTs a fixed body with no such field. Its comment names the exit: "add
+oauthConfiguration to zbc's cloudflare-access appBody, then delete this
+module." That the provider clears an omitted field is asserted, by lov and by
+main's own comment, not tested. Nothing imports the patch instance, so the two
+targeted applies lov's instance files give leave Managed OAuth off until it is
+applied by name.
+
+### 5. Retiring an application (employee-hr)
+
+`retireAccessDomains` deletes the Access application on a hostname that moved
+from gated to public, after the deploy and the secrets so a failed apply
+leaves the old gate up, and keeps deleting one recreated by hand. A guard
+refuses to retire the hostname `access` protects.
+
+### 6. One instance: gate before the deploy, `aud` handed over (ceo, employee-hr)
+
+In this lineage `access` is one key on the Worker's instance: applied before
+`wrangler deploy`, its audience deployed as `CF_ACCESS_AUD`. ceo uses the
+inline form on 9 of 28 `cloudflare` instances and the built-in module on 7.
+Main reaches the same order by composition: a second instance, `imports`, and a
+`workerVars` reference to `aud`.
 
 ## What it takes upstream
 
-Each change stands alone.
-
-1. **`additionalDomains`**, as leeandco's: `host/path`s, each with a path, sent with `domain` first as `destinations`, while `findApp` keeps matching `domain` (main :722-730); `appDiffers` compares whatever the body carries (main :665-667), so `destinations` needs normalising like `domain` (main :676-681). Two client back offices need it; the bar question is whether companies outside Zabaca serve one admin on several hostnames rather than redirect.
-2. **`oauthConfiguration`**, sent as `oauth_configuration`, the fix lov's module names. Carrying forward undeclared fields instead would change what converging an application means. One consumer, a two-person app.
-3. **Service tokens**: either a `cloudflare-access-service-token` module on leeandco's shape (`name`, `duration`, `secretKeys`, `storeHint`, `apiToken` in; `tokenId`, `clientId`, `expiresAt` out; no secret output, rotate or `destroy`), one consumer, its token unused; or, inline, a `duration` key, an `expiresAt` output, configurable printed names and a refusal for a missing name. Revoking the token policy alone would be a scoped deletion beside `allowDelete`.
-4. **The organisation**: either document one instance per account declaring `orgName` and `identityProviders` (in the header and `registry.json`), `teamDomain` staying on every verifying instance as it is only compared and the output copies it (main :1204); or an organisation module that application instances import `teamDomain` from. Add `cloudflare` to `identityProviders` if it needs no configuration. Writing `auth_domain` stays out: only ceo asks.
-5. **A bypass decision**: `bypassPaths`, or a declared `bypass` policy over `everyone` on a path-scoped application, which the no-principal refusal would have to count as a way in. One consumer, one path, and a working alternative (§5).
-6. **`packages/cli/plugin/skills/zbc/wiring.md`**: importing the Access instance from the deploying one and passing `teamDomain` and `aud` through `workerVars`.
+1. **`additionalDomains`.** `domain` is one string (main :169), the body sends
+   it alone (:772), `findApp` matches on `domain` then name (:870-877) and the
+   only domain output is `appDomain` (:988).
+2. **Service tokens.** No built-in mints a token apart from an application
+   (`serviceTokenName`, :212). Duration is fixed at `'8760h'` (:1261), the
+   printed key names are fixed (:962-965), a missing name is minted
+   (:1257-1266), and no output carries the expiry. `clientSecret` is an output
+   (:1002) with no `secretOutputs` declaration. `allowDelete` removes every
+   undeclared policy or none (:1382-1391), so the token policy cannot be
+   revoked alone. Open: a standalone module on leeandco's shape, or the same
+   keys inline; a refusal in place of a mint.
+3. **The organisation.** Main GETs and PUTs `/access/organizations` (:1040,
+   :1087) and never creates one; whether the API can is unchecked. The header
+   says the three fields belong to the whole organisation (:41-48) but nothing
+   says which instance should declare them. `identityProviders` accepts only
+   `onetimepin` (:160); that `cloudflare` needs no configuration either is
+   leeandco's claim, unchecked.
+4. **`oauthConfiguration`**, sent as `oauth_configuration`: `appBody` has no
+   such field (:760-785) and an existing application is always PUT (:1213-1220).
+5. **An application that must be absent.** The module has no `destroy`, and its
+   only `DELETE` is of a policy (:1383). Ordering a deletion after a
+   dependent's apply, and removing what is no longer declared, are
+   [engine-undeclared-state](./engine-undeclared-state.md)'s.
+6. **Wiring.** `packages/cli/plugin/skills/zbc/wiring.md:109-111` names
+   `cloudflare-access` only as an `apiToken` example; importing the Access
+   instance and passing `teamDomain` and `aud` through `workerVars` is
+   undocumented, and nothing flags a routed Worker that imports no Access
+   instance. Since #193 a malformed `aud` is refused (`assertAudience`, :901)
+   and an empty one is warned.
 
 ## Evidence
 
-Instance files are under `packages/infra/environments/production/` and modules under `packages/infra/`; other paths are from the repo root.
+Instance files are under `packages/infra/environments/production/`, modules
+under `packages/infra/modules/`.
 
-- **ceo**: the survey's `divergent` for its `cloudflare` is against e83bf83 (2026-07-14), which has no Access code; the Access half is ceo's own (ad586ad, 2026-07-30), so a convergence, not a fork.
-  - `modules/cloudflare/index.ts`: bypass :250-264, :428-445 ("the tighter answer" :260-262, hand-minted tokens :269-273); revocation :282-295, :489-492; ahead of the deploy, with `CF_ACCESS_AUD`, :388-393, :503-504; organisation :395-404; unknown name refused :471-479; `CLOUDFLARE_API_TOKEN` from secrets :304-305.
-  - `recon.ts:53-69` ("the only instance using Access" :62), `tax.ts:43-44`, `household-ledger.ts:25-31` (the hand-added token policy), `ceo.ts:39-40`; `packages/recon/test/core.test.ts:233-263`; `packages/recon/scripts/deploy.sh:66`, `:138`; `packages/tax/src/access.ts:128`.
-  - Commits 2d480e5 and 0ac806d (2026-07-30), a4d7037 and 1de85e3 (2026-08-22), ae11c05 (2026-10-09). Production run 38001135751 (2026-10-09) logged the organisation, the application, the bypass and both policies.
-- **leeandco**: its `cloudflare-access` (62f2288, 2026-08-14) predates the survey's nearestRev 7600753, which ported it: a convergence, not a fork.
-  - `modules/cloudflare-access/index.ts`: `additionalDomains` :197-218, :533-545, :826-836 (2471ce2, #40, 2026-10-07); the two pins :251, :835; imported `apiToken` :264.
-  - `modules/cloudflare-access-service-token/index.ts:10-39`, `:109-152`, `:214-304`, novel (3187025, 2026-08-16), applied by `leeandco-cli-service-token.ts:7-14`, `:37-99`.
-  - `leeandco-access.ts:87-97` (client account, `auth_domain` never written), `:135-141`; `docs/runbooks/cutover.md:22-26`.
-- **qom** (built-in, `current`; no CI): `qom-access-apex.ts:9-27` (editing the vendored module not allowed, :24-25), `:34-35`, `:48-52` (f1086c3, 2026-09-30); `qom.ts:79-81`; `CONTEXT.md:217-218`.
-- **lov** (built-in, `current`; no CI, and the repo records no apply): `modules/access-managed-oauth/index.ts:10-60`, novel (d3954a0, 2026-10-16); `lov-access-oauth.ts:20-34`, importing `lov-access` at :33; targeted applies `lov.ts:13`, `lov-access.ts:20`; on the machine lov deploys from, discovery returns `lov.ts` before `lov-access-oauth.ts`; `packages/lov/src/mcp.ts:5-11`; `PRODUCT.md:9`.
-- **The other built-in users**, `current` (claude-mitm-proxy, games) or `stale` (cedarpad, railmid, web) in the survey:
-  - inline token: railmid `railmid-access.ts:48-57`, web `web-access.ts:75-101`, cedarpad `packages/infra/environments/workspace/ws-access.ts:63-75`;
-  - redirect first: railmid `railmid-access.ts:21-23`, web `web-access.ts:59-63`;
-  - `teamDomain` alone: railmid `railmid-access.ts:36-41`, games `games-access.ts:17-20`, cedarpad `admin-access.ts:22-26`, claude-mitm-proxy `fleet-access.ts:17-27`, lov `lov-access.ts:15-18`; web declares `identityProviders` at `web-access.ts:103-108`;
-  - browser path only: claude-mitm-proxy `fleet-access.ts:7-10`.
-- **`teamDomain` and `aud` into the Worker**: through `workerSecrets` at cedarpad `canvas.ts:98-99`, games `games.ts:32-33` and railmid `railmid.ts:140-141`; through `workerVars` at claude-mitm-proxy `fleet.ts:47-48`, leeandco `leeandco.ts:190-191`, lov `lov.ts:25-26`, qom `qom.ts:79-81` and web `web.ts:49-50`. railmid is named as the model at games `games-access.ts:4-6` and cedarpad `canvas.ts:95-97`, `admin-access.ts:24`.
-- **foundry** (witness): `packages/infra/environments/ryzen-9/access-token.ts:37-44`; `packages/infra/environments/ryzen-9-live-access-applications.test.ts:140-149` (the census entry), `:170-179` (agent-host decommissioned 2026-09-09).
-- **main** 0ef349d: `index.test.ts` sits beside the module, `resolve.ts` and `discover.ts` are in `packages/cli/src/engine/`, and `templates/` is under `packages/cli/`. ADR-0016, zone and Access, :50-56 finds the last run's three Access asks (the `non_identity` rule, the `auth_domain` echo, a no-sign-in warning) already on main, from 04a73e1 and 7600753 (#39). `git grep` finds no Access use of `bypass`, `destinations` or `oauth_configuration` in `packages/cli/templates/` or `packages/cli/src/` beyond that test, and no call to `access/service_tokens` outside this module.
+- **ceo** (`cloudflare`, `divergent`, nearestRev 86441be, a base with no Access
+  code; copy mode): `cloudflare/index.ts:428` (`accessOrganization`), `:436`
+  (`access`), `:461-465` (`bypassPaths`), `:484-497` (`serviceTokens`, the
+  empty-list deletion), `:607` (writes `auth_domain`), `:683` (unknown
+  name refused), `:695-697`; `packages/infra/src/space-modules.ts:13`. The
+  survey's `divergent` for its `cloudflare-access` copy (0.946 against cafe267)
+  is punctuation, not a finding.
+- **claude-mitm-proxy** (built-in, `stale` at 736f8d4): `fleet-access.ts:17-27`.
+- **employee-hr** (`cloudflare`, `divergent`, nearestRev 3f30e5f; copy mode):
+  `cloudflare/index.ts:653-669`, `:696`, `:724`, `:789`, `:867`;
+  `cloudflare/d1-access.ts:75-83`, `:94-152` (`:135` unknown name, `:148`
+  policy deleted), `:155-159`, `:171-191`; its app instance at `:20-24`,
+  `:84-94`.
+- **leeandco** (`divergent`, nearestRev 7600753, similarity 0.331):
+  `cloudflare-access/index.ts:7-9`, `:184`, `:199-211`, `:247`, `:534-570`;
+  `leeandco-access.ts:86-91`, `:134-137`, `:151`, `:208`; the four
+  `packages/infra/environments/space/space-*-access.ts` on the vendored module;
+  `cloudflare-access-service-token/index.ts:31-36`, `:126`, `:136`, `:151`,
+  `:181`, `:226` (novel), declared at `leeandco-cli-service-token.ts:63-83`.
+- **lov** (built-in, `stale` at 736f8d4, plus `access-managed-oauth`, novel):
+  `access-managed-oauth/index.ts:10-16`, `:40-58`; `lov-access-oauth.ts:17-33`;
+  targeted applies at `lov.ts:13`, `:29` and `lov-access.ts:20`.
+- **qom** (built-in, `stale` at 736f8d4): `qom-access-apex.ts:23-27`, `:34-37`,
+  `:48-52`.
+- **The organisation by hand** (not counted): radiolo `admin-access.ts:74-78`;
+  railmid `docs/runbooks/admin-tokens.md:35-39`.
+- **main** at a38b837: lines above, and `:204` (`serviceTokens` as references),
+  `:218` (`rotate`), `:234-235` ("A PUT is a full replace"), `:1113-1127` (an
+  unreadable organisation is a warning unless `orgName` is declared). A
+  targeted apply takes the target and its imports only
+  (`packages/cli/src/engine/resolve.ts:38-51`). Nothing in the module
+  matches `destinations`, `additionalDomains` or `oauth_configuration`.

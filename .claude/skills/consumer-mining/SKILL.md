@@ -56,6 +56,17 @@ bun scripts/consumer-survey.ts            # every consumer in the registry
 bun scripts/consumer-survey.ts crux ceo   # or named ones, while iterating
 ```
 
+Pull `main` first. The survey reads this checkout's history as "ours", so a
+checkout behind its remote scores a consumer's newer copy of a vendored app as
+`edited`: on 2026-11-29 both copies of the space came back edited from a
+checkout ten commits behind, and were current and stale once it was pulled.
+
+A consumer the collector cannot read keeps its last survey, marked
+`fetchError`, and the run names it. Until 2026-11-29 it was dropped from the
+index while the totals printed as usual, which is how foundry and varnick left
+every case they were evidence for. Carry such a consumer's findings forward as
+frozen at the date of that survey, and say so wherever it is counted.
+
 Writes to `.consumer-survey/` (checked in; only the `repos/` clones are gitignored): `<id>.json` per consumer, plus
 `index.json` — the same findings regrouped by module name, which is the shape
 the rest of this works from. GitHub consumers are cloned shallow; the ones with
@@ -65,7 +76,9 @@ registry's `access` says.
 Escape hatches are a regex over `scripts/`, `packages/infra/` and `.github/`
 (and a `root` consumer's own `scripts/` and `packages/infra/`): provider CLIs
 and `gh api`, plus `sops` calls matched by shape, in `.ts`/`.js`/`.mjs`/`.cjs`
-(and `.mts`/`.cts`), JSON, YAML and shell. Comments are skipped, and so is any
+(and `.mts`/`.cts`), JSON, YAML and shell. Tests and fixtures are skipped: they
+quote the real scripts' commands, and a fixture's lines are a private repo's
+product data in a file this repo publishes. Comments are skipped, and so is any
 `.github/` line zbc's own workflows have ever had — `zbc init --ci github`
 copied it there, the same rule as for modules. It is still noisy and blind to
 anything elsewhere in the tree; the per-consumer agents grep the rest. Paths in
@@ -133,6 +146,9 @@ Fixed report schema per finding, so the synthesis step can merge them:
   confirmed still true on current `main`
 - **deployed?** — is it wired into an instance in a `production` environment,
   or does it sit unapplied? Production means evidence; unapplied means opinion.
+  An instance file proves *declared*, not applied: most consumers have no
+  deploy workflow, so say "declared in production" unless something in the
+  checkout shows the apply ran.
 
 Then give each report to a second agent whose only job is to break it: re-check
 every "missing on main" in code, every fork against the consumer's dates, every
@@ -223,4 +239,7 @@ by design — `access` and `tier` are facts no script can derive.
 — pull it first) or `ssh:<host>:<path>`; set `root` when `zbc.config.ts` is not
 at the repo root. To find unregistered ones, look for `zbc.config.ts` /
 `.zbc-vendor.json` under `~/Projects` and on ryzen-9, and skip worktrees
-(`.git` is a file) — most of the hits are worktrees of a registered repo.
+(`.git` is a file) — most of the hits are worktrees of a registered repo. Then
+read every repository's tree in the organisation for the same two files
+(`gh api repos/<repo>/git/trees/<branch>?recursive=1`); code search does not
+index most of them, and returned zbc alone on the day the tree scan found two.

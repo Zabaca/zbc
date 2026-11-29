@@ -1,292 +1,272 @@
 # distribution-drift — product
 
-**Consumers:** cedarpad, foundry, games, agent-lab, croft, railmid, claude-mitm-proxy, lofi, varnick, ceo, foothill-metabolic, crux, leeandco, web, qom, lov, varnick-app, youbuzz  ·  **Deployed in production by:** all except varnick, which has never run (foundry's live environment is named `ryzen-9`; youbuzz's clone, fetched 2026-05-07, ends at 2026-04-28)
+**Consumers:** agent-lab, cedarpad, ceo, claude-mitm-proxy, croft, crux, employee-hr, foothill-metabolic, games, leeandco, lofi, lov, qom, radiolo, railmid, stiqr, varnick-app, web, youbuzz, and foundry and varnick (frozen at 2026-10-19)  ·  **Deployed in production by:** all declare production except varnick (never run). Applied: ceo, foothill-metabolic (CI), agent-lab. Unapplied: lofi.
 
-A consumer runs two things that "version independently" (`resolve.ts:83-93`):
-the CLI (the engine) and the vendored tree (`vendor/zbc/`, or
+A consumer runs two things that "version independently" (`resolve.ts:85`):
+the CLI's engine and the tree it vendored (`vendor/zbc/`, or
 `packages/infra/{src,modules}` in copy mode).
 
 ## What they needed
 
-- **`zbc update` to leave a tree that loads.** Main recommends it on every
-  copy-mode apply (`vendor-stamp.ts:124-135`), as ceo's production log shows.
-  On scratch copies it exits 0 but leaves two of ceo's fourteen production
-  files, three of foothill-metabolic's seven (inherited from ceo's tree) and
-  both of crux's unresolvable: it re-lays modules that import
-  `../cloudflare-api` without installing it. Discovery imports every file
-  first (`engine/apply.ts:188`, `discover.ts:25-31`), so the next apply stops
-  before applying anything. It also swaps ceo's own d1, older than upstream's
-  ([d1](./d1.md)), and its cloudflare fork ([cloudflare](./cloudflare.md)) for
-  main's, whose cloudflare schema, a plain `z.object`, silently strips the
-  Access, R2, D1 or zone keys of six production instances (`engine/apply.ts:60`).
-- **The engine pinned to the vendored vintage, and a refusal when they
-  disagree.** cedarpad built this and deploys production through it:
-  `check-zbc-pin.ts` refuses unless the `zbc-core-v*` tag in
-  `vendor/zbc/VENDORING.md` equals an exact `@zabaca/zbc` pin in
-  `package.json`, because, unpinned, "the engine converging production was
-  decided by the clock". games pins without a check; agent-lab pins only `zbc
-  secret get`, which loads no module; foundry pins apart on purpose (CLI 0.7.0
-  over `zbc-core-v0.12.0`). The rest, youbuzz aside, run npm's latest, as
-  main's scaffold does.
-- **Edits inside `vendor/zbc/` to survive an update.** railmid edited
-  cloudflare, cloudflare-email and r2 and added d1 and cloudflare-redirect,
-  all five in production, inside its prefix: 13 files, none upstream (zbc-core
-  has never had a pull request). Replaying `zbc update`'s subtree pull to
-  `zbc-core-v0.23.1` stops on ten conflicted files. games went the other way:
-  its prefix took zbc's d1 `apiToken` change (30815b1) byte for byte 11.5
-  hours before `zbc-core-v0.23.0` shipped it, since zbc-core gets content only
-  on `/release` (`.github/workflows/publish-core.yml:7-14`).
-- **A retired module to keep working, or to be told it won't.** youbuzz
-  (artsmedia-dev, the only consumer outside the Zabaca org) is zbc's origin:
-  zbc's first commit, 42de911 (2026-04-24), extracted the CLI, turso and
-  vercel youbuzz wrote on 2026-04-10/11. Its modules match zbc's 2026-04-29
-  revisions, which took youbuzz's own changes back, so the survey calls them
-  `stale`. zbc deleted vercel in feee322 (2026-07-10; last shipped in 0.4.0).
-  youbuzz still wires it into production, through an in-repo CLI no npm
-  release reaches (as of its last commit we can read, 2026-04-28); ceo's verbatim copy of zbc's has been unused since
-  2026-08-18.
+- **A copy-mode `zbc update` that leaves a tree that loads and keeps what
+  they wrote.** Every copy-mode apply recommends it
+  (`vendor-stamp.ts:225-235`). Read from main's code, not run: in
+  foothill-metabolic and crux it re-lays modules that import
+  `../cloudflare-api` without installing it, and discovery imports every
+  instance file first (`engine/apply.ts:188`, `discover.ts:31`). It picks
+  modules by directory name, and ten such directories in seven consumers are
+  not the built-in. It deletes ceo's seven own files in `packages/infra/src/`.
+  It swaps foothill-metabolic's cloudflare copy, whose instances rely on an
+  implicit import sync main dropped: applies still succeed, five worker
+  secrets stop refreshing, and the Google key the Worker holds is pruned five
+  production applies later.
+- **The CLI pinned to the vendored vintage, and a refusal when they
+  disagree.** cedarpad built it. games pins in a release-script string,
+  agent-lab in one inline call; foundry (frozen) pinned the two apart on
+  purpose. The other fifteen readable consumers run npm's latest over
+  whatever they vendored, as main's scaffold does.
+- **Somewhere for their own changes.** railmid edits inside the prefix: three
+  modules changed, two added, declared in production. leeandco keeps two
+  engines, a copy-mode tree for production and preview and an unedited
+  subtree for `space` only, because the newer `cloudflare-access` would drop
+  a key production declares
+  ([cloudflare-access](./cloudflare-access.md)). ceo and employee-hr edit
+  copied modules in place. qom, web and employee-hr each copied a module from
+  another consumer whose copy was ahead of zbc's.
+- **A vendored tree that resolves its dependencies.** agent-lab (a hoisted
+  linker) and railmid (`zod` as a root devDependency) separately work around
+  `vendor/zbc` not being a workspace member.
+- **A project root below the repo root.** varnick-app put zbc in `deploy/` by
+  hand: `packages/` is its Swift `Packages/` on a case-insensitive volume.
+- **A retired module to keep working, or to be told it won't.** youbuzz, the
+  repo zbc was extracted from, still wires `vercel` into production through
+  its own CLI; ceo keeps dead copies of `vercel` and `turso`.
+
+`space`, the first vendored app, shows none of this: ceo and leeandco vendor
+it unedited, their glue outside the prefix.
 
 ## The interface, from 2 implementations
 
-cedarpad (gated) and games (a release-script literal) pin the applying CLI and
-share no code; main's stamp (a93d074, 0.16.0) is a separate design.
+cedarpad and games pin the applying CLI; main's stamp is a third design.
 
 - **Where they agree:** one exact version, equal to the vendored tag, in the
-  repo. cedarpad and main also compare before anything applies, and neither
-  reads a missing record as current (`vendor-stamp.ts:137-145`).
-- **Where they disagree:** fatal (cedarpad) or "never fatal" (main,
-  `vendor-stamp.ts:91-95`); lockstep, or held back (foundry's engine is five
-  minors behind); a hand-written `VENDORING.md` or the CLI's
-  `.zbc-vendor.json`. Inside the prefix, railmid edits by design (its ADR 21),
-  games mirrors upstream, and cedarpad forbids any edit.
-- **Copy mode:** no consumer built its own; `zbc add` has the interface.
+  repo.
+- **Where they disagree:** a refusal, also when the record is missing
+  (cedarpad); a string nothing checks (games); a warning, "never fatal"
+  (main, `vendor-stamp.ts:194-195`). The record is `vendor/zbc/VENDORING.md`
+  (cedarpad) or a root `.zbc-vendor.json` (main). cedarpad's guard compares
+  two declarations and reads neither the tree nor the running CLI.
 
 ## What it takes upstream
 
 ### 1. Copy-mode `zbc update`
 
-`copy-refresh.ts` reads only npm dependencies from a refreshed manifest
-(`:92-111`) and picks built-ins by directory name (`:158-169`). Two offline
-changes fix it: walk each manifest's `modules` as `zbc add` does
-(`add.ts:207-224`), installing, or at least naming, a missing library
-(`update.ts:83-90` names only npm ones); and refresh a same-named directory
-only if it has `zbc add`'s `registry.json` marker (`add.ts:244, 272-276`),
-naming and skipping the rest, eleven today across ceo, foothill-metabolic,
-crux, web, qom, leeandco and youbuzz. `update-copy.test.ts` covers neither. A
-marked fork is still re-laid whole, by design, guarded only by the clean-tree
-check (`update.ts:69-76`) and "review the diff" (`:93`): three production
-forks in leeandco, one in qom.
+`copy-refresh.ts` reads only npm dependencies from a manifest (`:98-111`),
+picks built-ins by directory name (`:158-175`) and deletes anything under
+`src/` the templates lack (`:84-88, 146`). Three changes: walk each manifest's
+`modules` as `zbc add` does (`add.ts:214-225`; `update` names only npm
+packages, `update.ts:147-153`); refresh a same-named directory only when it
+carries `zbc add`'s `registry.json` marker (`add.ts:245, 273-276`); and name
+files in `src/` the CLI never shipped before deleting them.
+`update-copy.test.ts` covers none. A marked fork is still re-laid whole,
+behind only the clean-tree check (`update.ts:136`) and "review the diff"
+(`:157`), and a plain `z.object` schema then strips its extra keys silently
+(`cloudflare/index.ts:456`, `engine/apply.ts:60`): `access` or `d1Databases`
+in thirty ceo and employee-hr production files. qom's `CLAUDE.md` believes
+`update` leaves its unmarked `d1` alone.
 
-Copy mode is still `zbc init`'s default (`init.ts:51-56`), kept by the very
-ADR-0005:18-20 sentence that rejects it "as the default". Three of the seven
-stamps written since 0.16.0 chose it (qom, varnick-app, lov), none saying why.
+Copy mode is still `init`'s default (`init.ts:99-104, 276`; ADR-0005
+`:18-20` rejects it "as the default"). qom, lov, employee-hr and varnick-app
+took it after subtree became the standard; none says why. leeandco's copy tree is out of reach: with `vendor/zbc/src`
+present, `update` only pulls the subtree (`subtree.ts:22-24`,
+`update.ts:103`).
 
 ### 2. Engine and vintage
 
-- **The comparison.** `vendorVintage` compares version strings
-  (`vendor-stamp.ts:147-161`), so agent-lab warns though zbc-core's v0.23.0
-  and v0.23.1 are one commit, and games' v0.23.0 d1 under a v0.22.0 stamp goes
-  unseen. Comparing content with the running CLI's templates answers
-  cedarpad's question (`vendor-audit.ts:58-63` walks them, for paths only), and as an
-  opt-in refusal like `update --strict` (`update.ts:31-35`) it would spare
-  foundry. The vintage line runs only in `apply` (`apply.ts:41-49`), from
-  0.16.0, so cedarpad and foundry never see it.
-- **The scaffold.** `templates/root/package.json` has no `@zabaca/zbc`;
-  `templates/workflows/production.yml:28`, `preview.yml:41,86` and
-  `templates/CLAUDE.md:23-28` run it unpinned. The change: scaffold an exact
-  devDependency, run it from the workflows, and have `zbc update` move it with
-  the stamp, letting a project hold it back.
-- **cedarpad's record.** `zbc update` writes `.zbc-vendor.json`
-  (`update.ts:110`), never the `VENDORING.md` cedarpad keeps inside its
-  prefix, so after a newer CLI's update the gate would still pass and 0.12.0
-  would run the newer tree, a skew main says "cannot be fixed from here"
-  (`resolve.ts:89-93`). The zbc-core README in every prefix teaches a raw `git
-  subtree pull` (`templates/infra/README.md:24-28`), which skips the stamp.
-- **Declarations an old engine drops.** A `defineModule` older than 0.16.0
-  copies only `apply` and `destroy`, so the engine holds nothing for `ready`
-  (`readiness.ts:113-114`), redacts no `secretOutputs`
-  (`secret-outputs.ts:198`) and finds no `actions`, though `zbc run`'s hint
-  names `vendor/zbc/src` even in copy mode (`engine/actions.ts:88-93`); a CLI
-  that old has none of the three. Eleven surveyed consumers vendor one (stiqr
-  too), six in copy mode, where `zbc add` keeps an existing `define-module.ts`
-  (`add.ts:255-266`). Adding `d1`, `cloudflare-token` or
-  `gcp-service-account` there gives a probe that never runs, and the last two
-  a credential nothing redacts, flagged only by the generic vintage line; no
-  consumer has yet.
-- **Tags.** Nine npm versions released before e19c70a (#178) began tagging
-  every release have no zbc-core tag. On them `init --subtree` and `update`
-  fail without `--core-ref` (`init.ts:86-94`, `update.ts:102-108`), and the
-  vintage warning names a tag that does not exist (`vendor-stamp.ts:159`).
-  croft, vendoring under 0.21.1 before its tag existed, took v0.19.0, which
-  then reads as current. No consumer runs one of the nine; tagging each at its
-  release commit's split closes the gap.
-- **A hand copy.** varnick hand-copied `vendor/zbc` when `git subtree add`
-  could not reach v0.10.2, which now resolves. `update` would take it for a
-  subtree (`isVendorMode` checks only for `src/define-module.ts`,
-  `subtree.ts:20-23`, and nothing on main reads subtree history) and fail in
-  git. Detecting the missing squash commit and printing the conversion would
-  serve one consumer, never run and dormant since 2026-08-15.
+- **The comparison** is of version strings (`vendor-stamp.ts:250-254`), made
+  only in `apply` (`commands/apply.ts:43`). It cannot see qom's module hand-copied
+  from 0.22.0 under a 0.16.0 stamp, or leeandco's second engine, and it reads
+  croft's pair, CLI 0.21.1 over core v0.19.0, as one number. Comparing
+  content with the running CLI's templates would answer all three, with an
+  opt-in refusal like `update --strict` (`update.ts:49-53`) for cedarpad.
+- **The scaffold pins nothing.** `templates/root/package.json` has no
+  `@zabaca/zbc`; `templates/workflows/production.yml:28`, `preview.yml:41, 86`
+  and `templates/CLAUDE.md:23-28` run it unpinned.
+- **The record.** `update` writes only `.zbc-vendor.json`
+  (`update.ts:174-179`), never cedarpad's file; the README in every prefix
+  teaches a raw `git subtree pull` (`templates/infra/README.md:24-28`) that
+  writes neither.
+- **Declarations an old `defineModule` drops.** One older than 0.16.0
+  carries no `ready` (`engine/readiness.ts:113-114`), `secretOutputs`
+  (`engine/secret-outputs.ts:198`) or `actions`, whose hint names
+  `vendor/zbc/src` even in copy mode (`engine/actions.ts:88-93`). `retain` is
+  a fourth: the new `defineModule` omits `destroy`
+  (`templates/infra/src/define-module.ts:103-125`), so an old one keeps it
+  (read from code, not run). `zbc add` keeps an existing `define-module.ts`
+  (`add.ts:256-267`).
+- **Tags.** Nine npm versions before 0.21.1 have no zbc-core tag, so `init
+  --subtree` and `update` on one fail without `--core-ref` (`init.ts:167`,
+  `update.ts:166`).
+- **A subfolder project** is told about the constant `vendor/zbc/`
+  (`vendor-stamp.ts:219, 242, 259, 267`), not its derived prefix.
+- **A hand copy** (varnick, frozen) is taken for a subtree and fails in git.
+  `subtreeSplitCommit` (`subtree.ts:117-126`) can tell, but only vendored
+  apps call it (`vendored-app.ts:334`).
 
-### 3. Edits inside `vendor/zbc/`
+### 3. Edits, workspace and layout
 
-- **What `update` does to them.** The prefix audit (`vendor-audit.ts:58-63`)
-  runs only after a successful pull (`update.ts:105-116`), compares paths, not
-  content, and skips `*.test.ts`. railmid's pull fails, and resolving it toward
-  upstream silently drops `d1Bindings`, `pruneCustomDomains` and r2's
-  `lifecycle` from production, since main's schemas lack them
-  (`cloudflare/index.ts:456`, `r2/index.ts:33-43`); only the email `zone` key
-  fails loudly (`cloudflare-email/index.ts:220`). The change is the content
-  check above, run offline on `apply`.
-- **Where an edit is meant to go** is the human's call; the docs disagree.
-  ADR-0005 makes modules "consumer-editable" (`:21-23`) with contributions by
-  `git subtree push` (`:11`). `templates/infra/README.md` says to push and
-  open a zbc-core PR (`:30-38`) and not to open PRs there (`:5-7`); ADR-0005
-  closes such PRs "on principle" (`:35-36`); `templates/CLAUDE.md:15` forbids
-  your own files under the prefix. Two of railmid's commits (#168, #271) and
-  cedarpad's a0a6f1b mix prefix and consumer files, which a push half-splits
-  (ADR-0005:30-31).
+- **Edits in the prefix.** The audit runs only after a successful pull
+  (`update.ts:169-185`), compares paths, not content, and skips tests
+  (`vendor-audit.ts:61-66`). A pull into railmid's prefix must merge six
+  edited files and meets add/add on `d1`; resolving toward upstream drops
+  `d1Bindings`, `pruneCustomDomains` and r2's `lifecycle`, which main's
+  schemas lack (`r2/index.ts:32-43`). `zbc update space` names files that
+  differ from the commit pulled; the engine prefix has no such check.
+- **Where an edit goes** is undecided. ADR-0005 calls modules
+  "consumer-editable" (`:21-23`), contributed by `subtree push` (`:11`);
+  `templates/infra/README.md` says to open a zbc-core PR (`:30-38`) and not
+  to (`:5-7`); ADR-0005 closes them "on principle" (`:35-36`);
+  `templates/CLAUDE.md:15` forbids own files under the prefix.
+- **Workspace.** The scaffold's workspaces are `["packages/*"]`
+  (`templates/root/package.json:5`); nothing adds `vendor/zbc`. Unrun:
+  whether a fresh 0.26.0 subtree project resolves `zod`.
+- **Layout.** `packages/infra` is fixed (`copy-refresh.ts:132`,
+  `secret.ts:337`, `add.ts:426`, `init.ts:219`); `defineConfig` has no key
+  for it (`templates/infra/src/config.ts:6-8`).
 
 ### 4. Retired built-ins
 
-`vercel` appears nowhere under `packages/cli`, and copy-mode refresh leaves a
-retired module alone (`copy-refresh.ts:169`) while replacing the `src/` it was
-written against. Copy-mode `update` and `apply` could name retired modules and
-their last release; that reaches ceo's dead copy, and nothing reaches youbuzz.
+`vercel` is nowhere under `packages/cli`; `inbox` left in 0.25.0 "with no
+alias" (`CHANGELOG.md:27-29`). Copy-mode refresh skips a retired module
+(`copy-refresh.ts:169`) while replacing the `src/` it was written against, and
+nothing names one. Open: whether a Vercel deploy returns (one lineage, one
+dormant consumer).
 
-Shipping a Vercel deploy again is a product call (would other companies want
-one?), and this evidence barely informs it: one lineage, one dormant
-production consumer (whether its project still serves is unverified), and
-code whose `destroy` reads a 401 as "not found" and whose PRs share one
-preview project, deleted by the first to close. Fly, dropped in the same
-commit, returned as a `fly deploy` wrapper (ADR-0006), not REST provisioning.
+## Closed since the last run
+
+- Closed by #215: `init --dir` and a derived prefix, varnick-app's layout.
+- Partly by #194: the history reader and content audit above, apps only.
 
 ## Evidence
 
-Main is at 0ef349d. Copy-mode results are main's CLI run on a scratch copy of
-the snapshot named.
+Main is at a38b837 (CLI 0.26.0). Main paths are under `packages/cli/`
+(`src/commands/`, `src/engine/`, `src/utils/`; modules in
+`templates/infra/modules/`); ADR-0005 is
+`docs/adr/0005-subtree-distribution-zbc-core.md`. Consumer paths are relative
+to each checkout. Stamps are `.zbc-vendor.json`.
+
+**Vintage**
+
+| consumer | mode | vendored | stamp | CLI that applies |
+|---|---|---|---|---|
+| agent-lab | subtree | v0.23.0, unedited | 0.23.0 | unpinned in docs; `@0.23.0` inline, `tools/data/cli.ts:33` |
+| cedarpad | subtree | v0.12.0, plus `VENDORING.md` | none | exact `0.12.0`, `package.json:17`, gated |
+| ceo | copy | engine current; comment punctuation rewritten | apps only | unpinned, `CLAUDE.md:28` |
+| claude-mitm-proxy | subtree | before `bindings` | none | unpinned, `AGENTS.md:33` |
+| croft | subtree | v0.19.0, the tree 0.21.1 shipped | 0.21.1 / v0.19.0 | unpinned |
+| crux | copy | 87-line engine | none | unpinned, `package.json:23` |
+| employee-hr | copy | 0.23.1; `cloudflare` forked in place | 0.23.1 | unpinned |
+| foothill-metabolic | copy | four-file engine, no `cloudflare-api` | none | unpinned, `.github/workflows/production.yml:33` |
+| games | subtree | v0.22.0 | 0.22.0 | `@0.22.0`, `scripts/release.mjs:33`, `README.md:180` |
+| leeandco | copy and subtree | old copy engine; `vendor/zbc` v0.25.0, unedited | subtree 0.25.0 | unpinned, `CLAUDE.md:30` |
+| lofi | subtree | v0.22.0 | 0.22.0 | unpinned, `.github/workflows/production.yml:28` |
+| lov | copy | 0.23.1 | 0.23.1 | unpinned |
+| qom | copy | 0.16.0 engine, one module from 0.22.0 | 0.16.0 | unpinned, `README.md:15` |
+| radiolo | subtree | v0.24.0 | 0.24.0 | unpinned |
+| railmid | subtree | upstream c96dd45 plus 13 files | none | unpinned, `.claude/skills/release/SKILL.md:298` |
+| stiqr | copy | four-file engine | none | unpinned, `README.md:192` |
+| varnick-app | copy, under `deploy/` | 0.23.1 | 0.23.1 | unpinned, `site/README.md:14` |
+| web | copy | four-file engine | none | unpinned, `README.md:149` |
+| foundry (frozen at 2026-10-19) | subtree | zbc-core-v0.12.0 | none | 0.7.0, `package.json:33` |
+| varnick (frozen at 2026-10-19) | hand copy | v0.10.2 | none | none (no `zbc.config.ts`) |
+
+Vendored versions not stamped in the checkout are from this run's reports.
+No `package.json` but cedarpad's and foundry's names `@zabaca/zbc`.
 
 **Copy-mode update**
 
-- ceo (1de32a3): `packages/infra/modules/` has r2, cloudflare-email and d1, no
-  cloudflare-api; `environments/production/roamside-email.ts` and
-  `tour-guide-cache.ts` stop resolving. `cloudflare` (forked from e83bf83) and
-  `d1` have no `registry.json`; dropped keys at `recon.ts:45,50,66`,
-  `tax.ts:29,31,36`, `tour-guide.ts:29-30`, `ceo.ts:35`, `claude-sandbox.ts:39`,
-  `household-ledger.ts:43`. `.github/workflows/production.yml:77,101` run
-  `bunx @zabaca/zbc`; run 39123075056 (deploy-recon, 2026-10-18) prints both
-  copy-mode lines.
-- foothill-metabolic (1e391b9): the same, with `foothill-email.ts`,
-  `foothill-inbox-auth-db.ts` and `foothill-inbox-raw.ts`; its infra package is
-  still `@ceo/infra`; `production.yml:62,82`, whose last run (2026-09-06)
-  predates 0.16.0, so no run has printed the line.
-- crux (dabea8b): own d1, no marker, no cloudflare-api; `production/cloud.ts`
-  and `d1.ts`.
-- web, qom: own d1, no marker. qom's cloudflare-email is a production fork of
-  74c795d with the marker (`production/qualityom-email.ts`).
-- leeandco: cloudflare-email, cloudflare-token and r2 diverge with the marker;
-  cloudflare-access, cloudflare-zone and d1 have none.
-- youbuzz: `packages/infra/modules/turso/` has no `registry.json`.
-- main: `r2/index.ts:3`, `d1/index.ts:4` and `cloudflare-email/index.ts:4`
-  import `../cloudflare-api`, and each `registry.json` lists it in `modules`.
-- Copy-mode stamps: qom 0.16.0 (2026-09-14), varnick-app 0.23.1
-  (`deploy/.zbc-vendor.json`, 2026-10-10), lov 0.23.1 (2026-10-15).
+- foothill-metabolic: `packages/infra/modules/` holds `cloudflare` and `d1`
+  with no `registry.json`, `cloudflare-email`, `r2` and `turso` with one, and
+  no `cloudflare-api`; the package is still named `@ceo/infra`
+  (`packages/infra/package.json:2`). Implicit sync:
+  `packages/infra/modules/cloudflare/index.ts:203-210`; relied on at
+  `packages/infra/environments/production/foothill-metabolic-cf.ts:29-33, 47`;
+  the key prune at `packages/infra/modules/gcp/index.ts:91, 140`. Applied
+  (CI).
+- crux: `packages/infra/modules/d1` with no marker, no `cloudflare-api`.
+- ceo: `packages/infra/src/` holds `private-names.ts`, `sandbox-zone.ts`,
+  `sops-names.ts`, `space-modules.ts`, `space-production.ts`,
+  `space-production-settings.ts` and `transfer.ts` beside the engine's six;
+  `packages/infra/modules/cloudflare/` has no `registry.json`; `turso/` and
+  `vercel/` have no instance; `cloudflare-email` is behind main with three
+  production instances (e.g. `mail-email.ts`, `roamside-email.ts`).
+- Unmarked same-named directories: ceo `cloudflare`; crux `d1`;
+  foothill-metabolic `cloudflare`, `d1`; leeandco `cloudflare-access`,
+  `cloudflare-zone`, `d1`; qom `d1`; web `d1`; youbuzz `turso`.
+- Marked forks: employee-hr `packages/infra/modules/cloudflare/index.ts:57-60`
+  (ported from ceo's), keys at `:79, 84` of its Worker's instance file under
+  `packages/infra/environments/production/`; qom
+  `cloudflare-email` (from leeandco's, `CLAUDE.md:87-91`;
+  `packages/infra/modules/d1/index.ts:12`); web `cloudflare-email`, a copy of
+  foothill-metabolic's "because the version `zbc add` fetches targets a newer
+  engine" (`packages/infra/environments/production/web-email.ts:21-24`).
+- leeandco: `packages/infra/src/types.ts:7-11` (the old `ApplyContext`);
+  `packages/infra/src/context.ts:19-24` (a file `zbc add` wrote against newer
+  types, trimmed by hand); `packages/infra/space/modules.ts:1-6`;
+  `docs/runbooks/space-install.md:10` ("no longer refreshes
+  `packages/infra/`").
+- lov: `CLAUDE.md:29-31` is the only mention of the two modes.
+- main: `r2/index.ts:3`, `d1/index.ts:8` and `cloudflare-email/index.ts:4`
+  import `../cloudflare-api`; each `registry.json:3` lists it in `modules`.
 
 **Engine and vintage**
 
-| consumer | vendored | stamp | CLI that applies |
-|---|---|---|---|
-| foundry | zbc-core-v0.12.0 | none | 0.7.0, `package.json:33` |
-| cedarpad | v0.12.0, plus `VENDORING.md` | none | 0.12.0, `package.json:17`, gated |
-| railmid | v0.12.0, plus its 13 files | none | unpinned, `README.md:2828` |
-| claude-mitm-proxy | v0.15.0 | none | unpinned, `AGENTS.md:59` |
-| croft | v0.19.0 (same commit as v0.21.1) | 0.21.1 / v0.19.0 | unpinned, `CLAUDE.md:19` |
-| lofi | v0.22.0 | 0.22.0 | unpinned, `CLAUDE.md:19` |
-| games | v0.22.0, d1 at v0.23.0 | 0.22.0 | 0.22.0, `scripts/release.mjs:27` |
-| agent-lab | v0.23.0 (same commit as v0.23.1) | 0.23.0 | unpinned, `docs/hosting.md:89`; `secret get` at 0.23.0, `tools/data/cli.ts:33` |
-| varnick | hand copy of v0.10.2, turso from 8a558a4 (registry mode `hand-copy`) | none | none (no `zbc.config.ts`) |
+- cedarpad: `package.json:12, 17`; `packages/infra/check-zbc-pin.ts:12`
+  ("decided by the clock"), `:46-54` (the tag read from prose), `:82, 100-118`
+  (the refusals); `vendor/zbc/VENDORING.md:4, 28`;
+  `packages/canvas/scripts/deploy.sh:134-142`. A bare `zbc apply` skips the
+  guard.
+- games: `scripts/release.mjs:31-33`.
+- croft: stamp `cliVersion` 0.21.1, `coreRef` zbc-core-v0.19.0.
+- foundry (frozen at 2026-10-19): `CLAUDE.md:183-193, 202-204`, where bumping
+  the engine "is a separate decision".
+- varnick (frozen at 2026-10-19): `README.md:50-55`. Without a `zbc.config.ts`
+  every command stops at `find-project-root.ts:14`; with one, `update` dies on
+  git's `can't squash-merge: 'vendor/zbc' was never added` and `init
+  --subtree` on `prefix 'vendor/zbc' already exists`. The conversion is `git
+  rm -r vendor/zbc`, commit, `git subtree add … --squash`.
+- Untagged npm versions: 0.16.1–0.16.4, 0.17.0, 0.18.0, 0.19.1, 0.20.0,
+  0.21.0 (`git ls-remote --tags` of zbc-core).
+- zbc-core is published only by `/release`
+  (`.github/workflows/publish-core.yml:7-14`).
 
-Each prefix matches its tag file for file except as noted. Beyond foundry and
-cedarpad, `docs/consumers/registry.json` records no `@zabaca/zbc` pin
-(`cliPin`); games' is the script literal.
+**Edits, workspace and layout**
 
-- cedarpad: `package.json:12,17`; `packages/infra/check-zbc-pin.ts:1-40, 46-55,
-  74-119`; `vendor/zbc/VENDORING.md:28-39`; production deploys through `bun
-  run apply` (`packages/canvas/scripts/deploy.sh:134-142`).
-- foundry: `CLAUDE.md:183-193, 202-204`, where bumping the engine "is a
-  separate decision". 0.7.0 hands modules `{ secrets, imports, projectRoot }`
-  (`zbc-cli-v0.7.0:packages/cli/src/engine/apply.ts:22`), the shape v0.12.0's
-  `ApplyContext` declares, so the split works.
-- games: `scripts/release.mjs:25-27` pins "so a deploy doesn't depend on any
-  checkout of zbc". 1c01065 (2026-10-08 04:32:50Z) touches only the prefix and
-  is byte-identical to zbc's 30815b1 (04:32:56Z), whose message names games-db
-  its first consumer; `zbc-core-v0.23.0` was pushed at 16:00Z. Production:
-  `production/games-db.ts:26`.
-- croft: `.zbc-vendor.json`, vendored 2026-09-23 05:13Z; publish-core run
-  35925510447 pushed `zbc-core-v0.21.1` at 21:57Z.
-- varnick: `README.md:50-55`. Without a `zbc.config.ts` every command stops at
-  `find-project-root.ts:14`; with one, `update` dies on git's `can't
-  squash-merge: 'vendor/zbc' was never added` and `init --subtree` on `prefix
-  'vendor/zbc' already exists` (both reproduced in a scratch repo). The
-  conversion is `git rm -r vendor/zbc`, commit, `git subtree add … --squash`;
-  `zbc-core-v0.10.2` resolves (`git ls-remote`). On main, `git-subtree-dir`
-  appears only in tests.
-- 0.16.0: `ready` (ae34961), `secretOutputs` (40ef706), `actions` (5521bc7).
-  Main declares `ready` in `d1/index.ts:272`, `cloudflare-token/index.ts:332`
-  and `gcp-service-account/index.ts:273`, and `secretOutputs` in
-  `cloudflare-token/index.ts:237` and `gcp-service-account/index.ts:168`.
-- Old `defineModule` (as ceo's `packages/infra/src/define-module.ts:15-20`):
-  `vendor/zbc/src/` in cedarpad, foundry, railmid, claude-mitm-proxy and
-  varnick; `packages/infra/src/` in ceo, crux, foothill-metabolic, leeandco,
-  web and stiqr (copy mode, outside this case, dormant since 2026-07-30).
-  youbuzz's is the original zbc extracted, run by its own CLI. No module in
-  those trees declares `ready` or `secretOutputs`; the consumers whose modules
-  declare `ready` (agent-lab, croft, games, lofi, qom) all run a `defineModule`
-  that carries it.
-- 0.12.0 over a newer tree: its engine passes `{ secrets, imports, projectRoot
-  }` (781333f `packages/cli/src/engine/apply.ts:22`), which the newer
-  `defineModule` completes through `ensureApplyContext`
-  (`templates/infra/src/define-module.ts:84`).
-- npm: 0.16.1–0.16.4, 0.17.0, 0.18.0, 0.19.1, 0.20.0 and 0.21.0, from
-  zbc-core's `git ls-remote --tags` against `npm view @zabaca/zbc versions`.
-
-**Edits inside vendor/zbc**
-
-- railmid: subtree added at `zbc-core-v0.12.0` (2aff39b, 2026-08-29). Forks:
-  cloudflare from f064805, cloudflare-email from 9224fda, r2 from 9f13268; d1
-  converged with upstream (railmid ce97881, 2026-09-05; zbc 7e3ba65,
-  2026-09-08); cloudflare-redirect is novel. Commits (2026-09-05 to 09-07):
-  23519c2 (#168, 4 of 16 files in the prefix), ce97881 and 9410da7 (prefix
-  only), 274248a (#271, 2 of 7). The replayed pull conflicts in cloudflare,
-  cloudflare-email and r2, and add/add on d1's three files and r2's test. ADR
-  21, "the rule is a field on the vendored module":
-  `docs/adr/0021-every-human-match-is-recorded-and-nobody-can-watch-yet.md:191`.
-  Production keys: `environments/production/railmid.ts:149-150`,
-  `railmid-tapes.ts:45`, `railmid-email.ts:64`. Capabilities:
+- railmid: under `vendor/zbc/modules/`, edited `cloudflare/{index.ts,
+  index.test.ts}`, `cloudflare-email/{index.ts,index.test.ts}`,
+  `r2/{index.ts,registry.json}`; added `r2/index.test.ts`, `d1/` and
+  `cloudflare-redirect/` (three files each). Production keys:
+  `packages/infra/environments/production/railmid.ts:149-150`,
+  `railmid-tapes.ts:45`. `CLAUDE.md:432-433` (`zod` at the root);
+  `vendor/zbc/package.json:2` (the unrendered template name). Capabilities:
   [cloudflare](./cloudflare.md), [cloudflare-email](./cloudflare-email.md),
   [d1](./d1.md), [r2](./r2.md), [cloudflare-redirect](./cloudflare-redirect.md).
-- cedarpad: a0a6f1b added `vendor/zbc/VENDORING.md`, the only file differing
-  from `zbc-core-v0.12.0` (snapshot f95b302), with 15 files outside the prefix.
-- zbc-core: one branch, zero pull requests ever.
-- main: the audit's `*.test.ts` skip is `vendor-audit.ts:62`.
+- agent-lab: `bunfig.toml:1-3, 5-8`.
+- varnick-app: `site/README.md:22-24`; `deploy/.zbc-vendor.json`. Declared in
+  production.
+- `space`: ceo's stamp pins `ref: main`; `CLAUDE.md:24` forbids edits; applied
+  by hand, never by CI (`.github/workflows/production.yml:204`). leeandco's
+  stamp pins `ref: main`; glue in `packages/infra/space/`. Why the kit needs
+  one file per instance is [engine-apply-scope](./engine-apply-scope.md)'s.
+- A closed gap a vintage hides is told where it belongs: [d1](./d1.md)
+  (radiolo, cedarpad), [cloudflare-token](./cloudflare-token.md) (lov).
 
 **Retired built-ins**
 
-- youbuzz (artsmedia-dev/youbuzz at f3e9bac, a local clone last fetched
-  2026-05-07): f1a4f99 (CLI and module system, 2026-04-10), 4d4eb96 (turso),
-  8b19e1f (vercel, 04-11); its module changes 287b260, 0b2a591, 8ef8c4d
-  (04-26/27). zbc's 42de911 "Extracts the zbc CLI … and the infrastructure
-  modules (turso, vercel) from the initial youbuzz setup"; a4d2546 shares
-  youbuzz's age recipients. c2cd4fc ("Sourced from improvements made in
-  artsmedia/youbuzz"), b85f5a6 and 667e033 (04-29) took those changes;
-  youbuzz's bbb9aab (04-26) had backported zbc's c31b6bc. Both modules are
-  formatting-only matches to d82840f (04-29). Production:
-  `environments/production/web.ts:4-18`; `.github/workflows/production.yml:31`
-  runs `packages/cli/src/index.ts`. Sharp edges: `vercel/index.ts:48-58,
-  344-357`; `environments/preview/web.ts:8`;
-  `.github/workflows/preview.yml:88-91`.
-- ceo: `packages/infra/modules/vercel/{index.ts,registry.json}`, byte-identical
-  to d82840f; no instance since c4f34ba.
-- main: `zbc-cli-v0.4.0` is the last tag shipping vercel, and `git grep -il
-  vercel` finds nothing under `packages/cli`; feee322 also removed the
-  `nats-server` module that deployed to Fly;
-  `docs/adr/0006-fly-returns-as-a-deploy-module.md:5-20`.
+- youbuzz (carried from the last run; its clone ends in April 2026):
+  `packages/infra/environments/production/web.ts:4-18`;
+  `.github/workflows/production.yml:31` runs `packages/cli/src/index.ts`;
+  `packages/infra/modules/turso/` has no `registry.json`. zbc's first commit,
+  42de911, extracted the CLI, `turso` and `vercel` from it; feee322 deleted
+  `vercel` (last shipped in 0.4.0).
+- ceo: `packages/infra/modules/vercel/{index.ts,registry.json}`.

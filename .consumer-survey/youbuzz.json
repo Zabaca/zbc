@@ -4,7 +4,7 @@
   "mode": "copy",
   "tier": "consumer",
   "ref": "f3e9bac50ea8bfdc9f84fa46f15854aa9c06ccf2",
-  "surveyedAt": "2026-10-19T14:12:30.669Z",
+  "surveyedAt": "2026-11-29T21:00:46.928Z",
   "environments": {
     "production": [
       "main-db",
@@ -58,5 +58,6 @@
       "formattingOnly": true
     }
   ],
+  "apps": [],
   "escapeHatches": []
 }
