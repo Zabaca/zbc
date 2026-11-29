@@ -14,7 +14,7 @@
       "instanceCount": 66,
       "ownModules": ["apt-packages", "claude-settings", "git-worktree", "github-runner", "incus-listener", "incus-project", "incus-trust", "prometheus-reload", "tailscale-acl", "tailscale-authkey", "tailscale-core", "tailscale-serve"],
       "tier": "driver",
-      "notes": "Unreadable since 2026-11-29: ~/foundry is gone from ryzen-9, so the survey carries its 2026-10-19 findings forward (ef1d3e1) and they are frozen at that date. Local-only git repo, no remote — cannot receive a GitHub PR. Heaviest consumer and the origin of the host-exec/vm/incus module family. ~30 sibling worktrees (foundry-*) plus forge-releases/ snapshots; review the canonical checkout only. forge-release is gone from its modules since 2026-09-02."
+      "notes": "Retired: the repo is gone from ryzen-9 (confirmed 2026-11-29). The survey carries its 2026-10-19 findings forward (ef1d3e1), frozen at that date; they are history, and ceo now holds the tailscale and incus work that began here. Local-only git repo, no remote — cannot receive a GitHub PR. Heaviest consumer and the origin of the host-exec/vm/incus module family. ~30 sibling worktrees (foundry-*) plus forge-releases/ snapshots; review the canonical checkout only. forge-release is gone from its modules since 2026-09-02."
     },
     {
       "id": "cedarpad",
