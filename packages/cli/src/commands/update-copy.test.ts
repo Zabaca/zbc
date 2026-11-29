@@ -33,6 +33,28 @@ function zbc(cwd: string, args: string[]): { status: number; out: string } {
   return { status: res.status ?? -1, out: `${res.stdout}\n${res.stderr}` }
 }
 
+/**
+ * Our file as a consumer's formatter leaves it: double quotes and semicolons on
+ * every line, and not one edit. It stands in for a stale copy, since an older
+ * revision's text is not something a test can ask a shallow checkout for.
+ */
+function reformatted(templateFile: string): string {
+  return fs
+    .readFileSync(path.join(TEMPLATES, templateFile), 'utf8')
+    .replace(/'/g, '"')
+    .split('\n')
+    .map((line) => (line.trim() === '' ? line : `    ${line};`))
+    .join('\n')
+}
+
+function addModule(consumer: string, name: string, files: Record<string, string>): string {
+  const dir = path.join(consumer, 'packages/infra/modules', name)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [file, content] of Object.entries(files))
+    fs.writeFileSync(path.join(dir, file), content)
+  return dir
+}
+
 /** A copy-mode consumer scaffolded by the real CLI. */
 function initCopy(): string {
   const consumer = tmpdir('consumer-')
@@ -46,10 +68,10 @@ describe('zbc update in copy mode', () => {
   test('refreshes the copied engine and the built-in modules already present', () => {
     const consumer = initCopy()
     const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
-    fs.writeFileSync(enginePath, '// stale hand-edited engine\n')
+    fs.writeFileSync(enginePath, reformatted('src/define-module.ts'))
     const tursoPath = path.join(consumer, 'packages/infra/modules/turso/index.ts')
     fs.mkdirSync(path.dirname(tursoPath), { recursive: true })
-    fs.writeFileSync(tursoPath, '// stale turso\n')
+    fs.writeFileSync(tursoPath, reformatted('modules/turso/index.ts'))
     // A consumer-owned module the CLI knows nothing about.
     const minePath = path.join(consumer, 'packages/infra/modules/mine/index.ts')
     fs.mkdirSync(path.dirname(minePath), { recursive: true })
@@ -145,8 +167,9 @@ describe('zbc update refuses to lose work', () => {
 describe('zbc update leaves no mixed vintage behind', () => {
   test('drops engine files this CLI no longer ships, and names deps to install', () => {
     const consumer = initCopy()
+    // Our own file under a name this CLI no longer ships it at: a rename upstream.
     const strayPath = path.join(consumer, 'packages/infra/src/removed-upstream.ts')
-    fs.writeFileSync(strayPath, 'export const gone = 1\n')
+    fs.copyFileSync(path.join(TEMPLATES, 'src/define-module.ts'), strayPath)
     const tursoDir = path.join(consumer, 'packages/infra/modules/turso')
     fs.mkdirSync(tursoDir, { recursive: true })
     fs.copyFileSync(path.join(TEMPLATES, 'modules/turso/index.ts'), path.join(tursoDir, 'index.ts'))
@@ -161,5 +184,137 @@ describe('zbc update leaves no mixed vintage behind', () => {
     expect(fs.existsSync(strayPath)).toBe(false)
     // turso declares @tursodatabase/api; the project has never installed it.
     expect(res.out).toContain('@tursodatabase/api')
+  })
+})
+
+describe('zbc update leaves what the consumer wrote', () => {
+  test('a module under a built-in name that matches no version of ours is kept and named', () => {
+    const consumer = initCopy()
+    const own = addModule(consumer, 'd1', {
+      'index.ts': 'export const d1Module = { name: "d1", mine: true }\n',
+    })
+    const edited = addModule(consumer, 'r2', {
+      'index.ts': `${fs.readFileSync(path.join(TEMPLATES, 'modules/r2/index.ts'), 'utf8')}\nexport const lifecycle = 1\n`,
+    })
+    const stale = addModule(consumer, 'turso', {
+      'index.ts': reformatted('modules/turso/index.ts'),
+    })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(path.join(own, 'index.ts'), 'utf8')).toContain('mine: true')
+    expect(fs.existsSync(path.join(own, 'registry.json'))).toBe(false)
+    expect(fs.readFileSync(path.join(edited, 'index.ts'), 'utf8')).toContain('lifecycle = 1')
+    expect(res.out).toMatch(/keep packages\/infra\/modules\/d1/)
+    expect(res.out).toMatch(/keep packages\/infra\/modules\/r2/)
+    expect(res.out).toContain('--overwrite-edits')
+    // The one that is only an old copy of ours is still refreshed.
+    expect(fs.readFileSync(path.join(stale, 'index.ts'), 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'modules/turso/index.ts'), 'utf8'),
+    )
+  })
+
+  test('--overwrite-edits takes ours over an edited module', () => {
+    const consumer = initCopy()
+    const edited = addModule(consumer, 'r2', { 'index.ts': 'export const myR2 = 1\n' })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    expect(zbc(consumer, ['update', '--overwrite-edits']).status).toBe(0)
+    expect(fs.readFileSync(path.join(edited, 'index.ts'), 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'modules/r2/index.ts'), 'utf8'),
+    )
+  })
+
+  test('an edited engine file stops the update before anything is written', () => {
+    const consumer = initCopy()
+    const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
+    fs.writeFileSync(enginePath, 'export const myEngine = 1\n')
+    const stale = addModule(consumer, 'turso', {
+      'index.ts': reformatted('modules/turso/index.ts'),
+    })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+    expect(res.status).not.toBe(0)
+    expect(res.out).toContain('packages/infra/src/define-module.ts')
+    expect(res.out).toContain('--overwrite-engine-edits')
+    expect(fs.readFileSync(enginePath, 'utf8')).toBe('export const myEngine = 1\n')
+    expect(sh(consumer, 'git status --porcelain')).toBe('')
+    expect(fs.readFileSync(path.join(stale, 'index.ts'), 'utf8')).not.toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'modules/turso/index.ts'), 'utf8'),
+    )
+
+    expect(zbc(consumer, ['update', '--overwrite-engine-edits']).status).toBe(0)
+    expect(fs.readFileSync(enginePath, 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'src/define-module.ts'), 'utf8'),
+    )
+  })
+
+  test('--overwrite-engine-edits replaces the engine and still keeps an edited module', () => {
+    const consumer = initCopy()
+    fs.writeFileSync(
+      path.join(consumer, 'packages/infra/src/define-module.ts'),
+      'export const mine = 1\n',
+    )
+    const edited = addModule(consumer, 'r2', { 'index.ts': 'export const myR2 = 1\n' })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update', '--overwrite-engine-edits'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(path.join(edited, 'index.ts'), 'utf8')).toBe('export const myR2 = 1\n')
+    expect(res.out).toMatch(/keep packages\/infra\/modules\/r2/)
+  })
+
+  test('a copy whose comments were reworded and whose lines were rewrapped is still ours', () => {
+    const consumer = initCopy()
+    const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
+    const ours = fs.readFileSync(path.join(TEMPLATES, 'src/define-module.ts'), 'utf8')
+    // Each block comment reworded, and every code line that lists things broken after each comma.
+    const theirs = ours
+      .replace(/\/\*\*[\s\S]*?\*\//g, '/** theirs */')
+      .split('\n')
+      .map((line) =>
+        line.includes('//') || line.includes('*') ? line : line.replace(/, /g, ',\n  '),
+      )
+      .join('\n')
+    expect(theirs).not.toBe(ours)
+    fs.writeFileSync(enginePath, `// reworded by the consumer\n${theirs}`)
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    expect(zbc(consumer, ['update']).status).toBe(0)
+    expect(fs.readFileSync(enginePath, 'utf8')).toBe(ours)
+  })
+
+  test("a file of the consumer's own beside ours is never deleted, with or without the flag", () => {
+    const consumer = initCopy()
+    const inSrc = path.join(consumer, 'packages/infra/src/space-production.ts')
+    fs.writeFileSync(inSrc, 'export const mine = 1\n')
+    const mod = addModule(consumer, 'turso', {
+      'index.ts': reformatted('modules/turso/index.ts'),
+      'helper.ts': 'export const helper = 1\n',
+    })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(inSrc, 'utf8')).toBe('export const mine = 1\n')
+    expect(fs.existsSync(path.join(mod, 'helper.ts'))).toBe(true)
+    expect(res.out).toMatch(/yours.*packages\/infra\/src\/space-production\.ts/)
+
+    sh(consumer, 'git add -A && git commit -qm updated')
+    expect(zbc(consumer, ['update', '--overwrite-edits']).status).toBe(0)
+    expect(fs.existsSync(inSrc)).toBe(true)
+    expect(fs.existsSync(path.join(mod, 'helper.ts'))).toBe(true)
+  })
+
+  test('a refreshed module that imports a library the project lacks says which', () => {
+    const consumer = initCopy()
+    addModule(consumer, 'd1', { 'index.ts': reformatted('modules/d1/index.ts') })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(res.out).toContain('zbc add cloudflare-api')
   })
 })

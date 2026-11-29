@@ -2,6 +2,7 @@ import type { Dirent } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { copyTemplateDir, templatesRoot } from './copy-template'
+import { fingerprint, loadTemplateHistory, type TemplateHistory } from './template-history'
 
 /**
  * Copy mode's update path. The CLI already carries the templates it scaffolds,
@@ -9,13 +10,36 @@ import { copyTemplateDir, templatesRoot } from './copy-template'
  * the engine `src/`, plus every built-in module the project already added.
  *
  * Two things it must never do: pull in built-in modules the project did not
- * ask for, and touch a module the consumer wrote (anything not bundled). Both
- * fall out of "refresh what is present and bundled".
+ * ask for, and touch what the consumer wrote. The first falls out of "refresh
+ * what is present and bundled". The second cannot be read off a name: a
+ * directory called `d1` may hold our module at an older vintage, our module
+ * with the consumer's edits, or a `d1` the consumer wrote before ours existed.
+ * So every file is asked whether any version of ours ever read like it
+ * (`template-history.ts`), and only a file that did is replaced or removed.
  *
- * It overlays *and prunes*: a file upstream renamed away would otherwise stay
- * importable beside its replacement, which is a project running two engine
- * vintages at once with nothing to show for it.
+ * - A module with a file at one of our paths that matches no version of ours
+ *   is the consumer's: it is kept whole and named. Half a refresh would leave
+ *   their `index.ts` beside our new `registry.json`.
+ * - The engine cannot be kept in part, since its files import each other: an
+ *   edited engine file stops the update before anything is written.
+ * - `overwriteEngine` takes ours for the engine; `overwriteModules` for the
+ *   modules as well.
+ * - A file at a path we never shipped, with content we never shipped, is the
+ *   consumer's own and is never deleted, flag or no flag.
+ *
+ * It overlays *and prunes*: a file of ours that upstream renamed away would
+ * otherwise stay importable beside its replacement, which is a project running
+ * two engine vintages at once with nothing to show for it.
  */
+
+export interface RefreshOptions {
+  /** Replace engine files the consumer edited with ours. */
+  overwriteEngine?: boolean
+  /** Replace built-in-named modules the consumer edited or wrote with ours. */
+  overwriteModules?: boolean
+  /** The fingerprints of every past revision; the shipped list by default. */
+  history?: TemplateHistory
+}
 
 export interface RefreshResult {
   /** Paths (project-relative) refreshed from the bundled templates. */
@@ -24,6 +48,17 @@ export interface RefreshResult {
   removed: string[]
   /** Paths left alone, with why — symlinks, mostly. */
   skipped: { path: string; reason: string }[]
+  /** Built-in-named modules left whole because these files match no version of ours. */
+  kept: { path: string; files: string[] }[]
+  /** Files of the consumer's own, beside ours in a refreshed directory, left where they are. */
+  own: string[]
+  /**
+   * Engine files the consumer edited. When this is not empty nothing was
+   * written at all: the caller stops and says how to proceed.
+   */
+  editedEngine: string[]
+  /** Sibling modules a refreshed module imports that the project does not have. */
+  missingModules: string[]
   /**
    * Dependencies a refreshed module declares that packages/infra does not have.
    * Reported rather than installed: `zbc update` must not reach the network on
@@ -72,24 +107,47 @@ async function walk(root: string, base = ''): Promise<string[]> {
   return out
 }
 
+interface Reading {
+  /** At one of our paths, but no version of ours read like this: the consumer's edit. */
+  edited: string[]
+  /** Ours, at a path this CLI no longer ships: renamed or dropped upstream. */
+  renamedAway: string[]
+  /** Not at one of our paths and never ours: the consumer's own file. */
+  own: string[]
+}
+
+/** Sort what is in `destDir` against what `srcDir` ships and what we have ever shipped. */
+async function read(srcDir: string, destDir: string, known: Set<string>): Promise<Reading> {
+  const upstream = new Set((await walk(srcDir)).filter((f) => !f.endsWith('.test.ts')))
+  const reading: Reading = { edited: [], renamedAway: [], own: [] }
+  for (const rel of await walk(destDir)) {
+    if (rel.endsWith('.test.ts')) continue
+    const content = await fs.readFile(path.join(destDir, rel), 'utf8')
+    let ours = known.has(fingerprint(content))
+    if (upstream.has(rel)) {
+      // Whatever the list says, a file equal to the one about to replace it is ours.
+      ours ||=
+        fingerprint(await fs.readFile(path.join(srcDir, rel), 'utf8')) === fingerprint(content)
+      if (!ours) reading.edited.push(rel)
+    } else if (ours) reading.renamedAway.push(rel)
+    else reading.own.push(rel)
+  }
+  return reading
+}
+
 /**
- * Overlay `src` onto `dest`, then delete anything in `dest` the template tree
+ * Overlay `src` onto `dest`, then delete the files of ours the template tree
  * no longer has. Test files are excluded both ways — the published CLI drops
  * them, so their absence upstream is not a rename.
  */
-async function relayDir(srcDir: string, destDir: string): Promise<string[]> {
+async function relayDir(srcDir: string, destDir: string, reading: Reading): Promise<string[]> {
   await copyTemplateDir(srcDir, destDir, { skipIfExists: false, excludeTests: true })
-  const upstream = new Set((await walk(srcDir)).filter((f) => !f.endsWith('.test.ts')))
-  const removed: string[] = []
-  for (const rel of await walk(destDir)) {
-    if (upstream.has(rel) || rel.endsWith('.test.ts')) continue
-    await fs.rm(path.join(destDir, rel))
-    removed.push(rel)
-  }
-  return removed
+  for (const rel of reading.renamedAway) await fs.rm(path.join(destDir, rel))
+  return reading.renamedAway
 }
 
 interface RegistryDeps {
+  modules?: string[]
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
@@ -110,6 +168,17 @@ async function declaredDependencies(moduleDir: string): Promise<Record<string, s
   }
 }
 
+/** The sibling modules a module's code imports as `../<name>` (its manifest's `modules`). */
+async function declaredModules(moduleDir: string): Promise<string[]> {
+  const file = Bun.file(path.join(moduleDir, 'registry.json'))
+  if (!(await file.exists())) return []
+  try {
+    return ((await file.json()) as RegistryDeps).modules ?? []
+  } catch {
+    return []
+  }
+}
+
 async function installedDependencies(infraDir: string): Promise<Set<string>> {
   const file = Bun.file(path.join(infraDir, 'package.json'))
   if (!(await file.exists())) return new Set()
@@ -127,25 +196,46 @@ async function installedDependencies(infraDir: string): Promise<Set<string>> {
   }
 }
 
-export async function refreshCopiedTemplates(projectRoot: string): Promise<RefreshResult> {
+export async function refreshCopiedTemplates(
+  projectRoot: string,
+  options: RefreshOptions = {},
+): Promise<RefreshResult> {
   const tplInfra = path.join(templatesRoot(), 'infra')
   const infraDir = path.join(projectRoot, 'packages/infra')
+  const history = options.history ?? loadTemplateHistory()
   const result: RefreshResult = {
     refreshed: [],
     removed: [],
     skipped: [],
+    kept: [],
+    own: [],
+    editedEngine: [],
+    missingModules: [],
     missingDependencies: {},
   }
 
+  // Read the engine before writing anything: an edit there stops the whole
+  // update, and a stop that has already rewritten three modules is not one.
+  const engineSrc = path.join(tplInfra, 'src')
   const engineDest = path.join(infraDir, 'src')
+  let engine: Reading | undefined
   if (await isSymlink(engineDest)) {
     // This repo's own packages/infra/src is a symlink into the templates;
     // writing through it would edit the source of truth from a consumer command.
     result.skipped.push({ path: 'packages/infra/src', reason: 'symlink' })
   } else if (await exists(engineDest)) {
-    const removed = await relayDir(path.join(tplInfra, 'src'), engineDest)
+    engine = await read(engineSrc, engineDest, new Set(history.src))
+    if (engine.edited.length > 0 && !options.overwriteEngine) {
+      result.editedEngine = engine.edited.map((f) => `packages/infra/src/${f}`)
+      return result
+    }
+  }
+
+  if (engine) {
+    const removed = await relayDir(engineSrc, engineDest, engine)
     result.refreshed.push('packages/infra/src')
     result.removed.push(...removed.map((f) => `packages/infra/src/${f}`))
+    result.own.push(...engine.own.map((f) => `packages/infra/src/${f}`))
   }
 
   const modulesDest = path.join(infraDir, 'modules')
@@ -161,23 +251,38 @@ export async function refreshCopiedTemplates(projectRoot: string): Promise<Refre
       .map((e) => e.name),
   )
   const installed = await installedDependencies(infraDir)
+  const wanted = new Set<string>()
 
   for (const entry of await fs.readdir(modulesDest, { withFileTypes: true })) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
     const rel = `packages/infra/modules/${entry.name}`
-    // Consumer-owned modules are not ours to rewrite.
+    // A module under a name we do not ship is the consumer's by its name alone.
     if (!bundled.has(entry.name)) continue
     if (entry.isSymbolicLink()) {
       result.skipped.push({ path: rel, reason: 'symlink' })
       continue
     }
     const srcDir = path.join(tplInfra, 'modules', entry.name)
-    const removed = await relayDir(srcDir, path.join(modulesDest, entry.name))
+    const destDir = path.join(modulesDest, entry.name)
+    const reading = await read(srcDir, destDir, new Set(history.modules[entry.name] ?? []))
+    if (reading.edited.length > 0 && !options.overwriteModules) {
+      result.kept.push({ path: rel, files: reading.edited })
+      continue
+    }
+    const removed = await relayDir(srcDir, destDir, reading)
     result.refreshed.push(rel)
     result.removed.push(...removed.map((f) => `${rel}/${f}`))
+    result.own.push(...reading.own.map((f) => `${rel}/${f}`))
     for (const [name, version] of Object.entries(await declaredDependencies(srcDir))) {
       if (!installed.has(name)) result.missingDependencies[name] = version
     }
+    for (const name of await declaredModules(srcDir)) wanted.add(name)
+  }
+
+  // A refreshed module may import a library that did not exist when the project
+  // copied it. `update` adds nothing the project did not ask for, so it says so.
+  for (const name of [...wanted].toSorted()) {
+    if (!(await exists(path.join(modulesDest, name)))) result.missingModules.push(name)
   }
 
   return result

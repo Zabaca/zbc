@@ -5,6 +5,30 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+### Copy-mode `zbc update` no longer replaces or deletes what the project wrote
+
+`zbc update` in a copy-mode project chose what to refresh by directory name. A
+module the project wrote under a built-in's name (`d1`, before zbc had one), or
+a built-in it had edited, was overwritten with zbc's, and every file in
+`packages/infra/src/` that zbc does not ship was deleted, all with exit 0.
+
+It now replaces or removes a file only when some version of zbc shipped it,
+formatting and comments aside:
+
+- A built-in-named module with a file no version of zbc shipped is kept whole
+  and printed as `keep`. If you relied on `update` to reset such a module, pass
+  `--overwrite-edits`.
+- An edited file in `packages/infra/src/` stops the update before anything is
+  written. Move the edit out, or pass `--overwrite-engine-edits`.
+- Your own files beside zbc's are left in place and listed.
+- A library a refreshed module imports that the project does not have is named
+  with the `zbc add` that brings it.
+
+A kept module stays at the vintage it was copied at while the engine under it
+moves, so read the `keep` lines and check those modules still load.
+
 ## 0.26.0
 
 ### `zbc init` no longer writes `.claude/settings.json` into an existing repo
