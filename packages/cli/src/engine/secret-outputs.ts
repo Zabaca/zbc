@@ -57,6 +57,11 @@ export interface SecretOutputRegistry {
    * not the caller, decides there is nothing to hide.
    */
   record(instance: ModuleInstance, outputs: unknown): void
+  /**
+   * Remember one credential that is no instance's output: a value an action
+   * just stored. It is scrubbed from text as a declared output is.
+   */
+  recordValue(label: string, value: string): void
   /** Whether this run has minted anything at all — see `redactError`. */
   hasSecrets(): boolean
   /**
@@ -133,6 +138,16 @@ export function createSecretOutputRegistry(): SecretOutputRegistry {
         secrets.push({ value, labels: [label] })
         secrets.sort((a, b) => b.value.length - a.value.length)
       }
+    },
+    recordValue(label, value) {
+      if (value.length < MIN_REDACTABLE_LENGTH) return
+      const existing = secrets.find((s) => s.value === value)
+      if (existing) {
+        if (!existing.labels.includes(label)) existing.labels.push(label)
+        return
+      }
+      secrets.push({ value, labels: [label] })
+      secrets.sort((a, b) => b.value.length - a.value.length)
     },
     hasSecrets() {
       return secrets.length > 0

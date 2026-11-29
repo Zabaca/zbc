@@ -109,7 +109,7 @@ full-environment `destroy`'s do — applied when the body asks — except for an
 `irreversible` action, whose imports are applied up front so the body is never
 re-entered mid-purchase. An action body must read imports through
 `ctx.output`/`ctx.outputValue`, never `ctx.imports`. `zbc run <env> <instance>`
-(no action) lists what an instance declares, and `zbc list` reports the same.
+(no action) lists what an instance declares, and `zbc list` reports the same. An action is also the one place a module may store a secret ([ADR-0023](./docs/adr/0023-a-credential-shown-once-is-stored-by-an-action.md)): `ctx.storeSecret(key, value)` writes one key of the environment's `secrets.yaml` through sops, for the credential a provider shows once and something outside any apply needs later. From `apply`, `destroy` or a probe the same call throws, because an apply runs in CI, where a changed file is lost, and must be the same when run twice. The run names the file to commit.
 
 **Outputs are values, not only strings.** `ctx.output` still returns a `string`,
 because a worker secret, a `--var` and a binding field all are one. An output

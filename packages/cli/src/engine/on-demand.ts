@@ -57,6 +57,11 @@ interface OnDemandCommon {
   asker: string
   /** An extra line after an on-demand apply — a destroy says it will tear it down again. */
   afterApply?: (name: string) => string
+  /**
+   * The writer behind `ctx.storeSecret` for THIS body. Set for an action and
+   * for nothing else; never handed on to the imports the body causes to apply.
+   */
+  storeSecret?: (key: string, value: string) => Promise<void>
 }
 
 /**
@@ -150,6 +155,9 @@ function onDemandContext(
     secrets: opts.secrets,
     imports: importOutputs,
     projectRoot: opts.projectRoot,
+    // Only what `mode` carries: an action's body. The imports this context
+    // applies on demand are applies, built elsewhere, and get no writer.
+    ...(mode.storeSecret ? { storeSecret: mode.storeSecret } : {}),
   })
 
   /** Both spellings of the edge go through here before reaching `base`. */
@@ -184,7 +192,7 @@ function onDemandContext(
     if (!dep) throw new Error(`Cannot apply "${name}": it is not among ${instance.name}'s imports`)
     if (name in importOutputs) throw new Error(`Import "${name}" was already applied`)
 
-    await ensureApplied(dep, mode.asker, opts, outputs, mode)
+    await ensureApplied(dep, mode.asker, opts, outputs, { ...mode, storeSecret: undefined })
     // THE EDGE, again: the value this body is about to read is held until the
     // module that minted it says it is usable.
     await opts.gate?.ensureReady(name)

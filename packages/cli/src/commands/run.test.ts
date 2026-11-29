@@ -211,3 +211,94 @@ describe('zbc run', () => {
     )
   })
 })
+
+/**
+ * ADR-0023, through the real command: an action stores a credential the
+ * provider showed once, and an apply that tries the same is refused.
+ */
+describe('zbc run — an action stores a secret', () => {
+  const door = `
+    import { fakeModule } from '${FIXTURES}'
+    export default fakeModule('door', {
+      apply: async (_c, ctx) => {
+        if (process.env.APPLY_STORES) await ctx.storeSecret('SNEAKED', 'from-an-apply')
+        return { held: ctx.secret('DOOR_CLIENT_SECRET') === 'shown-once-value' ? 'yes' : 'no' }
+      },
+      actions: {
+        mint: {
+          description: 'Create the service token and store its secret',
+          run: async (_c, ctx) => {
+            await ctx.storeSecret('DOOR_CLIENT_SECRET', 'shown-once-value')
+            throw_if_asked(ctx.secret('DOOR_CLIENT_SECRET'))
+          },
+        },
+      },
+    }).instance({ name: 'door', config: {} })
+    function throw_if_asked(value) {
+      if (process.env.MINT_FAILS) throw new Error('provider echoed ' + value)
+    }
+  `
+
+  /** A project whose production secrets.yaml is sops-encrypted to a fresh key. */
+  async function encryptedProject(): Promise<{
+    root: string
+    env: Record<string, string>
+    file: string
+  }> {
+    const { execSync } = await import('node:child_process')
+    const root = makeProject({ instances: { 'door.ts': door } })
+    const key = execSync('age-keygen 2>/dev/null').toString()
+    const env = { SOPS_AGE_KEY: key.match(/AGE-SECRET-KEY-\S+/)![0] }
+    fs.writeFileSync(
+      path.join(root, '.sops.yaml'),
+      `creation_rules:\n  - age: ${key.match(/public key: (\S+)/)![1]}\n`,
+    )
+    const file = path.join(root, 'packages/infra/environments/production/secrets.yaml')
+    execSync(
+      `sops --config ${root}/.sops.yaml --filename-override ${file} -e --input-type yaml --output-type yaml /dev/stdin > ${file}`,
+      { input: 'OTHER: kept\n' },
+    )
+    return { root, env, file }
+  }
+
+  test('the secret lands encrypted beside the others, and the next apply reads it', async () => {
+    const { root, env, file } = await encryptedProject()
+
+    const minted = await runCli(root, ['run', 'production', 'door', 'mint'], env)
+    expect(minted.exitCode).toBe(0)
+    expect(minted.stdout).toContain('Stored DOOR_CLIENT_SECRET')
+    expect(minted.stdout).toContain('packages/infra/environments/production/secrets.yaml')
+    expect(minted.stdout + minted.stderr).not.toContain('shown-once-value')
+
+    const onDisk = fs.readFileSync(file, 'utf8')
+    expect(onDisk).toContain('ENC[')
+    expect(onDisk).not.toContain('shown-once-value')
+
+    const out = path.join(root, 'out.json')
+    const applied = await runCli(root, ['apply', 'production', '--json', out], env)
+    expect(applied.exitCode).toBe(0)
+    expect(JSON.parse(fs.readFileSync(out, 'utf8')).instances[0].outputs).toEqual({ held: 'yes' })
+  })
+
+  test('a failure after storing does not print what was stored', async () => {
+    const { root, env } = await encryptedProject()
+    const minted = await runCli(root, ['run', 'production', 'door', 'mint'], {
+      ...env,
+      MINT_FAILS: '1',
+    })
+    expect(minted.exitCode).not.toBe(0)
+    expect(minted.stderr).toContain('provider echoed')
+    expect(minted.stdout + minted.stderr).not.toContain('shown-once-value')
+  })
+
+  test('an apply that tries to store is refused and nothing is written', async () => {
+    const { root, env, file } = await encryptedProject()
+    await runCli(root, ['run', 'production', 'door', 'mint'], env)
+    const before = fs.readFileSync(file, 'utf8')
+
+    const applied = await runCli(root, ['apply', 'production'], { ...env, APPLY_STORES: '1' })
+    expect(applied.exitCode).not.toBe(0)
+    expect(applied.stderr).toContain('outside an action')
+    expect(fs.readFileSync(file, 'utf8')).toBe(before)
+  })
+})
