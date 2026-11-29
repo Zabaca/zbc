@@ -29,6 +29,18 @@ formatting and comments aside:
 A kept module stays at the vintage it was copied at while the engine under it
 moves, so read the `keep` lines and check those modules still load.
 
+### `cloudflare-api` gains exports the Cloudflare modules now import
+
+`r2`, `queue`, `d1`, `cloudflare-email` and `cloudflare-tunnel` import
+`apiTokenFor`, `apiTokenSchema` and `tokenScopeHint` from `../cloudflare-api`.
+A subtree project gets the library with the modules. A copy-mode project gets
+it from `zbc update` as long as its copy of `cloudflare-api` is unedited; if
+you edited it, `update` keeps yours and the refreshed modules will not load
+until you add the three exports or pass `--overwrite-edits`.
+
+No instance needs changing: `apiToken` is optional on `r2`, `queue`, `d1` and
+`cloudflare-email`, and every form accepted before still is.
+
 ## 0.26.0
 
 ### `zbc init` no longer writes `.claude/settings.json` into an existing repo
