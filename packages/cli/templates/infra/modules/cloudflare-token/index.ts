@@ -305,6 +305,7 @@ export const cloudflareTokenModule = defineModule({
             `Could not look up zone "${zone}" by name: ${err.message}\n` +
               `  Looking a zone up needs "Zone Read" on the root token. A root that only creates tokens does not have it: ` +
               `give the zone by id instead, \`zones: [{ id: '<zone id>' }]\`, or \`{ from, output }\` into a cloudflare-zone instance's \`zoneId\`.`,
+            { cause: err },
           )
         }
         const match = found[0]
