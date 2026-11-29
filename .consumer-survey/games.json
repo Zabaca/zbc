@@ -3,8 +3,8 @@
   "repo": "Zabaca/games",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "fa79fc286ff6ce91595bef498ca44d96f90c8a76",
-  "surveyedAt": "2026-10-19T14:12:21.822Z",
+  "ref": "aa7a40483e72188096d77acb69a94d5a5040a67a",
+  "surveyedAt": "2026-11-29T21:00:37.564Z",
   "environments": {
     "production": [
       "games-db",
@@ -79,7 +79,7 @@
         "databaseId"
       ],
       "upstreamFirstSeen": "2026-09-08",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "30815b1435dcd65d02bee748c69dd1bc013c92d1",
       "matchedPath": "packages/cli/templates/infra/modules/d1/index.ts"
     },
@@ -403,7 +403,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "eb1770cc0d04fb2b02bd13cdebf2fc0228817845",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-zone/index.ts"
     },
@@ -456,7 +456,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     },
@@ -524,10 +524,17 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
+      "file": "scripts/new-game.mjs",
+      "line": 196,
+      "tool": "wrangler",
+      "snippet": "'#   bunx wrangler dev --port 8797 --var ONLINE_DEV:1',"
+    },
+    {
       "file": "scripts/release.mjs",
-      "line": 491,
+      "line": 513,
       "tool": "wrangler",
       "snippet": "`${short(HEAD)}'s wrangler.jsonc has.`,"
     },
@@ -551,121 +558,109 @@
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 432,
+      "line": 446,
       "tool": "wrangler",
       "snippet": "const WRANGLER = `${MARKETPLACE}/node_modules/wrangler/bin/wrangler.js`"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 441,
+      "line": 457,
       "tool": "wrangler",
-      "snippet": "export async function wranglerDev({ vars = {}, dist = DIST, build = false, schema = false, main = null } = {}) {"
+      "snippet": "export async function wranglerDev({"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 444,
+      "line": 467,
       "tool": "wrangler",
       "snippet": "const persist = scratch('wrangler')"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 463,
+      "line": 495,
       "tool": "wrangler",
       "snippet": "const flags = main ? [main, '--config', 'wrangler.jsonc'] : []"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 497,
+      "line": 529,
       "tool": "wrangler",
       "snippet": "if (exited !== null && up) console.error(`wrangler dev exited (${exited}) mid-run:\\n${output.join('\\n')}`)"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 526,
+      "line": 558,
       "tool": "wrangler",
       "snippet": "`wrangler dev ${health === 'exited' ? `exited (${exited})` : 'never answered /api/health'}:\\n${output.join('\\n')}`,"
     },
     {
       "file": "scripts/online/lib.mjs",
-      "line": 561,
+      "line": 646,
       "tool": "wrangler",
       "snippet": "if (!res.ok || !body?.success) throw new Error(`wrangler's local store of the logs answered ${res.status}`)"
     },
     {
       "file": "scripts/online/boot.mjs",
-      "line": 35,
+      "line": 59,
       "tool": "wrangler",
       "snippet": "wranglerDev,"
     },
     {
       "file": "scripts/online/boot.mjs",
-      "line": 131,
+      "line": 192,
       "tool": "wrangler",
       "snippet": "await gate('boot', 'online:boot: every local game’s page, from the built site under wrangler dev', async (report) => {"
     },
     {
       "file": "scripts/online/boot.mjs",
-      "line": 147,
+      "line": 208,
       "tool": "wrangler",
-      "snippet": "const server = await wranglerDev({ dist: site, schema: true })"
+      "snippet": "const server = await wranglerDev({ dist: site, schema: true, seed: accountFromBefore(masked, 'hunter22') })"
+    },
+    {
+      "file": "scripts/online/boot.mjs",
+      "line": 884,
+      "tool": "wrangler",
+      "snippet": ": \"wrangler's local store of the logs couldn't be read\","
     },
     {
       "file": "scripts/online/browser.mjs",
-      "line": 63,
+      "line": 66,
       "tool": "wrangler",
       "snippet": "wranglerDev,"
     },
     {
       "file": "scripts/online/browser.mjs",
-      "line": 120,
+      "line": 139,
       "tool": "wrangler",
       "snippet": "'online:browser: today’s pages, as production serves them (wrangler dev), in headless Chromium',"
     },
     {
       "file": "scripts/online/browser.mjs",
-      "line": 124,
+      "line": 143,
       "tool": "wrangler",
       "snippet": "const server = await wranglerDev({ dist: site, schema: true })"
     },
     {
       "file": "scripts/online/browser.mjs",
-      "line": 399,
+      "line": 465,
       "tool": "wrangler",
       "snippet": "const server = await wranglerDev({ dist: site, schema: true, vars: DEV_VARS })"
     },
     {
-      "file": "scripts/online/legacy.mjs",
-      "line": 43,
-      "tool": "wrangler",
-      "snippet": "wranglerDev,"
-    },
-    {
-      "file": "scripts/online/legacy.mjs",
-      "line": 68,
-      "tool": "wrangler",
-      "snippet": "`online:legacy: Roadkill’s itch build ${commit}, as itch serves it, against ${local ? 'wrangler dev' : 'production'}`,"
-    },
-    {
-      "file": "scripts/online/legacy.mjs",
-      "line": 73,
-      "tool": "wrangler",
-      "snippet": "const server = local ? await wranglerDev({ vars: DEV_VARS }) : null"
-    },
-    {
       "file": "scripts/online/e2e.mjs",
-      "line": 85,
+      "line": 80,
       "tool": "wrangler",
       "snippet": "wranglerDev,"
     },
     {
       "file": "scripts/online/e2e.mjs",
-      "line": 140,
+      "line": 134,
       "tool": "wrangler",
       "snippet": "'online:e2e: real workerd (wrangler dev), the games’ own clients over Node’s WebSocket',"
     },
     {
       "file": "scripts/online/e2e.mjs",
-      "line": 144,
+      "line": 138,
       "tool": "wrangler",
       "snippet": "const [server, test] = await Promise.all([wranglerDev({ vars: DEV_VARS }), wranglerDev({ main: TEST_WORKER })])"
     },
@@ -677,9 +672,9 @@
     },
     {
       "file": "scripts/online/e2e.mjs",
-      "line": 1119,
+      "line": 1112,
       "tool": "wrangler",
-      "snippet": ".join(', ')}); deploy ${said?.deploy ?? 'none, as under wrangler dev'}; live ${said?.live}`,"
+      "snippet": ")}${unlisted.length ? `; unlisted, not named: ${unlisted.join(', ')}` : ''}); deploy ${said?.deploy ?? 'none, as under wrangler dev'}; live ${said?.live}`,"
     }
   ]
 }

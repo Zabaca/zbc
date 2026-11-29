@@ -10,10 +10,15 @@
           "name": "d1",
           "location": "own",
           "path": "packages/infra/modules/d1/index.ts",
-          "lines": 111,
+          "lines": 409,
           "configKeys": [
             "accountId",
-            "databaseName"
+            "apiToken",
+            "databaseName",
+            "primaryLocationHint",
+            "statements",
+            "migrationsDir",
+            "additiveColumns"
           ],
           "outputKeys": [
             "databaseName",
@@ -21,9 +26,9 @@
           ],
           "upstreamFirstSeen": "2026-09-08",
           "verdict": "divergent",
-          "nearestRev": "7e3ba650a45aa36c6d9b74d029bf59f152361cb7",
+          "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
           "nearestPath": "packages/cli/templates/infra/modules/d1/index.ts",
-          "similarity": 0.126
+          "similarity": 0.886
         },
         {
           "consumer": "leeandco",
@@ -155,23 +160,26 @@
     {
       "module": "cloudflare",
       "kind": "upgrade",
-      "consumers": 3,
+      "consumers": 4,
       "implementations": [
         {
           "consumer": "ceo",
           "name": "cloudflare",
           "location": "own",
           "path": "packages/infra/modules/cloudflare/index.ts",
-          "lines": 607,
+          "lines": 785,
           "configKeys": [
             "workdir",
             "accountId",
             "build",
             "workerSecrets",
+            "workerVars",
             "r2Buckets",
             "d1Databases",
             "immediateContainerRollout",
             "wranglerEnv",
+            "wranglerConfig",
+            "classHome",
             "workerName",
             "zoneSettings",
             "zoneName",
@@ -183,9 +191,9 @@
           ],
           "upstreamFirstSeen": "2026-06-23",
           "verdict": "divergent",
-          "nearestRev": "e83bf83b5c86328409ff17c9feaa5a085fc4759e",
+          "nearestRev": "86441be813817a70dcb22a48d60ad68143d85eb9",
           "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-          "similarity": 0.382
+          "similarity": 0.252
         },
         {
           "consumer": "foothill-metabolic",
@@ -240,6 +248,110 @@
           "nearestRev": "f06480507c37cb07f3868a004b17913c46bf9ed9",
           "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
           "similarity": 0.664
+        },
+        {
+          "consumer": "employee-hr",
+          "name": "cloudflare",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 904,
+          "configKeys": [
+            "workdir",
+            "accountId",
+            "apiToken",
+            "build",
+            "workerSecrets",
+            "workerVars",
+            "r2Bindings",
+            "bindings",
+            "deployIdVar",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "workerName",
+            "routes",
+            "d1Databases",
+            "access",
+            "retireAccessDomains"
+          ],
+          "outputKeys": [
+            "deployUrl",
+            "workerName"
+          ],
+          "upstreamFirstSeen": "2026-06-23",
+          "verdict": "divergent",
+          "nearestRev": "3f30e5fede7b5a6300bbe7dd3656b6276740839b",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.915
+        }
+      ]
+    },
+    {
+      "module": "r2",
+      "kind": "upgrade",
+      "consumers": 3,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "r2",
+          "location": "own",
+          "path": "packages/infra/modules/r2/index.ts",
+          "lines": 107,
+          "configKeys": [
+            "accountId",
+            "bucketName",
+            "locationHint"
+          ],
+          "outputKeys": [
+            "bucketName"
+          ],
+          "upstreamFirstSeen": "2026-07-16",
+          "verdict": "divergent",
+          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
+          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
+          "similarity": 0.831
+        },
+        {
+          "consumer": "leeandco",
+          "name": "r2",
+          "location": "own",
+          "path": "packages/infra/modules/r2/index.ts",
+          "lines": 236,
+          "configKeys": [
+            "accountId",
+            "bucketName",
+            "locationHint",
+            "apiToken"
+          ],
+          "outputKeys": [
+            "bucketName"
+          ],
+          "upstreamFirstSeen": "2026-07-16",
+          "verdict": "divergent",
+          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
+          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
+          "similarity": 0.402
+        },
+        {
+          "consumer": "railmid",
+          "name": "r2",
+          "location": "vendored",
+          "path": "vendor/zbc/modules/r2/index.ts",
+          "lines": 222,
+          "configKeys": [
+            "accountId",
+            "bucketName",
+            "locationHint",
+            "lifecycle",
+            "ephemeral"
+          ],
+          "outputKeys": [
+            "bucketName"
+          ],
+          "upstreamFirstSeen": "2026-07-16",
+          "verdict": "divergent",
+          "nearestRev": "9f1326815be69993c85ba94340fbf2e591c695fa",
+          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
+          "similarity": 0.602
         }
       ]
     },
@@ -332,6 +444,125 @@
       ]
     },
     {
+      "module": "tailscale-authkey",
+      "kind": "new",
+      "consumers": 2,
+      "implementations": [
+        {
+          "consumer": "foundry",
+          "name": "tailscale-authkey",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-authkey/index.ts",
+          "lines": 226,
+          "configKeys": [
+            "tags",
+            "checkHostname",
+            "description",
+            "expirySeconds",
+            "reusable",
+            "ephemeral",
+            "preauthorized"
+          ],
+          "outputKeys": [
+            "key",
+            "minted",
+            "tags",
+            "reason"
+          ],
+          "verdict": "novel"
+        },
+        {
+          "consumer": "ceo",
+          "name": "tailscale-authkey",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-authkey/index.ts",
+          "lines": 228,
+          "configKeys": [
+            "tags",
+            "checkHostname",
+            "description",
+            "expirySeconds",
+            "reusable",
+            "ephemeral",
+            "preauthorized"
+          ],
+          "outputKeys": [
+            "key",
+            "minted",
+            "tags",
+            "reason"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "tailscale-acl",
+      "kind": "new",
+      "consumers": 2,
+      "implementations": [
+        {
+          "consumer": "foundry",
+          "name": "tailscale-acl",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-acl/index.ts",
+          "lines": 212,
+          "configKeys": [
+            "policyPath"
+          ],
+          "outputKeys": [
+            "tailnet",
+            "sshActions",
+            "changed"
+          ],
+          "verdict": "novel"
+        },
+        {
+          "consumer": "ceo",
+          "name": "tailscale-acl",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-acl/index.ts",
+          "lines": 214,
+          "configKeys": [
+            "policyPath"
+          ],
+          "outputKeys": [
+            "tailnet",
+            "sshActions",
+            "changed"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "tailscale-core",
+      "kind": "new",
+      "consumers": 2,
+      "implementations": [
+        {
+          "consumer": "foundry",
+          "name": "tailscale-core",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-core/index.ts",
+          "lines": 93,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        },
+        {
+          "consumer": "ceo",
+          "name": "tailscale-core",
+          "location": "own",
+          "path": "packages/infra/modules/tailscale-core/index.ts",
+          "lines": 92,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
       "module": "gcp",
       "kind": "new",
       "consumers": 2,
@@ -381,52 +612,72 @@
       ]
     },
     {
-      "module": "r2",
+      "module": "cloudflare-access",
       "kind": "upgrade",
       "consumers": 2,
       "implementations": [
         {
-          "consumer": "leeandco",
-          "name": "r2",
+          "consumer": "ceo",
+          "name": "cloudflare-access",
           "location": "own",
-          "path": "packages/infra/modules/r2/index.ts",
-          "lines": 236,
-          "configKeys": [
-            "accountId",
-            "bucketName",
-            "locationHint",
-            "apiToken"
-          ],
+          "path": "packages/infra/modules/cloudflare-access/index.ts",
+          "lines": 1448,
+          "configKeys": [],
           "outputKeys": [
-            "bucketName"
+            "appId",
+            "aud",
+            "teamDomain",
+            "orgName",
+            "identityProviders",
+            "undeclaredIdentityProviders",
+            "appDomain",
+            "emails",
+            "policyId",
+            "policyIds",
+            "serviceTokenIds",
+            "serviceTokenId",
+            "clientId",
+            "clientSecret",
+            "created",
+            "appCreated",
+            "undeclared",
+            "changed"
           ],
-          "upstreamFirstSeen": "2026-07-16",
+          "upstreamFirstSeen": "2026-08-19",
           "verdict": "divergent",
-          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
-          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-          "similarity": 0.402
+          "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
+          "similarity": 0.946
         },
         {
-          "consumer": "railmid",
-          "name": "r2",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/r2/index.ts",
-          "lines": 222,
-          "configKeys": [
-            "accountId",
-            "bucketName",
-            "locationHint",
-            "lifecycle",
-            "ephemeral"
-          ],
+          "consumer": "leeandco",
+          "name": "cloudflare-access",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-access/index.ts",
+          "lines": 1026,
+          "configKeys": [],
           "outputKeys": [
-            "bucketName"
+            "appId",
+            "aud",
+            "teamDomain",
+            "orgName",
+            "identityProviders",
+            "undeclaredIdentityProviders",
+            "appDomain",
+            "appDomains",
+            "emails",
+            "policyId",
+            "policyIds",
+            "serviceTokenIds",
+            "appCreated",
+            "undeclared",
+            "changed"
           ],
-          "upstreamFirstSeen": "2026-07-16",
+          "upstreamFirstSeen": "2026-08-19",
           "verdict": "divergent",
-          "nearestRev": "9f1326815be69993c85ba94340fbf2e591c695fa",
-          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-          "similarity": 0.602
+          "nearestRev": "76007535ed540c63a8caaccf274bb170c9f6db62",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
+          "similarity": 0.331
         }
       ]
     },
@@ -455,36 +706,6 @@
             "user"
           ],
           "outputKeys": [],
-          "verdict": "novel"
-        }
-      ]
-    },
-    {
-      "module": "tailscale-authkey",
-      "kind": "new",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "foundry",
-          "name": "tailscale-authkey",
-          "location": "own",
-          "path": "packages/infra/modules/tailscale-authkey/index.ts",
-          "lines": 226,
-          "configKeys": [
-            "tags",
-            "checkHostname",
-            "description",
-            "expirySeconds",
-            "reusable",
-            "ephemeral",
-            "preauthorized"
-          ],
-          "outputKeys": [
-            "key",
-            "minted",
-            "tags",
-            "reason"
-          ],
           "verdict": "novel"
         }
       ]
@@ -634,46 +855,6 @@
       ]
     },
     {
-      "module": "tailscale-acl",
-      "kind": "new",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "foundry",
-          "name": "tailscale-acl",
-          "location": "own",
-          "path": "packages/infra/modules/tailscale-acl/index.ts",
-          "lines": 212,
-          "configKeys": [
-            "policyPath"
-          ],
-          "outputKeys": [
-            "tailnet",
-            "sshActions",
-            "changed"
-          ],
-          "verdict": "novel"
-        }
-      ]
-    },
-    {
-      "module": "tailscale-core",
-      "kind": "new",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "foundry",
-          "name": "tailscale-core",
-          "location": "own",
-          "path": "packages/infra/modules/tailscale-core/index.ts",
-          "lines": 93,
-          "configKeys": [],
-          "outputKeys": [],
-          "verdict": "novel"
-        }
-      ]
-    },
-    {
       "module": "incus-trust",
       "kind": "new",
       "consumers": 1,
@@ -723,6 +904,225 @@
       ]
     },
     {
+      "module": "talos",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "talos",
+          "location": "own",
+          "path": "packages/infra/modules/talos/index.ts",
+          "lines": 849,
+          "configKeys": [],
+          "outputKeys": [
+            "cluster",
+            "node",
+            "version",
+            "applied",
+            "bootstrapped",
+            "firstBoot"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "host-exec",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "host-exec",
+          "location": "own",
+          "path": "packages/infra/modules/host-exec/index.ts",
+          "lines": 197,
+          "configKeys": [],
+          "outputKeys": [],
+          "upstreamFirstSeen": "2026-08-18",
+          "verdict": "divergent",
+          "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
+          "nearestPath": "packages/cli/templates/infra/modules/host-exec/index.ts",
+          "similarity": 0.974
+        }
+      ]
+    },
+    {
+      "module": "qemu-vm",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "qemu-vm",
+          "location": "own",
+          "path": "packages/infra/modules/qemu-vm/index.ts",
+          "lines": 446,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "provision-core",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "provision-core",
+          "location": "own",
+          "path": "packages/infra/modules/provision-core/index.ts",
+          "lines": 159,
+          "configKeys": [],
+          "outputKeys": [],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+          "nearestPath": "packages/cli/templates/infra/modules/provision-core/index.ts",
+          "similarity": 0.967
+        }
+      ]
+    },
+    {
+      "module": "cloudflare-api",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "cloudflare-api",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-api/index.ts",
+          "lines": 293,
+          "configKeys": [],
+          "outputKeys": [],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts",
+          "similarity": 0.839
+        }
+      ]
+    },
+    {
+      "module": "talos-check",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "talos-check",
+          "location": "own",
+          "path": "packages/infra/modules/talos-check/index.ts",
+          "lines": 125,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "vm-image",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "vm-image",
+          "location": "own",
+          "path": "packages/infra/modules/vm-image/index.ts",
+          "lines": 560,
+          "configKeys": [],
+          "outputKeys": [
+            "name",
+            "project",
+            "address",
+            "created",
+            "changed",
+            "imageImported"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "cloudflare-tunnel",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "cloudflare-tunnel",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-tunnel/index.ts",
+          "lines": 186,
+          "configKeys": [
+            "accountId",
+            "tunnelName",
+            "apiToken",
+            "zone",
+            "ingress"
+          ],
+          "outputKeys": [
+            "tunnelId",
+            "hostnames",
+            "createdTunnel",
+            "changed"
+          ],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts",
+          "similarity": 0.249
+        }
+      ]
+    },
+    {
+      "module": "private-files",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "private-files",
+          "location": "own",
+          "path": "packages/infra/modules/private-files/index.ts",
+          "lines": 91,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "cloudflare-dns-record",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "cloudflare-dns-record",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-dns-record/index.ts",
+          "lines": 123,
+          "configKeys": [
+            "zone",
+            "apiToken",
+            "records"
+          ],
+          "outputKeys": [
+            "zoneId",
+            "changed",
+            "names"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
       "module": "obs",
       "kind": "new",
       "consumers": 1,
@@ -753,6 +1153,120 @@
       ]
     },
     {
+      "module": "vm",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "vm",
+          "location": "own",
+          "path": "packages/infra/modules/vm/index.ts",
+          "lines": 713,
+          "configKeys": [],
+          "outputKeys": [
+            "name",
+            "type",
+            "sshUser",
+            "target",
+            "ipv4",
+            "created",
+            "changed"
+          ],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
+          "nearestPath": "packages/cli/templates/infra/modules/vm/index.ts",
+          "similarity": 0.976
+        }
+      ]
+    },
+    {
+      "module": "gcp-pubsub",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "gcp-pubsub",
+          "location": "own",
+          "path": "packages/infra/modules/gcp-pubsub/index.ts",
+          "lines": 414,
+          "configKeys": [
+            "projectId",
+            "projectNumber",
+            "operatorAccount",
+            "topicId",
+            "subscriptionId",
+            "pushServiceAccountId",
+            "pushEndpoint",
+            "ackDeadlineSeconds"
+          ],
+          "outputKeys": [
+            "topicName",
+            "subscriptionName",
+            "pushServiceAccount",
+            "pushEndpoint"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "kube-apply",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "kube-apply",
+          "location": "own",
+          "path": "packages/infra/modules/kube-apply/index.ts",
+          "lines": 646,
+          "configKeys": [],
+          "outputKeys": [
+            "objects",
+            "pruned"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "neon",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "neon",
+          "location": "own",
+          "path": "packages/infra/modules/neon/index.ts",
+          "lines": 770,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "r2-keys",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "r2-keys",
+          "location": "own",
+          "path": "packages/infra/modules/r2-keys/index.ts",
+          "lines": 494,
+          "configKeys": [],
+          "outputKeys": [],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
       "module": "posthog",
       "kind": "new",
       "consumers": 1,
@@ -773,6 +1287,44 @@
             "dashboardUrls"
           ],
           "verdict": "novel"
+        }
+      ]
+    },
+    {
+      "module": "remote-provision",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "remote-provision",
+          "location": "own",
+          "path": "packages/infra/modules/remote-provision/index.ts",
+          "lines": 180,
+          "configKeys": [
+            "hosts",
+            "user",
+            "connectTimeout",
+            "packages",
+            "script",
+            "env",
+            "envSecrets",
+            "volatileEnvFrom",
+            "marker",
+            "force",
+            "localCheck"
+          ],
+          "outputKeys": [
+            "host",
+            "fallback",
+            "digest",
+            "changed"
+          ],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+          "nearestPath": "packages/cli/templates/infra/modules/remote-provision/index.ts",
+          "similarity": 0.914
         }
       ]
     },
@@ -888,43 +1440,6 @@
           "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
           "nearestPath": "packages/cli/templates/infra/modules/cloudflare-zone/index.ts",
           "similarity": 0.592
-        }
-      ]
-    },
-    {
-      "module": "cloudflare-access",
-      "kind": "upgrade",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "leeandco",
-          "name": "cloudflare-access",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare-access/index.ts",
-          "lines": 979,
-          "configKeys": [],
-          "outputKeys": [
-            "appId",
-            "aud",
-            "teamDomain",
-            "orgName",
-            "identityProviders",
-            "undeclaredIdentityProviders",
-            "appDomain",
-            "appDomains",
-            "emails",
-            "policyId",
-            "policyIds",
-            "serviceTokenIds",
-            "appCreated",
-            "undeclared",
-            "changed"
-          ],
-          "upstreamFirstSeen": "2026-08-19",
-          "verdict": "divergent",
-          "nearestRev": "76007535ed540c63a8caaccf274bb170c9f6db62",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
-          "similarity": 0.34
         }
       ]
     },
@@ -1134,5 +1649,6 @@
         }
       ]
     }
-  ]
+  ],
+  "appCases": []
 }

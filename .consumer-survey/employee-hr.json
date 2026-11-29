@@ -1,0 +1,58 @@
+{
+  "id": "employee-hr",
+  "repo": "Zabaca/employee-hr",
+  "mode": "copy",
+  "tier": "consumer",
+  "ref": "efc8344bc656067d66b480216e165e9e6291ed4e",
+  "surveyedAt": "2026-11-29T21:00:49.416Z",
+  "environments": {
+    "production": [
+      "rightscheckup",
+      "rightscheckup-app"
+    ]
+  },
+  "modules": [
+    {
+      "name": "cloudflare",
+      "location": "own",
+      "path": "packages/infra/modules/cloudflare/index.ts",
+      "lines": 904,
+      "configKeys": [
+        "workdir",
+        "accountId",
+        "apiToken",
+        "build",
+        "workerSecrets",
+        "workerVars",
+        "r2Bindings",
+        "bindings",
+        "deployIdVar",
+        "immediateContainerRollout",
+        "wranglerEnv",
+        "workerName",
+        "routes",
+        "d1Databases",
+        "access",
+        "retireAccessDomains"
+      ],
+      "outputKeys": [
+        "deployUrl",
+        "workerName"
+      ],
+      "upstreamFirstSeen": "2026-06-23",
+      "verdict": "divergent",
+      "nearestRev": "3f30e5fede7b5a6300bbe7dd3656b6276740839b",
+      "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+      "similarity": 0.915
+    }
+  ],
+  "apps": [],
+  "escapeHatches": [
+    {
+      "file": "packages/infra/package.json",
+      "line": 16,
+      "tool": "wrangler",
+      "snippet": "\"wrangler\": \"^4.0.0\""
+    }
+  ]
+}

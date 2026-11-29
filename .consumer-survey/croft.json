@@ -3,8 +3,8 @@
   "repo": "Zabaca/croft",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "634034d5eaa1ea6e80555ee5e92b1bab117d583f",
-  "surveyedAt": "2026-10-19T14:12:29.240Z",
+  "ref": "893d8c975d464c5633efa44afaafb37be8f18772",
+  "surveyedAt": "2026-11-29T21:00:45.436Z",
   "environments": {
     "production": [
       "site",
@@ -452,7 +452,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     },
@@ -520,12 +520,6 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
-  "escapeHatches": [
-    {
-      "file": "scripts/consumer-survey.test.ts",
-      "line": 116,
-      "tool": "sops",
-      "snippet": "{ path: \"bin/croft\", content: \"#!/bin/sh\\nX=$(sops -d secrets.yaml)\\nexec node_modules/.bin/croft \\\"$@\\\"\" },"
-    }
-  ]
+  "apps": [],
+  "escapeHatches": []
 }

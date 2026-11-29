@@ -3,8 +3,8 @@
   "repo": null,
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "814f7b07cd4339b93198c5abd5dd441cc62c378d",
-  "surveyedAt": "2026-10-19T14:12:29.303Z",
+  "ref": "f6aa9e390f2bb55c3760696afc8cdab6ee1083ef",
+  "surveyedAt": "2026-11-29T21:00:45.489Z",
   "environments": {
     "production": [
       "lofi",
@@ -398,7 +398,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "eb1770cc0d04fb2b02bd13cdebf2fc0228817845",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-zone/index.ts"
     },
@@ -451,7 +451,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     },
@@ -519,6 +519,7 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",

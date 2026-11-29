@@ -3,8 +3,8 @@
   "repo": "Zabaca/crux",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "dabea8bc5b81d607a175899044568484d668222f",
-  "surveyedAt": "2026-10-19T14:12:20.609Z",
+  "ref": "85719e73e11f372eb4d2cf77139134a720212b8d",
+  "surveyedAt": "2026-11-29T21:00:36.267Z",
   "environments": {
     "production": [
       "cloud",
@@ -60,6 +60,7 @@
       "formattingOnly": true
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "scripts/rebuild-production-db.ts",

@@ -1,173 +1,69 @@
 # engine-credential-lifecycle — engine
 
-**Consumers:** cedarpad, agent-lab  ·  **Deployed in production by:** cedarpad, agent-lab
+**Consumers:** agent-lab, ceo, employee-hr, leeandco, radiolo, railmid, web (7)  ·  **Deployed in production by:** radiolo (applied: the stored key names are in its `secrets.yaml`); employee-hr, leeandco, railmid and web declare the instances in production and file the credential by hand; agent-lab's and ceo's are operator procedures.
+
+[ADR-0016](../../adr/0016-a-credential-is-an-output-the-engine-refuses-to-write-down.md) declares credential outputs and scrubs them from engine messages and `zbc apply --json`. Two needs remain.
 
 ## What they needed
 
-[ADR-0016](../../adr/0016-a-credential-is-an-output-the-engine-refuses-to-write-down.md)
-(40ef706, #129) shipped the 2026-09-02 ask: declared credential outputs,
-scrubbed from engine messages and `zbc apply --json`, and `rotates: 'never'`,
-refusing an `ephemeral` instance whose credential is held outside the apply.
-Two needs remain, both in production.
+### 1. Somewhere to put a credential the provider shows once
 
-### 1. One credential, two environments or two projects
+Six consumers put an apply-minted or shown-once value into a `secrets.yaml` outside zbc. All six file an Access service-token pair, and four take it from what `cloudflare-access` prints (`cloudflare-access/index.ts:962-966`, on create `:1266` and rotate `:1276`).
 
-An apply sees one environment of one project; a credential needed elsewhere
-moves by hand.
+- **radiolo** wraps `zbc apply production <instance>`, captures stdout and stderr, takes the pair out of the two printed lines by regex and stores it, whatever the apply's exit status: a later step can fail after the token exists. Until that has run once, its runbook forbids a whole-environment apply, which would print the secret.
+- **ceo** sends the apply's output to `/dev/null` and reads `clientSecret` from the `--json` file, which works only because the module declares no `secretOutputs`. One target file is in another repository's checkout. A second helper stores any value read on stdin, and several scripts use it.
+- **railmid** and **web** copy the pair from the terminal; web's goes into another repo's file.
+- **leeandco**'s own token module prints once with a hint to store both halves ([cloudflare-access](./cloudflare-access.md)); a script generates a key straight into `secrets.yaml`.
+- **employee-hr** declines to mint in a module: "a declarative module cannot store that without writing back into sops". It mints by hand, pastes both halves, and tracks the token's expiry in a comment.
 
-**cedarpad** keeps `workspace` a separate environment so a production apply
-never needs ryzen-9 (`zbc.config.ts:5-12`). Production names three workspace
-credentials as plain keys (`canvas.ts:74-76`; `admin-access-token.ts:3-7`),
-copied by hand: the `ws-access` service-token pair; `WS_SUPERVISOR_TOKEN`, one
-copy per environment, for the guest and the Worker; and
-`CLOUDFLARE_ROOT_TOKEN`, whose workspace copy came from foundry's repo with
-`GITHUB_PAT`. Its `preview/secrets.yaml` is a hand copy of production's,
-flagged as debt (`preview/canvas.ts:15-21`).
+Modules that shell out to sops themselves are owned elsewhere: agent-lab's `stored-token` and ceo's `r2-keys` ([cloudflare-token](./cloudflare-token.md)), ceo's `neon` ([single-consumer-modules](./single-consumer-modules.md)), its tunnel-token scripts ([cloudflare-tunnel](./cloudflare-tunnel.md)), a secret handed to a child process ([talos-kubernetes](./talos-kubernetes.md)) and its auth key with no `secretOutputs` ([tailscale](./tailscale.md)).
 
-**agent-lab** mints and rotates its stored R2 tokens with the account root,
-`root-ryzen-cf`, kept out of its append-only repo on purpose
-(`docs/hosting.md:35,91`). Its runbook exports zbc's copy for one
-`zbc run … rotate --yes`, then unsets it (`:93-97`), and `stored-token` falls
-back to `process.env` for it (`stored-token/index.ts:27-32,160-167`). Being
-irreversible, `rotate` first applies r2 with the root exported
-(`engine/actions.ts:132`).
+### 2. One credential, two environments or two repositories
 
-**The root's reach**, by name: zbc and eight consumers hold a
-`CLOUDFLARE_ROOT_TOKEN` minting into account `99a19e58…`. zbc, foundry and
-cedarpad name theirs `root-ryzen-cf`, the token agent-lab borrows, so rolling
-it means re-encrypting it by hand into at least four files in three repos. qom
-and leeandco, each on its own account, keep one root in one repo.
+An apply sees one environment of one project.
 
-Nothing stops a preview and a production `gcp-service-account` sharing a
-`serviceAccountId` either; only a doc comment keeps them apart
-(`gcp-service-account/index.ts:129-134`).
+- **agent-lab** keeps the account root out of its repo. Its runbook exports another repo's copy for one `zbc run … rotate --yes`, then unsets it, and its module falls back from `ctx.secrets` to `process.env`.
+- **ceo** passes a root token as a process environment variable to a `production` apply and reads it with `process.env`, because CI decrypts `secrets.yaml` and must not hold it. It keeps three sops files outside any environment for that reason, and the same Tailscale OAuth client in two environments.
+- **leeandco** keeps a second copy of its root token in `preview/secrets.yaml` "because zbc reads secrets per environment".
+- **employee-hr** holds hand copies of two other repos' credentials, and moves a renewed grant between two repos' files by pipe, comparing a sha256 prefix on both sides.
 
-### 2. Somewhere to put a write-once credential
+By key name, a `CLOUDFLARE_ROOT_TOKEN` rests in ten consumers' environment files. Related, owned elsewhere: reading secrets out for a script, and credentials duplicated between foothill-metabolic and ceo ([cli-gaps](./cli-gaps.md)); a preview whose secrets are a copy of production's ([cloudflare](./cloudflare.md)).
 
-A write-once credential exists only in the minting apply's output; main's
-only place for it is the log: `cloudflare-access` prints its pair
-(`cloudflare-access/index.ts:769-773`), a leak ADR-0016 by design cannot reach
-(ADR-0016:41). cedarpad and leeandco ([cloudflare-access](./cloudflare-access.md))
-paste it into a `secrets.yaml` by hand, agent-lab's `stored-token`
-([cloudflare-token](./cloudflare-token.md)) writes it from an action with
-`sops set --value-stdin` (`stored-token/index.ts:138-158`), and foundry issues
-its incus trust token from a script ([incus](./incus.md)).
+## The interface, from six implementations
 
-## The interface, from two implementations
+Where they agree: the value must reach `secrets.yaml` without passing through argv or a log. `sops set --value-stdin` appears at leeandco, radiolo, employee-hr and inside agent-lab's and ceo's modules; ceo's script decrypts, merges and re-encrypts because `sops set` takes the value as an argument. A miss means delete and mint again (leeandco, railmid).
 
-cedarpad and agent-lab share no code but are one operator's repos: two answers
-to one gap, not independent designs. Both keep the credential sops-encrypted in
-a `secrets.yaml` and moved the root without printing it. They disagree on the
-config surface, a copy or a reference: cedarpad copies, across repos and then
-environments, having accepted that a copy widens who holds it (a2e8370), with
-nothing tying a copy to its original; agent-lab references zbc's, paying with
-a shell export for one command. For a write-once value, cedarpad, leeandco and
-agent-lab all chose a production `secrets.yaml` in the repo that reads it.
+Where they disagree:
+
+| | Channel out of the apply | Target |
+|---|---|---|
+| radiolo | regex over the apply's stdout | own environment |
+| ceo | `apply --json` | own environment, and another repo's |
+| railmid | terminal, by hand | own environment |
+| web | terminal, by hand | another repo |
+| leeandco | terminal, by hand; a script for generated keys | own environment |
+| employee-hr | none: minted outside the apply | own environment; a pipe to another repo |
+
+`apply --json` is written only after the whole apply succeeds (`commands/apply.ts:96-114`), so it cannot carry a secret minted before a later failure, which is radiolo's reason for scraping.
 
 ## What it takes upstream
 
-1. **Credentials across environments and projects.** `loadSecrets` reads one
-   environment's `secrets.yaml` (`engine/secrets.ts:4-33`) and `ctx.secret`
-   only that map (`templates/infra/src/context.ts:28-49`); nothing in the
-   engine or `templates/infra/src` reads `process.env`, and `zbc secret get`
-   (`commands/secret.ts:304-354`) would replace agent-lab's `sops -d`, not its
-   export ([cli-gaps](./cli-gaps.md)). Either `loadSecrets` merges a
-   per-environment list of files, so cedarpad's root and bearer rest once but
-   agent-lab names a path into another checkout (`hosting.md:94`) that one of
-   its two sops recipients cannot decrypt, or `ctx.secret` falls back to
-   `process.env`, making every key overridable from the shell: a policy call
-   more than a mechanism. A cross-environment import, a hard error today
-   (`CONTEXT.md:42`; `engine/resolve.test.ts:87-96`), fits neither: two of
-   cedarpad's three values are keys, not outputs, and the Access secret is
-   empty after its minting apply (item 2). Every instance here is on Zabaca's
-   own account; the bar question is whether other companies run one account
-   root across many repos.
-2. **Declare the built-ins' credentials.** Only `cloudflare-token` and
-   `gcp-service-account` declare `secretOutputs`, and the registry records only
-   declared keys (`engine/secret-outputs.ts:109-113,195-203`), so three
-   built-ins' credentials reach `--json` and any engine error quoting them
-   verbatim, unstarred in the catalog
-   (`plugin/skills/zbc/modules.md:21-22,28,38`). `turso` mints a full-access
-   `authToken` with no expiry on every apply and never revokes one
-   (`turso/index.ts:106-109,166-168,195-198`; [turso](./turso.md)).
-   `cloudflare-access`'s `clientSecret` is `''` unless the apply mints or
-   rotates it (`cloudflare-access/index.ts:806-807,1215`).
-   `cloudflare-tunnel`'s `runToken` (`cloudflare-tunnel/index.ts:253-254,414`)
-   already crosses an import at cedarpad (`ws-tunnel-run.ts:36`). Declare all
-   three, turso's as `authToken: { rotates: 'each-apply' }`, and star them.
-   Open: a declared value under 8 characters warns every run
-   (`engine/secret-outputs.ts:118-125`), so should an empty one count as no
-   credential? [tailscale](./tailscale.md)'s key asks the same.
-3. **`rotates: 'never'`**, declared by no built-in and only by lov's
-   pass-through `secret-token` ([cloudflare-token](./cloudflare-token.md)).
-   `cloudflare-access` ("created once, thereafter REUSED, never rotated",
-   `cloudflare-access/index.ts:54-63`) has no `destroy` (`:65-66`), so it is
-   already refused as ephemeral (`engine/resolve.ts:107-115`), and on the
-   apply path `'never'` adds only the scrub. `cloudflare-tunnel` has one
-   (`cloudflare-tunnel/index.ts:420-440`), so an ephemeral tunnel gets a new
-   token every apply, unannounced to a cloudflared the apply cannot reach
-   (`:59-62`): only `credentialFile` prints the restart note (`:405-410`).
-   `'never'` would refuse it (`engine/resolve.ts:128-140`), but also the
-   wirings that hand the token over: `credentialFile`, and cedarpad's
-   restarting script (`ws-tunnel-run.ts:10-19`). It also arms the on-demand
-   refusal, which assumes any apply rotates (`engine/on-demand.ts:231-244`) and
-   is how an irreversible action applies its imports (`engine/actions.ts:132`):
-   any such action importing a `'never'` instance, even transitively, would be
-   refused, though neither module rotates on re-apply
-   (`cloudflare-access/index.ts:1049-1073` unless `rotate: true`;
-   `cloudflare-tunnel/index.ts:70-73`). Open: should the refusal fire then,
-   before `cloudflare-access` declares `'never'`? Should `rotates` move from
-   the module (ADR-0016:35) to the instance, as the tunnel's wirings need?
-4. **A hand-off other than stdout.** Move main's `writeSecrets`
-   (`commands/secret.ts:43-105`), unexported CLI code outside zbc-core, into
-   `templates/infra/src`; take the value on stdin, not `sops set`'s argv
-   (`:69-73`); and put the environment name on the context
-   (`templates/infra/src/types.ts:98-102`). An action could then store what it
-   mints. Open: may `apply` write a committed file too, or only an action whose
-   result an operator commits (`hosting.md:99`)?
-5. **Two scrub holes ADR-0016 does not list.** `redactError` returns a thrown
-   non-`Error` unchanged (`engine/secret-outputs.ts:91-92`): rebuild it. A
-   declared credential in `workerVars` goes onto the `wrangler deploy` command
-   line (`cloudflare/index.ts:488-495,725`), and a module cannot tell it from
-   another output (`types.ts:139-165`): let `cloudflare` ask, and refuse it.
+1. **A hand-off other than stdout.** main's `writeSecrets` is CLI code outside zbc-core and passes the value on `sops set`'s argv (`commands/secret.ts:51,71`). `zbc secret request` writes the file (`:183-185,272`), but only values a person types into a browser page; nothing takes an output. A module cannot write either: the context has no environment name (`types.ts:98-102`). Open: may `apply` write a committed file, or only an action whose result an operator commits?
+2. **Declare the built-ins' credentials.** Only `cloudflare-token` (`:237`) and `gcp-service-account` (`:168`) declare `secretOutputs`, so three built-ins' credentials reach `--json` verbatim, unstarred in the catalog (`plugin/skills/zbc/modules.md:21-22,29,41`): `cloudflare-access`'s `clientSecret` (`:1002`, `''` unless the apply mints or rotates, `:1252`); `cloudflare-tunnel`'s `runToken` (the module's own items are in [cloudflare-tunnel](./cloudflare-tunnel.md)); `turso`'s `authToken`, full-access, minted every apply and never revoked (`turso/index.ts:108,166-168`; [turso](./turso.md)). Declaring `clientSecret` breaks ceo's `--json` capture, so it depends on item 1. Open: a declared value under 8 characters warns every run (`engine/secret-outputs.ts:118-125`); should an empty one count as no credential?
+3. **Credentials across environments and projects.** `loadSecrets` reads one environment's `secrets.yaml` (`engine/secrets.ts:4-33`), `ctx.secret` only that map (`context.ts:28-50,138-139`), and nothing in the engine or `templates/infra/src` reads `process.env`. Either `loadSecrets` merges a list of files, or `ctx.secret` falls back to `process.env`, as agent-lab's and ceo's modules already do: a policy call, since it makes every key overridable from the shell. An import is within one environment (`CONTEXT.md:42`; `engine/resolve.test.ts:87-96`). `cloudflare-access`'s `apiToken: { secret }` (#193; `:105-108`) crosses no environment. Nothing stops a preview and a production `gcp-service-account` sharing a `serviceAccountId` but a doc comment (`gcp-service-account/index.ts:130-134`).
+4. **`rotates: 'never'`**, declared by no built-in. `cloudflare-access` ("created once, thereafter REUSED, never rotated", `:74`) has no `destroy` (`:77`), so it is already refused as ephemeral (`engine/resolve.ts:112-120`). `cloudflare-tunnel` has one, and what an ephemeral tunnel does to its run token is told in [cloudflare-tunnel](./cloudflare-tunnel.md). `'never'` would refuse that (`engine/resolve.ts:133-145`), and would also arm the on-demand refusal (`engine/on-demand.ts:231-244`), which is how an irreversible action applies its imports (`engine/actions.ts:132`), though neither module rotates on re-apply. Open: should that refusal fire then? Should `rotates` move from the module to the instance?
+5. **Two scrub holes.** `redactError` returns a thrown non-`Error` unchanged (`engine/secret-outputs.ts:91-92`). A declared credential named in `workerVars` goes onto the `wrangler deploy` command line (`cloudflare/index.ts:670,725`).
+
+Closed since the last run: none.
 
 ## Evidence
 
-- **cedarpad** at f95b302; no module involved, so not a fork. At the root:
-  `zbc.config.ts:5-12`, `vendor/zbc/modules/cloudflare-access/index.ts:769-772`.
-  Under `packages/infra/environments/`: `production/canvas.ts:74-76`,
-  `production/admin-access-token.ts:3-7`, `workspace/ws-access.ts:70`,
-  `workspace/ws-service.ts:56`,
-  `workspace/ws-tunnel-run.ts:10-19,36`, `preview/canvas.ts:15-21`; key names
-  in `production/secrets.yaml:22-24` and `workspace/secrets.yaml:2-3`. 049bc91
-  (2026-08-14) added the Access pair to production, a2e8370 (2026-08-19) the
-  workspace root and `GITHUB_PAT` from foundry (its message: copying "widens
-  who holds them … asked and answered rather than assumed"), and 5542f86
-  (#463, 2026-10-09) the production root from the workspace, by sops without
-  printing it.
-- **agent-lab** at 6432107; `stored-token` is `novel`, so not a fork:
-  `docs/hosting.md:35,91-99`;
-  `packages/infra/modules/stored-token/index.ts:27-32,138-167,228-230`;
-  `.sops.yaml:5-7`, two recipients, one of them in zbc's `.sops.yaml`;
-  `packages/infra/environments/production/secrets.yaml`, which holds no root;
-  `production/agent-lab-data-key.ts:8` imports `agent-lab-bucket.ts`, an r2
-  instance; 9e81f26 (2026-10-08), whose root came from zbc's secrets.
-- **lov** at 902dc42: `packages/infra/modules/secret-token/index.ts:17`, a
-  19-line pass-through declaring `tokenValue: { rotates: 'never' }`.
-- **The root's reach**, key names in each repo's
-  `packages/infra/environments/<env>/secrets.yaml`: `CLOUDFLARE_ROOT_TOKEN` at
-  cedarpad `production:27` and `workspace:1`, claude-mitm-proxy `production:1`,
-  croft `production:2`, foundry `ryzen-9:5`, games `production:1`, lofi
-  `production:1`, railmid `production:5` and web `production:3`, where every
-  `cloudflare-token` instance targets `99a19e58…`. qom's root (`production:2`)
-  targets `e806306d…`, and leeandco's `CLOUDFLARE_LEECO_ROOT_TOKEN`
-  (`production:3`) `aca38b5d…`. `root-ryzen-cf` is named at foundry
-  `LEARNINGS.md:794-796`, cedarpad `workspace/ws-token.ts:21` and zbc
-  `packages/infra/environments/production/zabaca-dns-token.ts:21` (key at
-  `secrets.yaml:12`).
-- **main** at 0ef349d, every line as cited above. `engine/` and `commands/` are
-  under `packages/cli/src/`, `templates/` and `plugin/` under `packages/cli/`,
-  and a bare `<module>/index.ts` under `packages/cli/templates/infra/modules/`.
-  `CONTEXT.md`, `.sops.yaml` and ADR-0016
-  (`docs/adr/0016-a-credential-is-an-output-the-engine-refuses-to-write-down.md`)
-  are at the root.
+- **radiolo** (da9abf9; applied): `packages/infra/scripts/capture-admin-access-token.ts:20-26,41-42,120-129`; `packages/infra/environments/production/admin-access.ts:117`; `docs/runbooks/first-rollout-admin.md:16-19`.
+- **ceo** (88a55e3; scripts): `packages/infra/scripts/store-clients-door-token.sh:13-14,35-38`; `packages/mail/scripts/sops-put.sh:2-4,20-24`; `packages/infra/environments/ryzen-9/scripts/save-secrets.sh`; `packages/infra/environments/production/croft-data-writer-key.ts:11-13`; `packages/infra/modules/r2-keys/index.ts:384-385`; `.sops.yaml:21,29,43`; OAuth client key names at `packages/infra/environments/mailhost/secrets.yaml:10-11` and `tailnet/secrets.yaml:1-2`.
+- **railmid** (5c82972; declared in production): `docs/runbooks/admin-tokens.md:52-71`; `packages/infra/environments/production/railmid-access.ts:69`.
+- **web** (c189ee7; declared in production): `packages/infra/environments/production/web-access.ts:82-86,101`; `docs/runbooks/sending-email-as-zabaca.md:125-137`; `packages/infra/environments/production/web.ts:43-49` (the reverse direction: a pair another repo's script stores here); module copy `packages/infra/modules/cloudflare-access/index.ts:769-772`.
+- **leeandco** (eaa5958; declared in production): `packages/leeandco/scripts/vapid-key.ts:16,137`; `packages/infra/environments/production/leeandco-cli-service-token.ts:87-88`; `packages/infra/environments/production/leeandco.ts:194`; `docs/follow-ups.md:7`; root key names at `packages/infra/environments/preview/secrets.yaml:1` and `production/secrets.yaml:3`.
+- **employee-hr** (efc8344; key names present in production's `secrets.yaml`): `packages/infra/modules/cloudflare/d1-access.ts:73-76`; `packages/infra/environments/production/<app instance>.ts:32,38-45,49-57,87-89`; `packages/infra/environments/production/<site instance>.ts:10`; `apps/leave-guide/sources/README.md:331-336`; `apps/leave-guide/sources/lib/sops.ts:28-43`.
+- **agent-lab** (survey ref c97023f; operator procedure, no recorded run): `docs/hosting.md:91-96`; `packages/infra/modules/stored-token/index.ts:151,161`.
+- **The root's reach**, key name `CLOUDFLARE_ROOT_TOKEN` in `packages/infra/environments/<env>/secrets.yaml`: cedarpad `production:24`, claude-mitm-proxy `production:1`, croft `production:2`, games `production:1`, lofi `production:1`, qom `production:2`, radiolo `production:1`, railmid `production:5`, web `production:3`; foundry `ryzen-9:5` (frozen at 2026-10-19). Whether any two hold the same token was not read.
+- **main** at a38b837. `engine/` and `commands/` are under `packages/cli/src/`, `templates/` and `plugin/` under `packages/cli/`, `types.ts` and `context.ts` under `packages/cli/templates/infra/src/`, and a bare `<module>/index.ts` or `:NNN` after a module's name under `packages/cli/templates/infra/modules/`. ADR-0016 says what the scrub cannot reach (a module's own `console.log`) at `docs/adr/0016-a-credential-is-an-output-the-engine-refuses-to-write-down.md:41`.

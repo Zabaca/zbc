@@ -1,61 +1,58 @@
 # gcp — new
 
-**Consumers:** ceo, foothill-metabolic (one lineage)  ·  **Deployed in production by:** foothill-metabolic
+**Consumers:** ceo, employee-hr, foothill-metabolic  ·  **Deployed in production by:** foothill-metabolic (applied by CI in production and preview); ceo declares `gcp-pubsub` in production (applied by hand, not shown); employee-hr by a script outside zbc
 
 ## What they needed
 
-The Foothill scheduler books sessions onto a Google Calendar a service account owns and checks a person's primary calendar through a free/busy share to the account. It chose a service account over an OAuth refresh token for least privilege and no silent token expiry on a customer-facing endpoint (foothill `docs/decisions/0017-own-scheduling-replace-reclaim.md:38-42`). One `gcp` apply creates the account if absent, mints a key and, as that key, finds or creates the calendar; the Worker gets `saKey`, `saEmail` and `calendarId` as `GCAL_*` secrets. Minting the deployer key, enabling the Calendar API and granting the share stay manual, the last with the person's own OAuth credential (`gcp/index.ts:10-12,23-25`; `production/gcal.ts:11-12`).
+Two things. A Google resource that has to be created *as* a service account the same apply just minted: foothill-metabolic's scheduler books onto a Calendar the account owns, and its Worker gets the key, the account's email and the calendar id as secrets in one apply. And Google auth that is not a service-account key: ceo's organisation blocks key creation, and employee-hr needs grants a service account cannot hold.
 
-## The interface, from 1 implementation
+## The interface, from 3 implementations
 
-One implementation in two copies: foothill's is byte-identical to ceo's, carried over when foothill was extracted on 2026-07-27, and main's `gcp-service-account` descends from it (`index.ts:16-22`). None of it is convergence.
+### A service account and what it owns — foothill-metabolic (ceo: the same file, unused)
 
-**The Calendar half.** `calendarSummary` is title and identity: apply finds the calendar by exact title, so a rename creates a second and leaves the first (`gcp/index.ts:157-176`). `calendarTimeZone` (default `America/Los_Angeles`) is set only at creation. The output is `calendarId`; there is no `destroy` (`:180`).
+One lineage: foothill's `gcp` is byte-identical to ceo's, carried over when foothill was extracted, and main's `gcp-service-account` descends from it. ceo's copy has no instance and is unapplied.
 
-**The service-account half** has the same keys on both sides, `projectId`, `serviceAccountId`, `displayName`, `maxKeys` → `saEmail`, `saKey`. Main names the bootstrap key with `credentialSecret` where the consumers hard-code `GCP_DEPLOYER_KEY` (`index.ts:151`; `gcp/index.ts:100-101`), defaults `maxKeys` to 3, not 5 (`index.ts:148`), prunes before the mint rather than after (`index.ts:62-86`; `gcp/index.ts:131-143`), makes `displayName` optional, limits `serviceAccountId` to 6-30 characters (`index.ts:135-142`), and adds a `saKeyId` output and a `destroy` (`index.ts:297-314`).
+Config `projectId`, `serviceAccountId`, `displayName`, `maxKeys` (5), `calendarSummary`, `calendarTimeZone`; outputs `saKey`, `saEmail`, `calendarId`. It creates the account if absent, mints a key every apply, prunes the oldest beyond `maxKeys`, then finds the calendar by exact title among the account's own, else creates it. A rename therefore creates a second calendar, and the time zone is set only at creation. No `destroy`. One permanent preview account, apart from production's, is shared by every open PR.
+
+Main agrees on the account half: a fresh key per apply, a prune to a cap, and both retries. The consumer's logged key id and unredacted key output are its own vintage, not gaps.
+
+By hand in both: enabling the Calendar API, the free/busy share of a person's calendar to the account, and the bootstrap key, made after a one-time `gcloud auth login`.
+
+### Google auth that is not a service-account key — ceo, employee-hr (independent)
+
+ceo's `gcp-pubsub` converges a Pub/Sub topic, a publisher grant, a push service account and a push subscription, authenticated by the operator's own `gcloud` login: it takes no secret, names the account the apply must run as (`operatorAccount`), and refuses with the command to type when `gcloud` is absent or signed in as someone else. Config `projectNumber`, `operatorAccount`, `topicId`, `subscriptionId`, `pushServiceAccountId`, `pushEndpoint`; no `destroy`. The Worker that uses its outputs deliberately does not import it, so a deploy never needs `gcloud`; that edge is [engine-apply-scope](./engine-apply-scope.md)'s.
+
+employee-hr's consent command obtains per-scope refresh tokens through a loopback redirect with PKCE, checks the scope granted is exactly the one asked for, and stores the token through sops. It is interactive and runs on the operator's machine. The write to the secrets file is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
 
 ## What it takes upstream
 
-### The Calendar half
+**The Calendar half.** Main left it out by decision (`gcp-service-account/index.ts:16-22`): a module that wants it imports this one and reads `saKey`. A consumer can write that today; upstream it would be a `google-calendar` module with `"modules": ["gcp-api"]` and a Calendar API root beside `IAM_API` (`gcp-api/index.ts:17`). No test runs a dependent against `gcp-service-account` and no example dependent ships. Open: identity by title, a time zone never converged, whether a calendar gets a `destroy`, and the free/busy share, which nothing automates.
 
-A consumer can write it today, with no zbc change, as a module importing `gcp-service-account` (`index.ts:19-22`). It imports `gcp-api` (`plugin/skills/zbc-module/SKILL.md:37`), reads `saKey` with `ctx.output` (as `cloudflare-access/index.ts:87,817` and `d1/index.ts:135,151` read `apiToken`), and drops its token-grant retry (`gcp/index.ts:145-156`) for the readiness gate (`engine/apply.ts:86-91`; `gcp-service-account/index.ts:273-285`). No test runs a dependent against this module (`engine/apply.test.ts:302` is generic; `index.test.ts:326-342` calls the probe directly), and no example dependent ships.
+**An operator's login as the credential.** `gcp-api` authenticates only with a service-account key and rules out a shelled `gcloud` because a CI runner has none (`gcp-api/index.ts:8-10`). ceo's module is the case where no key can exist. Open: whether `gcp-api` takes a second token source, and how a module says it applies only from an operator's machine.
 
-Upstream it would be a new `google-calendar` module with `"modules": ["gcp-api"]` and a Calendar API base beside `IAM_API` (`gcp-api/index.ts:17`), leaving the bootstrap manual as main does for enabling an API (`gcp-service-account/registry.json:12`). Open: identity by title, a time zone never converged, and whether a calendar gets a `destroy` now its account has one.
+**OAuth consent.** Not expressible as `apply`. An operator action (ADR-0017) is the nearest shape; nobody tried it.
 
-The bar question is whether most companies running zbc would provision a calendar a service account owns. One lineage and one application want it. Main declined it in 5b8d011, and a test pins both key sets (`index.test.ts:344-365`). ADR 0017 deferred a zbc `gcp` module "until a second GCP resource exists" (`0017-own-scheduling-replace-reclaim.md:41-42`); ceo wrote one the same day and never revised the line. No surveyed consumer provisions another Google resource; the fleet's other Google use is runtime API calls and OAuth consent scripts.
+**`gcp-service-account`, as foothill would meet it.** No surveyed consumer instantiates it.
 
-### gcp-service-account, as foothill would meet it
-
-No surveyed consumer instantiates it, nor does zbc; foothill is the one that would.
-
-**A PR-shared preview account is deleted when any PR closes.** foothill's preview shares one account, apart from production, across every open PR (`preview/gcal.ts:6-9,18`), and `zbc destroy preview` removes a PR's Worker and database when it closes (`.github/workflows/preview.yml:80-97`). The account survives only because foothill's module has no `destroy`. Main's has one, `zbc destroy` runs every instance's (`engine/destroy.ts:53-58`), and main's shipped workflow runs it on PR close (`packages/cli/templates/workflows/preview.yml:69-86`), so closing one PR would delete the account every other open preview signs in as.
-
-Main's guidance, one account per environment with `ephemeral: true` for preview (`index.ts:37-42,129-134`; `registry.json:12`; `README.md:222`), is foothill's setup plus a flag that would also delete a shared account on every apply. The engine allows it: only `rotates: 'never'` blocks `ephemeral` (`engine/resolve.ts:128-140`), and `saKey`'s `'each-apply'` assumes no holder outside the run (`src/types.ts:216-219`), though every other open PR's Worker is one. The change is one of two:
-
-- **Per-PR accounts**, main's generic preview rule (`plugin/skills/zbc/SKILL.md:123-126`), which this module mentions only to skip IAM's undelete (`index.ts:292-295`). They make the destroy safe, but each needs its free/busy share granted by hand (`preview/gcal.ts:11-12`), by the person's OAuth credential held in CI, or skipped, in which case preview ignores the primary calendar.
-- **A way for an instance to stay out of `zbc destroy`**, which [d1](./d1.md) records for a database. The shared account then caps the previews holding a working key at `maxKeys`, at most 10, Google's ceiling (`index.ts:145-148`).
-
-Preview and production can also share an account, since each apply sees one environment (`engine/apply.ts:188`), and at the default `maxKeys` three preview applies in a row delete production's live key. That is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
-
-**The header comment misdescribes a retry.** `index.ts:32-35`, `README.md:214` and `src/types.ts:61-66` make a new account's 404ing keys endpoint `ready`'s job. `apply` retries it by design (`index.ts:99-103,230-239`), as the consumers do (`gcp/index.ts:117-126`); `ready` proves the minted key gets a token (`index.ts:266-285`), as `README.md:222` says. The fix is to those three passages.
-
-Adopting it also takes `zbc update`, since foothill's `defineModule` predates `ready` and `secretOutputs` and drops both ([distribution-drift](./distribution-drift.md)). The update brings main's `cloudflare` (`utils/copy-refresh.ts:158-169`), which takes an explicit `{ name, from, output }` per secret (main `cloudflare/index.ts:44-54`) where foothill's syncs `GCAL_*` from imports implicitly (foothill `cloudflare/index.ts:202-214`), and nothing upstream emits `calendarId`. `credentialSecret: 'GCP_DEPLOYER_KEY'` and `maxKeys: 5` keep foothill's key name and retention, though ceo calls the project holding both accounts legacy (ceo `CLAUDE.md:315-317`).
-
-## Closed since 2026-09-02
-
-- **No Google module:** `gcp-service-account` and the `gcp-api` library for the JWT grant (ADR-0015), 5b8d011 (#132, 2026-09-08), in 0.16.0.
-- **Welded halves:** ordering was never the gap; a new key the token endpoint refuses was, and the readiness gate (ADR-0013) with this module's probe now covers it.
-- **A minted key on disk:** `saKey` is a secret output (ADR-0016).
-- **No `destroy`:** closed the other way; the next apply undeletes the account (`index.ts:203-214`).
+- Closed by #193: a PR-shared preview account deleted when any PR closes. `retain: true` keeps an instance out of `zbc destroy` (`src/define-module.ts:103-123`; `engine/destroy.ts:56-66`). The module's own guidance still names only `ephemeral: true` (`gcp-service-account/index.ts:37-42`; `registry.json:12`).
+- The engine allows `ephemeral` on a `rotates: 'each-apply'` output whose holders are outside the run; only `'never'` is refused (`engine/resolve.ts:133-145`). On a shared account that deletes every other open preview's key on each apply.
+- Per-PR accounts make `destroy` safe (`gcp-service-account/index.ts:292-295`), but each needs its free/busy share granted by hand.
+- Preview and production sharing one account is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
+- The header says the 404 on a new account's keys endpoint "is now `ready`" (`gcp-service-account/index.ts:32-35`), as do `src/types.ts:61-63` and `README.md:219`. `apply` retries it (`:231-240`); `ready` proves the minted key gets a token (`:266-285`), as `README.md:229` says.
+- Adoption takes `zbc update`, which overwrites every module directory whose name the CLI bundles (`utils/copy-refresh.ts:158-176`). That brings main's `cloudflare`, where each secret is an explicit `{ name, from, output }` (`cloudflare/index.ts:44-46`); foothill's copy syncs `GCAL_*` from imports implicitly. The upgrade then stops refreshing the Worker's key while `maxKeys` goes on pruning: [distribution-drift](./distribution-drift.md). Nothing upstream emits `calendarId`.
 
 ## Evidence
 
-- ceo: `packages/infra/modules/gcp/index.ts:5-26,79-98,100-180`, written in 0e24a4f on 2026-07-16, the day ADR 0017 landed (31d1378). Unapplied since 3f5ef1d (2026-07-27) removed both `gcal.ts` instances with foothill.
-- foothill-metabolic: the same file, via e97dc04 (2026-07-27).
-  - Instances `packages/infra/environments/{production,preview}/gcal.ts:3-22`, imported by `production/foothill-metabolic-cf.ts:3,46-47` and `preview/foothill-metabolic-cf.ts:3,49,52-54`, read by `packages/foothill-metabolic/src/lib/gcal.ts:1-13,37-42`.
-  - `.github/workflows/preview.yml:80-97`, `packages/infra/environments/preview/turso.ts:7-13`, `packages/infra/src/define-module.ts:4-20`, `packages/infra/modules/cloudflare/index.ts:202-214`.
-  - Production: `.github/workflows/production.yml:59-62` applies it as a dependency of `foothill-metabolic-cf`; the last successful run, 32630528738 (2026-08-23), applied `gcp:gcal` and set the three `GCAL_*` secrets.
-- Vendored at main's current revision, never instantiated: agent-lab, croft, games and lofi, at `vendor/zbc/modules/gcp-service-account/`.
-- Other Google use, none of it provisioning: foundry `services/pipeline/scripts/gmail-oauth.ts`, `services/pipeline/scripts/google-ads-oauth.ts` and `services/pipeline/packages/pipeline/src/zabaca_data/dlt_sources/gmail_source/helpers.py`; ceo `scripts/gmail-draft.ts`; leeandco `packages/leeandco/src/lib/address-autocomplete.ts:1-8`, a Maps browser key.
-- Fork reading: novel in both, one lineage, not a fork.
-- main paths: bare `index.ts`, `registry.json` and `index.test.ts` are in `packages/cli/templates/infra/modules/gcp-service-account/`, beside `cloudflare/`, `cloudflare-access/`, `d1/` and `gcp-api/`; `src/types.ts` is under `packages/cli/templates/infra/`; `engine/` and `utils/` are under `packages/cli/src/`; `plugin/` is `packages/cli/plugin/`; `README.md` is the repository root's.
+Main is `a38b837`. Bare `gcp-service-account/`, `gcp-api/` and `cloudflare/` are under `packages/cli/templates/infra/modules/`; `src/define-module.ts` and `src/types.ts` under `packages/cli/templates/infra/`; `engine/` and `utils/` under `packages/cli/src/`; `README.md` is the repository root's. Consumer paths are under `.consumer-survey/repos/<id>/`.
+
+- **foothill-metabolic** (`1637bc0`; novel, no fork point: the file predates main's module, `5b8d011`):
+  - `packages/infra/modules/gcp/index.ts:10-12,16-21,23-25` (header), `:87-91` (config), `:100-101` (bootstrap key), `:117-126` and `:145-156` (the two retries), `:129` (key id logged), `:131-143` (prune), `:157-176` (calendar by title), `:180` (no destroy).
+  - Instances `packages/infra/environments/{production,preview}/gcal.ts:6-9,11-12,14-22`, imported at `production/foothill-metabolic-cf.ts:3,46-47` and `preview/foothill-metabolic-cf.ts:3,52-54`.
+  - Applied by CI: `.github/workflows/production.yml:8,33` (paths filter) and `preview.yml:48`; preview destroyed on PR close, `preview.yml:80-97`.
+  - Why a service account, the `gcloud` bootstrap, and a zbc module "deliberately deferred": `docs/decisions/0017-own-scheduling-replace-reclaim.md:38-42`.
+- **ceo** (`88a55e3`):
+  - `packages/infra/modules/gcp/index.ts`, byte-identical to foothill's; no instance imports it.
+  - `packages/infra/modules/gcp-pubsub/index.ts:5-21` (the four resources), `:23-38` (the operator's credential), `:152-181` (the `gcloud` refusals), `:306-334` (config and outputs), `:336` (`apply(config)`, no context), `:411` (no destroy). Its header says it was written and tested without access to the project (`:55-57`). Instance `packages/infra/environments/production/inbox-google.ts:1-27`, not imported by the Worker's instance (`:21-27`).
+- **employee-hr** (`efc8344`): `apps/leave-guide/sources/bin/consent.ts:1-12,36-37`; `apps/leave-guide/sources/lib/consent.ts:66-94,185,212-221`; `apps/leave-guide/sources/README.md:311-331`.
+- **main:** account half, `gcp-service-account/index.ts:148` (`maxKeys`, default 3, at most 10), `:151` (`credentialSecret`), `:168-169` (`saKey` a secret output), `:204-214` (undelete), `:297` (`destroy`); first shipped in `5b8d011` (#132). `gcp-api` is named for module authors at `plugin/skills/zbc/modules.md:44`. `ls packages/cli/templates/infra/modules/` has no calendar or Pub/Sub module. Main's shipped preview workflow destroys on PR close (`packages/cli/templates/workflows/preview.yml:86`).
+- Vendored and not instantiated: agent-lab, croft, games and lofi, at `vendor/zbc/modules/gcp-service-account/`.

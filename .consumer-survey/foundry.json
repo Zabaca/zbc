@@ -1185,5 +1185,6 @@
       "tool": "incus",
       "snippet": "`incus project list reported ${names.length} projects and no \\`default\\`: ${names.join(', ')}. ` +"
     }
-  ]
+  ],
+  "fetchError": "ssh ryzen-9 git -C ~/foundry rev-parse HEAD failed: fatal: cannot change to '/home/uptown/foundry': No such file or directory"
 }

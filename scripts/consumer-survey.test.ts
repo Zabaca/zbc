@@ -14,6 +14,8 @@ import {
   classify,
   findEscapeHatches,
   hatchDirs,
+  isTestOrFixture,
+  lastGoodSurvey,
   normalize,
   parseModuleLog,
   revision as rev,
@@ -599,5 +601,54 @@ describe('app cases', () => {
         implementations: [{ consumer: 'two', edited: ['kit/x.ts'], own: [] }],
       },
     ])
+  })
+})
+
+describe('lastGoodSurvey', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-last-'))
+  const write = (id: string, body: unknown) =>
+    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(body))
+
+  test('a survey that read the repo is kept, without the failure it was last marked with', () => {
+    write('gone', { id: 'gone', ref: 'abc', modules: [{ name: 'd1' }], fetchError: 'old failure' })
+    expect(lastGoodSurvey('gone', dir)).toEqual({
+      id: 'gone',
+      ref: 'abc',
+      modules: [{ name: 'd1' }],
+    })
+  })
+
+  test('a file that only records a failure is not a survey to keep', () => {
+    write('never', { id: 'never', error: 'no such repo' })
+    expect(lastGoodSurvey('never', dir)).toBeUndefined()
+  })
+
+  test('no file, or one that is not JSON, is nothing to keep', () => {
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{')
+    expect(lastGoodSurvey('broken', dir)).toBeUndefined()
+    expect(lastGoodSurvey('absent', dir)).toBeUndefined()
+  })
+})
+
+describe('isTestOrFixture', () => {
+  test('tests and fixtures are left out of the hatch scan', () => {
+    for (const file of [
+      'packages/infra/test/jmap-door.test.ts',
+      'packages/infra/test/fixtures/words.golden.json',
+      'scripts/deploy.test.ts',
+      'scripts/__tests__/deploy.ts',
+      'packages/infra/tests/helpers.ts',
+      'scripts/release.spec.mjs',
+    ])
+      expect(isTestOrFixture(file)).toBe(true)
+  })
+
+  test('a script that only has test in its name is still scanned', () => {
+    for (const file of [
+      'scripts/test-deploy.sh',
+      'scripts/latest.ts',
+      'packages/infra/contest/a.ts',
+    ])
+      expect(isTestOrFixture(file)).toBe(false)
   })
 })

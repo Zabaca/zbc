@@ -3,8 +3,8 @@
   "repo": "Zabaca/web",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "834406e7b660a6040c94383824aec4e69b1a7370",
-  "surveyedAt": "2026-10-19T14:12:18.665Z",
+  "ref": "c189ee7b1659bb238afbc001c8d966c1ac7147a3",
+  "surveyedAt": "2026-11-29T21:00:34.423Z",
   "environments": {
     "production": [
       "web-contracts-db",
@@ -154,10 +154,11 @@
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",
-      "line": 14,
+      "line": 15,
       "tool": "wrangler",
       "snippet": "\"wrangler\": \"^4.0.0\""
     }

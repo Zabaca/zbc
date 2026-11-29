@@ -1,137 +1,81 @@
 # incus — new
 
-**Consumers:** foundry  ·  **Deployed in production by:** foundry
+**Consumers:** ceo, foundry (frozen at 2026-10-19)  ·  **Deployed in production by:** ceo declares it (`vm-image` 8 instances and `qemu-vm` 1 in environment `ryzen-9`; the daemon setup in `ryzen-9-host`), applied by hand, not shown; foundry applied the daemon side on ryzen-9 as of 2026-10-19
 
-One implementation, on ryzen-9, foundry's only environment. cedarpad (two machines; its release
-needs the remote) and agent-lab (since idle) enrolled on the daemon it configures, and implement
-none of it.
+The daemon side is one lineage, established and not inferred: ceo's `host-incus` instance and its script both say they were moved from foundry's `incus-listener`, project and trust instances and the metrics part of its hardening script. The guest side is ceo's alone.
 
 ## What they needed
 
-The far end of `vm`'s `target: { remote, project }`, which incus-core says "assumes a daemon
-someone configured by hand" (`incus-core/index.ts:17-20`). For cedarpad to converge its own guest
-on ryzen-9 (foundry ADR-0026), the daemon must listen on the network, hold a project to scope client
-certificates to, and trust each declared identity restricted to it, enrolled by a single-use token
-issued outside apply (foundry ADR-0027). Beside that: Prometheus metrics, and in-guest checks of
-what a `vm-provision` script declared.
+Two halves. The far end of `vm`'s `target: { remote, project }`, which `incus-core` says "assumes a daemon someone configured by hand": the daemon listening on the network, a project to scope client certificates to, each identity restricted to it, and metrics. And a guest that `vm` cannot make: a machine that boots a pinned disk image as it is, with no cloud-init, no shell and no agent to provision over.
 
-## The interface, from one implementation
+## The interface, from 6 implementations
 
-| Module: config → outputs | incus imposes | foundry chose |
-|---|---|---|
-| `incus-listener`: `port` (8443), `tokenExpiry` (`1H`) → `address`, `tokenExpiry`, `changed` | Only daemon-wide `core.remote_token_expiry` bounds a token's life (incus 6.0.0 has no `--expiry` on `trust add`); it accepts `0H`, issuing dead tokens | No address field: binds `tailscale ip -4`, refusing anything outside 100.64.0.0/10. Refuses `0H`. Owns, and reads back, only its two keys |
-| `incus-project`: `name`, `config` → `name`, `created`, `changed` | incus adds six `features.*` keys at creation, so only declared keys converge. Under `features.profiles: 'false'` guests inherit `default`'s profile, hidden from restricted certificates | Refuses `default`, where foundry's guests live. Leaves the project's `restricted` key unset: a certificate's guests can mount host paths. No `destroy` |
-| `incus-trust`: `name`, `projects` → `name`, `projects`, `state`, `changed` | A token embeds the server's addresses, so trust follows the listener. The store keys on the name: one identity per machine | Every identity `--restricted`, never to `default`. An existing entry is checked, never adopted. Rotation is additive: no `destroy` |
+### The daemon — foundry (frozen), then ceo, one lineage
 
-**What the read-back cannot see.** From 2026-09-14 to 2026-09-24 a claude-mitm-proxy `tailscale
-serve` mount on `:8443` left incusd "deaf to the tailnet while still answering its own machine"
-(966e36b). The guard is on the serve side ([tailscale](./tailscale.md)).
+foundry had three modules run on the box:
 
-**Handing the token to a holder outside the apply.** Until 2026-08-18 an agent's apply printed the
-live bearer token from `config trust add` into a persisted transcript, unredactable because
-"printing the token *is* the mechanism" (foundry ADR-0027). Now it only reports `trusted`,
-`pending` or `unenrolled`, exiting 0 on `unenrolled` by decision: only acts outside the apply
-change it. ADR-0016:49 calls this right for `incus-trust`, not as the general pattern. The act,
-`bun run incus-enrol <name>`, takes its scope from the declaration through the module's schema,
-refuses an enrolled name, an outstanding token or a never-expiring daemon, and prints the token
-once. [engine-verbs](./engine-verbs.md) counts it among operator acts outside zbc.
+| Module: config → outputs | What it held to |
+|---|---|
+| `incus-listener`: `port`, `tokenExpiry` → `address`, `tokenExpiry`, `changed` | binds the tailnet address only; owns and reads back two server keys; refuses a zero expiry |
+| `incus-project`: `name`, `config` → `name`, `created`, `changed` | converges only declared keys; refuses `default`; no `destroy` |
+| `incus-trust`: `name`, `projects` → `name`, `projects`, `state`, `changed` | every identity restricted; an existing entry checked, never adopted; apply mints no token |
 
-**Metrics.** Since 2026-08-03 a root script sets `core.metrics_address=127.0.0.1:8444` and trusts
-a self-signed certificate minted on the box, outside `secrets.yaml`, as `--type=metrics`, because
-`host-file` writes as the applying user (main `host-file/index.ts:31-41`). An edit to the script
-alone waits for a reboot or a failed run (main `systemd-unit/index.ts:58-59`;
-[host-modules](./host-modules.md)).
+ceo does the same jobs as 102 lines of shell in one `remote-provision` instance, applied over ssh from another machine: the listener on the tailnet address, the metrics endpoint on loopback, one project with two feature keys, a trust entry that is checked and refused when unrestricted or scoped wider, and a metrics certificate made on the box and trusted as `--type=metrics`. It adds what foundry's modules never did: removing identities, a project and a pool nothing uses, each only while it holds nothing. The shell as a carrier is [host-modules](./host-modules.md)'s.
+
+Both keep enrolment outside apply, as an act a person runs. foundry's printed the single-use token once; ceo's pipes it into `incus remote add` and never prints it.
+
+### An image guest — ceo
+
+`vm-image` is an incus VM from a qcow2 image at a pinned https URL, checked against a SHA-256 before import. Config `name`, `target`, `image { alias, sha256, url }`, `cpu`, `memory`, `disk`, `address`, `autostart`, `autostartPriority`, `owner`, `incusConfig`, `extraDisks`, `allowDestroy`; outputs `name`, `project`, `address`, `created`, `changed`, `imageImported`. Its header argues a sibling of `vm`, not a mode of it: a mode would make `sshUser` optional and the outputs a union, and `vm-provision` could be pointed at a guest it cannot provision.
+
+Three rules: only declared keys are compared, so a machine made by hand is adopted by declaring it as it is; a running machine whose CPU, memory, disk or address differ is refused, with the differences named, and changed only by the `restart` action, declared irreversible; `destroy` refuses without `allowDestroy: true`.
+
+`qemu-vm` keeps the same contract on a Mac: QEMU on Apple's hypervisor under a launchd user agent, with `hostModel`, a hardware address and a `socket_vmnet` socket in place of the incus keys, and the same `restart` and `allowDestroy`.
+
+To build `vm-image`, ceo added `export` to five names in its `vm` copy: `INCUS_MAX_BUFFER`, `Daemon`, `daemonFor`, `IncusInstance`, `inspect`. No ceo instance uses `vm` itself.
+
+### The client's identity — ceo, foundry (frozen)
+
+incus keys an identity to a config directory. Five ceo instance files set `process.env.INCUS_CONF` before the module loads, which is what its `host-exec` edit exists for ([host-modules](./host-modules.md)).
 
 ## What it takes upstream
 
-The bar: one consumer, one machine, every client identity a Zabaca repo's, and a listener needing
-Tailscale, which main has no module for ([tailscale](./tailscale.md)). Main ships the client half
-(`vm/index.ts:488-494`), used only by cedarpad against this daemon.
+1. **Three daemon modules beside `incus-core`**: project, trust, and a server-config module for the listener, with metrics as a third key and a `--type=metrics` certificate mode. `incus-core/index.ts:17-20` says nothing in zbc converges the daemon, and `git grep -E 'project (create|set|delete)|trust (add|remove|revoke)|add-certificate|https_address|metrics_address'` over `packages/cli/templates/` and `packages/cli/src/` hits only a help transcript (`incus-core/incus-config-set.help.txt:14`) and a comment (`incus-core/index.ts:38`). Open: foundry's ran on the box and ceo's runs over ssh, so the transport is undecided; and whether removing what nothing uses belongs here or to [engine-undeclared-state](./engine-undeclared-state.md).
+2. **Enrolment as an action** on the trust module (`engine/actions.ts:106-116` parses the declared config outside apply). ceo's version shows the token need not be printed; a printed one is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
+3. **An image guest.** `vm` requires `sshUser` (`vm/index.ts:499`) and waits for cloud-init through the guest agent (`:444-470`). Either `vm-image` as a sibling, or the five names exported: they are module-private on main (`vm/index.ts:38,64,92,306,320`).
+4. **A workstation hypervisor**: nothing on main matches `qemu|socket_vmnet`. It needs launchd, which main also lacks ([host-modules](./host-modules.md)).
+5. **Which certificate an apply presents.** No `target` field or documented convention names the config directory; `INCUS_CONF` appears nowhere under `packages/cli/templates/` or `packages/cli/src/`.
+6. **vm-provision: a check declared with the provision** (foundry, frozen). It skips a run whose digest marker matches unless `force` is set, and reads nothing back (`vm-provision/index.ts:92-93,141`). foundry's tests `incus exec` into CI guests to check what a provision declared.
+7. **Docs describing callers zbc does not have**: four `incus-core` exports (`incus-core/index.ts:131,146,181,193`) have no caller outside that directory.
 
-1. **Three modules beside `incus-core`** (`modules: ["incus-core"]`, ADR-0015): `incus-project`
-   and `incus-trust` close to foundry's shapes, and a server-config module for the two keys whose
-   open decision is the address, declared with the wildcard refused or resolved from tailscaled.
-   Metrics adds a third key and a certificate-file `--type=metrics` mode on `incus-trust`. They
-   would be the first callers of four incus-core exports (`incus-core/index.ts:131,146,181,193`).
-2. **Enrolment as an action on `incus-trust`.** `zbc run <env> <instance> enrol` already parses the
-   declared config through the module's schema, outside apply (`engine/actions.ts:116,138`;
-   `types.ts:23-24,33-42`); foundry's engine predates actions. The action would still print the
-   token, which no engine redaction reaches (ADR-0016:41): that hand-off is
-   [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s. `incus-onboard`, an
-   onboarding walk-through, adds only foundry's merge workflow, hardcoded to cedarpad.
-3. **The cross-instance rules on the imports edge.** Only a repo test holds that a trust entry
-   follows the listener and its projects and names only declared ones; the module reads nothing
-   through `imports`. As `{ from, output: 'name' }` references, `projects` entries would fail by
-   name when undeclared and carry the order. The listener rule would also need the entry, or its
-   enrol action, to read a listener output such as `tokenExpiry`.
-4. **vm-provision (upgrade): a check declared with the provision.** It skips a run whose digest
-   marker matches unless `force` is set, and reads nothing back
-   (`vm-provision/index.ts:124-144,175-178`). A CI guest had been provisioned many times "by a
-   script that had never installed a node"; foundry's three tests now `incus exec` into each CI
-   guest to check what a provision change declared (node, a working bwrap, a sysctl). Their stated
-   reason, an older marker stopping reruns, does not hold: the digest covers the script
-   (`provision-core/index.ts:28-44`). A second `force: true` instance with its own `marker` can run
-   such a check today (`vm-provision/index.ts:92-93,141,175`; likewise
-   `remote-provision/index.ts:77,92-161`), as can foundry's vendored copy. Missing is a check
-   attached to its provision, run whether or not the script ran. `ready` is a poor carrier: its
-   probe is retried to a timeout, and runs only where the instance is imported
-   (`types.ts:44-56,68-75,86-87`). One such guest runs zbc's own `@zabaca/agent` tests
-   (`.github/workflows/publish-npm.yml:100-108`).
-5. **The client's config directory.** incus keys an identity to the directory, not a repo: a second
-   repo using ryzen-9's default, which holds cedarpad's certificate, would silently act inside
-   cedarpad's grant. The rule (agent-lab ADR-0010), a hand-set `INCUS_CONF` per repo, reaches
-   `vm`'s commands because `host-exec` passes the environment through
-   (`host-exec/index.ts:107-119`). No `target` field or documented convention names the
-   certificate an apply presents.
-6. **Either way, main's docs describe callers zbc does not have:** incus-core's header and those
-   exports' docs (`incus-core/index.ts:4-5,30-35,124-129,139-142,177-179,186-191`), and `vm`'s note
-   on runners (`vm/index.ts:50-57`).
-
-The 2026-09-02 cases recorded the three modules and the hand-off, both still open. Unverified:
-whether the three identities are still in the trust store, readable only by incus on ryzen-9.
+The listener depends on Tailscale, which main has no module for ([tailscale](./tailscale.md)).
 
 ## Evidence
 
-No upstream counterpart, so no nearestRev. On main (0ef349d),
-`git grep -E 'project (create|set|delete)|trust (add|remove|revoke)|add-certificate|https_address|metrics_address'`
-over `packages/cli/templates/` and `packages/cli/src/` hits only a captured help transcript
-(`incus-core/incus-config-set.help.txt:14`) and a timeout doc (`incus-core/index.ts:38`). foundry
-read at ef1d3e14 (2026-10-18); its incus modules are unchanged since 2026-08-19. A bare ADR number
-is zbc's (ADR-0016 is the secret-outputs one of its two); foundry's are marked.
+Main is `a38b837`; bare `<module>/index.ts` is under `packages/cli/templates/infra/modules/`, `engine/` under `packages/cli/src/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
 
-- foundry modules, all 40719103 (2026-08-18), under `packages/infra/modules/`:
+**ceo** (`88a55e3`; paths under `packages/infra/`; nothing here is applied by CI)
+
+- Lineage: `environments/ryzen-9-host/host-incus.ts:5-8`; `environments/ryzen-9-host/files/incus.sh:1-4`.
+- The daemon as shell: `files/incus.sh:11-22` (listener and metrics address), `:25-32` (project), `:36-47` (trust, check only), `:51-63` (metrics identity), `:70-92` (removals), `:96-101`; instance `host-incus.ts:16-19`.
+- Enrolment: `environments/ryzen-9-host/scripts/incus-enrol.sh:2-4,11-14`.
+- `vm-image` (novel, 559 lines): `modules/vm-image/index.ts:10-20` (imports from `vm`), `:34-43` (sibling, not mode), `:46-73` (what applying again does), `:92-93,146` (`allowDestroy`), `:99-146` (config), `:510-517` (outputs), `:520-527` (`restart`), `:530-535` (`destroy`). Eight instances: `environments/ryzen-9/{vm,ci-vm,db-vm,w1-vm,w2-vm}.ts` and three more; a remote `target` at `environments/ryzen-9/vm.ts:33-45`.
+- `qemu-vm` (novel, 445 lines): `modules/qemu-vm/index.ts:10-22,24-38,75-105,293-304,407,418-423,430-433`; one instance, `environments/ryzen-9/mac-vm.ts`.
+- `vm` (divergent, exports only): `modules/vm/index.ts:42,68,96,310,324`. No environment has a `vmModule` instance.
+- `INCUS_CONF`: `environments/ryzen-9/{vm,ci-vm,db-vm,w1-vm,w2-vm}.ts`, at `vm.ts:7-10`.
+
+**foundry** (frozen at 2026-10-19; carried unchanged from that run; read then at ef1d3e14)
+
+- Modules, all 40719103 (2026-08-18), under `packages/infra/modules/`:
   - `incus-listener/index.ts:14-48,66-96,109,136-201`; foundry ADR-0027:64-73,86-90
-  - `incus-project/index.ts:21-51,83-152`; `environments/ryzen-9/incus-project-zabaca.ts:20-33`;
-    `LEARNINGS.md:513-582` (the profile behaviour, probed live)
-  - `incus-trust/index.ts:17-68,122-135,224-335`, its apply read-only since da1a626c
-    (2026-08-18); instances `ryzen-9/incus-trust-cedarpad.ts`, `incus-trust-cedarpad-mac.ts:9-17`
-    and `incus-trust-agent-lab.ts`; foundry ADR-0026:10-15 and ADR-0027:39-44,108-120. All three
-    identities were redeemed at least once (ec5c499d, dbb38be2, `LEARNINGS.md:381-396`).
+  - `incus-project/index.ts:21-51,83-152`; `environments/ryzen-9/incus-project-zabaca.ts:20-33`; `LEARNINGS.md:513-582`
+  - `incus-trust/index.ts:17-68,122-135,224-335`, its apply read-only since da1a626c (2026-08-18); instances `ryzen-9/incus-trust-cedarpad.ts`, `incus-trust-cedarpad-mac.ts:9-17` and `incus-trust-agent-lab.ts`; foundry ADR-0026:10-15 and ADR-0027:39-44,108-120.
 - The order and scope rules: `environments/ryzen-9-incus-remote.test.ts:166-172,190-207`.
-- `scripts/incus-enrol.ts:25-31,77-101,114-179` (da1a626c); ec5c499d (2026-08-19) quotes it
-  refusing to reissue for `cedarpad` on the production daemon.
-  `scripts/incus-onboard.ts:9-43,154-232` (dbb38be2, 2026-08-19), run against mac-studio through to
-  `done`; it has never written a declaration (mac-studio's was hand-written,
-  `incus-onboard.ts:130-132`). `vendor/zbc/src/types.ts:13-20`: the vendored engine (d4cb29d,
-  squashed 2026-08-23) has no `actions`.
-- Metrics (7cdf1a3a, 2026-08-03): `environments/ryzen-9/hardening-script.ts:30-34,347-361`, run by
-  the `RemainAfterExit` oneshot in `hardening.ts:4-28`;
-  `services/monitoring/prometheus/prometheus.yml:58-68`; the certificate in the live trust store,
-  foundry ADR-0027:160-165.
-- The `:8443` hold: claude-mitm-proxy 7d08722 (2026-09-14, terminals on ryzen-9 at serve port 8443)
-  and 966e36b (2026-09-24).
-- In-guest checks: cdc016ca (2026-09-14), 51031018 (2026-09-15) and 28e31c26 (2026-10-12), each
-  also editing `ryzen-9/ci-shared-provision.ts` and `ci-fredrin-provision.ts`. Tests:
-  `environments/ryzen-9-live-ci-node.test.ts:44-56,78-129` (the node quote at :53-55),
-  `ryzen-9-live-ci-tooling.test.ts:41-55`, `ryzen-9-live-ci-compaction.test.ts:25-34`; their stated
-  reason, `machine-asserted.test.ts:86-95`. The vendored `force`:
-  `vendor/zbc/modules/vm-provision/index.ts:84,134`.
-- cedarpad: `packages/infra/environments/workspace/ws.ts:59-81`, the only remote `target` in any
-  surveyed checkout; `.claude/skills/release/SKILL.md:229-231`.
-- agent-lab: `docs/adr/0010-agent-lab-has-its-own-incus-client-identity.md` (its ryzen-9 checkout);
-  the registry notes it dropped its ryzen-9 environment.
-- main (0ef349d): `vm`'s remote `target` landed in 04a73e1 (2026-08-19). The four incus-core
-  exports have no caller outside incus-core's `index.ts` and `index.test.ts`. `findVmOutputs`
-  matches only vm-shaped imports (`vm-provision/index.ts:56-64`), so a check instance can also
-  import the provision it follows. The 2026-09-02 cases at `4b80c2e`:
-  `single-consumer-modules.md:36-38,55-57` and `engine-credential-lifecycle.md:42-66`.
+- `scripts/incus-enrol.ts:25-31,77-101,114-179` (da1a626c); `scripts/incus-onboard.ts:9-43,154-232` (dbb38be2, 2026-08-19). `vendor/zbc/src/types.ts:13-20`: the vendored engine has no `actions`.
+- Metrics (7cdf1a3a, 2026-08-03): `environments/ryzen-9/hardening-script.ts:30-34,347-361`; `services/monitoring/prometheus/prometheus.yml:58-68`.
+- In-guest checks: cdc016ca (2026-09-14), 51031018 (2026-09-15) and 28e31c26 (2026-10-12). Tests: `environments/ryzen-9-live-ci-node.test.ts:44-56,78-129`, `ryzen-9-live-ci-tooling.test.ts:41-55`, `ryzen-9-live-ci-compaction.test.ts:25-34`. The vendored `force`: `vendor/zbc/modules/vm-provision/index.ts:84,134`.
+
+**Others**
+
+- cedarpad and agent-lab held identities on this daemon in the last run. Both are gone: cedarpad's `workspace` environment is no longer in its checkout, and ceo's script removes the three identities (`files/incus.sh:66-76`). agent-lab launched one throwaway guest by hand with the vendored `vm` unused; not counted.
+- ceo's `talos` and `kube-apply` run on these guests ([talos-kubernetes](./talos-kubernetes.md)).

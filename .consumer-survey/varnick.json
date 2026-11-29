@@ -237,5 +237,6 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
-  "escapeHatches": []
+  "escapeHatches": [],
+  "fetchError": "ssh ryzen-9 git -C ~/varnick rev-parse HEAD failed: fatal: cannot change to '/home/uptown/varnick': No such file or directory"
 }

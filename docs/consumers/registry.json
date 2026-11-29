@@ -14,7 +14,7 @@
       "instanceCount": 66,
       "ownModules": ["apt-packages", "claude-settings", "git-worktree", "github-runner", "incus-listener", "incus-project", "incus-trust", "prometheus-reload", "tailscale-acl", "tailscale-authkey", "tailscale-core", "tailscale-serve"],
       "tier": "driver",
-      "notes": "Local-only git repo, no remote — cannot receive a GitHub PR. Heaviest consumer and the origin of the host-exec/vm/incus module family. ~30 sibling worktrees (foundry-*) plus forge-releases/ snapshots; review the canonical checkout only. forge-release is gone from its modules since 2026-09-02."
+      "notes": "Retired: the repo is gone from ryzen-9 (confirmed 2026-11-29). The survey carries its 2026-10-19 findings forward (ef1d3e1), frozen at that date; they are history, and ceo now holds the tailscale and incus work that began here. Local-only git repo, no remote — cannot receive a GitHub PR. Heaviest consumer and the origin of the host-exec/vm/incus module family. ~30 sibling worktrees (foundry-*) plus forge-releases/ snapshots; review the canonical checkout only. forge-release is gone from its modules since 2026-09-02."
     },
     {
       "id": "cedarpad",
@@ -104,7 +104,7 @@
       "instanceCount": 0,
       "ownModules": ["client-account", "client-core", "client-domain", "client-preview"],
       "tier": "module-author",
-      "notes": "Local-only git repo, no remote. Its vendor/zbc is a hand copy, not a subtree — `git subtree add` could not reach zbc-core-v0.10.2 (its README.md:50-55) — so it has no update path. No environments or instances at all — pure module authoring. A per-client provisioning layer built on top of zbc; the strongest evidence for whatever composition primitive zbc is missing. Dormant: no commit since 2026-08-15. Not the same repo as varnick-app (Zabaca/varnick on GitHub)."
+      "notes": "Gone: the repo is no longer on ryzen-9 (2026-11-29) and is found nowhere else; the name now belongs to the app registered as varnick-app. The survey carries its 2026-10-19 findings forward (93d7243), frozen at that date, as history. Local-only git repo, no remote. Its vendor/zbc is a hand copy, not a subtree — `git subtree add` could not reach zbc-core-v0.10.2 (its README.md:50-55) — so it has no update path. No environments or instances at all — pure module authoring. A per-client provisioning layer built on top of zbc; the strongest evidence for whatever composition primitive zbc is missing. Dormant: no commit since 2026-08-15. Not the same repo as varnick-app (Zabaca/varnick on GitHub)."
     },
     {
       "id": "crux",
@@ -246,6 +246,32 @@
       "ownModules": ["turso", "vercel"],
       "tier": "consumer",
       "notes": "The only consumer outside the Zabaca org (artsmedia-dev/youbuzz), and zbc's origin: its CLI and module system (f1a4f99), turso and vercel were written on 2026-04-10/11, two weeks before zbc's first commit (42de911, 2026-04-24). Both match zbc revisions of 2026-04-29, so the survey calls them stale; zbc later deleted vercel (feee322, 2026-07-10); youbuzz's production environment still declares it as of its last readable commit. Its GitHub remote is not readable with our credentials, so it is surveyed off the local clone (last commit 2026-04-28), which may be behind."
+    },
+    {
+      "id": "radiolo",
+      "repo": "Zabaca/radiolo",
+      "access": "github",
+      "checkouts": ["mac:~/Projects/zabaca/radiolo"],
+      "mode": "subtree",
+      "vintage": "0.24.0 / zbc-core-v0.24.0 (2026-11-01)",
+      "environments": ["production", "preview"],
+      "instanceCount": 9,
+      "ownModules": [],
+      "tier": "consumer",
+      "notes": "Registered 2026-11-29 (snapshot fields are as of that date); found by scanning every Zabaca repo's tree for zbc.config.ts. Private repo, first commit 2026-09-22. Clean subtree at the newest core of any consumer. Production is a site and an admin Worker behind Access, a d1, a zone and four cloudflare-token instances; the preview environment declares nothing. Worktree radiolo-admin-calls on mac."
+    },
+    {
+      "id": "employee-hr",
+      "repo": "Zabaca/employee-hr",
+      "access": "github",
+      "checkouts": ["mac:~/Projects/zabaca/employee-hr"],
+      "mode": "copy",
+      "vintage": "0.23.1 (2026-10-22)",
+      "environments": ["production"],
+      "instanceCount": 2,
+      "ownModules": ["cloudflare"],
+      "tier": "consumer",
+      "notes": "Registered 2026-11-29 (snapshot fields are as of that date); found by the same scan. Private repo, first commit 2026-09-21. Copy mode vendored a month after lov made the same choice at the same CLI version. Two cloudflare instances (a site and its app) and nothing else under packages/infra/environments."
     },
     {
       "id": "zbc",

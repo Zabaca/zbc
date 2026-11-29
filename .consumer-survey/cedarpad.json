@@ -3,19 +3,9 @@
   "repo": "Zabaca/cedarpad",
   "mode": "subtree",
   "tier": "driver",
-  "ref": "f95b302ab3d71d5a0c146c9e0d687f53c81072d0",
-  "surveyedAt": "2026-10-19T14:12:13.435Z",
+  "ref": "aa55fa660682721aefb5a1e3ffd6ba024b525f1b",
+  "surveyedAt": "2026-11-29T21:00:28.247Z",
   "environments": {
-    "workspace": [
-      "ws-tunnel-run",
-      "ws-app",
-      "ws-provision",
-      "ws-service",
-      "ws",
-      "ws-tunnel",
-      "ws-access",
-      "ws-token"
-    ],
     "production": [
       "canvas",
       "canvas-email",
@@ -479,6 +469,7 @@
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
+  "apps": [],
   "escapeHatches": [
     {
       "file": "packages/infra/environments/preview/canvas.ts",

@@ -497,6 +497,30 @@ function fetchCheckout(c: Consumer): { dir: string; ref: string } {
   return { dir, ref }
 }
 
+/** The survey on disk for this consumer, when it is one that read the repo. */
+export function lastGoodSurvey(id: string, dir = WORK): Record<string, unknown> | undefined {
+  try {
+    const { fetchError: _, ...last } = JSON.parse(
+      fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'),
+    )
+    return Array.isArray(last.modules) ? last : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A test or a fixture is not a thing done outside zbc: it quotes the commands
+ * the real scripts run, and a fixture holds whatever the consumer's product
+ * holds. Scanned, they were 148 of ceo's 218 hatch lines, and they put lines of
+ * a private repo's mail and prompts into a file this repo publishes.
+ */
+export function isTestOrFixture(file: string): boolean {
+  return /(^|\/)(tests?|__tests__|fixtures?|__fixtures__|__snapshots__)\/|\.(test|spec)\.[cm]?[tj]sx?$/.test(
+    file,
+  )
+}
+
 function readTextFiles(root: string, subdirs: string[]): { path: string; content: string }[] {
   const out: { path: string; content: string }[] = []
   const walk = (dir: string) => {
@@ -506,7 +530,10 @@ function readTextFiles(root: string, subdirs: string[]): { path: string; content
       if (entry.isDirectory()) {
         if (entry.name === 'node_modules' || entry.name === '.git') continue
         walk(full)
-      } else if (/\.([cm]?[tj]s|json|ya?ml|sh)$/.test(entry.name)) {
+      } else if (
+        /\.([cm]?[tj]s|json|ya?ml|sh)$/.test(entry.name) &&
+        !isTestOrFixture(path.relative(root, full))
+      ) {
         out.push({ path: path.relative(root, full), content: fs.readFileSync(full, 'utf8') })
       }
     }
@@ -821,7 +848,17 @@ function main() {
         escapeHatches: findEscapeHatches(readTextFiles(checkout, hatchDirs(c.root)), ours),
       }
     } catch (err) {
-      survey = { id: c.id, error: String(err instanceof Error ? err.message : err) }
+      const error = String(err instanceof Error ? err.message : err)
+      // A consumer that cannot be read today keeps the last survey that could read it,
+      // marked with why: an unreachable repo otherwise drops out of every case it is
+      // evidence for, and the run still prints its totals as if nothing happened.
+      const last = lastGoodSurvey(c.id)
+      survey = last ? { ...last, fetchError: error } : { id: c.id, error }
+      console.error(
+        last
+          ? `  ${c.id}: unreadable, kept the survey of ${String(last.surveyedAt).slice(0, 10)} (${error})`
+          : `  ${c.id}: unreadable, no earlier survey to keep (${error})`,
+      )
     }
     fs.writeFileSync(path.join(WORK, `${c.id}.json`), `${JSON.stringify(survey, null, 2)}\n`)
     rollup.push(survey)
