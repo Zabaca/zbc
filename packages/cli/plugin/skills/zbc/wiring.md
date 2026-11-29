@@ -101,8 +101,17 @@ the worker when the PR closes.
   image on deploy. It does not replace a running instance.
 - `deployIdVar: 'DEPLOY_ID'` injects the deployed commit as a var, so the
   payload can tell that a deploy happened and recycle itself.
+- `deployCheck: { path: '/api/health' }` makes the apply prove the deploy is
+  what answers: it GETs the path on the deployed Worker until the body contains
+  the `deployIdVar` value twice in a row, and fails after `timeoutMs` (180 s)
+  with the last answer it saw. Needs `deployIdVar`, and a handler at that path
+  that returns the var. Set `origin` when the hostname is a `custom_domain` in
+  the Worker's own wrangler config (then `deployUrl` is empty), and `headers`
+  (a literal or `{ secret: '<key>' }`) when the path sits behind a token. Do
+  not write a polling script after `zbc apply`; this is that script. The id is
+  also the `deployId` output.
 
-Use both when the image matters.
+Use the first two when the image matters.
 
 ## Other modules
 
