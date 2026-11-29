@@ -7,6 +7,7 @@
 // by a test asserting it stays unimported — which is also outside the graph,
 // the decrypted secrets, and the imports edge that the act needs.
 
+import * as path from 'node:path'
 import type { ApplyContext, ModuleInstance } from '../../templates/infra/src/types'
 import type { InstanceRunOptions } from './apply'
 import { discoverInstances } from './discover'
@@ -14,7 +15,7 @@ import { applyImportsEagerly, withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { resolveOrder } from './resolve'
 import { createSecretOutputRegistry, redactError } from './secret-outputs'
-import { loadSecrets } from './secrets'
+import { loadSecrets, writeSecrets } from './secrets'
 
 export interface RunActionOptions extends InstanceRunOptions {
   /** The instance to act on. Required — an action is never fanned out. */
@@ -25,6 +26,12 @@ export interface RunActionOptions extends InstanceRunOptions {
   confirmed?: boolean
   /** Where the instances came from, for error messages. */
   envLabel?: string
+  /**
+   * Writes one key of the environment's secrets.yaml. With it, the action's
+   * body may call `ctx.storeSecret`; without it, that call throws as it does in
+   * an apply (ADR-0023).
+   */
+  storeSecret?: (key: string, value: string) => Promise<void>
 }
 
 /** One action as `zbc run` and `zbc list` report it. */
@@ -134,7 +141,20 @@ export async function runAction(
       instance,
       runOpts,
       outputs,
-      { onDemand: true, asker },
+      {
+        onDemand: true,
+        asker,
+        ...(opts.storeSecret
+          ? {
+              storeSecret: async (key: string, value: string) => {
+                // Before the write: a value that fails to store is as much a
+                // credential in the error that says so as one that did not.
+                registry.recordValue(`secrets.yaml ${key}`, value)
+                await opts.storeSecret?.(key, value)
+              },
+            }
+          : {}),
+      },
       (ctx: ApplyContext) => action.run(validatedConfig, ctx),
     )
   } catch (err) {
@@ -151,7 +171,19 @@ export async function runEnvironmentAction(
 ): Promise<void> {
   const instances = await discoverInstances(envDir)
   const secrets = await loadSecrets(envDir)
-  await runAction(instances, { ...opts, secrets, projectRoot, envLabel: envDir })
+  const file = path.relative(projectRoot, path.join(envDir, 'secrets.yaml'))
+  await runAction(instances, {
+    ...opts,
+    secrets,
+    projectRoot,
+    envLabel: envDir,
+    async storeSecret(key, value) {
+      await writeSecrets(projectRoot, envDir, { [key]: value }, { valueViaStdin: true })
+      // The one thing the operator has to do next, said where they will see it:
+      // a stored secret that is not committed is lost with this checkout.
+      console.log(`  Stored ${key} in ${file}. Commit that file.`)
+    },
+  })
 }
 
 /** The I/O half of "what can this instance do": no secrets, no provider, no run. */

@@ -174,6 +174,28 @@ action's body can be re-entered once per import it discovers, so resolve every
 `ctx.output` before the first side effect. Irreversible actions get their
 imports applied up front.
 
+**A credential the provider shows once** (a service token's secret, a key
+pair) is minted and stored by an action, never by `apply`:
+
+```ts
+actions: {
+  mint: {
+    description: 'Create the service token and store its secret',
+    async run(config, ctx) {
+      const { clientSecret } = await createToken(/* … */)
+      await ctx.storeSecret(config.secretKey, clientSecret)  // into this env's secrets.yaml, via sops
+    },
+  },
+},
+secretOutputs: { /* none: apply emits no credential */ },
+```
+
+`apply` then reads `ctx.secret(config.secretKey)` and verifies it. Calling
+`ctx.storeSecret` from `apply`, `destroy` or a probe throws. Do not shell out
+to `sops` from a module, and do not print the value for the operator to copy.
+In a test, `createTestContext({ action: true })` records what was stored in
+`ctx.secretsStored`.
+
 ### 6. Write `registry.json`
 
 ```json

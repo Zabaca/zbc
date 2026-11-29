@@ -1,6 +1,5 @@
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   decryptSubmission,
   decryptWithDocumentKey,
@@ -14,7 +13,7 @@ import {
 import { resolveSecret } from '../../templates/infra/src/context'
 import { applyEnvironment } from '../engine/apply'
 import { discoverInstances } from '../engine/discover'
-import { loadSecrets } from '../engine/secrets'
+import { loadSecrets, writeSecrets } from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 
@@ -38,70 +37,6 @@ function tryOpenBrowser(url: string): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-/**
- * Merge `values` into the environment's secrets.yaml. With a `.sops.yaml` at
- * the project root, writes go through sops so plaintext never lands on disk:
- * `sops set` per key into an existing encrypted file, or a stdin-piped
- * `sops -e` (with --filename-override so creation rules match) to create one.
- * Without `.sops.yaml`, falls back to plain YAML (development mode, mirroring
- * loadSecrets).
- */
-async function writeSecrets(
-  projectRoot: string,
-  envDir: string,
-  values: Record<string, string>,
-): Promise<void> {
-  const secretsPath = path.join(envDir, 'secrets.yaml')
-  const file = Bun.file(secretsPath)
-  const exists = await file.exists()
-  const hasSopsConfig = await Bun.file(path.join(projectRoot, '.sops.yaml')).exists()
-
-  if (!hasSopsConfig) {
-    const existing = exists ? (parseYaml(await file.text()) ?? {}) : {}
-    await Bun.write(secretsPath, stringifyYaml({ ...existing, ...values }))
-    return
-  }
-
-  const alreadyEncrypted = exists && parseYaml(await file.text())?.sops
-  if (alreadyEncrypted) {
-    for (const [key, value] of Object.entries(values)) {
-      const proc = Bun.spawnSync(
-        ['sops', 'set', secretsPath, `["${key}"]`, JSON.stringify(value)],
-        { cwd: projectRoot, stderr: 'pipe' },
-      )
-      if (proc.exitCode !== 0) {
-        throw new Error(`sops set failed for ${key}: ${proc.stderr.toString()}`)
-      }
-    }
-    return
-  }
-
-  // Missing (or plain, pre-sops) file: merge in memory, encrypt via stdin so
-  // plaintext never touches the filesystem.
-  const existing = exists ? (parseYaml(await file.text()) ?? {}) : {}
-  const plaintext = stringifyYaml({ ...existing, ...values })
-  const proc = Bun.spawnSync(
-    [
-      'sops',
-      '--config',
-      path.join(projectRoot, '.sops.yaml'),
-      '--filename-override',
-      secretsPath,
-      '-e',
-      '--input-type',
-      'yaml',
-      '--output-type',
-      'yaml',
-      '/dev/stdin',
-    ],
-    { cwd: projectRoot, stdin: new TextEncoder().encode(plaintext), stderr: 'pipe' },
-  )
-  if (proc.exitCode !== 0) {
-    throw new Error(`sops encrypt failed: ${proc.stderr.toString()}`)
-  }
-  await Bun.write(secretsPath, proc.stdout)
 }
 
 /**
