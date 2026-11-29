@@ -6,8 +6,8 @@ so regenerate rather than edit, with evidence in `.consumer-survey/`. **Run
 2026-11-29**, zbc main at `a38b837`: 21 consumers registered, 2 added this run
 (radiolo, employee-hr, found by scanning every repository's tree for
 `zbc.config.ts`), 20 surveyed with zbc as the baseline. foundry is retired and
-varnick's checkout could not be found on its host on 2026-11-29; both are
-carried frozen at 2026-10-19. 18 per-consumer reports, each
+varnick, the module-authoring repo and not the app registered as varnick-app,
+is gone from its host; both are carried frozen at 2026-10-19. 18 per-consumer reports, each
 adversarially verified: 166 findings checked, 110 amendments, 24 findings added
 by verifiers.
 

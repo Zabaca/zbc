@@ -104,7 +104,7 @@
       "instanceCount": 0,
       "ownModules": ["client-account", "client-core", "client-domain", "client-preview"],
       "tier": "module-author",
-      "notes": "Unreadable since 2026-11-29: ~/varnick is gone from ryzen-9, so the survey carries its 2026-10-19 findings forward (93d7243) and they are frozen at that date. Local-only git repo, no remote. Its vendor/zbc is a hand copy, not a subtree — `git subtree add` could not reach zbc-core-v0.10.2 (its README.md:50-55) — so it has no update path. No environments or instances at all — pure module authoring. A per-client provisioning layer built on top of zbc; the strongest evidence for whatever composition primitive zbc is missing. Dormant: no commit since 2026-08-15. Not the same repo as varnick-app (Zabaca/varnick on GitHub)."
+      "notes": "Gone: the repo is no longer on ryzen-9 (2026-11-29) and is found nowhere else; the name now belongs to the app registered as varnick-app. The survey carries its 2026-10-19 findings forward (93d7243), frozen at that date, as history. Local-only git repo, no remote. Its vendor/zbc is a hand copy, not a subtree — `git subtree add` could not reach zbc-core-v0.10.2 (its README.md:50-55) — so it has no update path. No environments or instances at all — pure module authoring. A per-client provisioning layer built on top of zbc; the strongest evidence for whatever composition primitive zbc is missing. Dormant: no commit since 2026-08-15. Not the same repo as varnick-app (Zabaca/varnick on GitHub)."
     },
     {
       "id": "crux",
