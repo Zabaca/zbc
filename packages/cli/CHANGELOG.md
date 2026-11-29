@@ -41,6 +41,13 @@ until you add the three exports or pass `--overwrite-edits`.
 No instance needs changing: `apiToken` is optional on `r2`, `queue`, `d1` and
 `cloudflare-email`, and every form accepted before still is.
 
+### `cloudflare` can prove a deploy is what answers
+
+Nothing to change in an existing instance. If you poll a health path after
+`zbc apply` to see the new commit, `deployCheck: { path }` beside `deployIdVar`
+now does it inside the apply and fails the apply when the Worker never names
+the deploy. The module also emits `deployId`.
+
 ## 0.26.0
 
 ### `zbc init` no longer writes `.claude/settings.json` into an existing repo

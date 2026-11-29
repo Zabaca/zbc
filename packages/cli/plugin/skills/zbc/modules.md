@@ -15,7 +15,7 @@ together with the modules it deploys through.
 
 | Name | Kind | Converges | Outputs | Credential |
 | --- | --- | --- | --- | --- |
-| `cloudflare` | module | Deploys a Worker from a package's own `wrangler.jsonc` (assets, Durable Objects, Containers). The only *deploy* module. See [wiring.md](wiring.md) | `deployUrl`, `workerName` | `CLOUDFLARE_API_TOKEN`, or `apiToken: { from, output }` |
+| `cloudflare` | module | Deploys a Worker from a package's own `wrangler.jsonc` (assets, Durable Objects, Containers). The only *deploy* module. See [wiring.md](wiring.md) | `deployUrl`, `workerName`, `deployId` | `CLOUDFLARE_API_TOKEN`, or `apiToken: { from, output }` |
 | `cloudflare-token` | module | Mints a scoped account-owned API token from a root token. R2 S3 credentials come with it. Has a readiness probe | `tokenId`, `tokenValue`*, `s3AccessKeyId`, `s3SecretAccessKey`* | `CLOUDFLARE_ROOT_TOKEN` (`rootTokenSecret`) |
 | `cloudflare-zone` | module | A zone's DNS records (authoritative, deletes gated) and settings (forward-only); creates the zone itself with `createIfAbsent` | `zoneId`, `zoneName`, `zoneStatus`, `zoneCreated`, `nameServers` (array), counts | `apiToken` ref, required |
 | `cloudflare-tunnel` | module | A remotely-managed tunnel, its ingress and DNS records | `tunnelId`, `runToken`, `hostnames` | `apiToken`, required: a ref or `{ secret }` |
