@@ -87,11 +87,11 @@ function brightwaterEverything() {
       access: {
         space: { application: 'space.brightwater.test', policy: 'space.brightwater.test allowed people' },
         forms: { application: 'space.brightwater.test/forms', policy: 'space.brightwater.test/forms allowed people' },
-        agent: { application: 'space.brightwater.test/agent/inbox', token: 'brightwater inbox agent' },
-        telegram: { application: 'space.brightwater.test/agent/telegram', token: 'brightwater bridge' },
-        texts: { application: 'space.brightwater.test/agent/texts', token: 'brightwater texts bridge' },
-        clients: { application: 'space.brightwater.test/agent/clients', token: 'brightwater clients' },
-        leads: { application: 'space.brightwater.test/agent/leads', token: 'brightwater leads' },
+        agent: { application: 'space.brightwater.test/agent/inbox', token: 'brightwater inbox agent', secret: 'BRIGHTWATER_AGENT_DOOR_SECRET' },
+        telegram: { application: 'space.brightwater.test/agent/telegram', token: 'brightwater bridge', secret: 'BRIGHTWATER_TELEGRAM_DOOR_SECRET' },
+        texts: { application: 'space.brightwater.test/agent/texts', token: 'brightwater texts bridge', secret: 'BRIGHTWATER_TEXTS_DOOR_SECRET' },
+        clients: { application: 'space.brightwater.test/agent/clients', token: 'brightwater clients', secret: 'BRIGHTWATER_CLIENTS_DOOR_SECRET' },
+        leads: { application: 'space.brightwater.test/agent/leads', token: 'brightwater leads', secret: 'BRIGHTWATER_LEADS_DOOR_SECRET' },
         guests: { ...DOORS, booking: BOOKING },
       },
       secrets: {
@@ -197,10 +197,11 @@ describe('an invented company’s pair makes a whole install', () => {
     // The leads door's audience and token id reach the Worker from its own application, as the Clients door's do.
     expect(JSON.stringify(space)).toContain('CF_ACCESS_AUD_LEADS')
     expect(JSON.stringify(space)).toContain('LEADS_ACCESS_CLIENT_ID')
-    // The doors' token names are the install file's, each machine its own, found by name and never rotated from here.
-    for (const [instance, token] of [['agentAccess', 'brightwater inbox agent'], ['telegramAccess', 'brightwater bridge'], ['textsAccess', 'brightwater texts bridge'], ['clientsAccess', 'brightwater clients'], ['leadsAccess', 'brightwater leads']] as const) {
-      const c = made.instances[instance]?.config as { serviceTokenName: string; rotate: boolean; emails: string[]; sessionDuration: string }
-      expect([c.serviceTokenName, c.rotate, c.emails, c.sessionDuration]).toEqual([token, false, [], '0s'])
+    // The doors' token names and the names their secrets are held under are the install file's, each machine its own. Nothing here rotates one: that key is gone from the instance.
+    for (const [instance, token, secret] of [['agentAccess', 'brightwater inbox agent', 'BRIGHTWATER_AGENT_DOOR_SECRET'], ['telegramAccess', 'brightwater bridge', 'BRIGHTWATER_TELEGRAM_DOOR_SECRET'], ['textsAccess', 'brightwater texts bridge', 'BRIGHTWATER_TEXTS_DOOR_SECRET'], ['clientsAccess', 'brightwater clients', 'BRIGHTWATER_CLIENTS_DOOR_SECRET'], ['leadsAccess', 'brightwater leads', 'BRIGHTWATER_LEADS_DOOR_SECRET']] as const) {
+      const c = made.instances[instance]?.config as { serviceTokenName: string; serviceTokenSecret: string; rotate?: boolean; emails: string[]; sessionDuration: string }
+      expect([c.serviceTokenName, c.serviceTokenSecret, c.emails, c.sessionDuration]).toEqual([token, secret, [], '0s'])
+      expect(c.rotate).toBeUndefined()
     }
     // The queue and its consumer are one name, from one file, and its subscriptions are on the mailboxes' sending domains.
     expect((made.instances.deliveryReports?.config as { queueName: string }).queueName).toBe('brightwater-delivery')
@@ -273,7 +274,7 @@ describe('an install file that does not fit its declaration is refused, with eve
   })
 
   test('and a part for a feature that is off is refused, so a stale name never lingers', () => {
-    const f = brightwaterFile({ gmail: { pushServiceAccount: 'inbox-push@brightwater-mail-1.iam.gserviceaccount.com' }, deliveryReports: [], access: { ...brightwaterFile().access, agent: { application: 'a', token: 't' } } })
+    const f = brightwaterFile({ gmail: { pushServiceAccount: 'inbox-push@brightwater-mail-1.iam.gserviceaccount.com' }, deliveryReports: [], access: { ...brightwaterFile().access, agent: { application: 'a', token: 't', secret: 'BRIGHTWATER_AGENT_DOOR_SECRET' } } })
     const said = problems(f)
     expect(said).toContain('gmail: only where the gmail switch is on')
     expect(said).toContain('deliveryReports: only where the declaration lists a business mailbox')
@@ -288,9 +289,11 @@ describe('an install file that does not fit its declaration is refused, with eve
     shared.access.telegram.token = shared.access.agent.token
     shared.access.telegram.application = shared.access.agent.application
     shared.access.texts.token = shared.access.telegram.token
+    shared.access.clients.secret = shared.access.leads.secret
     shared.rateLimits.auth = shared.rateLimits.public
     const said = problems(shared, d)
     expect(said).toContain('each machine door has a token of its own')
+    expect(said).toContain('each machine door keeps its token\'s secret under a name of its own')
     expect(said).toContain('two applications have the same name')
     expect(said).toContain('the two limits need two namespace ids')
   })

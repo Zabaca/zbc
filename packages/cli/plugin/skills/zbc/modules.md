@@ -19,7 +19,7 @@ together with the modules it deploys through.
 | `cloudflare-token` | module | Mints a scoped account-owned API token from a root token. R2 S3 credentials come with it. Has a readiness probe | `tokenId`, `tokenValue`*, `s3AccessKeyId`, `s3SecretAccessKey`* | `CLOUDFLARE_ROOT_TOKEN` (`rootTokenSecret`) |
 | `cloudflare-zone` | module | A zone's DNS records (authoritative, deletes gated) and settings (forward-only); creates the zone itself with `createIfAbsent` | `zoneId`, `zoneName`, `zoneStatus`, `zoneCreated`, `nameServers` (array), counts | `apiToken` ref, required |
 | `cloudflare-tunnel` | module | A remotely-managed tunnel, its ingress and DNS records | `tunnelId`, `runToken`, `hostnames` | `apiToken`, required: a ref or `{ secret }` |
-| `cloudflare-access` | module | A Zero Trust application and its allow / service-auth policies, or a bypass for a path whose Worker authenticates every request itself | `appId`, `aud`, `teamDomain`, `clientId`, `clientSecret`, … | `apiToken` ref, or `apiToken: { secret }` |
+| `cloudflare-access` | module | A Zero Trust application and its allow / service-auth policies, or a bypass for a path whose Worker authenticates every request itself | `appId`, `aud`, `teamDomain`, `clientId`, … | `apiToken` ref, or `apiToken: { secret }` |
 | `cloudflare-email` | module | Email Service for a domain (beta): sending (SPF/DKIM/DMARC) and inbound routing rules | `domain`, `addresses`, `dnsStatus`, … | `CLOUDFLARE_API_TOKEN` (extra Email scopes), or `apiToken` |
 | `d1` | module | A D1 database, a versioned history (`migrationsDir`, wrangler's migrator) and idempotent schema (`statements`, `additiveColumns`). Has a readiness probe | `databaseName`, `databaseId` | `CLOUDFLARE_API_TOKEN` (D1: Edit), or `apiToken` |
 | `r2` | module | An R2 bucket | `bucketName` | `CLOUDFLARE_API_TOKEN` (R2 Storage: Edit), or `apiToken` |
@@ -30,6 +30,15 @@ together with the modules it deploys through.
 
 A credential marked "`apiToken` ref" comes from a `cloudflare-token` instance
 that this instance imports: `apiToken: { from: '<token instance>', output: 'tokenValue' }`.
+`cloudflare-access` with `serviceTokenName` needs `serviceTokenSecret`, the
+`secrets.yaml` key its client secret is kept under. An apply never creates or
+rotates that token and prints no secret: `zbc run <env> <instance> mint`
+creates it and stores the secret under that key, and
+`zbc run <env> <instance> rotate --yes` replaces it. Commit `secrets.yaml`
+after either. A Worker that calls the protected app takes the secret by its
+key in `workerSecrets`; there is no `clientSecret` output. Do not scrape an
+apply's log for it.
+
 `cloudflare-access` and `cloudflare-tunnel` also take
 `apiToken: { secret: '<key>' }`, a key of `secrets.yaml`, for an environment
 that mints no tokens.
