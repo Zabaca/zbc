@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { readStamp, STAMP_FILE, vendorVintage, writeStamp } from './vendor-stamp'
+import { cliBehindEngine, readStamp, STAMP_FILE, vendorVintage, writeStamp } from './vendor-stamp'
 
 /**
  * The vintage seam: what a project's stamp + its detected distribution mode
@@ -118,5 +118,24 @@ describe('prerelease CLI builds', () => {
       stamp: { mode: 'subtree', cliVersion: '0.15.0', coreRef: 'zbc-core-v0.15.0', vendoredAt: '' },
     })
     expect(v.warnings.length).toBeGreaterThan(0)
+  })
+})
+
+describe('cliBehindEngine: an action is refused under a CLI older than the vendored engine', () => {
+  const stamp = (cliVersion: string) => ({ mode: 'copy' as const, cliVersion, vendoredAt: '' })
+
+  test('an older CLI is refused, with the version to run named', () => {
+    const why = cliBehindEngine({ cliVersion: '0.27.0', stamp: stamp('0.29.0') })
+    expect(why).toContain('zbc v0.27.0 is older than the engine')
+    expect(why).toContain('bunx @zabaca/zbc@0.29.0 run')
+  })
+
+  test('the same or a newer CLI, an unstamped project and this repo itself are not', () => {
+    expect(cliBehindEngine({ cliVersion: '0.29.0', stamp: stamp('0.29.0') })).toBeNull()
+    expect(cliBehindEngine({ cliVersion: '0.30.0', stamp: stamp('0.29.0') })).toBeNull()
+    expect(cliBehindEngine({ cliVersion: '0.27.0', stamp: null })).toBeNull()
+    expect(
+      cliBehindEngine({ cliVersion: '0.27.0', stamp: stamp('0.29.0'), engineIsLinked: true }),
+    ).toBeNull()
   })
 })

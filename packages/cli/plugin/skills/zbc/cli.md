@@ -110,7 +110,9 @@ zbc run <env> <instance> [action] [--yes]
 With no action, lists the actions the instance's module declares. With one,
 runs that action alone: it is never part of `apply` or `destroy`, it does not
 apply the instance itself, and it emits nothing. An `irreversible` action is
-refused without `--yes` before anything is applied.
+refused without `--yes` before anything is applied. An action is also refused
+when the CLI is older than the version `.zbc-vendor.json` records, since the CLI
+is what stores a minted secret: run it as `bunx @zabaca/zbc@<that version> run …`.
 
 ## Inspect
 
