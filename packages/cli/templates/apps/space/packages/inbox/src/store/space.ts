@@ -938,7 +938,7 @@ export class SpaceStore extends AssistStore {
     >()
     for (const r of this.sql
       .exec(
-        `SELECT c.id AS id, c.mailbox_id IS NOT NULL AS has_mailbox, c.telegram_kind AS telegram_kind,
+        `SELECT c.id AS id, c.mailbox_id IS NOT NULL AS has_mailbox, c.telegram_kind AS telegram_kind, c.text_kind AS text_kind,
                 CASE WHEN c.telegram_kind = 'group' THEN EXISTS (
                   SELECT 1 FROM message a
                    WHERE a.conversation_id = c.id AND a.direction = 'in' AND a.telegram_to_me = 1 AND a.deleted_at IS NULL AND a.status NOT IN ${PENDING}
@@ -962,10 +962,11 @@ export class SpaceStore extends AssistStore {
         at: textOrNull(r.at),
         through: Number(r.through),
         // A Telegram chat is answered through the bridge, one-to-one or in a group; a channel is one the owner follows and has no reply box, so a draft on it is a hand draft.
-        // A text is answered by hand until sending comes (a draft on a text chat is a hand draft: Copy words, Mark sent), so no reply box offers a Send the inbox could not make.
+        // A text chat with one person is answered through the texts bridge; a business sender's chat (a short code, a named sender, a business chat) cannot be answered, and a group is not carried yet, so a draft
+        // on either is a hand draft (Copy words, Mark sent) and no reply box offers a Send the inbox could not make.
         canReply:
           Number(r.has_mailbox) === 1 &&
-          r.mailbox_kind !== 'texts' &&
+          (r.mailbox_kind === 'texts' ? r.text_kind === 'person' : true) &&
           !(r.mailbox_kind === 'telegram' && r.telegram_kind === 'channel'),
         telegramChat: r.telegram_kind === 'group' || r.telegram_kind === 'channel' ? r.telegram_kind : null,
         needsReply: r.needs_reply === null || r.needs_reply === undefined ? null : Number(r.needs_reply) === 1,

@@ -76,6 +76,7 @@ import {
 } from '../owner-words'
 import { ALL_MAIL, CLEF_JUNK_THRESHOLD, canSee, deviceOwnerOf, isBulk, type MailScope } from '../queue'
 import { TELEGRAM_CAPTION_MAX, TELEGRAM_TEXT_MAX } from '../telegram/wire'
+import { TEXTS_SEND_MAX } from '../texts/wire'
 import {
   AGENT_PREFIX,
   type AttachmentInfo,
@@ -132,7 +133,7 @@ import {
   textOrNull,
 } from './store'
 import type { PictureFacts, SendPicture, TelegramChatFacts } from './telegram'
-import { TextsStore } from './texts'
+import { type OwedTextSend, TextsStore, type TextsTarget } from './texts'
 
 /** What a message from Gmail is stored as; see MessageStatus for why `sent`. */
 const RECEIVED_STATUS = 'sent'
@@ -321,6 +322,25 @@ export interface TelegramSendPlan {
 }
 
 /**
+ * A send as a text, as the owner, through the texts bridge: into the one-to-one chat the draft is on, or to the number it is to when it is on no conversation. Nothing is composed here and nothing is called: the claim stores
+ * the send as owed (a repeat key made with it), the bridge takes it on its next work request that says it sends, once, and reports what the phone said. Plain text only, the draft's words trimmed.
+ */
+export interface TextsSendPlan {
+  transport: 'texts'
+  id: string
+  rev: number
+  /** The texts mailbox. */
+  mailboxId: string
+  /** The chat it goes into, as the wire spells it; null for a send to a number the space holds no conversation of. */
+  chatId: string | null
+  /** The number (E.164) of a send with no chat yet; null for a send into a chat. */
+  to: string | null
+  body: string
+  at: string
+  instruction: SendInstruction | null
+}
+
+/**
  * A send through the mail server over JMAP, as the mailbox's own address: into the server's thread when it is a reply, under a Message-ID of the inbox's own that the
  * claim records (the server keeps the header it is given, and the copy it files in Sent carries it, which is how a send whose answer was lost is recognised later), with the reply headers Cloudflare's plan carries.
  */
@@ -344,7 +364,7 @@ interface SendFacts {
   recipients: { to: string; cc: string[] }
 }
 
-export type SendPlan = GmailSendPlan | CloudflareSendPlan | JmapSendPlan | TelegramSendPlan
+export type SendPlan = GmailSendPlan | CloudflareSendPlan | JmapSendPlan | TelegramSendPlan | TextsSendPlan
 
 /** Where one attachment of a stored message is to be found (`attachmentRef`): in Gmail, or in the kept copy in the raw-mail bucket. */
 export interface AttachmentRef {
@@ -459,6 +479,14 @@ function deviceFrom(r: Record<string, unknown>): Device {
     failed: Number(r.failed ?? 0),
   }
 }
+
+/** What a press on a draft already being sent says: how long is too long, and where to check. */
+const alreadySendingWords = (telegram: boolean, texts: boolean): string =>
+  texts
+    ? 'This text is already being sent. If it has been like this for more than a few minutes, the phone never said whether it went out: check your phone.'
+    : telegram
+      ? 'This message is already being sent on Telegram. If it has been like this for more than five minutes, Telegram never said whether it went out: check Telegram.'
+      : 'This message is already being sent. If it has been like this for more than a minute, Gmail never said whether it went out: check Gmail Sent (or the mailbox’s Sent, for a mailbox on the mail server).'
 
 export class MailStore extends TextsStore {
   // ─── the mailbox ─────────────────────────────────────────────────────
@@ -1841,6 +1869,7 @@ export class MailStore extends TextsStore {
     if (via.kind === 'telegram') return this.planTelegramSend(msg, via.chat, input, instruction, attaching)
     // A picture goes on Telegram only: any other transport that is handed one (it never is: the Mailroom refuses files there first) sends nothing.
     if (attaching !== null) return fail(422, 'A picture goes out on Telegram only. Nothing was sent.')
+    if (via.kind === 'texts') return this.planTextsSend(msg, via.target, input, instruction, actor)
     const sendable = this.checkSendable(msg, input.rev)
     if (!sendable.ok) return sendable
     // For Claude: the draft is the one the owner agreed to. Their instruction covers it as it stood, so a draft anybody but Claude
@@ -1957,10 +1986,14 @@ export class MailStore extends TextsStore {
     | { kind: 'gmail'; mailboxId: string | null }
     | { kind: 'cloudflare'; sender: CloudflareSender }
     | { kind: 'jmap'; sender: CloudflareSender }
-    | { kind: 'telegram'; chat: TelegramChatFacts } {
+    | { kind: 'telegram'; chat: TelegramChatFacts }
+    | { kind: 'texts'; target: TextsTarget } {
     // A draft on a Telegram conversation goes out through the bridge. One on no conversation has no chat to go to and is a hand draft.
     const chat = msg.conversationId ? this.telegramChatOf(msg.conversationId) : null
     if (chat) return { kind: 'telegram', chat }
+    // A text goes out through the texts bridge: into the one-to-one text chat it is on, or to the number it is to when it is on no conversation. Any other text draft is a hand draft.
+    const target = this.textsTargetOf(msg)
+    if (target) return { kind: 'texts', target }
     // A mailbox on the install's own mail server: the draft goes out through the server's submission, as that mailbox, and never through anyone else's.
     const jmap = msg.conversationId ? this.jmapSenderOf(msg.conversationId) : this.jmapSenderOfMessage(msg.id)
     if (jmap) return { kind: 'jmap', sender: jmap }
@@ -1978,7 +2011,7 @@ export class MailStore extends TextsStore {
   }
 
   /** Which way a draft's send goes, decided before anything else (the Mailroom branches on it). Gmail for a draft that is not found. */
-  sendTransportOf(id: string): 'gmail' | 'cloudflare' | 'jmap' | 'telegram' {
+  sendTransportOf(id: string): 'gmail' | 'cloudflare' | 'jmap' | 'telegram' | 'texts' {
     const msg = this.message(id)
     return msg ? this.sendVia(msg).kind : 'gmail'
   }
@@ -2215,18 +2248,17 @@ export class MailStore extends TextsStore {
    * draft (status AND direction, because mail that came in is also stored as `sent`), an
    * email, unchanged since it was shown, with a subject, a body and no em dash.
    */
-  private checkSendable(msg: MessageRow, rev: number | null, telegram = false, withPicture = false): Result<null> {
+  private checkSendable(
+    msg: MessageRow,
+    rev: number | null,
+    telegram = false,
+    withPicture = false,
+    texts = false,
+  ): Result<null> {
     if (msg.direction !== 'out') {
       return fail(409, 'That message came in; it is not a draft, and there is nothing to send.')
     }
-    if (msg.status === 'sending') {
-      return fail(
-        409,
-        telegram
-          ? 'This message is already being sent on Telegram. If it has been like this for more than five minutes, Telegram never said whether it went out: check Telegram.'
-          : 'This message is already being sent. If it has been like this for more than a minute, Gmail never said whether it went out: check Gmail Sent (or the mailbox’s Sent, for a mailbox on the mail server).',
-      )
-    }
+    if (msg.status === 'sending') return fail(409, alreadySendingWords(telegram, texts))
     if (msg.status === 'sent') return fail(409, 'This message was already sent. Nothing was sent again.')
     if (msg.status !== 'draft') return fail(409, 'Only a draft can be sent.')
     // A draft has no Gmail id. One that does is already in Gmail, whatever its status says.
@@ -2239,7 +2271,7 @@ export class MailStore extends TextsStore {
         'A Telegram message goes in the chat it answers, and this draft is on none. Send it yourself in Telegram, then press Mark sent.',
       )
     }
-    if (msg.kind !== 'email' && !telegram) {
+    if (msg.kind !== 'email' && !telegram && !texts) {
       return fail(422, 'The inbox sends email only. Copy this one, send it yourself, and press Mark sent.')
     }
     if (rev === null || !Number.isInteger(rev))
@@ -2247,10 +2279,16 @@ export class MailStore extends TextsStore {
     if (rev !== msg.rev) {
       return fail(409, 'The draft was changed after you last saw it, so nothing was sent. It is shown as it is now.')
     }
-    // A Telegram message has no subject: plain text, the draft's body byte for byte, at most what Telegram takes in one message.
-    const subject = telegram ? '' : msg.subject.trim()
+    return this.checkSendWords(msg, telegram, texts, withPicture)
+  }
+
+  /** The words of a send: a subject for mail only, words that are there and not past what the transport takes, and no em dash. */
+  private checkSendWords(msg: MessageRow, telegram: boolean, texts: boolean, withPicture: boolean): Result<null> {
+    // A Telegram message has no subject: plain text, the draft's body byte for byte, at most what Telegram takes in one message. A text has none either: its words, trimmed, at most `TEXTS_SEND_MAX`.
+    const plain = telegram || texts
+    const subject = plain ? '' : msg.subject.trim()
     const body = telegram ? msg.body : msg.body.trim()
-    if (!telegram && subject === '') return fail(422, 'Add a subject before sending.')
+    if (!plain && subject === '') return fail(422, 'Add a subject before sending.')
     // Words are needed, except under a picture, which can speak for itself.
     if (body.trim() === '' && !withPicture) return fail(422, 'There is nothing in the body to send.')
     if (telegram && withPicture && body.length > TELEGRAM_CAPTION_MAX) {
@@ -2266,13 +2304,16 @@ export class MailStore extends TextsStore {
         `Telegram takes at most ${TELEGRAM_TEXT_MAX} characters in a message. Shorten it, or send it yourself in Telegram.`,
       )
     }
-    if (!telegram && body.length > MAX_SEND_BODY) {
+    if (texts && body.length > TEXTS_SEND_MAX) {
+      return fail(422, `A text goes out at most ${TEXTS_SEND_MAX} characters long. Shorten it. Nothing was sent.`)
+    }
+    if (!plain && body.length > MAX_SEND_BODY) {
       return fail(422, `The body is longer than the inbox sends (${MAX_SEND_BODY} characters).`)
     }
     if ((subject + body).includes(EM_DASH)) {
       return fail(
         422,
-        telegram
+        plain
           ? 'Remove the em dash from the message before sending: it reads as machine-written.'
           : 'Remove the em dash from the subject and body before sending: it reads as machine-written.',
       )
@@ -2359,6 +2400,60 @@ export class MailStore extends TextsStore {
       at: this.now(),
       instruction,
       picture,
+    })
+  }
+
+  /**
+   * The checks of a send as a text, the same ones the Telegram send makes, in the order they are made: only the owner (and Claude on their word) sends from their phone, the draft is one that may be sent at the
+   * revision named, an instruction from the owner covers it as it stands, and a conversation is not answered over a text its sender has not read (`through`; and for Claude, nothing came in after the owner spoke). A send to
+   * a number with no conversation has no position to check. There are no recipients but the chat or the number, and no files: a text carries words only.
+   */
+  private planTextsSend(
+    msg: MessageRow,
+    target: TextsTarget,
+    input: SendRequest,
+    instruction: SendInstruction | null,
+    actor: string,
+  ): Result<SendPlan> {
+    // The phone is the owner's: a person of the install who may send mail from a shared mailbox never sends a text as them.
+    if (!isAgent(actor) && actor !== this.owner.email) return fail(403, onlyOwnerOrClaudeSends(this.owner.name))
+    const sendable = this.checkSendable(msg, input.rev, false, false, true)
+    if (!sendable.ok) return sendable
+    const voided = instruction === null ? null : this.instructionVoidedBy(msg, instruction.at)
+    if (voided !== null) return fail(409, voided)
+    // A text has no picture yet: a send that names one is not the one the owner approved.
+    if (instruction !== null) {
+      const named = this.checkPictureNamed(null, input.picture)
+      if (!named.ok) return named
+    }
+    if (target.kind === 'chat') {
+      const conversationId = msg.conversationId as string
+      const through = input.through
+      if (through === null || !Number.isInteger(through)) {
+        return fail(422, 'Say how far into the conversation you have read (through).')
+      }
+      const reached = this.checkThrough(conversationId, through)
+      if (!reached.ok) return reached
+      if (this.inboundBeyond(conversationId, through)) {
+        return fail(
+          409,
+          'A new text arrived on this conversation, so nothing was sent. It is shown now; read it and press Send again.',
+        )
+      }
+      if (instruction !== null && this.inboundAfter(conversationId, instruction.at)) {
+        return fail(409, instructionBeforeReply(this.owner.name))
+      }
+    }
+    return ok({
+      transport: 'texts' as const,
+      id: msg.id,
+      rev: msg.rev,
+      mailboxId: target.kind === 'chat' ? target.chat.mailboxId : target.mailboxId,
+      chatId: target.kind === 'chat' ? target.chat.chatId : null,
+      to: target.kind === 'number' ? target.to : null,
+      body: msg.body.trim(),
+      at: this.now(),
+      instruction,
     })
   }
 
@@ -2619,6 +2714,10 @@ export class MailStore extends TextsStore {
         })
         return ok(null)
       }
+      if (plan.transport === 'texts') {
+        this.recordTextsClaim(plan, actor)
+        return ok(null)
+      }
       this.audit(actor, 'message.sending', `message:${plan.id}`, null, {
         to: plan.to,
         cc: plan.cc,
@@ -2634,6 +2733,16 @@ export class MailStore extends TextsStore {
         ...(plan.instruction && { instruction: plan.instruction }),
       })
       return ok(null)
+    })
+  }
+
+  /** A text is claimed: the bridge is owed it from here (its repeat key is made now and kept with it, in the same transaction as the claim), and the claim is audited with where it goes and the owner's instruction. */
+  private recordTextsClaim(plan: TextsSendPlan, actor: string): void {
+    this.oweTextsSend(plan.id, { chatId: plan.chatId, to: plan.to }, actor)
+    this.audit(actor, 'message.sending', `message:${plan.id}`, null, {
+      ...(plan.chatId !== null ? { chat: plan.chatId } : { number: plan.to }),
+      rev: plan.rev,
+      ...(plan.instruction && { instruction: plan.instruction }),
     })
   }
 
@@ -3008,23 +3117,17 @@ export class MailStore extends TextsStore {
       if (cloudflare) return this.resolveCloudflare(before, cloudflare, wentOut, actor, kept)
       // A Telegram send is owed to the bridge, which may be sending it right now: while it is still being offered it is not the owner's to answer for (a "did not go out" now could be followed by the send).
       const telegram = before.kind === 'telegram'
-      const owed = telegram ? this.telegramSendOwed(id) : null
-      if (owed && this.telegramSendInFlight(owed)) {
-        return fail(
-          409,
-          'The bridge may still be sending this on Telegram. Wait until it shows in the conversation or this card says to check Telegram, then answer here.',
-        )
-      }
-      if (!wentOut && telegram && this.telegramHoldsCopyOf(before)) {
-        return fail(
-          409,
-          'Your own message with these words is already in the Telegram chat here (it arrived after you pressed Send), so it did go out. Say that it went out, to remove this one.',
-        )
-      }
+      const telegramWait = telegram ? this.telegramAnswerRefusal(before, wentOut) : null
+      if (telegramWait !== null) return fail(409, telegramWait)
       if (!wentOut && !telegram && this.gmailHoldsCopyOf(id)) {
         return fail(409, this.serverCopyHeldWords(before))
       }
+      // A text is owed to the bridge too, offered once: while it may still land it is not the owner's to answer for, and its copy in the phone's stream says it went out.
+      const textsOwed = this.textsSendOwed(id)
+      const textsWait = textsOwed ? this.textsAnswerRefusal(before, textsOwed, wentOut) : null
+      if (textsWait !== null) return fail(409, textsWait)
       if (telegram) this.clearTelegramSend(id)
+      if (textsOwed) this.clearTextsSend(id)
       if (wentOut) {
         this.sql.exec(`DELETE FROM message WHERE id = ?1 AND status = 'sending'`, id)
         // The picture it carried goes with it (the copy in the stream, if one arrives, has its own).
@@ -3044,6 +3147,29 @@ export class MailStore extends TextsStore {
       this.audit(actor, 'message.send-resolved', `message:${id}`, before, { wentOut })
       return ok({ id, status: wentOut ? ('removed' as const) : ('draft' as const) })
     })
+  }
+
+  /** Why the owner may not answer yet for a Telegram send that is owed to the bridge: it may still land, or, for "it did not go out", its copy is already in the chat. Null when they may answer. */
+  private telegramAnswerRefusal(draft: MessageRow, wentOut: boolean): string | null {
+    const owed = this.telegramSendOwed(draft.id)
+    if (owed && this.telegramSendInFlight(owed)) {
+      return 'The bridge may still be sending this on Telegram. Wait until it shows in the conversation or this card says to check Telegram, then answer here.'
+    }
+    if (!wentOut && this.telegramHoldsCopyOf(draft)) {
+      return 'Your own message with these words is already in the Telegram chat here (it arrived after you pressed Send), so it did go out. Say that it went out, to remove this one.'
+    }
+    return null
+  }
+
+  /** Why the owner may not answer yet for a text that is owed to the bridge: it may still land (so neither answer is theirs to give), or, for "it did not go out", its copy is already held. Null when they may answer. */
+  private textsAnswerRefusal(draft: MessageRow, owed: OwedTextSend, wentOut: boolean): string | null {
+    if (this.textsSendInFlight(owed)) {
+      return 'The bridge may still be sending this text. Wait until it shows in the conversation or this card says to check your phone, then answer here.'
+    }
+    if (!wentOut && this.textsHoldsCopyOf(draft)) {
+      return 'Your own text with these words is already in the conversation (it arrived after you pressed Send), so it did go out. Say that it went out, to remove this one.'
+    }
+    return null
   }
 
   /** What is said when the server's own copy of a stuck send is already held: it went out. Gmail's, or the mail server's. */
