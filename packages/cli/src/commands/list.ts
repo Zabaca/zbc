@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { listActions, type ListedAction } from '../engine/actions'
+import { checkConfigs } from '../engine/check'
 import { discoverInstances } from '../engine/discover'
 import { isEphemeral, isRetained, resolveOrder } from '../engine/resolve'
 import { findProjectRoot } from '../utils/find-project-root'
@@ -45,6 +46,12 @@ export const listCommand = defineCommand({
       description: 'Emit the listing as JSON on stdout',
       default: false,
     },
+    check: {
+      type: 'boolean',
+      description:
+        "Also read every instance's config with its module's schema, and exit non-zero if any is refused",
+      default: false,
+    },
   },
   async run({ args }) {
     const projectRoot = await findProjectRoot()
@@ -71,9 +78,29 @@ export const listCommand = defineCommand({
       actions: listActions(instance),
     }))
 
+    // The failures go to stderr and the exit code, so stdout stays the listing
+    // and `--json --check | jq` still reads a document.
+    const failures = args.check ? await checkConfigs(sorted) : []
+    const reportFailures = (): void => {
+      if (!args.check) return
+      if (failures.length === 0) {
+        console.error(`✓ every config in ${args.env} is one its module accepts`)
+        return
+      }
+      for (const failure of failures) {
+        console.error(`✗ ${failure.name} (${failure.module})`)
+        for (const issue of failure.issues) console.error(`    ${issue}`)
+      }
+      console.error(
+        `${failures.length} of ${sorted.length} instance(s) in ${args.env} would fail an apply on config alone.`,
+      )
+      process.exitCode = 1
+    }
+
     if (args.json) {
       // No trailing prose: `zbc list --json | jq` is the point of the flag.
       process.stdout.write(`${JSON.stringify({ env: args.env, instances: listed }, null, 2)}\n`)
+      reportFailures()
       return
     }
 
@@ -93,5 +120,6 @@ export const listCommand = defineCommand({
       ].filter((note) => note.length > 0)
       console.log(`${instance.name.padEnd(24)} ${instance.module.padEnd(20)} ${notes.join('  ')}`)
     }
+    reportFailures()
   },
 })

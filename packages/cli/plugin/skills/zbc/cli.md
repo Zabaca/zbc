@@ -115,12 +115,15 @@ refused without `--yes` before anything is applied.
 ## Inspect
 
 ```bash
-zbc list <env> [--json]
+zbc list <env> [--json] [--check]
 ```
 
 Shows what the environment declares, in apply order: module, `ephemeral`,
 `retain`, whether `destroy` reaches it, imports, and actions. It runs no module and calls no
-provider. `--json` prints `{ env, instances }` on stdout, nothing else.
+provider. `--json` prints `{ env, instances }` on stdout, nothing else. `--check`
+also reads every instance's config with its module's schema and exits non-zero
+when one is refused, naming each on stderr: what an apply would stop on, found
+before anything is applied. It reads no secret and no import.
 
 ## Secrets
 
