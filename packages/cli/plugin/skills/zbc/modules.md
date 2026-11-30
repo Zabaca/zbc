@@ -38,7 +38,9 @@ that this instance imports: `apiToken: { from: '<token instance>', output: 'toke
 environment owns takes `serviceTokenHeldElsewhere: true` instead (or, for another
 environment of the same project, `serviceTokenSecret: { environment, key }`, which
 lets `mint` and `rotate` store into that environment's file): it is admitted
-by name, and minted and rotated where its secret is kept. An apply never creates or
+by name, and minted and rotated where its secret is kept. `serviceTokenClientId: 'KEY'`
+has `mint` and `rotate` store the client id beside the secret, for a caller that is
+not an apply and cannot read the `clientId` output. An apply never creates or
 rotates that token and prints no secret: `zbc run <env> <instance> mint`
 creates it and stores the secret under that key, and
 `zbc run <env> <instance> rotate --yes` replaces it. Commit `secrets.yaml`
