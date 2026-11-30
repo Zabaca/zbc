@@ -6,7 +6,16 @@ FROM docker.io/cloudflare/sandbox:0.12.1
 
 # python3 + pip: the base image has none (Ubuntu 22.04/jammy). unzip: needed to unpack
 # the duckdb CLI release below.
-RUN apt-get update \
+#
+# apt over HTTPS, with a timeout and retries: the image's sources name Ubuntu's
+# servers on plain http, and from a CI runner port 80 on archive.ubuntu.com and
+# security.ubuntu.com has timed out for whole afternoons while 443 answered. A
+# timed-out `apt-get update` still exits 0, so the build then failed one line
+# later on "Unable to locate package python3". Packages are checked against
+# Ubuntu's keys either way.
+RUN sed -i 's%http://\(archive\|security\).ubuntu.com%https://\1.ubuntu.com%g' /etc/apt/sources.list \
+  && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' > /etc/apt/apt.conf.d/80-zbc-network \
+  && apt-get update \
   && apt-get install -y --no-install-recommends python3 python3-pip unzip \
   && rm -rf /var/lib/apt/lists/*
 
