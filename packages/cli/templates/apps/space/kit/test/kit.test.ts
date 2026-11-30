@@ -283,6 +283,24 @@ describe('an install file that does not fit its declaration is refused, with eve
     expect(problems(brightwaterFile({ access: { ...brightwaterFile().access, guests: { ...DOORS, booking: BOOKING } } }))).toContain('access.guests.booking: only where the gmail switch is on')
   })
 
+  test('a door whose token\'s secret is another environment\'s says so in place of a name, and the instance mints nothing', () => {
+    const { declaration, installFile } = brightwaterEverything()
+    const file = structuredClone(installFile) as Record<string, any>
+    file.access.telegram = { application: file.access.telegram.application, token: file.access.telegram.token, secretHeldElsewhere: true }
+    const made = buildSpaceInstall<SpaceInstance>({ declaration, installFile: file, sopsNames: [], modules: SPACE_MODULES, paths: BRIGHTWATER_PATHS })
+    const c = made.instances.telegramAccess?.config as Record<string, unknown>
+    expect([c.serviceTokenName, c.serviceTokenHeldElsewhere, c.serviceTokenSecret]).toEqual(['brightwater bridge', true, undefined])
+    // The other doors keep theirs.
+    expect((made.instances.textsAccess?.config as Record<string, unknown>).serviceTokenSecret).toBe('BRIGHTWATER_TEXTS_DOOR_SECRET')
+    // Both at once, or anything but true, is refused.
+    const both = structuredClone(installFile) as Record<string, any>
+    both.access.telegram.secretHeldElsewhere = true
+    expect(problems(both, declaration)).toContain('access.telegram: secret names where this environment keeps')
+    const no = structuredClone(file) as Record<string, any>
+    no.access.telegram.secretHeldElsewhere = false
+    expect(problems(no, declaration)).toContain('access.telegram.secretHeldElsewhere: true, or left out')
+  })
+
   test('each machine door has a token of its own, no two applications share a name, and the two rate limits are two', () => {
     const { declaration: d, installFile: f } = brightwaterEverything()
     const shared = structuredClone(f) as Record<string, any>
