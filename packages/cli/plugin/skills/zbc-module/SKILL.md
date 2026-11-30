@@ -191,7 +191,9 @@ secretOutputs: { /* none: apply emits no credential */ },
 ```
 
 `apply` then reads `ctx.secret(config.secretKey)` and verifies it. Calling
-`ctx.storeSecret` from `apply`, `destroy` or a probe throws. Do not shell out
+`ctx.storeSecret(key, value, { environment: 'host' })` writes another environment's
+`secrets.yaml` instead, for a credential something that environment deploys will
+use. `ctx.storeSecret` from `apply`, `destroy` or a probe throws. Do not shell out
 to `sops` from a module, and do not print the value for the operator to copy.
 In a test, `createTestContext({ action: true })` records what was stored in
 `ctx.secretsStored`.

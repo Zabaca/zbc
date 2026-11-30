@@ -61,7 +61,7 @@ interface OnDemandCommon {
    * The writer behind `ctx.storeSecret` for THIS body. Set for an action and
    * for nothing else; never handed on to the imports the body causes to apply.
    */
-  storeSecret?: (key: string, value: string) => Promise<void>
+  storeSecret?: (key: string, value: string, where?: { environment: string }) => Promise<void>
 }
 
 /**

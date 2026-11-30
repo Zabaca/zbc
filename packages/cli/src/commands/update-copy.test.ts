@@ -226,6 +226,30 @@ describe('zbc update leaves what the consumer wrote', () => {
     )
   })
 
+  test('--overwrite-module takes ours for the module named and keeps the others', () => {
+    const consumer = initCopy()
+    const taken = addModule(consumer, 'r2', { 'index.ts': 'export const myR2 = 1\n' })
+    const kept = addModule(consumer, 'd1', { 'index.ts': 'export const myD1 = 1\n' })
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update', '--overwrite-module', 'r2'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(path.join(taken, 'index.ts'), 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'modules/r2/index.ts'), 'utf8'),
+    )
+    expect(fs.readFileSync(path.join(kept, 'index.ts'), 'utf8')).toContain('myD1')
+    expect(res.out).toMatch(/keep packages\/infra\/modules\/d1/)
+    expect(res.out).not.toMatch(/keep packages\/infra\/modules\/r2/)
+  })
+
+  test('--overwrite-module refuses a name that is no module of the project', () => {
+    const consumer = initCopy()
+    sh(consumer, 'git add -A && git commit -qm scaffold --allow-empty')
+    const res = zbc(consumer, ['update', '--overwrite-module', 'nope'])
+    expect(res.status).not.toBe(0)
+    expect(res.out).toContain('packages/infra/modules/nope does not exist')
+  })
+
   test('an edited engine file stops the update before anything is written', () => {
     const consumer = initCopy()
     const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')

@@ -48,7 +48,7 @@ when the app declares one.
 
 ```bash
 zbc update [--strict] [--core-url <url>] [--core-ref <ref>]
-zbc update [--overwrite-engine-edits] [--overwrite-edits]   # copy mode
+zbc update [--overwrite-engine-edits] [--overwrite-edits] [--overwrite-module <name>[,<name>]]   # copy mode
 ```
 
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
@@ -66,6 +66,7 @@ zbc update [--overwrite-engine-edits] [--overwrite-edits]   # copy mode
     changed. Move the edit out of that folder, or pass
     `--overwrite-engine-edits` to take zbc's engine.
   - `--overwrite-edits` replaces edited engine files and kept modules alike.
+  - `--overwrite-module r2,d1` replaces only the kept modules named, and leaves the engine and the other kept modules alone.
   - A file of the project's own beside zbc's is never deleted; it is printed
     as `yours, left in place`.
   - It names, and does not install, npm dependencies and sibling libraries

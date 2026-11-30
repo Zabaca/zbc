@@ -7,6 +7,7 @@
 // by a test asserting it stays unimported — which is also outside the graph,
 // the decrypted secrets, and the imports edge that the act needs.
 
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ApplyContext, ModuleInstance } from '../../templates/infra/src/types'
 import type { InstanceRunOptions } from './apply'
@@ -31,7 +32,7 @@ export interface RunActionOptions extends InstanceRunOptions {
    * body may call `ctx.storeSecret`; without it, that call throws as it does in
    * an apply (ADR-0023).
    */
-  storeSecret?: (key: string, value: string) => Promise<void>
+  storeSecret?: (key: string, value: string, where?: { environment: string }) => Promise<void>
 }
 
 /** One action as `zbc run` and `zbc list` report it. */
@@ -146,11 +147,11 @@ export async function runAction(
         asker,
         ...(opts.storeSecret
           ? {
-              storeSecret: async (key: string, value: string) => {
+              storeSecret: async (key: string, value: string, where?: { environment: string }) => {
                 // Before the write: a value that fails to store is as much a
                 // credential in the error that says so as one that did not.
                 registry.recordValue(`secrets.yaml ${key}`, value)
-                await opts.storeSecret?.(key, value)
+                await opts.storeSecret?.(key, value, where)
               },
             }
           : {}),
@@ -177,11 +178,22 @@ export async function runEnvironmentAction(
     secrets,
     projectRoot,
     envLabel: envDir,
-    async storeSecret(key, value) {
-      await writeSecrets(projectRoot, envDir, { [key]: value }, { valueViaStdin: true })
+    async storeSecret(key, value, where) {
+      // Another environment of the same project: a sibling directory, which
+      // must already be one. A typo must not start a new environment.
+      const targetDir = where ? path.join(path.dirname(envDir), where.environment) : envDir
+      if (where && !fs.existsSync(targetDir)) {
+        throw new Error(
+          `no environment "${where.environment}" beside ${path.basename(envDir)} (${path.relative(projectRoot, targetDir)} does not exist)`,
+        )
+      }
+      await writeSecrets(projectRoot, targetDir, { [key]: value }, { valueViaStdin: true })
       // The one thing the operator has to do next, said where they will see it:
       // a stored secret that is not committed is lost with this checkout.
-      console.log(`  Stored ${key} in ${file}. Commit that file.`)
+      const written = where
+        ? path.relative(projectRoot, path.join(targetDir, 'secrets.yaml'))
+        : file
+      console.log(`  Stored ${key} in ${written}. Commit that file.`)
     },
   })
 }

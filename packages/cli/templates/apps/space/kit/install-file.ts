@@ -28,6 +28,8 @@ export interface DoorNames {
   application: string
   token: string
   secret?: string
+  /** With `secret`: the name of another environment of the project whose sops file holds it (a bridge on a host of its own). The door's `mint` and `rotate` store it there. */
+  secretEnvironment?: string
   secretHeldElsewhere?: true
 }
 
@@ -212,10 +214,15 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     return o ? { application: line(where, o, 'application', problems), policy: line(where, o, 'policy', problems) } : { application: '', policy: '' }
   }
   const door = (where: string, v: unknown, wanted: boolean, why: string): DoorNames | undefined => {
-    const o = section(where, v, wanted, why, ['application', 'token', 'secret', 'secretHeldElsewhere'], problems)
+    const o = section(where, v, wanted, why, ['application', 'token', 'secret', 'secretEnvironment', 'secretHeldElsewhere'], problems)
     if (!o) return undefined
     const names = { application: line(where, o, 'application', problems), token: line(where, o, 'token', problems) }
-    if (o.secretHeldElsewhere === undefined) return { ...names, secret: sopsName(where, o, 'secret', problems) }
+    if (o.secretHeldElsewhere === undefined) {
+      const secret = sopsName(where, o, 'secret', problems)
+      if (o.secretEnvironment === undefined) return { ...names, secret }
+      return { ...names, secret, secretEnvironment: field(where, o, 'secretEnvironment', (s) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s), 'the name of another environment of this project', problems) }
+    }
+    if (o.secretEnvironment !== undefined) problems.push(`${where}: secretEnvironment says which environment keeps the secret and secretHeldElsewhere says none of this project's does: keep one`)
     if (o.secretHeldElsewhere !== true) problems.push(`${where}.secretHeldElsewhere: true, or left out`)
     if (o.secret !== undefined) problems.push(`${where}: secret names where this environment keeps the token's secret and secretHeldElsewhere says it does not: keep one`)
     return { ...names, secretHeldElsewhere: true }
@@ -245,7 +252,7 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   const tokens = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
   if (new Set(tokens).size !== tokens.length) problems.push('access: each machine door has a token of its own, not another door\'s')
   // And each token's secret a name of its own: two doors under one name is the second mint overwriting the first.
-  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).map((x) => x.secret).filter((x): x is string => x !== undefined && x !== '')
+  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).filter((x) => x.secret !== undefined && x.secret !== '').map((x) => `${x.secretEnvironment ?? ''}/${x.secret}`)
   if (new Set(doorSecrets).size !== doorSecrets.length) problems.push('access: each machine door keeps its token\'s secret under a name of its own')
   const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
   if (new Set(applications).size !== applications.length) problems.push('access: two applications have the same name')
