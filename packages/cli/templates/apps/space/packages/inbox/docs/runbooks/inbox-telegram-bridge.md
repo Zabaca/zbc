@@ -21,19 +21,22 @@ bun scripts/inbox.ts bookmark
 ## Order
 
 1. **Merge and check the build** (`bun run test` and `bun run typecheck` in the inbox, space, workspace and bridge packages and the infra package).
-2. **Apply the Access application and mint the token, once.** `bunx @zabaca/zbc apply <env> space-telegram-access`. The module creates the application on `<space-host>/agent/telegram` and, because the token "telegram bridge" does not exist, creates it and prints its id and secret **exactly once** (`── capture these now ──`). It runs on the environment's deploy token, which must hold "Access: Service Tokens Write"; a token made long ago may not. If the apply answers 403 for the token, mint a short-lived account token carrying that permission, apply with it, then delete it. Capture the secret into the bridge environment's sops in the same command and never print it:
+2. **Mint the token, once, then apply the Access application.** The door's entry in the install file names the token ("telegram bridge") and the name its secret is held under in the space environment's sops file (`access.telegram.secret`). Mint with the instance's action, which creates the token and stores the secret under that name without printing it:
 
    ```
-   out=$(bunx @zabaca/zbc apply <env> space-telegram-access 2>&1)
-   id=$(printf '%s\n' "$out" | sed -n 's/^ *CF_ACCESS_CLIENT_ID=//p')
-   secret=$(printf '%s\n' "$out" | sed -n 's/^ *CF_ACCESS_CLIENT_SECRET=//p')
-   [ -n "$id" ] && [ -n "$secret" ] && \
-     printf '%s' "$id" | jq -Rs . | sops set --value-stdin <bridge-env secrets file> '["TELEGRAM_DOOR_CLIENT_ID"]' && \
-     printf '%s' "$secret" | jq -Rs . | sops set --value-stdin <bridge-env secrets file> '["TELEGRAM_DOOR_CLIENT_SECRET"]'
-   printf '%s\n' "$out" | grep -v 'CLIENT_SECRET'; unset out secret id
+   bunx @zabaca/zbc run <env> space-telegram-access mint
    ```
 
-   If the apply succeeded but the capture did not (the secret is shown once), set `rotate: true` on the instance for one apply to mint a new secret and capture that, then set it back to `false`. Commit the bridge environment's secrets file (encrypted).
+   It runs on the environment's deploy token, which must hold "Access: Service Tokens Write"; a token made long ago may not. If it answers 403, mint a short-lived account token carrying that permission, run with it, then delete it. Commit the space environment's secrets file (encrypted). Then `bunx @zabaca/zbc apply <env> space-telegram-access` creates the application on `<space-host>/agent/telegram` and admits the token; an apply never creates the token and stops, saying to mint, when it is absent.
+
+   The bridge holds its own copy. Hand the pair to the bridge environment's sops without printing the secret (the client id is the `clientId` output of the apply, not a secret):
+
+   ```
+   printf '%s' "<client id>" | jq -Rs . | sops set --value-stdin <bridge-env secrets file> '["TELEGRAM_DOOR_CLIENT_ID"]'
+   bunx @zabaca/zbc secret get <env> <the name in access.telegram.secret> | jq -Rs . | sops set --value-stdin <bridge-env secrets file> '["TELEGRAM_DOOR_CLIENT_SECRET"]'
+   ```
+
+   If the secret is lost, `bunx @zabaca/zbc run <env> space-telegram-access rotate --yes` mints a new one and stores it; the old one stops working at once, so hand the new one to the bridge in the same sitting. Commit the bridge environment's secrets file (encrypted).
 3. **Deploy the space** (it carries the inbox, the new migration and the two new vars `CF_ACCESS_AUD_TELEGRAM` and `TELEGRAM_ACCESS_CLIENT_ID`, both from `space-telegram-access`'s outputs): `bunx @zabaca/zbc apply <env> space`. Check `wrangler tail <worker>` shows `inbox: the store object started` and no error, and that the Inbox still opens and the counts have not moved (the migration rebuilds `mailbox`: the Gmail accounts and every business mailbox keep their rows).
 4. **Check the door from the deploying machine** (no secret printed; the empty body is refused by the parser, so nothing is stored):
 

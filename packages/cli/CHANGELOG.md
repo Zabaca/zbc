@@ -7,6 +7,48 @@ has to read before upgrading.
 
 ## Unreleased
 
+### `cloudflare-access`: a service token is minted by an action, and its secret is stored, not printed
+
+**Every instance that declares `serviceTokenName` must change before it applies again.**
+
+An apply used to create the service token and print its client id and secret
+once, for you to capture. It no longer creates the token, rotates it, or prints
+or emits a secret. The `clientSecret` output is gone.
+
+What to do, per instance with `serviceTokenName`:
+
+1. Add `serviceTokenSecret: '<KEY>'`: the key in that environment's
+   `secrets.yaml` under which the token's client secret is kept. Without it the
+   instance is refused.
+2. Make sure the secret is under that key:
+   - **The token exists and you hold its secret:** put it there
+     (`sops set`), or name the key it is already under.
+   - **The token exists and nobody holds the secret:**
+     `zbc run <env> <instance> rotate --yes`. The old secret stops working at
+     once, so whatever uses the door needs the new one in the same sitting.
+   - **A new token:** `zbc run <env> <instance> mint`.
+   Commit `secrets.yaml` after `mint` or `rotate`.
+3. Remove `rotate: true` if you have it; it is refused. `rotate: false` is
+   still accepted and does nothing.
+4. Replace anything that read the secret from the apply log or from
+   `zbc apply --json` with a read of the key:
+   `zbc secret get <env> <KEY>`. A Worker in the same environment names the key
+   in `workerSecrets`.
+
+An apply of an instance whose token does not exist stops and says to run
+`mint`. An apply whose key is missing from `secrets.yaml` stops before calling
+Cloudflare. `clientId` is still an output.
+
+The space kit follows: each machine door in the install file
+(`access.agent`, `telegram`, `texts`, `clients`, `leads`) needs a `secret`
+beside `application` and `token`, the name its token's secret is held under.
+An install with a door turned on is refused until it has one.
+
+### An action can store a secret (`ctx.storeSecret`)
+
+New, for module authors: an action may write one key of the environment's
+`secrets.yaml` through sops. An apply cannot. See ADR-0023.
+
 ### Copy-mode `zbc update` no longer replaces or deletes what the project wrote
 
 `zbc update` in a copy-mode project chose what to refresh by directory name. A

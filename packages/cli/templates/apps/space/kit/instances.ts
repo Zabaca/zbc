@@ -182,8 +182,8 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     pathCookieAttribute: true,
   })
 
-  // A machine's door: no people, a token found by name and never rotated from here (the consumer holds the secret out of band), no cookie.
-  const machineDoor = (instance: string, door: { domain: string } | null, names: { application: string; token: string } | undefined): Instance | undefined => {
+  // A machine's door: no people, a token found by name, no cookie. The token is made by the instance's `mint` action, which stores its secret in the sops file under the install file's name for it; an apply neither makes nor rotates it.
+  const machineDoor = (instance: string, door: { domain: string } | null, names: { application: string; token: string; secret: string } | undefined): Instance | undefined => {
     if (door === null || names === undefined) return undefined
     return make(modules.access, {
       name: instance,
@@ -195,7 +195,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
         domain: door.domain,
         emails: [],
         serviceTokenName: names.token,
-        rotate: false,
+        serviceTokenSecret: names.secret,
         sessionDuration: '0s',
       },
     })

@@ -23,10 +23,11 @@ export interface ApplicationNames {
   policy: string
 }
 
-/** A machine's door: the application on its path, and the name of the one service token it admits (made by the first apply that finds it absent, never rotated from here). */
+/** A machine's door: the application on its path, the name of the one service token it admits, and the name its secret is held under in the environment's sops file. The token is made by the door instance's `mint` action, which stores the secret there; an apply finds the token and never makes or rotates it. */
 export interface DoorNames {
   application: string
   token: string
+  secret: string
 }
 
 export interface InstallFile {
@@ -210,8 +211,8 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     return o ? { application: line(where, o, 'application', problems), policy: line(where, o, 'policy', problems) } : { application: '', policy: '' }
   }
   const door = (where: string, v: unknown, wanted: boolean, why: string): DoorNames | undefined => {
-    const o = section(where, v, wanted, why, ['application', 'token'], problems)
-    return o ? { application: line(where, o, 'application', problems), token: line(where, o, 'token', problems) } : undefined
+    const o = section(where, v, wanted, why, ['application', 'token', 'secret'], problems)
+    return o ? { application: line(where, o, 'application', problems), token: line(where, o, 'token', problems), secret: sopsName(where, o, 'secret', problems) } : undefined
   }
   const access: InstallFile['access'] = {
     space: people('access.space', accessO?.space),
@@ -237,6 +238,9 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   // Each machine has a token of its own: one token on two doors is two doors with one key.
   const tokens = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
   if (new Set(tokens).size !== tokens.length) problems.push('access: each machine door has a token of its own, not another door\'s')
+  // And each token's secret a name of its own: two doors under one name is the second mint overwriting the first.
+  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).map((x) => x.secret).filter((x) => x !== '')
+  if (new Set(doorSecrets).size !== doorSecrets.length) problems.push('access: each machine door keeps its token\'s secret under a name of its own')
   const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
   if (new Set(applications).size !== applications.length) problems.push('access: two applications have the same name')
 
