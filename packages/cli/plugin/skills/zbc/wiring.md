@@ -101,6 +101,9 @@ the worker when the PR closes.
   image on deploy. It does not replace a running instance.
 - `deployIdVar: 'DEPLOY_ID'` injects the deployed commit as a var, so the
   payload can tell that a deploy happened and recycle itself.
+- `pruneCustomDomains: true` removes, after the deploy, every custom domain on this
+  Worker that its wrangler config no longer declares (wrangler attaches and never
+  detaches). Off by default: it also removes one attached only in the dashboard.
 - `deployCheck: { path: '/api/health' }` makes the apply prove the deploy is
   what answers: it GETs the path on the deployed Worker until the body contains
   the `deployIdVar` value twice in a row, and fails after `timeoutMs` (180 s)
