@@ -1053,12 +1053,12 @@ describe('the service token is minted and rotated by actions, and its secret is 
     // The id does not change on rotate; storing it again repairs a file that lost it.
     const rotated = (await act('rotate', pair)).secretsStored
     expect(rotated.DOOR_CLIENT_ID).toBe('cid.access')
-    expect(Object.keys(rotated).sort()).toEqual(['DOOR_CLIENT_ID', 'DOOR_SECRET'])
+    expect(Object.keys(rotated).toSorted()).toEqual(['DOOR_CLIENT_ID', 'DOOR_SECRET'])
 
     // Another environment's secret takes its id with it.
     const forHost = { ...pair, serviceTokenSecret: { environment: 'host', key: 'DOOR_SECRET' } }
     installFetch(emptyWorld())
-    expect(Object.keys((await mint(forHost)).secretsStored).sort()).toEqual([
+    expect(Object.keys((await mint(forHost)).secretsStored).toSorted()).toEqual([
       'host/DOOR_CLIENT_ID',
       'host/DOOR_SECRET',
     ])
