@@ -34,7 +34,7 @@ jobs:
         run: |
           set -o pipefail
           # `set +e` is load-bearing: GitHub runs steps with `bash -e`, where a
-          # failing command exits the step before `STATUS=$?` can record it —
+          # failing command exits the step before `STATUS=$?` can record it,
           # which turned every failed preview apply into a red job with no
           # comment explaining it.
           set +e
@@ -44,12 +44,12 @@ jobs:
 
           # The URLs come from the engine's own result document rather than a
           # grep over its logs: `--json` writes what each instance emitted.
-          # Deleted immediately after reading — module outputs carry credentials.
+          # Deleted immediately after reading: module outputs carry credentials.
           LIST=$(jq -r '.instances[] | select(.outputs.deployUrl) | "- **\(.name)**: \(.outputs.deployUrl)"' apply-result.json 2>/dev/null || true)
           rm -f apply-result.json
 
           if [ -z "$LIST" ]; then
-            LIST="(no deployments captured — see logs)"
+            LIST="(no deployments captured; see logs)"
           fi
 
           BODY=$(printf '### Preview deployed :rocket:\n\n%s\n' "$LIST")

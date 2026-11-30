@@ -45,12 +45,12 @@ jobs:
 
           # The URLs come from the engine's own result document rather than a
           # grep over its logs: `--json` writes what each instance emitted.
-          # Deleted immediately after reading — module outputs carry credentials.
+          # Deleted immediately after reading: module outputs carry credentials.
           LIST=$(jq -r '.instances[] | select(.outputs.deployUrl) | "- **\(.name)**: \(.outputs.deployUrl)"' apply-result.json 2>/dev/null || true)
           rm -f apply-result.json
 
           if [ -z "$LIST" ]; then
-            LIST="(no deployments captured — see logs)"
+            LIST="(no deployments captured; see logs)"
           fi
 
           BODY=$(printf '### Preview deployed :rocket:\n\n%s\n' "$LIST")
