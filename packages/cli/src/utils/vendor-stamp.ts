@@ -270,6 +270,30 @@ export function vendorVintage(input: {
 }
 
 /**
+ * Why this CLI must not run an action here, or null when it may.
+ *
+ * An apply under an older CLI is a warning, because an apply converges and can
+ * be run again. An action is the irreversible verb: it mints and rotates, and
+ * the engine half that stores what it mints is this CLI's, not the project's.
+ * A CLI behind the vendored engine has stored a rotated secret in the wrong
+ * environment while the module reported the right one. So `zbc run` refuses.
+ */
+export function cliBehindEngine(input: {
+  cliVersion: string
+  stamp: VendorStamp | null
+  engineIsLinked?: boolean
+}): string | null {
+  const { cliVersion, stamp } = input
+  if (input.engineIsLinked || !stamp) return null
+  if (compareVersions(stamp.cliVersion, cliVersion) <= 0) return null
+  return (
+    `zbc v${cliVersion} is older than the engine this project vendored (zbc v${stamp.cliVersion}, per ${STAMP_FILE}). ` +
+    'An action stores what it mints through the CLI, and an older one can file it in the wrong place.\n' +
+    `  Run it as: bunx @zabaca/zbc@${stamp.cliVersion} run …`
+  )
+}
+
+/**
  * True when packages/infra/src is a symlink: the zbc repo consuming its own
  * templates in place. Nothing was vendored, so there is no vintage to report.
  */

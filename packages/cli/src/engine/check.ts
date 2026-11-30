@@ -25,7 +25,7 @@ export async function checkConfigs(instances: ModuleInstance[]): Promise<ConfigF
     failures.push({
       name: instance.name,
       module: instance.moduleName,
-      issues: parsed.error.issues.map((issue) =>
+      issues: parsed.error.issues.map((issue: { path: Array<string | number>; message: string }) =>
         issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
       ),
     })

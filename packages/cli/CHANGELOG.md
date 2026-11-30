@@ -5,6 +5,34 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## 0.30.1
+
+**Read this if any instance has `serviceTokenSecret: { environment, key }`**, or
+if anyone runs actions with a bare `bunx @zabaca/zbc`.
+
+An action stores what it mints through the CLI that is running, not through
+the project's vendored engine. A CLI older than 0.28.0 drops the environment a
+store names: `rotate` on such an instance killed the old secret, filed the new
+one in the environment being run, and the module's line named the other. bunx
+serves whatever version it has cached, so a bare `bunx @zabaca/zbc` can be that
+CLI in a project vendored at 0.29.0.
+
+Three refusals now stand in the way:
+
+- **`zbc run <env> <instance> <action>` refuses** when the CLI is older than
+  the version `.zbc-vendor.json` records, and names the command to run. Listing
+  actions still works. `zbc apply` still only warns.
+- **`cloudflare-access` `mint` and `rotate` refuse before calling Cloudflare**
+  when the store cannot reach the environment named. This is in the vendored
+  module, so it holds under an old CLI once the project is on this version.
+- A module of your own that calls `ctx.storeSecret(key, value, { environment })`
+  under such a CLI gets an error saying the value went to the environment being
+  run. `canStoreInEnvironment(ctx)`, exported beside `defineModule`, is the
+  question to ask before an irreversible call.
+
+What to do: `zbc update` to this version, and pin the version in any runbook
+that runs an action (`bunx @zabaca/zbc@<version> run …`).
+
 ## 0.30.0
 
 Nothing to change before upgrading. Three additions:

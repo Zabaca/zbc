@@ -3,6 +3,8 @@ import { defineCommand } from 'citty'
 import { listInstanceActions, runEnvironmentAction } from '../engine/actions'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
+import { cliBehindEngine, engineIsLinked, readStamp } from '../utils/vendor-stamp'
+import pkg from '../../package.json' with { type: 'json' }
 
 /**
  * `zbc run <env> <instance> <action>` — the operator's verb.
@@ -62,6 +64,14 @@ export const runCommand = defineCommand({
         }
         return
       }
+
+      // Listing is safe under any CLI; running is not.
+      const behind = cliBehindEngine({
+        cliVersion: pkg.version,
+        stamp: await readStamp(projectRoot),
+        engineIsLinked: await engineIsLinked(projectRoot),
+      })
+      if (behind) throw new Error(behind)
 
       await runEnvironmentAction(projectRoot, envDir, {
         instance: args.instance,
