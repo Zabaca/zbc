@@ -34,7 +34,9 @@ Pick `cloudflare-token` when the apply itself is the token's only user (it rolls
 A credential marked "`apiToken` ref" comes from a `cloudflare-token` instance
 that this instance imports: `apiToken: { from: '<token instance>', output: 'tokenValue' }`.
 `cloudflare-access` with `serviceTokenName` needs `serviceTokenSecret`, the
-`secrets.yaml` key its client secret is kept under. An apply never creates or
+`secrets.yaml` key its client secret is kept under. A token another repository or
+environment owns takes `serviceTokenHeldElsewhere: true` instead: it is admitted
+by name, and minted and rotated where its secret is kept. An apply never creates or
 rotates that token and prints no secret: `zbc run <env> <instance> mint`
 creates it and stores the secret under that key, and
 `zbc run <env> <instance> rotate --yes` replaces it. Commit `secrets.yaml`

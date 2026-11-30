@@ -5,6 +5,25 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## 0.27.1
+
+### `cloudflare-access`: a token whose secret is kept somewhere else
+
+0.27.0 required `serviceTokenSecret` on every instance with a
+`serviceTokenName`. That is wrong for a token this environment only admits: a
+gate on your hostname for a Worker another repository deploys, or a door for a
+bridge whose secrets are another environment's. Putting the secret here would
+copy a credential to readers with no use for it.
+
+Such an instance sets `serviceTokenHeldElsewhere: true` in place of
+`serviceTokenSecret`. The apply finds the token by name and stops if it does
+not exist; `mint` and `rotate` are refused, because the token is made and
+rolled where its secret is kept. Nothing changes for an instance that already
+names `serviceTokenSecret`.
+
+In the space's install file a machine door takes `"secretHeldElsewhere": true`
+in place of `"secret"` (space 0.3.1).
+
 ## 0.27.0
 
 ### `cloudflare-access`: a service token is minted by an action, and its secret is stored, not printed
