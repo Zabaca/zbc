@@ -44,6 +44,18 @@ The space kit follows: each machine door in the install file
 beside `application` and `token`, the name its token's secret is held under.
 An install with a door turned on is refused until it has one.
 
+### `cloudflare-tunnel`: the run token is a declared secret
+
+`runToken` was a plain output, written verbatim into `zbc apply --json`. It is
+now a secret output: `[redacted]` in that file and in anything the engine
+prints. An instance that imports it still receives the real value in memory.
+
+- If you read `runToken` out of `--json`, set `runTokenSecret: '<KEY>'` on the
+  instance, run `zbc run <env> <instance> store-run-token`, commit
+  `secrets.yaml`, and read the key with `zbc secret get`.
+- An `ephemeral: true` tunnel is refused before anything applies: recreating
+  the tunnel changes its token under a cloudflared no apply reaches.
+
 ### An action can store a secret (`ctx.storeSecret`)
 
 New, for module authors: an action may write one key of the environment's
