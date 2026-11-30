@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { TEXTS_SEND_IN_FLIGHT_MS, TEXTS_SEND_NOT_OFFERED_MS } from '../src/texts/wire'
+import {
+  TEXTS_SEND_BEGIN_WITHIN_MS,
+  TEXTS_SEND_IN_FLIGHT_MS,
+  TEXTS_SEND_NOT_OFFERED_MS,
+  TEXTS_SEND_TIMEOUT_MS,
+} from '../src/texts/wire'
 import { AGENT, AGENT_ID, asker, harness, OWNER, ownerDraft, TEXTS_BRIDGE } from '../test-support/harness'
 import { OWNER_EMAIL } from '../test-support/owner'
 import { ownerRequest } from '../test-support/owner-requests'
@@ -531,6 +536,19 @@ describe('when the phone will not take it', () => {
     const next = owedSends((await work(h)).owed)[0] as Send
     expect(next.key).not.toBe(offered.key)
     expect(((await h.request(AGENT, 'GET', '/api/drafts')).json as { refusal?: string }[])[0]?.refusal).toBeUndefined()
+  })
+
+  test('a send the bridge was too slow to begin is put back with words that say nothing was sent, and the bound that makes it certain holds: a send that began could not outlast the time the owner may not answer for it', async () => {
+    const h = harness()
+    await oneToOne(h)
+    unwrap(await press(h, CHAT))
+    const offered = owedSends((await work(h)).owed)[0] as Send
+    await outcomes(h, [{ kind: 'send', messageId: offered.messageId, ok: false, reason: 'TOO_LATE' }])
+    expect(((await h.request(AGENT, 'GET', '/api/drafts')).json as { refusal?: string }[])[0]?.refusal).toContain(
+      'did not get to it in time, so nothing was sent.',
+    )
+    // The latest a send is begun, plus its whole timeout, is inside the time the owner may not answer for it (with the offer's own way to the bridge on top).
+    expect(TEXTS_SEND_BEGIN_WITHIN_MS + TEXTS_SEND_TIMEOUT_MS).toBeLessThan(TEXTS_SEND_IN_FLIGHT_MS)
   })
 
   test('a code the inbox has no words for is said as the code', async () => {

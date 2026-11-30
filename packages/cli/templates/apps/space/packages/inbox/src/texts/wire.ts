@@ -40,14 +40,17 @@ export const TEXTS_SEND_MAX = 4_000
 
 /**
  * HOW LONG A SEND MAY STILL BE GOING OUT, in one place (the bridge and the inbox both read it). A send is offered once. The bridge makes the sends it is offered one after another and gives each
- * `TEXTS_SEND_TIMEOUT_MS` to be answered; at most `TEXTS_SENDS_PER_WORK` are offered at a time, so one offered now is begun within that many timeouts, and the phone may take a minute more.
- * Until `TEXTS_SEND_IN_FLIGHT_MS` after its offer the send may still land and is shown as sending; after that its outcome is unknown ("check your phone") and only the owner settles it.
+ * `TEXTS_SEND_TIMEOUT_MS` (its chat's lookup included) to be answered, and it BEGINS NONE later than `TEXTS_SEND_BEGIN_WITHIN_MS` after it received the offer: a send that waited longer behind slow ones is refused
+ * (`TOO_LATE`, nothing was sent), so no number of sends claimed while the phone is slow can push one past the bound below. At most `TEXTS_SENDS_PER_WORK` are offered by one work request.
+ * Until `TEXTS_SEND_IN_FLIGHT_MS` after its offer (the time to begin, the time to answer, and a minute for the offer to reach the bridge) the send may still land and is shown as sending; after that its outcome is unknown
+ * ("check your phone") and only the owner settles it.
  * A send never offered within `TEXTS_SEND_NOT_OFFERED_MS` of its claim (the bridge is down, or is one that cannot send) goes back to being a draft with a plain note: nothing can have gone out.
  */
 export const TEXTS_SEND_TIMEOUT_MS = 60_000
+export const TEXTS_SEND_BEGIN_WITHIN_MS = 4 * 60_000
 export const TEXTS_SENDS_PER_WORK = 5
 export const TEXTS_SEND_NOT_OFFERED_MS = 5 * 60_000
-export const TEXTS_SEND_IN_FLIGHT_MS = TEXTS_SENDS_PER_WORK * TEXTS_SEND_TIMEOUT_MS + 60_000
+export const TEXTS_SEND_IN_FLIGHT_MS = TEXTS_SEND_BEGIN_WITHIN_MS + TEXTS_SEND_TIMEOUT_MS + 60_000
 
 /** A send's repeat key: a UUID, as the phone's own app makes its temporary message ids. Lower case. */
 export const TEXTS_SEND_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

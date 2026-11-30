@@ -96,6 +96,7 @@ const TEXT_SEND_REFUSALS: Record<string, string> = {
   LEFT_OUT: 'This chat is left out of the space, so nothing is sent into it.',
   EMPTY: 'There was nothing to send.',
   TOO_LONG: 'The text is too long to send.',
+  TOO_LATE: 'The bridge was busy with other texts and did not get to it in time, so nothing was sent.',
   NOT_DEFAULT_APP: 'Google Messages is not the phone’s default texting app, so the phone will not send it.',
   PHONE_NOT_ANSWERING: 'The phone did not answer.',
   PHONE_UNREACHABLE: 'The bridge could not reach the phone.',
