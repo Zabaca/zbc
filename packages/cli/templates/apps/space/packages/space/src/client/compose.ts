@@ -159,27 +159,34 @@ export const begin = (c: Compose): Compose => (canSend(c) ? { ...c, phase: 'send
 const WHERE: Record<Way, string> = { email: 'Check Sent in your mail', chat: 'Check the conversation' }
 
 /**
- * The words of an outcome, and whether the compose is finished with its message (`next`) or has it back to send again (`again`) or can do neither (`stuck`). `via` says the message goes on Telegram, where
- * `sending` is not a doubt but the ordinary answer: the inbox has claimed the message and the Telegram bridge sends it within seconds, so the page says so and the conversation shows it when Telegram has it.
+ * The words of an outcome, and whether the compose is finished with its message (`next`) or has it back to send again (`again`) or can do neither (`stuck`). `via` says the message goes on Telegram or as a text, where
+ * `sending` is not a doubt but the ordinary answer: the inbox has claimed the message and the bridge sends it within seconds, so the page says so and the conversation shows it when Telegram or the phone has it.
  */
-export function describe(outcome: WriteOutcome, what: Way, via?: 'telegram'): { notice: Notice; then: 'next' | 'again' | 'stuck' } {
+export type Bridged = 'telegram' | 'text'
+
+export function describe(outcome: WriteOutcome, what: Way, via?: Bridged): { notice: Notice; then: 'next' | 'again' | 'stuck' } {
   const telegram = via === 'telegram'
+  const text = via === 'text'
   switch (outcome.result) {
     case 'done':
       return outcome.status === 'sent'
         ? { notice: { tone: 'ok', text: 'Sent.' }, then: 'next' }
-        : telegram
-          ? { notice: { tone: 'ok', text: 'Sending on Telegram. It shows in the conversation when Telegram has it.' }, then: 'next' }
-          : { notice: { tone: 'warn', text: 'Gmail did not say whether this went out. Check Sent in your mail before writing it again.' }, then: 'next' }
+        : text
+          ? { notice: { tone: 'ok', text: 'Sending as a text. It shows in the conversation when your phone has it.' }, then: 'next' }
+          : telegram
+            ? { notice: { tone: 'ok', text: 'Sending on Telegram. It shows in the conversation when Telegram has it.' }, then: 'next' }
+            : { notice: { tone: 'warn', text: 'Gmail did not say whether this went out. Check Sent in your mail before writing it again.' }, then: 'next' }
     case 'repeated':
       return {
         notice:
           outcome.earlier === 'sent'
             ? { tone: 'ok', text: 'That was already sent the first time. Nothing new went out.' }
             : outcome.earlier === 'sending'
-              ? telegram
-                ? { tone: 'warn', text: 'That is already on its way to Telegram. Nothing new went out.' }
-                : { tone: 'warn', text: 'That was already sent once, and Gmail did not say whether it went out. Check Sent in your mail. Nothing new went out.' }
+              ? text
+                ? { tone: 'warn', text: 'That is already on its way as a text. Nothing new went out.' }
+                : telegram
+                  ? { tone: 'warn', text: 'That is already on its way to Telegram. Nothing new went out.' }
+                  : { tone: 'warn', text: 'That was already sent once, and Gmail did not say whether it went out. Check Sent in your mail. Nothing new went out.' }
               : { tone: 'warn', text: 'That is still being sent. Nothing new went out.' },
         then: 'next',
       }
@@ -190,7 +197,7 @@ export function describe(outcome: WriteOutcome, what: Way, via?: 'telegram'): { 
       return { notice: { tone: 'error', text: `Nothing was sent. ${outcome.message}` }, then: 'again' }
     case 'outcome-unknown':
       return {
-        notice: { tone: 'error', text: `The space lost track of this message and cannot tell whether it went out. ${telegram ? 'Check Telegram' : WHERE[what]} before writing it again. It will not be sent a second time from here.` },
+        notice: { tone: 'error', text: `The space lost track of this message and cannot tell whether it went out. ${text ? 'Check your phone' : telegram ? 'Check Telegram' : WHERE[what]} before writing it again. It will not be sent a second time from here.` },
         then: 'stuck',
       }
   }
@@ -200,7 +207,7 @@ export function describe(outcome: WriteOutcome, what: Way, via?: 'telegram'): { 
  * The compose after the answer. A message that went (or that the app says went before) is finished: a new compose with a new key, carrying the
  * notice. A refusal or a failure gives the message back, key and text unchanged. An unknown outcome leaves it as it was, with no way to send.
  */
-export function settle(c: Compose, outcome: WriteOutcome, what: Way, mint: () => string = mintKey, via?: 'telegram'): Compose {
+export function settle(c: Compose, outcome: WriteOutcome, what: Way, mint: () => string = mintKey, via?: Bridged): Compose {
   const { notice, then } = describe(outcome, what, via)
   if (then === 'next') return newCompose(mint, notice)
   if (then === 'again') return { ...c, phase: 'writing', notice }

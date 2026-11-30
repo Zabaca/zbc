@@ -210,8 +210,10 @@ export interface StandInDraft {
   /** How the Cc came to be, as the inbox keeps it: the addresses typed, and whether "copy everyone" is on. Omitted: nothing typed, and on when there is a Cc (a draft from before they were kept). */
   ccTyped?: string[]
   copiesEveryone?: boolean
-  /** How it goes: omitted is an inbox that does not say (the page offers nothing new on it). A `sms` or `manual` draft is one the inbox cannot send: Mark sent. */
+  /** How it goes: omitted is an inbox that does not say (the page offers nothing new on it). A `manual` draft is one the inbox cannot send: Mark sent; so is an `sms` one unless `canText` says the texts bridge can send it. */
   kind?: MailKind
+  /** An `sms` draft the texts bridge can send (a one-to-one chat with a person, or a number with no conversation): the card offers Send. */
+  canText?: boolean
   /** The business mailbox a stuck send went out of (no Sent folder to check): omitted is Tessa's Gmail. */
   sentFrom?: string
   sendsFrom?: { name: string; address: string }
@@ -461,7 +463,7 @@ export function standInInbox(
   const order = (a: { id: string; at: number }, b: { id: string; at: number }) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const draftView = (d: StandInDraft): InboxDraft => {
     const c = byId.get(d.contactId)
-    const listed = { id: d.id, conversationId: d.conversationId, contactId: d.contactId, toName: c?.name ?? d.contactId, to: d.to ?? c?.addresses[0] ?? '', subject: d.subject, text: d.text, rev: d.rev ?? 1, author: d.author ?? 'claude', stuck: d.stuck ?? false, at: d.at, why: d.why ?? '', editedBy: d.editedBy ?? null, canCopyEveryone: d.conversationId !== null && (d.kind ?? 'email') === 'email', copiesEveryone: d.copiesEveryone ?? (d.cc?.length ?? 0) > 0, ...(d.kind !== undefined && { kind: d.kind }), ...(d.sentFrom !== undefined && { sentFrom: d.sentFrom }), ...(d.sendsFrom !== undefined && { sendsFrom: d.sendsFrom }), ...(d.refusal !== undefined && { refusal: d.refusal }), ...(d.picture !== undefined && { picture: { type: d.picture.type, size: d.picture.bytes.length } }) }
+    const listed = { id: d.id, conversationId: d.conversationId, contactId: d.contactId, toName: c?.name ?? d.contactId, to: d.to ?? c?.addresses[0] ?? '', subject: d.subject, text: d.text, rev: d.rev ?? 1, author: d.author ?? 'claude', stuck: d.stuck ?? false, at: d.at, why: d.why ?? '', editedBy: d.editedBy ?? null, canCopyEveryone: d.conversationId !== null && (d.kind ?? 'email') === 'email', copiesEveryone: d.copiesEveryone ?? (d.cc?.length ?? 0) > 0, ...(d.kind !== undefined && { kind: d.kind }), ...(d.canText === true && { canText: true as const }), ...(d.sentFrom !== undefined && { sentFrom: d.sentFrom }), ...(d.sendsFrom !== undefined && { sendsFrom: d.sendsFrom }), ...(d.refusal !== undefined && { refusal: d.refusal }), ...(d.picture !== undefined && { picture: { type: d.picture.type, size: d.picture.bytes.length } }) }
     // A draft with `cc: null` is answered as an inbox that predates the field would: without it.
     return d.cc === null ? (listed as InboxDraft) : { ...listed, cc: d.cc ?? [] }
   }
@@ -696,8 +698,8 @@ export function standInInbox(
             bulk: t.bulk ?? false,
             mailbox: t.mailbox ?? null,
             alsoOn: t.on.filter((o) => o !== contact.id).map(party),
-            // A Telegram chat is answered through the bridge, a channel never; a text is answered by hand until sending comes.
-            canReply: (t.mailbox?.id !== TEXTS_MAILBOX_ID && (t.kind ?? 'email') === 'email') || (t.kind === 'telegram' && t.telegramChat !== 'channel'),
+            // A Telegram chat is answered through the bridge, a channel never; a text chat with a person is answered through the texts bridge, a business sender's (Bulk) never.
+            canReply: (t.mailbox?.id !== TEXTS_MAILBOX_ID && (t.kind ?? 'email') === 'email') || (t.kind === 'telegram' && t.telegramChat !== 'channel') || (t.mailbox?.id === TEXTS_MAILBOX_ID && !(t.bulk ?? false)),
             // The inbox's own rule for the spam button: in a mailbox, and in Bulk or with nobody on it linked to a Client.
             canMarkSpam: (t.kind ?? 'email') === 'email' && ((t.bulk ?? false) || !t.on.some((id) => byId.get(id)?.client)),
             ...(t.telegramChat !== undefined && { telegramChat: t.telegramChat }),
@@ -931,7 +933,7 @@ export function standInInbox(
           threads.find((t) => t.on.includes(draft.contactId)) ??
           (threads[threads.push({ id: `${draft.contactId}-first`, subject: draft.subject, at: now(), snippet: draft.text, open: false, on: [draft.contactId], messages: [] }) - 1] as Kept)
         conversationId = target.id
-        telegramSend = target.kind === 'telegram'
+        telegramSend = target.kind === 'telegram' || target.mailbox?.id === TEXTS_MAILBOX_ID
         // A draft that carries a picture goes out with it, as the inbox sends it: the picture is the sent message's file (its words are the caption, or the words Telegram gives a picture alone).
         const carried = draft.picture
         target.messages.push({ id: `${target.id}-s${target.messages.length + 1}`, at: now(), direction: 'out', from: 'Tessa', text: carried && draft.text.trim() === '' ? '[Photo]' : draft.text, ...(carried && { files: [{ name: carried.name, type: carried.type, bytes: carried.bytes }] }) })
@@ -969,7 +971,7 @@ export function standInInbox(
         thread.messages.push({ id: `${thread.id}-s${thread.messages.length + 1}`, at: now(), direction: 'out', from: 'Tessa', text: picture && send.text.trim() === '' ? '[Photo]' : send.text, ...(files.length > 0 && { files }) })
         thread.unread = false
         // The real inbox answers a Telegram send `sending` (the bridge sends it within seconds); the stand-in has the message in the history at once.
-        telegramSend = thread.kind === 'telegram'
+        telegramSend = thread.kind === 'telegram' || thread.mailbox?.id === TEXTS_MAILBOX_ID
       } else {
         const made = newEmail(send)
         if ('refusal' in made) {

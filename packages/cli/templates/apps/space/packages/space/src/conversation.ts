@@ -76,7 +76,7 @@ export interface ThreadView {
   bulk: boolean
   /** The business mailbox it is in (one of the install's shared mailboxes), or null for the owner's own Gmail. */
   mailbox: string | null
-  /** Whether a reply can be sent in it (false for a text or a note). */
+  /** Whether a reply can be sent in it (an email, a Telegram chat that has a reply box, a text chat with one person; false for a business sender's texts, a note and a channel). */
   canReply: boolean
   /** Whether a reply in it may carry files: true only in a business mailbox's thread (the owner's Gmail sends none). False from an inbox that predates it. */
   canAttach?: boolean

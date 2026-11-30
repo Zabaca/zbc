@@ -3,7 +3,7 @@
 //
 // THE WORDS ARE THE INBOX PAGE'S OWN, and so is the order: a stuck send is never offered again (sending it a second time could deliver it twice), the person looks in Gmail Sent (or asks the recipient,
 // for a business mailbox, which has no Sent folder) and says which it was, and each answer asks once more IN THE PAGE and says what it will do, because the wrong answer costs a lost email or a second copy.
-// A text or a direct message has no send here at all: it is sent by hand and Mark sent files it. Whatever the answer, the conversation is read again, so a refusal (it was settled already, or the draft
+// A direct message, and a text the texts bridge cannot send (a business sender's chat), has no send here at all: it is sent by hand and Mark sent files it. Whatever the answer, the conversation is read again, so a refusal (it was settled already, or the draft
 // changed) shows the card as it now is.
 import { useState } from 'react'
 import type { InboxHandSent, InboxSendResolved } from '@space/workspace'
@@ -14,7 +14,9 @@ import { postView } from './views'
 
 /** The inbox page's own words over a send that never finished: which mailbox it went out of decides whether Gmail Sent can settle it. */
 export const stuckWords = (draft: Pick<DraftView, 'sentFrom' | 'to'> & { kind?: DraftView['kind'] }): string =>
-  draft.kind === 'telegram'
+  draft.kind === 'sms'
+    ? 'Sending as a text, or the send never finished. The bridge has not said whether this went out, so it has not been sent again. Check your phone, then say which it was.'
+    : draft.kind === 'telegram'
     ? 'Sending on Telegram, or the send never finished. The bridge has not said whether this went out, so it has not been sent again. Check Telegram, then say which it was.'
     : fromMailbox(draft)
     ? `Sending, or the send never finished. Cloudflare did not say whether this went out from ${draft.sentFrom}, so it has not been sent again. There is no Sent folder for it: ask ${draft.to}, then say which it was.`
@@ -22,7 +24,11 @@ export const stuckWords = (draft: Pick<DraftView, 'sentFrom' | 'to'> & { kind?: 
 
 /** What each answer will do, said before it is given: the inbox page's own sentences. */
 export const askingWords = (draft: Pick<DraftView, 'sentFrom'> & { kind?: DraftView['kind'] }, asking: 'out' | 'not'): string =>
-  draft.kind === 'telegram'
+  draft.kind === 'sms'
+    ? asking === 'out'
+      ? 'The text is in the conversation on your phone. This removes the stuck draft; the text on the phone is the record.'
+      : 'The text is not on your phone. This makes it a draft again. If it did go out, sending it again delivers it twice.'
+    : draft.kind === 'telegram'
     ? asking === 'out'
       ? 'The message is in the Telegram chat. This removes the stuck draft; the message in the chat is the record.'
       : 'The message is not in the Telegram chat. This makes it a draft again. If it did go out, sending it again delivers it twice.'
