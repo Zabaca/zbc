@@ -119,6 +119,14 @@ jobs:
       # for this one entry: nothing else in the matrix asks for a sandbox.
       # The key is absent on a kernel without the restriction, which needs
       # nothing, so its absence is not an error.
+      #
+      # Since the runner image of late November 2026 that sysctl is no longer
+      # enough: Ubuntu ships an AppArmor profile for bwrap itself
+      # (`bwrap-userns-restrict`) that lets it make a user namespace and then
+      # denies capabilities inside it, so the runtime's seccomp helper, which
+      # makes a second one, dies with `write /proc/self/setgroups ... Permission
+      # denied` and all 25 sandbox tests fail on one line. Unloading the loaded
+      # profiles takes that off, again on this one VM only.
       - name: Sandbox dependencies
         if: matrix.slug == 'agent'
         run: |
@@ -127,6 +135,9 @@ jobs:
           key=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
           if [ -e "${key}" ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if command -v aa-teardown >/dev/null 2>&1; then
+            sudo aa-teardown || true
           fi
 
       - name: Test what ships
