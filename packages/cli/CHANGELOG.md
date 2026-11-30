@@ -5,6 +5,22 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## 0.30.0
+
+Nothing to change before upgrading. Three additions:
+
+- **`zbc list <env> --check`** reads every instance's config with its module's
+  schema, names each refusal on stderr and exits non-zero. An apply parses a
+  config only as it reaches the instance; this finds it before anything is
+  applied, with no provider call, secret or import.
+- **`cloudflare-access`: `serviceTokenClientId: 'KEY'`.** `mint` and `rotate`
+  store the token's client id under that key beside the secret, in another
+  environment's file when the secret goes there. For an existing token, put the
+  id under the key by hand, or it lands at the next rotate.
+- **`d1`: `wranglerWorkdir`**, the package whose wrangler runs `migrationsDir`
+  (the Worker's own, in a workspace that installs wrangler there). A named
+  wrangler that is not installed fails the apply; there is no fallback.
+
 ## 0.29.0
 
 Nothing to change before upgrading. Three things one consumer kept a fork of
