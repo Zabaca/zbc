@@ -225,6 +225,12 @@ describe('zbc run — an action stores a secret', () => {
         return { held: ctx.secret('DOOR_CLIENT_SECRET') === 'shown-once-value' ? 'yes' : 'no' }
       },
       actions: {
+        'mint-for-host': {
+          description: 'Store the secret in another environment',
+          run: async (_c, ctx) => {
+            await ctx.storeSecret('BRIDGE_SECRET', 'shown-once-value', { environment: process.env.TARGET_ENV ?? 'host' })
+          },
+        },
         mint: {
           description: 'Create the service token and store its secret',
           run: async (_c, ctx) => {
@@ -278,6 +284,43 @@ describe('zbc run — an action stores a secret', () => {
     const applied = await runCli(root, ['apply', 'production', '--json', out], env)
     expect(applied.exitCode).toBe(0)
     expect(JSON.parse(fs.readFileSync(out, 'utf8')).instances[0].outputs).toEqual({ held: 'yes' })
+  })
+
+  test("a secret for another environment lands in that environment's file, and only an existing one", async () => {
+    const { root, env, file } = await encryptedProject()
+    const { execSync } = await import('node:child_process')
+    const hostDir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(hostDir, { recursive: true })
+    const hostFile = path.join(hostDir, 'secrets.yaml')
+    execSync(
+      `sops --config ${root}/.sops.yaml --filename-override ${hostFile} -e --input-type yaml --output-type yaml /dev/stdin > ${hostFile}`,
+      { input: 'HOST_OTHER: kept\n', env: { ...process.env, ...env } },
+    )
+    const before = fs.readFileSync(file, 'utf8')
+
+    const minted = await runCli(root, ['run', 'production', 'door', 'mint-for-host'], env)
+    expect(minted.exitCode).toBe(0)
+    expect(minted.stdout).toContain(
+      'Stored BRIDGE_SECRET in packages/infra/environments/host/secrets.yaml',
+    )
+    expect(minted.stdout + minted.stderr).not.toContain('shown-once-value')
+    expect(fs.readFileSync(hostFile, 'utf8')).toContain('BRIDGE_SECRET: ENC[')
+    expect(fs.readFileSync(file, 'utf8')).toBe(before)
+
+    const typo = await runCli(root, ['run', 'production', 'door', 'mint-for-host'], {
+      ...env,
+      TARGET_ENV: 'hots',
+    })
+    expect(typo.exitCode).not.toBe(0)
+    expect(typo.stderr).toContain('no environment "hots"')
+    expect(fs.existsSync(path.join(root, 'packages/infra/environments/hots'))).toBe(false)
+
+    const escape = await runCli(root, ['run', 'production', 'door', 'mint-for-host'], {
+      ...env,
+      TARGET_ENV: '../x',
+    })
+    expect(escape.exitCode).not.toBe(0)
+    expect(escape.stderr).toContain('is not an environment name')
   })
 
   test('a failure after storing does not print what was stored', async () => {

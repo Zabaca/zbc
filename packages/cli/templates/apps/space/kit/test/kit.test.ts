@@ -292,6 +292,13 @@ describe('an install file that does not fit its declaration is refused, with eve
     expect([c.serviceTokenName, c.serviceTokenHeldElsewhere, c.serviceTokenSecret]).toEqual(['brightwater bridge', true, undefined])
     // The other doors keep theirs.
     expect((made.instances.textsAccess?.config as Record<string, unknown>).serviceTokenSecret).toBe('BRIGHTWATER_TEXTS_DOOR_SECRET')
+    // A secret another environment of the project keeps: the door still mints, into that environment's file.
+    const host = structuredClone(installFile) as Record<string, any>
+    host.access.texts.secretEnvironment = 'bridge-host'
+    const madeHost = buildSpaceInstall<SpaceInstance>({ declaration, installFile: host, sopsNames: [], modules: SPACE_MODULES, paths: BRIGHTWATER_PATHS })
+    expect((madeHost.instances.textsAccess?.config as Record<string, unknown>).serviceTokenSecret).toEqual({ environment: 'bridge-host', key: 'BRIGHTWATER_TEXTS_DOOR_SECRET' })
+    host.access.telegram = { ...file.access.telegram, secretEnvironment: 'bridge-host' }
+    expect(problems(host, declaration)).toContain('access.telegram: secretEnvironment says which environment keeps the secret')
     // Both at once, or anything but true, is refused.
     const both = structuredClone(installFile) as Record<string, any>
     both.access.telegram.secretHeldElsewhere = true

@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
@@ -56,6 +57,11 @@ export const updateCommand = defineCommand({
       description:
         "Copy mode: replace edited engine files and edited or own built-in-named modules with this CLI's",
       default: false,
+    },
+    'overwrite-module': {
+      type: 'string',
+      description:
+        "Copy mode: replace these edited or own built-in-named modules with this CLI's (comma-separated), leaving the others kept",
     },
     strict: {
       type: 'boolean',
@@ -149,9 +155,21 @@ export const updateCommand = defineCommand({
         console.error(`✗ ${(err as Error).message}`)
         process.exit(1)
       }
+      const named = String(args['overwrite-module'] ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean)
+      for (const name of named) {
+        if (!fs.existsSync(path.join(projectRoot, 'packages/infra/modules', name))) {
+          console.error(
+            `✗ --overwrite-module ${name}: packages/infra/modules/${name} does not exist.`,
+          )
+          process.exit(1)
+        }
+      }
       const result = await refreshCopiedTemplates(projectRoot, {
         overwriteEngine: args['overwrite-engine-edits'] || args['overwrite-edits'],
-        overwriteModules: args['overwrite-edits'],
+        overwriteModules: args['overwrite-edits'] || (named.length > 0 ? named : false),
       })
       if (result.editedEngine.length > 0) {
         console.error("✗ The engine in packages/infra/src has edits of this project's own:")
@@ -176,7 +194,8 @@ export const updateCommand = defineCommand({
         console.log(
           "  Kept modules are this project's own or edited copies. They stay at their vintage,\n" +
             '  so check they still load against the refreshed engine.\n' +
-            '  `zbc update --overwrite-edits` replaces them with the built-ins.',
+            '  `zbc update --overwrite-module <name>[,<name>]` replaces the ones named with the\n' +
+            '  built-ins, and `--overwrite-edits` all of them.',
         )
       }
       if (result.refreshed.length === 0) {

@@ -35,8 +35,8 @@ import { fingerprint, loadTemplateHistory, type TemplateHistory } from './templa
 export interface RefreshOptions {
   /** Replace engine files the consumer edited with ours. */
   overwriteEngine?: boolean
-  /** Replace built-in-named modules the consumer edited or wrote with ours. */
-  overwriteModules?: boolean
+  /** Replace built-in-named modules the consumer edited or wrote with ours: all of them, or the ones named. */
+  overwriteModules?: boolean | string[]
   /** The fingerprints of every past revision; the shipped list by default. */
   history?: TemplateHistory
 }
@@ -265,7 +265,10 @@ export async function refreshCopiedTemplates(
     const srcDir = path.join(tplInfra, 'modules', entry.name)
     const destDir = path.join(modulesDest, entry.name)
     const reading = await read(srcDir, destDir, new Set(history.modules[entry.name] ?? []))
-    if (reading.edited.length > 0 && !options.overwriteModules) {
+    const overwrite = Array.isArray(options.overwriteModules)
+      ? options.overwriteModules.includes(entry.name)
+      : options.overwriteModules === true
+    if (reading.edited.length > 0 && !overwrite) {
       result.kept.push({ path: rel, files: reading.edited })
       continue
     }

@@ -5,6 +5,26 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+Nothing to change before upgrading; four things consumers asked for.
+
+- **`cloudflare-access`: `serviceTokenSecret: { environment, key }`.** A token
+  minted against this environment's account and used by something another
+  environment of the same project deploys. `mint` and `rotate` store the secret
+  in that environment's `secrets.yaml`; the apply here reads none.
+  `serviceTokenHeldElsewhere` stays for a token another repository owns. In the
+  space's install file a door adds `"secretEnvironment"` beside `"secret"`
+  (space 0.3.2). Module authors: `ctx.storeSecret(key, value, { environment })`.
+- **`zbc update --overwrite-module <name>[,<name>]`** (copy mode) takes this
+  CLI's version of the kept modules named and leaves the rest kept.
+- **`remote-provision`: `localCheck`**, a command run locally before the host is
+  contacted; a non-zero exit stops the apply with nothing sent.
+- `host-exec` hands a child the environment as it is now, not as the process
+  started. `provision-core` exports `SHA256_HEX` and `sleep`; `vm` exports
+  `daemonFor`, `inspect`, `Daemon`, `IncusInstance` and `INCUS_MAX_BUFFER` for a
+  sibling module to build on.
+
 ## 0.27.1
 
 ### `cloudflare-access`: a token whose secret is kept somewhere else
