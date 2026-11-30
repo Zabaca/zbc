@@ -6,7 +6,21 @@ FROM docker.io/cloudflare/sandbox:0.12.1
 
 # python3 + pip: the base image has none (Ubuntu 22.04/jammy). unzip: needed to unpack
 # the duckdb CLI release below.
-RUN apt-get update \
+#
+# apt reads a list of mirrors and falls through it. The image's sources name
+# Ubuntu's own two hosts, and from a CI runner those have been unreachable for
+# whole afternoons, on port 80 and on 443 alike; one host being down must not
+# fail a deploy. Packages are checked against Ubuntu's keys whichever mirror
+# serves them, so a mirror cannot alter one. A failed `apt-get update` exits 0
+# by default and the build then dies a line later on "Unable to locate package
+# python3", so it is told to fail where the failure is.
+RUN printf '%s\tpriority:%s\n' \
+    http://azure.archive.ubuntu.com/ubuntu/ 1 \
+    https://mirrors.edge.kernel.org/ubuntu/ 2 \
+    http://archive.ubuntu.com/ubuntu/ 3 > /etc/apt/mirrors.txt \
+  && sed -i -E 's%https?://(archive|security)\.ubuntu\.com/ubuntu/?%mirror+file:/etc/apt/mirrors.txt%g' /etc/apt/sources.list \
+  && printf 'Acquire::Retries "2";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-zbc-network \
+  && apt-get update \
   && apt-get install -y --no-install-recommends python3 python3-pip unzip \
   && rm -rf /var/lib/apt/lists/*
 
