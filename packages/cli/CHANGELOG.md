@@ -5,6 +5,16 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## 0.30.2
+
+Finishes 0.30.1; take this one in its place. A CLI from before actions could
+store anything (older than 0.27.0) hands a module a context with no
+`storeSecret`, and 0.30.1 marked the stand-in for it as able to store. `rotate`
+then passed the check, killed the old secret, and lost the new one when the
+store threw. The stand-in is no longer marked; `cloudflare-access` and
+`cloudflare-stored-token` both call `assertCanStore(ctx)` before the provider
+is asked for anything, and it is exported for a module of your own.
+
 ## 0.30.1
 
 **Read this if any instance has `serviceTokenSecret: { environment, key }`**, or
