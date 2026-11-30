@@ -26,7 +26,7 @@
 
 import { SNIPPET_CHARS } from '../cloudflare/parse'
 import { textsLoginEnded } from '../owner-words'
-import { isBulk } from '../queue'
+import { ALL_MAIL, isBulk, type MailScope } from '../queue'
 import { textSenderAddress } from '../texts/sender'
 import type {
   EventsResult,
@@ -35,7 +35,9 @@ import type {
   TextsChat,
   TextsEvents,
   TextsMessage,
+  TextsOutcome,
   TextsOutcomes,
+  TextsOwed,
   TextsPush,
   TextsRead,
   TextsState,
@@ -43,10 +45,23 @@ import type {
   TextsWork,
   TextsWorkRequest,
 } from '../texts/wire'
-import { LIMITS, TEXTS_FILL_DAYS } from '../texts/wire'
-import { TEXTS_ACTOR, type TextsLeftOut, type TextsMailboxStatus } from '../types'
+import {
+  E164,
+  LIMITS,
+  TEXTS_FILL_DAYS,
+  TEXTS_SEND_IN_FLIGHT_MS,
+  TEXTS_SEND_NOT_OFFERED_MS,
+  TEXTS_SENDS_PER_WORK,
+} from '../texts/wire'
+import { type MessageRow, TEXTS_ACTOR, type TextsLeftOut, type TextsMailboxStatus } from '../types'
 import { fail, ok, PENDING, type Result, text, textOrNull } from './store'
-import { CHECK_IN_EVERY_MS, NOT_CHECKED_IN_AFTER_MS, TelegramStore } from './telegram'
+import {
+  CHECK_IN_EVERY_MS,
+  NOT_CHECKED_IN_AFTER_MS,
+  SEND_CLOCK_SKEW_MS,
+  SEND_FAILED_PREFIX,
+  TelegramStore,
+} from './telegram'
 
 /** The texts mailbox's pill. */
 export const TEXTS_MAILBOX_NAME = 'Texts'
@@ -57,6 +72,81 @@ export const LEFT_OUT_PREFIX = 'texts-left-out:'
 export const FILL_PREFIX = 'texts-fill:'
 /** The `setting` row that says since when the phone has not been answering, while it is the bridge's reported state. */
 export const PHONE_SINCE_KEY = 'texts-phone-since'
+
+/**
+ * The `setting` rows that say the bridge is owed a SEND: `texts-send:<message id>`, the value a small JSON object (`OwedTextSend`): the repeat key made once with the claim, where it goes (a chat, or a number), who pressed Send,
+ * when it was claimed and when the bridge was offered it. No table and no column. A send is offered ONCE (`textsSendsToOffer`) and never again: whether Google stores a repeat once is not proven. An outcome, or the owner's own
+ * answer about a send that stayed unknown, deletes the row. Why a refused send went back to being a draft is kept in the same `setting` row Telegram uses for it (`telegram-send-failed:<message id>`: one row per draft, whichever bridge).
+ */
+export const TEXTS_SEND_OWED_PREFIX = 'texts-send:'
+
+/** What the card says of a send the bridge was never offered in five minutes (it was not running, or cannot send): plain, and nothing to check. */
+export const TEXTS_SEND_NOT_OFFERED_NOTE =
+  'Not sent: the texts bridge was not running, or does not send yet. Press Send again.'
+
+/**
+ * The phone's short answers to a send, in words for the person. Anything not listed is said as the code, which is all the bridge gave: never a message's text. A code is reported only where nothing was sent.
+ */
+const TEXT_SEND_REFUSALS: Record<string, string> = {
+  PHONE_REFUSED: 'The phone would not send it.',
+  NO_SIM: 'The phone has no SIM to send from.',
+  NUMBER_NOT_TEXTABLE: 'The phone would not open a conversation with that number.',
+  UNKNOWN_CHAT: 'The phone does not know this chat.',
+  NOT_A_PERSON: 'This is not a chat with one person, so the bridge does not send into it.',
+  LEFT_OUT: 'This chat is left out of the space, so nothing is sent into it.',
+  EMPTY: 'There was nothing to send.',
+  TOO_LONG: 'The text is too long to send.',
+  TOO_LATE: 'The bridge was busy with other texts and did not get to it in time, so nothing was sent.',
+  NOT_DEFAULT_APP: 'Google Messages is not the phone’s default texting app, so the phone will not send it.',
+  PHONE_NOT_ANSWERING: 'The phone did not answer.',
+  PHONE_UNREACHABLE: 'The bridge could not reach the phone.',
+}
+const textRefusalWords = (code: string): string => TEXT_SEND_REFUSALS[code] ?? `The phone said ${code}.`
+
+/** What a `texts-send:` row holds. */
+export interface OwedTextSend {
+  /** The repeat key (a UUID) made when the draft was claimed: the phone's temporary id for the message, which its copy carries back. */
+  key: string
+  /** The bridge's chat id when the draft is in a text chat; null for a send to a number. */
+  chatId: string | null
+  /** The number (E.164) of a send with no chat yet; null for a send into a chat. */
+  to: string | null
+  /** Who pressed Send (the owner's address, or Claude's actor on their recorded instruction): the sent message is filed as theirs. */
+  by: string
+  claimedAt: string
+  /** When the bridge was first (and only) offered it; null while it has not asked. */
+  offeredAt: string | null
+}
+
+const parseOwedTextSend = (value: unknown): OwedTextSend | null => {
+  try {
+    const v = JSON.parse(text(value)) as Partial<OwedTextSend>
+    return typeof v.key === 'string' &&
+      (v.chatId === null || typeof v.chatId === 'string') &&
+      (v.to === null || typeof v.to === 'string') &&
+      typeof v.by === 'string' &&
+      typeof v.claimedAt === 'string' &&
+      (v.offeredAt === null || typeof v.offeredAt === 'string')
+      ? (v as OwedTextSend)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** The text chat a conversation is, and the texts mailbox it is in. */
+export interface TextsChatFacts {
+  mailboxId: string
+  /** The bridge's account id for the phone (the mailbox's address). */
+  account: string
+  chatId: string
+  kind: string
+}
+
+/** Where a text draft goes: into a text chat the space holds, or to a number it holds no conversation of. */
+export type TextsTarget =
+  | { kind: 'chat'; chat: TextsChatFacts }
+  | { kind: 'number'; to: string; mailboxId: string; account: string }
 
 /** What a left-out row holds: the name the chat had when it was left out, when, and by whom. */
 interface LeftOutRow {
@@ -294,6 +384,12 @@ export class TextsStore extends TelegramStore {
 
   /** A conversation, its messages and what hangs on them, gone. */
   private deleteTextConversation(conversationId: string): void {
+    // A text still owed to the bridge for a draft on this chat goes with the draft: nothing is offered for a draft that is gone.
+    this.sql.exec(
+      `DELETE FROM setting WHERE key IN (SELECT ?2 || id FROM message WHERE conversation_id = ?1)`,
+      conversationId,
+      TEXTS_SEND_OWED_PREFIX,
+    )
     this.sql.exec(
       `DELETE FROM assist_owed WHERE message_id IN (SELECT id FROM message WHERE conversation_id = ?1) OR conversation_id = ?1`,
       conversationId,
@@ -429,6 +525,8 @@ export class TextsStore extends TelegramStore {
       .exec(`SELECT 1 FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, f.mailboxId, key)
       .toArray()[0]
     if (held) return false
+    // The copy of a text the space sent, whose draft was already filed under a provisional key when the phone took it: it takes the phone's id and nothing is stored twice.
+    if (m.out && this.givePhoneId(f.mailboxId, m, key)) return false
     let conv = f.conversations.get(chat.id)
     if (!conv) {
       conv = this.textsConversation(f.mailboxId, chat, f.at)
@@ -440,6 +538,8 @@ export class TextsStore extends TelegramStore {
     this.insertTextsMessage({ f, conv, chat, m, key, closedOnArrival })
     if (!m.out && !closedOnArrival) f.openNow.set(chat.id, true)
     f.touched.add(conv.conversationId)
+    // The copy of a text that is still waiting as a claimed draft settles it, whichever of the bridge's outcome and this copy comes first.
+    if (m.out) this.adoptTextsSendCopy(f.mailboxId, chat, m)
     return true
   }
 
@@ -613,6 +713,8 @@ export class TextsStore extends TelegramStore {
         now.toISOString(),
         new Date(now.getTime() - CHECK_IN_EVERY_MS).toISOString(),
       )
+      // A send the bridge was not asked for in its five minutes is not offered now, whenever it came back.
+      this.expireUnofferedSends()
       let newest: TextsWork['newest']
       if (request.newest) {
         newest = {}
@@ -631,7 +733,7 @@ export class TextsStore extends TelegramStore {
         }
       }
       // A read the phone refused is offered again after a pause, and given up after a few tries (the card says so).
-      const owed = this.sql
+      const owed: TextsOwed[] = this.sql
         .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${FILL_PREFIX}%`)
         .toArray()
         .filter((r) => {
@@ -643,6 +745,8 @@ export class TextsStore extends TelegramStore {
         })
         .slice(0, LIMITS.owedPerWork)
         .map((r) => ({ kind: 'fill' as const, chatId: text(r.key).slice(FILL_PREFIX.length), days: TEXTS_FILL_DAYS }))
+      // The texts the owner sent, each offered once and only to a bridge that says it sends.
+      if (request.sends === true) owed.push(...this.textsSendsToOffer())
       return ok({ leftOut: this.leftOutIds().slice(0, LIMITS.leftOut), ...(newest && { newest }), owed })
     })
   }
@@ -658,6 +762,12 @@ export class TextsStore extends TelegramStore {
       const mailboxId = text(mailbox.value.id)
       const out: OutcomesResult = { settled: 0, unknown: 0 }
       for (const o of report.outcomes) {
+        if (o.kind === 'send') {
+          // Both answers settle a send; one that names nothing waiting (the owner already answered for it, or it was settled) is counted and changes nothing.
+          if (this.settleTextsSendOutcome(mailboxId, o)) out.settled += 1
+          else out.unknown += 1
+          continue
+        }
         const key = `${FILL_PREFIX}${o.chatId}`
         const held = this.sql.exec(`SELECT value FROM setting WHERE key = ?1`, key).toArray()[0]
         if (!held) {
@@ -728,6 +838,369 @@ export class TextsStore extends TelegramStore {
       }
       return ok({ state: report.state })
     })
+  }
+
+  // ─── sending ─────────────────────────────────────────────────────────
+
+  /**
+   * THE SEND, AS TELEGRAM'S IS (src/store/telegram.ts) BUT OFFERED ONCE. The owner's press (or Claude's stored draft on the owner's recorded instruction under their switch) is planned and claimed by the Mailroom's one path
+   * (`planSend`, `claimSend`); the claim OWES the bridge the text (`oweTextsSend`: a repeat key made once, kept with it, in the same transaction), the bridge takes it with its next work request that says `sends: true` and reports
+   * what the phone said, which files the draft as the sent message or puts it back with the reason. Nothing here talks to the phone. A text the phone may still send is never offered again (whether Google stores a repeat
+   * once is not proven): an offer with no answer becomes "check your phone" after `TEXTS_SEND_IN_FLIGHT_MS`, settled only by the owner.
+   *
+   * The sent message takes the phone's own id from its copy in the bridge's stream, matched by the repeat key, which the phone's copy carries back; until then it is filed under a provisional arrival key
+   * (`<chat id>:sent:<key>`, which no phone id can spell: ids never hold a colon), so the copy that arrives is the same message and never a second one, whichever of the outcome and the copy comes first.
+   */
+
+  /** The text chat a conversation is, and the texts mailbox it is in; null for a conversation that is not one. */
+  protected textsChatOf(conversationId: string): TextsChatFacts | null {
+    const r = this.sql
+      .exec(
+        `SELECT c.text_chat_id AS chat, c.text_kind AS kind, mb.id AS mailbox, mb.address AS account
+           FROM conversation c JOIN mailbox mb ON mb.id = c.mailbox_id AND mb.kind = 'texts'
+          WHERE c.id = ?1 AND c.text_chat_id IS NOT NULL`,
+        conversationId,
+      )
+      .toArray()[0]
+    return r ? { mailboxId: text(r.mailbox), account: text(r.account), chatId: text(r.chat), kind: text(r.kind) } : null
+  }
+
+  /** The one texts mailbox, or null while the bridge has said nothing. */
+  private textsMailboxRow(): { id: string; address: string } | null {
+    const r = this.sql.exec(`SELECT id, address FROM mailbox WHERE kind = 'texts' ORDER BY rowid LIMIT 1`).toArray()[0]
+    return r ? { id: text(r.id), address: text(r.address) } : null
+  }
+
+  /**
+   * Where an `sms` draft goes if the bridge can send it: into the one-to-one text chat it is on, or, for a draft on no conversation, to its number (E.164) through the texts mailbox. Null for anything else (a draft of
+   * another kind, one on an email conversation or on a business sender's chat, a number the phone cannot be asked about, no texts mailbox yet): that draft is sent by hand, as before.
+   */
+  protected textsTargetOf(msg: MessageRow): TextsTarget | null {
+    if (msg.kind !== 'sms' || msg.direction !== 'out') return null
+    if (msg.conversationId) {
+      const chat = this.textsChatOf(msg.conversationId)
+      return chat && chat.kind === 'person' ? { kind: 'chat', chat } : null
+    }
+    const mailbox = this.textsMailboxRow()
+    return mailbox && E164.test(msg.address)
+      ? { kind: 'number', to: msg.address, mailboxId: mailbox.id, account: mailbox.address }
+      : null
+  }
+
+  /** The send owed for a claimed draft, or null. */
+  protected textsSendOwed(messageId: string): OwedTextSend | null {
+    const r = this.sql
+      .exec(`SELECT value FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${messageId}`)
+      .toArray()[0]
+    return r ? parseOwedTextSend(r.value) : null
+  }
+
+  /**
+   * Whether the send may still land: the bridge was offered it and `TEXTS_SEND_IN_FLIGHT_MS` (its sends one after another, each with its timeout, and a margin) have not passed since. The owner may not answer for it
+   * until they have: a "did not go out" before then could be followed by the send.
+   */
+  protected textsSendInFlight(owed: OwedTextSend): boolean {
+    return owed.offeredAt !== null && this.ports.now().getTime() - Date.parse(owed.offeredAt) <= TEXTS_SEND_IN_FLIGHT_MS
+  }
+
+  /** Whether the person is shown "sending" and not "check your phone": it may still land, or the bridge has not been offered it yet and it was claimed less than five minutes ago. */
+  private textsSendWaiting(owed: OwedTextSend): boolean {
+    if (owed.offeredAt !== null) return this.textsSendInFlight(owed)
+    return this.ports.now().getTime() - Date.parse(owed.claimedAt) <= TEXTS_SEND_NOT_OFFERED_MS
+  }
+
+  /** A draft as read, with `textable` on a text the bridge can send and `sendingOnPhone` on one that is still going out. */
+  private withTextsState(m: MessageRow): MessageRow {
+    if (m.kind !== 'sms' || m.direction !== 'out') return m
+    if (m.status === 'draft') return this.textsTargetOf(m) ? { ...m, textable: true } : m
+    if (m.status !== 'sending') return m
+    const owed = this.textsSendOwed(m.id)
+    return owed && this.textsSendWaiting(owed) ? { ...m, sendingOnPhone: true } : m
+  }
+
+  override listDrafts(scope: MailScope = ALL_MAIL): MessageRow[] {
+    return super.listDrafts(scope).map((m) => this.withTextsState(m))
+  }
+
+  override messageById(id: string): MessageRow | null {
+    const m = super.messageById(id)
+    return m ? this.withTextsState(m) : m
+  }
+
+  /**
+   * A draft has been claimed for sending (`MailStore.claimSend`, inside its transaction): owe the bridge the text, under a repeat key made now and kept with it. A fresh claim drops the note about an earlier refusal.
+   * `target` is the chat it goes into or the number it goes to (exactly one).
+   */
+  protected oweTextsSend(messageId: string, target: { chatId: string | null; to: string | null }, by: string): void {
+    const at = this.now()
+    const owed: OwedTextSend = {
+      key: crypto.randomUUID(),
+      chatId: target.chatId,
+      to: target.to,
+      by,
+      claimedAt: at,
+      offeredAt: null,
+    }
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      `${TEXTS_SEND_OWED_PREFIX}${messageId}`,
+      JSON.stringify(owed),
+      at,
+      by,
+    )
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_FAILED_PREFIX}${messageId}`)
+  }
+
+  /**
+   * The texts to offer now, at most `TEXTS_SENDS_PER_WORK`, oldest first. The first offer is stamped and is the only one: a send that was offered is never offered again, so what happens to it is the bridge's outcome or the owner's answer.
+   * A row whose draft is gone or no longer waiting is left for the outcome or the owner's answer to clear, and never offered.
+   */
+  private textsSendsToOffer(): TextsOwed[] {
+    const out: TextsOwed[] = []
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .toArray()) {
+      if (out.length >= TEXTS_SENDS_PER_WORK) break
+      const messageId = text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)
+      const owed = parseOwedTextSend(r.value)
+      if (!owed || owed.offeredAt !== null) continue
+      const draft = this.message(messageId)
+      if (draft?.status !== 'sending') continue
+      this.sql.exec(
+        `UPDATE setting SET value = ?2 WHERE key = ?1`,
+        r.key,
+        JSON.stringify({ ...owed, offeredAt: this.now() } satisfies OwedTextSend),
+      )
+      out.push({
+        kind: 'send',
+        messageId,
+        key: owed.key,
+        text: draft.body.trim(),
+        ...(owed.chatId !== null ? { chatId: owed.chatId } : { to: owed.to as string }),
+      })
+    }
+    return out
+  }
+
+  /**
+   * A send the bridge was never offered within five minutes of its claim must not go out whenever the bridge comes back, possibly an hour later: it is returned to a draft with a plain note, and its owed row goes.
+   * Nothing can have gone out (only the bridge sends, and it was never offered this), so no question is asked of the owner. Run before every read of drafts and every work request.
+   */
+  protected override expireUnofferedSends(): void {
+    super.expireUnofferedSends()
+    const now = this.ports.now().getTime()
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .toArray()) {
+      const owed = parseOwedTextSend(r.value)
+      if (!owed || owed.offeredAt !== null || now - Date.parse(owed.claimedAt) <= TEXTS_SEND_NOT_OFFERED_MS) continue
+      const draft = this.message(text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length))
+      if (draft?.status !== 'sending') continue
+      this.returnTextSendToDraft(draft, owed, TEXTS_SEND_NOT_OFFERED_NOTE, 'the texts bridge was not running')
+    }
+  }
+
+  /** The claim undone: a draft again with no instruction on it, the owed row gone, `note` kept on the draft for the person to read, and the audit saying why. */
+  private returnTextSendToDraft(draft: MessageRow, owed: OwedTextSend, note: string, auditReason: string): void {
+    this.sql.exec(
+      `UPDATE message SET status = 'draft', instruction_text = NULL, instruction_where = NULL, instruction_at = NULL WHERE id = ?1 AND status = 'sending'`,
+      draft.id,
+    )
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${draft.id}`)
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      `${SEND_FAILED_PREFIX}${draft.id}`,
+      note,
+      this.now(),
+      TEXTS_ACTOR,
+    )
+    if (draft.conversationId) this.touchConversation(draft.conversationId)
+    this.audit(owed.by, 'message.send-refused', `message:${draft.id}`, null, { reason: auditReason })
+  }
+
+  /** The bridge's answer about a send: the phone took it (`ok`), or refused it for good. True when it settled a claim that was waiting on it. */
+  private settleTextsSendOutcome(mailboxId: string, o: Extract<TextsOutcome, { kind: 'send' }>): boolean {
+    const owed = this.textsSendOwed(o.messageId)
+    // The claim that holds THIS key: a late answer for a send the owner took back and sent again names the old key and settles nothing.
+    if (!owed || owed.key !== o.key) return false
+    const draft = this.message(o.messageId)
+    if (draft?.status !== 'sending') return false
+    if (!o.ok) {
+      this.returnTextSendToDraft(
+        draft,
+        owed,
+        `The phone would not take this, so nothing was sent. ${textRefusalWords(o.reason)}`,
+        `texts: ${o.reason}`,
+      )
+      return true
+    }
+    return this.completeTextsSend(mailboxId, draft, owed, { at: o.at, chat: o.chat ?? null, id: null })
+  }
+
+  /**
+   * The send went out: the claimed draft becomes the sent message, filed as the owner's (or Claude's, on the owner's instruction), read and closed as every message the owner sends from anywhere. For a send to a number
+   * with no conversation, the draft joins the conversation the phone opened or found (`found.chat`), made when the space holds none. The arrival key is the phone's own id when the copy in the stream is known (`found.id`), else
+   * the provisional key; if the copy is already held, that message IS the sent one: it takes the draft's sender and instruction and the draft goes, so the conversation never shows it twice. False when it could not be filed.
+   */
+  private completeTextsSend(
+    mailboxId: string,
+    draft: MessageRow,
+    owed: OwedTextSend,
+    found: { at: string; chat: TextsChat | null; id: string | null },
+  ): boolean {
+    let conversationId = draft.conversationId
+    let chatId = owed.chatId
+    if (conversationId === null) {
+      const chat = found.chat
+      if (!chat || chat.kind === 'group') return false
+      if (this.leftOutIds().includes(chat.id)) {
+        // The chat the number opened is one the owner left out: the text went out, and nothing of it is kept here.
+        this.sql.exec(`DELETE FROM message WHERE id = ?1 AND status = 'sending'`, draft.id)
+        this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${draft.id}`)
+        this.audit(owed.by, 'message.send', `message:${draft.id}`, null, { chat: chat.id, filed: false })
+        return true
+      }
+      conversationId = this.textsConversation(mailboxId, chat, found.at).conversationId
+      chatId = chat.id
+    }
+    if (chatId === null) return false
+    const key = found.id === null ? `${chatId}:sent:${owed.key}` : `${chatId}:${found.id}`
+    const held = this.sql
+      .exec(`SELECT id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, mailboxId, key)
+      .toArray()[0]
+    if (held) {
+      this.sql.exec(
+        `UPDATE message SET sent_by = ?2, instruction_text = ?3, instruction_where = ?4, instruction_at = ?5
+          WHERE id = ?1 AND direction = 'out'`,
+        held.id,
+        owed.by,
+        draft.instruction?.text ?? null,
+        draft.instruction?.where ?? null,
+        draft.instruction?.at ?? null,
+      )
+      this.sql.exec(`DELETE FROM message WHERE id = ?1 AND status = 'sending'`, draft.id)
+    } else {
+      const words = draft.body.trim()
+      this.sql.exec(
+        `UPDATE message SET status = 'sent', conversation_id = ?8, mailbox_id = ?2, arrival_key = ?3, body = ?9, from_header = ?4, to_header = '', sender_date = ?5,
+                snippet = ?6, sent_at = ?5, sent_by = ?7, read_at = ?5, read_by = ?7, closed_at = ?5, closed_by = ?7
+          WHERE id = ?1 AND status = 'sending'`,
+        draft.id,
+        mailboxId,
+        key,
+        this.owner.mailName,
+        found.at,
+        collapse(words).slice(0, SNIPPET_CHARS),
+        owed.by,
+        conversationId,
+        words,
+      )
+    }
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${draft.id}`)
+    this.touchConversation(conversationId)
+    this.audit(owed.by, 'message.send', `message:${draft.id}`, null, { chat: chatId })
+    return true
+  }
+
+  /**
+   * The phone's copy of a text the space sent has arrived in a push and a message with its own id is held now: if a draft of the owner's is waiting as `sending` for exactly this, it IS that send, and it is settled
+   * (the draft goes, the copy is the message). Matched by the repeat key the copy carries; failing that, by the same words in the same chat when the send was offered and may still land (`textsSendInFlight`) and
+   * was claimed no more than a clock's skew after the copy is stamped. A send never offered is NOT settled by a phone message (nothing has tried to send it).
+   */
+  private adoptTextsSendCopy(mailboxId: string, chat: TextsChat, m: TextsMessage): void {
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .toArray()) {
+      const owed = parseOwedTextSend(r.value)
+      const draft = owed ? this.message(text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)) : null
+      if (!owed || !draft || draft.status !== 'sending') continue
+      const byKey = m.key !== undefined && m.key === owed.key
+      if (!byKey) {
+        const sameChat = owed.chatId !== null ? owed.chatId === chat.id : owed.to !== null && owed.to === chat.address
+        if (!sameChat || draft.body.trim() !== m.text || !this.textsSendInFlight(owed)) continue
+        if (Date.parse(m.at) < Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS) continue
+      }
+      this.completeTextsSend(mailboxId, draft, owed, { at: m.at, chat, id: m.id })
+      return
+    }
+  }
+
+  /**
+   * The copy of a send that was already filed under its provisional key arrives with the phone's own id: that message takes it (and the phone's time), and nothing is stored. Matched by the repeat key the copy carries; failing
+   * that, by the same words in the same chat, filed as sent in the last ten minutes. True when a message took it.
+   */
+  private givePhoneId(mailboxId: string, m: TextsMessage, key: string): boolean {
+    const prefix = `${m.chatId}:sent:`
+    let found: Record<string, unknown> | undefined
+    if (m.key !== undefined) {
+      found = this.sql
+        .exec(`SELECT id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, mailboxId, `${prefix}${m.key}`)
+        .toArray()[0]
+    }
+    if (!found) {
+      found = this.sql
+        .exec(
+          `SELECT id FROM message WHERE mailbox_id = ?1 AND direction = 'out' AND substr(arrival_key, 1, length(?2)) = ?2 AND body = ?3 AND sender_date >= ?4 AND sender_date <= ?5 ORDER BY rowid LIMIT 1`,
+          mailboxId,
+          prefix,
+          m.text,
+          new Date(Date.parse(m.at) - 10 * 60_000).toISOString(),
+          new Date(Date.parse(m.at) + 10 * 60_000).toISOString(),
+        )
+        .toArray()[0]
+    }
+    if (!found) return false
+    this.sql.exec(
+      `UPDATE message SET arrival_key = ?2, sender_date = ?3, sent_at = ?3, updated_at = ?4, updated_by = ?5 WHERE id = ?1`,
+      found.id,
+      key,
+      m.at,
+      this.now(),
+      TEXTS_ACTOR,
+    )
+    return true
+  }
+
+  /** The conversation the space holds for a number, or null: the one text chat whose other side is that number. */
+  private textConversationOfNumber(to: string): string | null {
+    const r = this.sql
+      .exec(
+        `SELECT c.id AS id FROM conversation c JOIN participant p ON p.conversation_id = c.id JOIN identity i ON i.id = p.identity_id
+          WHERE c.text_chat_id IS NOT NULL AND i.kind = 'sms' AND i.address = ?1 ORDER BY c.rowid LIMIT 1`,
+        to,
+      )
+      .toArray()[0]
+    return r ? text(r.id) : null
+  }
+
+  /**
+   * Whether the phone's own copy of this claimed draft is held: a message of the owner's, in the same chat, with exactly its words, sent after the draft was claimed. Used only to refuse "it did not go out" when the
+   * copy is already here.
+   */
+  protected textsHoldsCopyOf(draft: { id: string; conversationId: string | null; body: string }): boolean {
+    const owed = this.textsSendOwed(draft.id)
+    if (!owed) return false
+    const conversationId = draft.conversationId ?? (owed.to === null ? null : this.textConversationOfNumber(owed.to))
+    if (conversationId === null) return false
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM message WHERE conversation_id = ?1 AND direction = 'out' AND status = 'sent' AND arrival_key IS NOT NULL
+              AND body = ?2 AND coalesce(sent_at, created_at) >= ?3 AND id != ?4`,
+          conversationId,
+          draft.body.trim(),
+          new Date(Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS).toISOString(),
+          draft.id,
+        )
+        .toArray()[0] !== undefined
+    )
+  }
+
+  /** The owner has said how a send that stayed unknown went: the owed row goes, so nothing is offered again. */
+  protected clearTextsSend(messageId: string): void {
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${messageId}`)
   }
 
   /** The texts mailbox, as the script shows it: at most one. Counts come from the same facts as the queue's. */

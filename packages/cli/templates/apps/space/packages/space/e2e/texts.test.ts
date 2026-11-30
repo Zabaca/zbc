@@ -79,15 +79,21 @@ for (const size of ['1440', '390'] as const) {
       expect(w.errors).toEqual([])
     })
 
-    test('a text conversation: the texts as bubbles under Text messages, answered by hand (no Send), with Leave this chat out that asks first and does nothing until it is pressed twice', async () => {
+    test('a text conversation: the texts as bubbles under Text messages, with a reply box that says it sends a text message (no email links, no files), with Leave this chat out that asks first and does nothing until it is pressed twice', async () => {
       const w = await openWindow(size)
       await w.page.goto(`${w.base}/inbox/${encodeURIComponent('mail:c-tx-eli')}`)
       await w.page.waitForSelector('[data-testid="entry"]')
       expect(await w.page.locator('[data-testid="entry"]').count()).toBe(3)
       expect(await w.page.locator('[data-testid="heading"]').first().textContent()).toContain('Text messages')
-      expect(await w.page.locator('[data-testid="send"]').count()).toBe(0)
+      // A chat with a person is answered through the texts bridge: the reply box says what it sends, offers Send and nothing of mail (no calls, no files).
+      await w.page.waitForSelector('[data-testid="compose-text"]')
+      expect(await w.page.locator('[data-testid="reply-line"]').textContent()).toContain('Text message to Eli Park')
+      expect(await w.page.locator('[data-testid="send"]').textContent()).toBe('Send')
+      await w.page.fill('[data-testid="compose-text"]', 'Saturday at ten works.')
+      expect(await w.page.locator('[data-testid="send"]').isDisabled()).toBe(false)
       expect(await fits(w.page)).toBe(true)
       await w.shot('texts-conversation')
+      await w.page.fill('[data-testid="compose-text"]', '')
       await w.page.click('[data-testid="leave-out"]')
       await w.page.waitForSelector('[data-testid="leave-out-confirm"]')
       expect(await w.page.locator('[data-testid="leave-out-confirm"]').textContent()).toContain('This removes the chat and its texts from the space and nothing of it is stored again. They stay on your phone.')

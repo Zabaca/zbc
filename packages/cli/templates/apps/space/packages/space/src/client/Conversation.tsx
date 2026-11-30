@@ -349,7 +349,9 @@ export function DraftCard({ draft, state, onSend, onDismiss, onChanged }: { draf
         {draft.stuck && <StuckSend draft={draft} onChanged={onChanged} />}
         {draft.sending && (
           <Notice tone="ok" testid="draft-sending">
-            Sending on Telegram. This card goes when Telegram has the message; if it does not, it will say to check Telegram.
+            {draft.kind === 'sms'
+              ? 'Sending as a text. This card goes when your phone has the text; if it does not, it will say to check your phone.'
+              : 'Sending on Telegram. This card goes when Telegram has the message; if it does not, it will say to check Telegram.'}
           </Notice>
         )}
         {draft.refusal !== null && !draft.stuck && (
@@ -421,8 +423,8 @@ function Composer(p: ViewProps) {
   const person = row.name
   const both = ways.email.length > 0 && ways.chat !== null && row.type === 'person'
   const line = way === 'email' && thread ? replyLine(person, thread) : null
-  // A Telegram chat is not mail: no call link or booking goes into it (both are made by email), and its button says Send.
-  const telegramThread = way === 'email' && thread?.kind === 'telegram'
+  // A Telegram chat and a text chat are not mail: no call link or booking goes into them (both are made by email), and the button says Send.
+  const telegramThread = way === 'email' && (thread?.kind === 'telegram' || thread?.textChat === true)
   // Send and close only where Close would close that thread: it is open AND drawn on screen. A thread older than the page has unread mail nobody has seen.
   const closable = way === 'email' && thread !== undefined && p.answer.change.close.some((m) => m.conversationId === thread.conversationId)
   const locked = p.compose.phase !== 'writing'
@@ -489,7 +491,7 @@ function Composer(p: ViewProps) {
           <span data-testid="reply-line" data-all={line.all}>
             <span className="sub">
               {line.text}
-              {ways.email.length === 1 && thread && thread.kind !== 'telegram' && `, in: ${thread.subject.trim() || '(no subject)'}`}
+              {ways.email.length === 1 && thread && thread.kind !== 'telegram' && thread.textChat !== true && `, in: ${thread.subject.trim() || '(no subject)'}`}
             </span>
           </span>
         )}
@@ -497,7 +499,7 @@ function Composer(p: ViewProps) {
           <select value={thread.conversationId} onChange={(e) => p.onThread(e.target.value)} disabled={locked} aria-label="Reply in which email thread" data-testid="thread-select">
             {ways.email.map((t) => (
               <option key={t.conversationId} value={t.conversationId}>
-                In: {t.kind === 'telegram' ? (t.telegramChat === 'group' ? 'Telegram group' : 'Telegram') : t.subject.trim() || '(no subject)'}
+                In: {t.kind === 'telegram' ? (t.telegramChat === 'group' ? 'Telegram group' : 'Telegram') : t.textChat === true ? 'Texts' : t.subject.trim() || '(no subject)'}
                 {t.open ? '' : ' (closed)'}
               </option>
             ))}
@@ -1178,7 +1180,8 @@ export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, on
     const toSend = picture !== undefined ? [picture] : files
     const outcome = outcomeFromResponse(toSend.length > 0 ? await writeForm('/api/email/files', req.body, toSend) : await write(req.url, req.body))
     const viaTelegram = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.kind === 'telegram')
-    setCompose(settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : undefined))
+    const viaText = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.textChat === true)
+    setCompose(settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : viaText ? 'text' : undefined))
     busy.current = false
     // Send and close: only an email that is known to have gone, in a thread Close would close (open and on screen), is followed by a close, at the
     // position its reply was written over (our own reply is not mail the inbox counts as arrived). Gmail not saying whether it went is a send to
@@ -1193,7 +1196,7 @@ export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, on
     if (asked !== null && closes) void closeThreads([{ conversationId: asked.conversationId, through: asked.through }], true)
     else if (andClose && (outcome.result === 'done' || outcome.result === 'repeated')) {
       // It was asked to close and did not: the person is told so, and why, rather than finding the thread still open.
-      setChanged({ tone: 'warn', text: went ? `Sent, but not closed. ${whyNotClosed(answer, asked?.conversationId ?? null)}` : viaTelegram ? 'Not closed: the message is still being sent on Telegram.' : 'Not closed: Gmail did not say whether the email went out.' })
+      setChanged({ tone: 'warn', text: went ? `Sent, but not closed. ${whyNotClosed(answer, asked?.conversationId ?? null)}` : viaTelegram ? 'Not closed: the message is still being sent on Telegram.' : viaText ? 'Not closed: the text is still being sent.' : 'Not closed: Gmail did not say whether the email went out.' })
     }
   }
 
@@ -1206,7 +1209,7 @@ export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, on
     setDrafts((m) => ({ ...m, [d.id]: begun }))
     const req = requestFor({ via: 'draft', draftId: d.id, rev: d.rev, through: d.through }, begun.key, '')
     const outcome = outcomeFromResponse(await write(req.url, req.body))
-    const after = settle(begun, outcome, EMAIL, mintKey, d.kind === 'telegram' ? 'telegram' : undefined)
+    const after = settle(begun, outcome, EMAIL, mintKey, d.kind === 'telegram' ? 'telegram' : d.kind === 'sms' ? 'text' : undefined)
     // A draft that went is no longer a draft: its notice is the compose's, and the next read drops the card.
     if (outcome.result === 'done' || outcome.result === 'repeated') {
       setDrafts((m) => {

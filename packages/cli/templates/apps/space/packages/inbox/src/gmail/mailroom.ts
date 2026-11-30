@@ -1168,6 +1168,7 @@ export class Mailroom {
     return this.exclusive(async () => {
       const transport = this.store.sendTransportOf(id)
       if (transport === 'telegram') return this.sendViaTelegram(id, input, actor, files)
+      if (transport === 'texts') return this.sendViaTexts(id, input, actor, files)
       if (transport === 'cloudflare') return this.sendViaCloudflare(id, input, actor, files)
       // Files go from a Cloudflare mailbox only (sending files from the Gmail mailbox is not built). Refused before anything is read,
       // claimed or sent, and never dropped quietly from a send that would go out without them.
@@ -1231,6 +1232,30 @@ export class Mailroom {
     return waiting
       ? ok(waiting)
       : fail(502, 'The draft was claimed but could not be read back. It is held as "sending": check Telegram.')
+  }
+
+  /**
+   * The send of a draft that goes out as a text, as the owner, through the texts bridge. The same path as Telegram's up to the call: the store plans (the same checks, the switch and the owner's instruction for Claude), the draft is
+   * CLAIMED (one conditional write; the claim also owes the bridge the text under a repeat key made with it), and then there is no call to make: the bridge takes the send with its next work request, once, and reports what the
+   * phone said, which files the message as sent or puts the draft back with the reason. What comes back here is the draft as claimed, `sending`; the space shows it as "sending as a text" and the page changes by itself when the
+   * outcome arrives. Nothing here ever sends twice, and a send the bridge never reported stays `sending`, shown as "check your phone", for the owner to settle (`resolveSend`). A text carries words only, so a file is refused.
+   */
+  private async sendViaTexts(
+    id: string,
+    input: SendRequest,
+    actor: string,
+    files: readonly ChosenFile[],
+  ): Promise<Result<MessageRow>> {
+    if (files.length > 0) return fail(422, 'A text carries words only for now. Nothing was sent.')
+    const planned = this.store.planSend(id, input, actor, null)
+    if (!planned.ok) return planned
+    if (planned.value.transport !== 'texts') return fail(409, NEVER_CROSSES)
+    const claimed = this.store.claimSend(planned.value, actor)
+    if (!claimed.ok) return claimed
+    const waiting = this.store.messageById(id)
+    return waiting
+      ? ok(waiting)
+      : fail(502, 'The draft was claimed but could not be read back. It is held as "sending": check your phone.')
   }
 
   /**

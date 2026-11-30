@@ -264,6 +264,10 @@ export interface MessageRow {
   refusal?: string
   /** On a Telegram send that is still going out (claimed, and the bridge may yet send it: `SEND_IN_FLIGHT_MS`): true. Absent otherwise, and on one whose outcome is unknown. Set by `TelegramStore.listDrafts` and `messageById`, never stored. */
   sendingOnTelegram?: true
+  /** On a text send that is still going out through the texts bridge (offered once, and not yet past `TEXTS_SEND_IN_FLIGHT_MS`): true. Absent otherwise. Set by `TextsStore.listDrafts` and `messageById`, never stored. */
+  sendingOnPhone?: true
+  /** On a draft the texts bridge can send (an `sms` draft in a one-to-one text chat, or to a number with no conversation, where the texts mailbox exists): true. Absent otherwise. Set like `sendingOnPhone`, never stored. */
+  textable?: true
   /**
    * What Cloudflare reported of this message's recipients, when it is a message the inbox sent as a Cloudflare mailbox and a report has come in (src/delivery.ts).
    * Absent otherwise, and on every read that does not ask the store for it.

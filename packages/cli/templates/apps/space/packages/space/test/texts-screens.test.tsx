@@ -7,9 +7,12 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { northfield } from '../../workspace/test/helpers'
 import { meOf } from '../src/app'
-import { newCompose } from '../src/client/compose'
+import { describe as describeOutcome, newCompose } from '../src/client/compose'
+import { draftViewOf } from '../src/drafts'
+import { byHand } from '../src/guards'
+import { askingWords, stuckWords } from '../src/client/HandWork'
 import { ConversationsScreen } from '../src/client/Conversations'
-import { replyWays } from '../src/client/convo'
+import { replyLine, replyTarget, replyWays } from '../src/client/convo'
 import { LEAVE_OUT_WORDS } from '../src/client/Conversation'
 import { SettingsFoot, statusLines, treeOf } from '../src/client/nav'
 import { TextsCard } from '../src/client/Settings'
@@ -53,6 +56,33 @@ describe('what the page says of the texts bridge', () => {
     expect(words({ state: 'signed-out', checkedInAt: at(180), lastPushAt: at(180) })).toEqual({ text: 'Google ended the texts bridge’s sign-in. Only you can sign in again.', amber: true })
     expect(words({ state: 'not-checked-in', checkedInAt: at(20), lastPushAt: at(60) })).toEqual({ text: 'The texts bridge has not checked in since 5:40 PM.', amber: true })
     expect(words({ state: 'not-checked-in', checkedInAt: null, lastPushAt: null })).toEqual({ text: 'The texts bridge has not checked in yet.', amber: true })
+  })
+})
+
+describe('a text a draft can go out as', () => {
+  const base = { id: 'd1', conversationId: 't1', contactId: 'c1', toName: 'Eli Park', to: '+15555550124', subject: '', text: 'On my way.', rev: 0, author: 'claude' as const, stuck: false, at: 1, kind: 'sms' as const, cc: [] }
+
+  test('is sent by the inbox where it says it can (a one-to-one text chat, or a number with no conversation), and by hand everywhere else', () => {
+    const chat = { through: 3, canReply: true }
+    expect(draftViewOf({ ...base, canText: true }, chat).sendable).toBe(true)
+    expect(byHand(draftViewOf({ ...base, canText: true }, chat))).toBe(false)
+    // To a number, on no conversation.
+    expect(draftViewOf({ ...base, conversationId: null, canText: true }, null).sendable).toBe(true)
+    // A business sender's chat has no reply box (canReply false), and a draft the inbox did not mark is a hand draft, as before.
+    expect(draftViewOf({ ...base, canText: true }, { through: 3, canReply: false }).sendable).toBe(false)
+    expect(byHand(draftViewOf({ ...base, canText: true }, { through: 3, canReply: false }))).toBe(true)
+    expect(byHand(draftViewOf(base, chat))).toBe(true)
+    expect(byHand(draftViewOf({ ...base, kind: 'manual', canText: true }, chat))).toBe(true)
+    // A send going out, or one nobody confirmed, is neither: the card says so and offers nothing.
+    expect(byHand(draftViewOf({ ...base, canText: true, sending: true }, chat))).toBe(false)
+    expect(byHand(draftViewOf({ ...base, canText: true, stuck: true }, chat))).toBe(false)
+  })
+
+  test('the words say "as a text" and "check your phone", and a bridge’s answer is told as a text', () => {
+    expect(stuckWords({ kind: 'sms', sentFrom: undefined as never, to: '' })).toContain('Check your phone')
+    expect(askingWords({ kind: 'sms', sentFrom: undefined as never }, 'out')).toContain('on your phone')
+    expect(describeOutcome({ result: 'done', status: 'sending' } as never, 'email', 'text').notice.text).toContain('Sending as a text')
+    expect(describeOutcome({ result: 'outcome-unknown' } as never, 'email', 'text').notice.text).toContain('Check your phone')
   })
 })
 
@@ -296,9 +326,12 @@ describe('a text conversation', () => {
     expect(entries[2]?.textContent).toContain('Are we still on for Saturday morning?')
     expect(host.querySelector('[data-testid="heading"]')?.textContent).toContain('Text messages')
     expect(answer.threads[0]?.textChat).toBe(true)
-    // Until sending comes a text is answered by hand: no thread to send on.
-    expect(answer.threads[0]?.canReply).toBe(false)
-    expect(replyWays(answer).email).toEqual([])
+    // A text chat with a person is answered through the texts bridge: it is a thread a reply can go in, said as a text message and not as an email.
+    expect(answer.threads[0]?.canReply).toBe(true)
+    const ways = replyWays(answer)
+    expect(ways.email).toHaveLength(1)
+    expect(replyLine('Eli Park', ways.email[0] as never)).toEqual({ all: false, text: 'Text message to Eli Park' })
+    expect(replyTarget(answer, 'email', null)).toMatchObject({ way: 'email', target: { via: 'email', copyEveryone: false } })
     await done()
   })
 

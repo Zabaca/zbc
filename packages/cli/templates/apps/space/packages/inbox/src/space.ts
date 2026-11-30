@@ -782,9 +782,10 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
     text: d.body,
     rev: d.rev,
     author: draftAuthor(d.createdBy),
-    // A Telegram send that is still going out is `sending`, not stuck: it may land, and it is not the owner's to answer for until it can no longer.
-    stuck: d.status === 'sending' && d.sendingOnTelegram !== true,
-    ...(d.sendingOnTelegram === true && { sending: true }),
+    // A Telegram or text send that is still going out is `sending`, not stuck: it may land, and it is not the owner's to answer for until it can no longer.
+    stuck: d.status === 'sending' && d.sendingOnTelegram !== true && d.sendingOnPhone !== true,
+    ...((d.sendingOnTelegram === true || d.sendingOnPhone === true) && { sending: true }),
+    ...(d.textable === true && { canText: true as const }),
     at: ms(d.createdAt),
     why: d.why,
     editedBy: draftEditedBy(d.createdBy, d.updatedBy, d.rev),

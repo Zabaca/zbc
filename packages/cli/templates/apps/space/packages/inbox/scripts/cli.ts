@@ -138,7 +138,13 @@ export const USAGE = `usage: inbox.ts <command>
                                        same way and comes back status \`sending\`: it is owed to the bridge, which sends it
                                        within seconds; check \`conversation\` for it as a sent message (or \`drafts\`: a refusal
                                        puts it back with \`refusal\`, a send nobody confirmed after five minutes stays
-                                       \`sending\` for the owner to settle). Never send it again yourself
+                                       \`sending\` for the owner to settle). Never send it again yourself.
+                                       A draft that is a text (kind sms: a one-to-one text chat with a person, or a number the
+                                       phone has not texted) goes the same way through the texts bridge, as an ordinary text from the
+                                       owner's number, and comes back \`sending\`; \`drafts\` marks one the bridge can send with
+                                       \`textable\`. It is offered to the bridge ONCE and never again, so a text with no answer stays
+                                       \`sending\`, shown to the owner as "check your phone": never send it again yourself. A text
+                                       carries words only. A business sender's chat (a short code, a named sender) cannot be answered
   sending                              whether Claude may send now: the owner's switch, off until they turn it on
   sent-by-claude                       every message Claude sent, newest first, each with its instruction (the app
                                        marks each one in its own conversation and has no page of them)

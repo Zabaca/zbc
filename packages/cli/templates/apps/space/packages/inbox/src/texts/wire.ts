@@ -8,14 +8,20 @@
  *
  *   push      messages the phone told the bridge of (live) or the bridge read out of the phone's history (a first fill, a catch-up, a Bring back), with the chats they are in
  *   events    edits, deletions (counted, never applied) and read marks the phone told the bridge of
- *   work      what the bridge is owed: the chats left out, the newest message held per chat on request, and the reads the space asks for. It is also the heartbeat: the space stamps
- *             "checked in" from it at most once a minute
- *   outcomes  what became of the work it was owed (the read of a chat brought back), so the space stops offering it
+ *   work      what the bridge is owed: the chats left out, the newest message held per chat on request, the reads the space asks for and the texts the owner sent. It is also the heartbeat: the space
+ *             stamps "checked in" from it at most once a minute
+ *   outcomes  what became of the work it was owed (the read of a chat brought back, a text the phone took or refused), so the space stops offering it
  *   status    what the bridge says of itself: live, catching up, the phone not answering since a time, signed out, or another browser took the session
  *
- * A later version adds sends, read marks to the phone and files as new kinds of work and new calls; a bridge asks for them with a capability flag on its work request
- * (`sends`, `media`, `pictures`), and a flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless. Items of a kind a bridge does
- * not know it ignores and never reports.
+ * Sends are a kind of work (`owed` items of kind `send`, reported back as `send` outcomes), asked for with the capability flag `sends` on the work request; read marks to the phone and files
+ * come later, each asked for with a flag of its own (`media`, `pictures`). A flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless. Items of a
+ * kind a bridge does not know it ignores and never reports.
+ *
+ * ── A SEND IS OFFERED ONCE ────────────────────────────────────────────────
+ * The space offers a send to the bridge by the first work request that carries `sends: true` after the owner pressed Send (or Claude sent a stored draft on the owner's recorded instruction), and NEVER AGAIN:
+ * whether Google stores a text sent twice under one repeat key once is not proven, so a send that was offered and has no answer is shown as "check your phone" and is never repeated. `key` is the repeat key,
+ * made once with the claim; the bridge gives it to the phone as the message's own temporary id, and the phone's copy of the sent text carries it back (`TextsMessage.key`), which is how the space tells
+ * its own send from a text the owner typed on the phone.
  *
  * ── A MESSAGE IS UNTRUSTED INPUT ──────────────────────────────────────────
  * Every string here is something a stranger wrote or a phone's contact list says. The parser bounds every size, checks every shape and keeps only the fields below (a field it does not
@@ -25,6 +31,29 @@
 
 /** How long a stranger's chat is read back when it is brought back to the space, and for the first fill: thirty days. */
 export const TEXTS_FILL_DAYS = 30
+
+/**
+ * The most one text may carry: 4,000 characters, a bound of ours. The phone splits a long SMS by itself and an RCS message takes more, so nothing is cut by the phone below this; the inbox refuses a longer send
+ * before it is claimed, so a send the bridge is offered is always one it may make.
+ */
+export const TEXTS_SEND_MAX = 4_000
+
+/**
+ * HOW LONG A SEND MAY STILL BE GOING OUT, in one place (the bridge and the inbox both read it). A send is offered once. The bridge makes the sends it is offered one after another and gives each
+ * `TEXTS_SEND_TIMEOUT_MS` (its chat's lookup included) to be answered, and it BEGINS NONE later than `TEXTS_SEND_BEGIN_WITHIN_MS` after it received the offer: a send that waited longer behind slow ones is refused
+ * (`TOO_LATE`, nothing was sent), so no number of sends claimed while the phone is slow can push one past the bound below. At most `TEXTS_SENDS_PER_WORK` are offered by one work request.
+ * Until `TEXTS_SEND_IN_FLIGHT_MS` after its offer (the time to begin, the time to answer, and a minute for the offer to reach the bridge) the send may still land and is shown as sending; after that its outcome is unknown
+ * ("check your phone") and only the owner settles it.
+ * A send never offered within `TEXTS_SEND_NOT_OFFERED_MS` of its claim (the bridge is down, or is one that cannot send) goes back to being a draft with a plain note: nothing can have gone out.
+ */
+export const TEXTS_SEND_TIMEOUT_MS = 60_000
+export const TEXTS_SEND_BEGIN_WITHIN_MS = 4 * 60_000
+export const TEXTS_SENDS_PER_WORK = 5
+export const TEXTS_SEND_NOT_OFFERED_MS = 5 * 60_000
+export const TEXTS_SEND_IN_FLIGHT_MS = TEXTS_SEND_BEGIN_WITHIN_MS + TEXTS_SEND_TIMEOUT_MS + 60_000
+
+/** A send's repeat key: a UUID, as the phone's own app makes its temporary message ids. Lower case. */
+export const TEXTS_SEND_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
  * What kind of chat this is, as the bridge tells it from what the phone gives. `person` is a chat with one number (E.164); `short-code` a shortcode (3 to 8 digits); `named-sender` a sender that
@@ -75,6 +104,11 @@ export interface TextsMessage {
   read: boolean
   /** Who wrote it, when it is somebody else. Required for a message in a group; in a chat with one other side the inbox takes the sender from the chat and ignores this. */
   sender?: TextsSender
+  /**
+   * On the owner's own text only: the temporary id the phone gives its copy of a message it was asked to send, which for a send the space offered is that send's `key`. It lets the inbox recognise the copy of
+   * its own send (and give the draft the phone's id) instead of storing a second message. A text typed on the phone carries one too, which names no send and is ignored. Left out when the phone gives none.
+   */
+  key?: string
 }
 
 export interface TextsPush {
@@ -123,7 +157,7 @@ export interface TextsWorkRequest {
   account: { id: string }
   /** Also answer the newest message held in every chat (what a reconnect's catch-up starts from). */
   newest?: boolean
-  /** The bridge sends texts (a later version). Without it no send is ever offered. */
+  /** The bridge sends texts. Without it no send is ever offered (and one claimed meanwhile goes back to being a draft after five minutes). */
   sends?: boolean
   /** The bridge takes files (a later version). */
   media?: boolean
@@ -134,8 +168,15 @@ export interface TextsWorkRequest {
 /**
  * One thing the space owes the bridge. A `fill` is the Bring back of a chat that was left out: the bridge reads that chat's last `days` days from the phone and pushes them as a `mirror` (history only), then
  * reports the outcome. It is offered by every work request until an outcome (or a push that read it) settles it.
+ *
+ * A `send` is a text the owner pressed Send on (or Claude sent from a stored draft on the owner's recorded instruction, under their switch): `text` is the draft's words byte for byte, plain text, at most
+ * `TEXTS_SEND_MAX`; `key` is the repeat key made once with the claim; `messageId` is the draft's id, which the outcome names. It goes either into a chat the phone has (`chatId`, the bridge's own id of a
+ * one-to-one chat) or to a number (`to`, E.164) the phone may never have texted, where the bridge asks the phone to open the conversation (or to find the one it has) and sends into it; exactly one of the two
+ * is present. Only a bridge whose work request says `sends: true` is offered one, once, and never again.
  */
-export type TextsOwed = { kind: 'fill'; chatId: string; days: number }
+export type TextsOwed =
+  | { kind: 'fill'; chatId: string; days: number }
+  | { kind: 'send'; messageId: string; key: string; text: string; chatId?: string; to?: string }
 
 /** The newest message the inbox holds of a chat: its id and its time, which is what the catch-up compares the phone's own listing against (ids are not ordered). */
 export interface TextsNewest {
@@ -155,10 +196,17 @@ export interface TextsWork {
 /**
  * What became of one thing the bridge was owed. A fill that was read and pushed is `ok: true`; one the phone would not give carries the short answer (a code, never a message's text). Only the fill
  * of a chat that is owed settles; any other outcome is counted as unknown and changes nothing. A refusal is not the end of it: the space keeps the fill and offers it again after a pause.
+ *
+ * A send the phone took is `ok: true` with `at` (when, ISO) and, for a send to a number, `chat`: the conversation the phone opened or found, described as a push describes a chat. The bridge does not know the phone's
+ * own id for the message then; the space files the draft as sent under a provisional key and gives it the phone's id when the phone's copy arrives in a push (matched by `key`). A send refused for good is
+ * `ok: false` with the short answer, and is reported ONLY when the bridge is certain nothing was sent: a send the phone may still make (no answer, the phone not answering) is NOT reported and is never offered
+ * again; the owner is told to check their phone. An outcome names the `key` the send was offered under, and only the claim that holds that very key settles.
  */
 export type TextsOutcome =
   | { kind: 'fill'; chatId: string; ok: true }
   | { kind: 'fill'; chatId: string; ok: false; reason: string }
+  | { kind: 'send'; messageId: string; key: string; ok: true; at: string; chat?: TextsChat }
+  | { kind: 'send'; messageId: string; key: string; ok: false; reason: string }
 
 export interface TextsOutcomes {
   account: { id: string }
@@ -340,6 +388,8 @@ function message(v: unknown, where: string): Parsed<TextsMessage> {
     if (!parsed.ok) return parsed
     who = parsed.value
   }
+  // A key that is not a key's shape is dropped, not refused: a refused push would hold the whole batch up behind a label.
+  const key = v.out && typeof v.key === 'string' && TEXTS_SEND_KEY.test(v.key) ? v.key : undefined
   return {
     ok: true,
     value: {
@@ -350,6 +400,7 @@ function message(v: unknown, where: string): Parsed<TextsMessage> {
       text: v.text,
       read: v.out || v.read,
       ...(who && !v.out && { sender: who }),
+      ...(key !== undefined && { key }),
     },
   }
 }
@@ -466,9 +517,43 @@ export function parseWorkRequest(raw: unknown): Parsed<TextsWorkRequest> {
 /** The short answer a phone or the library gave: plain characters, never a message's text. */
 const REASON = /^[A-Za-z0-9_ ().:-]{1,120}$/
 
+/** An id the inbox made for a message: letters, digits and dashes, as every id of its own. */
+const isMessageId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(v)
+
+function sendOutcome(o: Obj, where: string): Parsed<TextsOutcome> {
+  if (!isMessageId(o.messageId)) return bad(`${where}.messageId: the id of the draft the space offered`)
+  if (typeof o.key !== 'string' || !TEXTS_SEND_KEY.test(o.key))
+    return bad(`${where}.key: the repeat key the send was offered under`)
+  if (o.ok === true) {
+    if (!isIso(o.at)) return bad(`${where}.at: when the phone took it (ISO)`)
+    let described: TextsChat | undefined
+    if (o.chat !== undefined) {
+      const parsed = chat(o.chat, `${where}.chat`)
+      if (!parsed.ok) return parsed
+      described = parsed.value
+    }
+    return {
+      ok: true,
+      value: {
+        kind: 'send',
+        messageId: o.messageId,
+        key: o.key,
+        ok: true,
+        at: iso(o.at),
+        ...(described && { chat: described }),
+      },
+    }
+  }
+  if (o.ok !== false) return bad(`${where}.ok: true or false`)
+  if (typeof o.reason !== 'string' || !REASON.test(o.reason))
+    return bad(`${where}.reason: the short answer, at most 120 plain characters`)
+  return { ok: true, value: { kind: 'send', messageId: o.messageId, key: o.key, ok: false, reason: o.reason } }
+}
+
 function outcome(o: unknown, where: string): Parsed<TextsOutcome> {
   if (!isObj(o)) return bad(`${where}: an object`)
-  if (o.kind !== 'fill') return bad(`${where}.kind: "fill"`)
+  if (o.kind === 'send') return sendOutcome(o, where)
+  if (o.kind !== 'fill') return bad(`${where}.kind: "fill" or "send"`)
   if (!isId(o.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
   if (o.ok === true) return { ok: true, value: { kind: 'fill', chatId: o.chatId, ok: true } }
   if (o.ok !== false) return bad(`${where}.ok: true or false`)

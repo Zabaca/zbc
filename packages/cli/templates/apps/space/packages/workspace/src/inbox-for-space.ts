@@ -460,6 +460,11 @@ export interface InboxDraft {
    */
   kind?: MailKind
   /**
+   * Whether the inbox can send this `sms` draft as a text through the texts bridge (a one-to-one text chat, or a number with no conversation yet): the card then offers Send and not Copy words and Mark sent.
+   * ABSENT for everything else, and from an inbox that predates it: a text draft is then sent by hand, as before.
+   */
+  canText?: true
+  /**
    * The business mailbox's address a stuck send went out of (Cloudflare did not say whether it went), as the inbox's own card names it: there is no Sent folder for those, so the words say to ask the recipient.
    * ABSENT for a send through the owner's Gmail, and from an inbox that predates it: the card then speaks of Gmail Sent.
    */

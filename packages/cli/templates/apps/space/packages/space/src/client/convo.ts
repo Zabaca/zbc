@@ -161,7 +161,7 @@ export function documentsNotice(part: Exclude<ConversationAnswer['documents'], {
 // ── The reply ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface Ways {
-  /** The email threads a reply can go in: open ones first, the newest first within each; none that cannot be answered (a text, a note) or is Bulk. */
+  /** The threads a reply can go in (email, a Telegram chat, a text chat with a person): open ones first, the newest first within each; none that cannot be answered (a business sender's texts, a note) or is Bulk. */
   email: ThreadView[]
   /**
    * The direct message or channel a post can go to, or null where there is none. `personId` is for someone meet lists who has no message with the
@@ -200,7 +200,7 @@ export function replyWays(answer: ConversationAnswer): Ways {
         : telegram
           ? 'This Telegram chat is a bot’s, filed in Bulk, which the space does not answer. Claude can draft a reply: it waits on this page for you to send in Telegram yourself and mark sent.'
         : answer.threads.length > 0
-          ? 'Texts, notes and newsletters cannot be answered from the space. Claude can draft a text: it waits on this page for you to send yourself and mark sent.'
+          ? 'Notes, newsletters and texts from a business sender (a short code or a named sender) cannot be answered from the space. Claude can draft a text: it waits on this page for you to send yourself and mark sent.'
           : 'There is nothing here to reply to yet.'
   return { email, chat, preferred, none }
 }
@@ -224,8 +224,8 @@ export function replyTarget(answer: ConversationAnswer, way: Way, threadId: stri
     return { target: 'personId' in chat ? { via: 'chat', personId: chat.personId } : { via: 'chat', conversationId: chat.conversationId }, way: 'chat' }
   }
   const thread = ways.email.find((t) => t.conversationId === threadId) ?? ways.email[0]
-  // A Telegram message copies no one: a group's one participant is the group itself, and a chat has the person alone.
-  return thread ? { target: { via: 'email', conversationId: thread.conversationId, through: thread.through, copyEveryone: thread.kind !== 'telegram' && thread.alsoOn.length > 0 }, way: 'email' } : null
+  // A Telegram message and a text copy no one: a group's one participant is the group itself, and a chat has the person alone.
+  return thread ? { target: { via: 'email', conversationId: thread.conversationId, through: thread.through, copyEveryone: thread.kind !== 'telegram' && thread.textChat !== true && thread.alsoOn.length > 0 }, way: 'email' } : null
 }
 
 /**
@@ -233,6 +233,7 @@ export function replyTarget(answer: ConversationAnswer, way: Way, threadId: stri
  * line over the box says so with their names.
  */
 export function replyLine(person: string, thread: ThreadView): { all: boolean; text: string } {
+  if (thread.textChat === true) return { all: false, text: `Text message to ${person}` }
   if (thread.kind === 'telegram') return { all: false, text: thread.telegramChat === 'group' ? `Telegram message to the group ${person}` : `Telegram message to ${person}` }
   const others = thread.alsoOn.map((p) => p.name)
   if (others.length === 0) return { all: false, text: `Email to ${person}` }
