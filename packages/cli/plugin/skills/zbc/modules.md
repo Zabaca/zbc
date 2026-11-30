@@ -21,9 +21,9 @@ together with the modules it deploys through.
 | `cloudflare-zone` | module | A zone's DNS records (authoritative, deletes gated) and settings (forward-only); creates the zone itself with `createIfAbsent` | `zoneId`, `zoneName`, `zoneStatus`, `zoneCreated`, `nameServers` (array), counts | `apiToken` ref, required |
 | `cloudflare-tunnel` | module | A remotely-managed tunnel, its ingress and DNS records | `tunnelId`, `runToken`*, `hostnames` | `apiToken`, required: a ref or `{ secret }` |
 | `cloudflare-access` | module | A Zero Trust application and its allow / service-auth policies, or a bypass for a path whose Worker authenticates every request itself | `appId`, `aud`, `teamDomain`, `clientId`, … | `apiToken` ref, or `apiToken: { secret }` |
-| `cloudflare-email` | module | Email Service for a domain (beta): sending (SPF/DKIM/DMARC) and inbound routing rules | `domain`, `addresses`, `dnsStatus`, … | `CLOUDFLARE_API_TOKEN` (extra Email scopes), or `apiToken` |
+| `cloudflare-email` | module | Email Service for a domain (beta): sending (SPF/DKIM/DMARC) and inbound routing rules. The zone is `zoneId` (an id or `{ from, output }`) or `zone` (a name, looked up; needs Zone Read) | `domain`, `addresses`, `dnsStatus`, … | `CLOUDFLARE_API_TOKEN` (extra Email scopes), or `apiToken` |
 | `d1` | module | A D1 database, a versioned history (`migrationsDir`, wrangler's migrator) and idempotent schema (`statements`, `additiveColumns`). Has a readiness probe | `databaseName`, `databaseId` | `CLOUDFLARE_API_TOKEN` (D1: Edit), or `apiToken` |
-| `r2` | module | An R2 bucket | `bucketName` | `CLOUDFLARE_API_TOKEN` (R2 Storage: Edit), or `apiToken` |
+| `r2` | module | An R2 bucket, with optional `lifecycle` expiry rules (the whole set is PUT each apply) | `bucketName` | `CLOUDFLARE_API_TOKEN` (R2 Storage: Edit), or `apiToken` |
 | `queue` | module | A Queue and the Email Sending event subscriptions that fill it. `destroy` leaves the queue | `queueName`, `queueId`, `subscriptionIds` | `CLOUDFLARE_API_TOKEN` (Queues: Edit), or `apiToken` |
 | `cloudflare-api` | library | API root, response envelope, `cf()` helper, errors | — | — |
 

@@ -5,6 +5,20 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+Nothing to change before upgrading. Three things one consumer kept a fork of
+four modules for:
+
+- **`r2`: `lifecycle`**, object-expiry rules as config. The whole set is PUT on
+  every apply, so a rule that exists only in the dashboard is removed; leave the
+  key out to manage lifecycle elsewhere.
+- **`cloudflare`: `pruneCustomDomains`**. After the deploy, a custom domain on
+  this Worker that its wrangler config no longer declares is removed. Off by
+  default.
+- **`cloudflare-email`: `zone`**, the zone by name in place of `zoneId`. The
+  token then needs Zone Read.
+
 ## 0.28.0
 
 Nothing to change before upgrading; five things consumers asked for.
