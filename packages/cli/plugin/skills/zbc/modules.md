@@ -17,6 +17,7 @@ together with the modules it deploys through.
 | --- | --- | --- | --- | --- |
 | `cloudflare` | module | Deploys a Worker from a package's own `wrangler.jsonc` (assets, Durable Objects, Containers). The only *deploy* module. See [wiring.md](wiring.md) | `deployUrl`, `workerName`, `deployId` | `CLOUDFLARE_API_TOKEN`, or `apiToken: { from, output }` |
 | `cloudflare-token` | module | Mints a scoped account-owned API token from a root token. R2 S3 credentials come with it. Has a readiness probe | `tokenId`, `tokenValue`*, `s3AccessKeyId`, `s3SecretAccessKey`* | `CLOUDFLARE_ROOT_TOKEN` (`rootTokenSecret`) |
+| `cloudflare-stored-token` | module | A token minted once by `zbc run … mint` and kept in `secrets.yaml`, for a holder outside any apply (a laptop, another repository, a reader of one bucket). Bucket-scoped policies. Apply only proves it still works; `rotate --yes` rolls it | `tokenName`, `tokenId` | root token for the actions only (`CLOUDFLARE_ROOT_TOKEN`, or the command's environment) |
 | `cloudflare-zone` | module | A zone's DNS records (authoritative, deletes gated) and settings (forward-only); creates the zone itself with `createIfAbsent` | `zoneId`, `zoneName`, `zoneStatus`, `zoneCreated`, `nameServers` (array), counts | `apiToken` ref, required |
 | `cloudflare-tunnel` | module | A remotely-managed tunnel, its ingress and DNS records | `tunnelId`, `runToken`*, `hostnames` | `apiToken`, required: a ref or `{ secret }` |
 | `cloudflare-access` | module | A Zero Trust application and its allow / service-auth policies, or a bypass for a path whose Worker authenticates every request itself | `appId`, `aud`, `teamDomain`, `clientId`, … | `apiToken` ref, or `apiToken: { secret }` |
@@ -27,6 +28,8 @@ together with the modules it deploys through.
 | `cloudflare-api` | library | API root, response envelope, `cf()` helper, errors | — | — |
 
 \* declared secret output: redacted from logs and `--json`.
+
+Pick `cloudflare-token` when the apply itself is the token's only user (it rolls the value every apply and keeps none), and `cloudflare-stored-token` when something outside an apply holds it and must keep working between applies.
 
 A credential marked "`apiToken` ref" comes from a `cloudflare-token` instance
 that this instance imports: `apiToken: { from: '<token instance>', output: 'tokenValue' }`.
