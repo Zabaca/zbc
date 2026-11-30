@@ -103,7 +103,10 @@ export default defineConfig(({ command }) => {
   const declaration = declarationFor(command)
   const content = contentFor(declaration)
   writeSettingsFor(declaration, content)
+  // One id for this build, in the page and in the Worker (src/build-id.ts): a page opened before a deploy finds it is old by the id the Worker's answers carry. A dev server has one for its whole run.
+  const build = command === 'build' ? (process.env.SPACE_BUILD_ID ?? Date.now().toString(36)) : 'dev'
   return {
+    define: { __SPACE_BUILD__: JSON.stringify(build) },
     // `@forms/declaration`, `@knowledge/declaration`, `@meet/declaration`, `@inbox/declaration`, `@calendar/declaration` and `@clients/declaration` are forms', the knowledge app's, meet's, the inbox's, the calendar's and the Clients part's own names for the same file: all six run in this Worker (src/parts.ts), so a build for another company
     // (SPACE_DECLARATION) gives them that company's people and businesses, the knowledge store's object, meet's Workspace object, the inbox's owner, the calendar's owners and time zone and the Clients part's owners and source included.
     resolve: { alias: { '@space/declaration': declaration, '@forms/declaration': declaration, '@knowledge/declaration': declaration, '@meet/declaration': declaration, '@inbox/declaration': declaration, '@inbox/content': content, '@calendar/declaration': declaration, '@clients/declaration': declaration } },

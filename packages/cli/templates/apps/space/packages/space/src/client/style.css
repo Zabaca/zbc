@@ -1368,3 +1368,20 @@ a.file-chip:hover {
     padding-right: max(14px, env(safe-area-inset-right));
   }
 }
+
+/* The page was opened before a deploy: one line over everything, until it is reloaded (App.tsx, OutOfDate). */
+.out-of-date {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--panel, var(--bg, #1c1a12));
+  border-bottom: 1px solid rgba(214, 160, 70, 0.5);
+  color: var(--warn, #d6a046);
+  font-size: 13px;
+}

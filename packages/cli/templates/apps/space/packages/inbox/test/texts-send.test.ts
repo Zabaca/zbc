@@ -137,6 +137,21 @@ describe('Tessa presses Send', () => {
     expect(filed[1]?.closed_at).not.toBeNull()
   })
 
+  test('a text never touches Gmail: pressing Send, the bridge’s offer and its outcome make no call to Google, and the sent message is a text of the texts mailbox with no Gmail id', async () => {
+    const h = harness()
+    await oneToOne(h)
+    const before = [...h.google.calls]
+    unwrap(await press(h, CHAT))
+    const offered = owedSends((await work(h)).owed)[0] as Send
+    await outcomes(h, [{ kind: 'send', messageId: offered.messageId, ok: true, at: '2026-10-20T12:00:02Z' }])
+    expect(h.google.calls).toEqual(before)
+    const sent = rows<{ gmail_id: string | null; jmap_id: string | null; rfc_message_id: string | null; mailbox_kind: string }>(
+      h,
+      `SELECT m.gmail_id, m.jmap_id, m.rfc_message_id, (SELECT kind FROM mailbox WHERE id = m.mailbox_id) AS mailbox_kind FROM message m WHERE m.id = '${offered.messageId}'`,
+    )[0]
+    expect(sent).toEqual({ gmail_id: null, jmap_id: null, rfc_message_id: null, mailbox_kind: 'texts' })
+  })
+
   test('a send is offered ONCE: a work request that does not say it sends is offered nothing, the first that does is, and no later one is, however long the bridge goes on asking', async () => {
     const h = harness()
     await oneToOne(h)
