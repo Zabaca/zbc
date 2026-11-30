@@ -175,4 +175,47 @@ describe('zbc list', () => {
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toContain('staging')
   })
+
+  test('--check reads every config with its schema, names each refusal, and exits non-zero', async () => {
+    const DEFINE = path.join(import.meta.dir, '../../templates/infra/src/define-module.ts')
+    const strict = (name: string, config: string): string => `
+      import { z } from 'zod'
+      import { defineModule } from '${DEFINE}'
+      export default defineModule({
+        name: 'strict',
+        configSchema: z.object({ dbName: z.string(), size: z.number().optional() }),
+        outputs: z.object({}),
+        apply: async () => ({}),
+      }).instance({ name: '${name}', config: ${config} as never })
+    `
+    const root = makeProject({
+      env: 'preview',
+      instances: {
+        'good.ts': strict('good', `{ dbName: 'a' }`),
+        'bad.ts': strict('bad', `{ size: 'large' }`),
+        'worse.ts': strict('worse', `{}`),
+      },
+    })
+
+    const plain = await runCli(root, ['list', 'preview', '--json'])
+    expect(plain.exitCode).toBe(0)
+
+    const checked = await runCli(root, ['list', 'preview', '--json', '--check'])
+    expect(checked.exitCode).toBe(1)
+    // stdout is still the document, whole.
+    expect(JSON.parse(checked.stdout).instances).toHaveLength(3)
+    expect(checked.stderr).toContain('✗ bad (strict)')
+    expect(checked.stderr).toContain('dbName: ')
+    expect(checked.stderr).toContain('size: ')
+    expect(checked.stderr).toContain('✗ worse (strict)')
+    expect(checked.stderr).not.toContain('✗ good')
+    expect(checked.stderr).toContain('2 of 3 instance(s)')
+  })
+
+  test('--check on an environment whose configs all parse says so and exits zero', async () => {
+    const root = makeProject({ env: 'preview', instances: twoInstances() })
+    const checked = await runCli(root, ['list', 'preview', '--check'])
+    expect(checked.exitCode).toBe(0)
+    expect(checked.stderr).toContain('every config in preview')
+  })
 })

@@ -1,0 +1,34 @@
+import type { ModuleInstance } from '../../templates/infra/src/types'
+
+/** One instance whose config its module's schema refuses. */
+export interface ConfigFailure {
+  name: string
+  module: string
+  /** One line per issue: `path: message`, or the message alone at the root. */
+  issues: string[]
+}
+
+/**
+ * Every instance's config, read by its module's schema, with nothing applied.
+ *
+ * An apply parses each config as it reaches the instance, so a key a schema
+ * refuses is reported after every instance before it has already been applied,
+ * and one at a time. This is the same parse for the whole environment at once.
+ * It reads no secret and no import: a rule that needs either is still the
+ * apply's to find.
+ */
+export async function checkConfigs(instances: ModuleInstance[]): Promise<ConfigFailure[]> {
+  const failures: ConfigFailure[] = []
+  for (const instance of instances) {
+    const parsed = await instance._definition.configSchema.safeParseAsync(instance.config)
+    if (parsed.success) continue
+    failures.push({
+      name: instance.name,
+      module: instance.moduleName,
+      issues: parsed.error.issues.map((issue) =>
+        issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
+      ),
+    })
+  }
+  return failures
+}

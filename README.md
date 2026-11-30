@@ -93,7 +93,11 @@ rebuilding them in shell:
   order apply would run it: module, `ephemeral`, `retain`, whether the module defines a
   `destroy`, and each instance's imports. It runs no module and calls no
   provider. It answers "what should exist"; enumerating what a provider
-  actually holds is not something the engine can do yet.
+  actually holds is not something the engine can do yet. `--check` also reads
+  every instance's config with its module's schema and exits non-zero when one
+  is refused, each named on stderr: an apply parses a config only as it reaches
+  the instance, so this is the way to learn it before anything is applied (a
+  pull request's CI, say). It reads no secret and no import.
 
 **Actions** ([ADR-0017](./docs/adr/0017-a-third-verb-and-a-value-typed-imports-edge.md))
 are the third verb. `apply` converges and `destroy` tears down; neither is a home
