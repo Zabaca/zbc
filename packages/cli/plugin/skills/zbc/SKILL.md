@@ -206,7 +206,7 @@ The engine's errors name the field, the instance and the fix:
 | `Secret "X" is missing from this environment's secrets.yaml` (or `is empty`) | `zbc secret request X --env <env>` |
 | `references instance "Y", which is not in this instance's imports` | Add Y to `imports` |
 | `references output "o" on instance "Y", which doesn't emit it` | Wrong output name. Check Y's module `outputs` schema |
-| `emits an array, not a string — read it with ctx.outputValue` | The reading module must call `ctx.outputValue` |
+| `emits an array, not a string; read it with ctx.outputValue` | The reading module must call `ctx.outputValue` |
 | `Instance "A" imports "B", which is not in <env>` | B has no instance file in this environment |
 | `does not export a valid module instance as its default export` | A `.ts` file in the environment directory that isn't an instance |
 | `is ephemeral but module "m" has no destroy` | Drop `ephemeral`, or give the module a `destroy` |
