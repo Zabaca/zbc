@@ -286,6 +286,7 @@ describe('a group is never Needs reply, and reopens as a one-to-one chat does', 
     expect((await queue(h)).rows).toHaveLength(1)
     expect((await queue(h, 'closed')).rows).toHaveLength(0)
     expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([true, false])
+    expect(rows(h, `SELECT 1 FROM message WHERE notify IS NOT NULL`)).toEqual([])
     const people = unwrap(await h.space().people(await asker(OWNER)))
     expect(people.people[0]?.conversations[0]).toMatchObject({ listed: true, needsReply: false })
   })

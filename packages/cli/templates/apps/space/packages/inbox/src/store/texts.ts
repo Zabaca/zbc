@@ -493,7 +493,7 @@ export class TextsStore extends TelegramStore {
 
   /**
    * File what the bridge pushed, in ONE transaction: the people, the conversations and the messages. A message already held (the same chat and the phone's id) stores nothing. A message of a chat on the left-out list is
-   * refused and counted, and so is a message of a group (not carried yet); the answer names the left-out chats so a bridge that missed the list learns it.
+   * refused and counted; a group's messages are filed as any chat's (one conversation under the contact that stands for the group, each message under its sender); the answer names the left-out chats so a bridge that missed the list learns it.
    */
   pushTexts(push: TextsPush): Result<PushResult> {
     return this.ports.transaction(() => {
