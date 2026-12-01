@@ -42,7 +42,7 @@ export function toggle(view: View, at: { x: number; y: number }): View {
   return view.scale > 1.01 ? FIT : zoomAbout(view, TAP_SCALE, at)
 }
 
-/** The scale a turn of the wheel (or a key) asks for: a notch is a tenth, smoothly, in either direction. */
+/** The scale after a turn of the wheel: smooth, a turn of 100 is a quarter more (or less), and a bigger turn counts as 100. */
 export const scaleAfterWheel = (scale: number, deltaY: number): number => scale * Math.exp(-between(deltaY, -100, 100) * 0.0025)
 
 export interface Touch {

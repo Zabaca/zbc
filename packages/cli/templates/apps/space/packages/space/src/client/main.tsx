@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { registerServiceWorker } from './notify'
+import { skipStaleViewerEntries } from './PictureViewer'
 import './style.css'
 import './settings.css'
 import './nav.css'
@@ -14,6 +15,8 @@ import './people.css'
 import './leads.css'
 import './newmail.css'
 import './chat.css'
+
+skipStaleViewerEntries()
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>

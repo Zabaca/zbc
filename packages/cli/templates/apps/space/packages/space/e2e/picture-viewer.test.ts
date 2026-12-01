@@ -13,7 +13,8 @@ import { type Space, startSpace } from './server'
 let space: Space
 let browser: E2eBrowser
 beforeAll(async () => {
-  space = await startSpace({ portEnv: 'SPACE_E2E_PORT_SPACE' })
+  // The mode that photographs a draft: Claude's draft with a picture is on the card, over a Send button, which is what a tap beside the viewer's picture must not press.
+  space = await startSpace({ portEnv: 'SPACE_E2E_PORT_SPACE', fixtures: 'telegram-pictures' })
   browser = await launchBrowser()
 }, 300_000)
 setDefaultTimeout(90_000)
@@ -227,3 +228,105 @@ for (const size of ['1440', '390'] as const) {
     })
   })
 }
+
+// ── On a touch screen ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// The click that follows a tap lands on whatever is under that spot. A viewer that closed when the finger LIFTED had the tap pressed through onto the page behind it: a tap beside the picture
+// pressed "Send as it stands" on a draft's card (a send went out) and followed "Send for signature". It closes on the click itself now.
+for (const vp of [{ width: 390, height: 844 }, { width: 412, height: 915 }]) {
+  describe(`a tap beside the picture on a touch screen at ${vp.width}px`, () => {
+    test('closes the viewer and presses nothing behind it: no request goes out, nothing navigates, no entry is left', async () => {
+      const ctx = await browser.newContext({ viewport: vp, hasTouch: true, isMobile: true })
+      const page = await ctx.newPage()
+      const errors: string[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      const writes: string[] = []
+      page.on('request', (r) => {
+        if (r.method() !== 'GET') writes.push(`${r.method()} ${new URL(r.url()).pathname}`)
+      })
+      await page.goto(`${space.base}/inbox`)
+      await page.waitForSelector('[data-testid="row"]')
+      await openConversation(page, space.base, 'mail:c-tg-sam')
+      const thumb = page.locator('[data-testid="draft-picture"] [data-testid="picture-open"]').first()
+      await thumb.waitFor()
+      await page.locator('[data-testid="send-draft"]').first().scrollIntoViewIfNeeded()
+      await thumb.scrollIntoViewIfNeeded()
+      // What is on the page under the screen, with where its middle is: the draft's buttons and the header's links among them.
+      const under = await page.evaluate(() =>
+        [...document.querySelectorAll('button, a[href], textarea, input')]
+          .map((el) => {
+            const r = el.getBoundingClientRect()
+            return { what: `${el.tagName}[${el.getAttribute('data-testid') ?? ''}]`, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }
+          })
+          .filter((t) => t.w > 0 && t.h > 0 && t.y > 90 && t.y < window.innerHeight && t.x > 0 && t.x < window.innerWidth),
+      )
+      const where = page.url()
+      await thumb.tap()
+      await viewer(page).waitFor()
+      await pictureLoaded(page)
+      const box = await page.locator('[data-testid="viewer-image"]').boundingBox()
+      const beside = under.filter((t) => box && (t.y < box.y - 4 || t.y > box.y + box.height + 4 || t.x < box.x - 4 || t.x > box.x + box.width + 4))
+      // The draft's own Send is among what a tap beside the picture lands over.
+      expect(beside.map((t) => t.what)).toContain('BUTTON[send-draft]')
+      const lengthBefore = await historyLength(page)
+      for (const t of beside.slice(0, 8)) {
+        await page.touchscreen.tap(t.x, t.y)
+        await viewer(page).waitFor({ state: 'detached' })
+        await page.waitForTimeout(400)
+        expect(page.url()).toBe(where)
+        expect(writes).toEqual([])
+        await thumb.tap()
+        await viewer(page).waitFor()
+        await pictureLoaded(page)
+      }
+      await page.touchscreen.tap(beside[0]?.x ?? 5, beside[0]?.y ?? 200)
+      await viewer(page).waitFor({ state: 'detached' })
+      await page.waitForTimeout(400)
+      expect(writes).toEqual([])
+      expect(page.url()).toBe(where)
+      expect(await historyLength(page)).toBeLessThanOrEqual(lengthBefore)
+      expect(await page.evaluate(() => window.history.state)).toBeNull()
+      expect(errors).toEqual([])
+      await ctx.close()
+    })
+  })
+}
+
+// ── The out-of-date line ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+describe('a page kept open over a deploy', () => {
+  test('the out-of-date line does not cover the viewer’s Close and Save, and a reload with the viewer open leaves no Back that does nothing', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    const page = await ctx.newPage()
+    // Every answer says the space was deployed since the page was opened.
+    await page.route('**/api/me', async (route) => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, headers: { ...res.headers(), 'x-space-build': 'some-other-build' } })
+    })
+    await page.goto(`${space.base}/inbox`)
+    await page.waitForSelector('[data-testid="row"]')
+    await openConversation(page, space.base, 'mail:c-tg-sam')
+    await page.waitForSelector('[data-testid="out-of-date"]')
+    await page.locator('[data-file="picture"] [data-testid="picture-open"]').first().tap()
+    await viewer(page).waitFor()
+    for (const id of ['viewer-close', 'viewer-save']) {
+      const hit = await page.evaluate((testid) => {
+        const b = (document.querySelector(`[data-testid="${testid}"]`) as HTMLElement).getBoundingClientRect()
+        return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[data-testid]')?.getAttribute('data-testid')
+      }, id)
+      expect(hit).toBe(id)
+    }
+    await page.screenshot({ path: shots ? `${shots}/viewer-out-of-date-390.png` : undefined })
+
+    // Reloaded with the viewer open (the pull of a phone's page): the entry and its mark are kept by the browser, and the page steps back over it.
+    const url = page.url()
+    await page.reload()
+    await page.waitForSelector('[data-file="picture"] img')
+    await page.waitForFunction(() => window.history.state === null)
+    expect(page.url()).toBe(url)
+    expect(await viewer(page).count()).toBe(0)
+    // One Back goes to the list: the viewer's entry is not a Back that does nothing.
+    await page.goBack()
+    await page.waitForSelector('[data-testid="row"]')
+    expect(new URL(page.url()).pathname).toBe('/inbox')
+    await ctx.close()
+  })
+})

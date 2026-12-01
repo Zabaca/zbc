@@ -1857,7 +1857,7 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
       mailbox: TEXTS,
       on: ['c-tx-eli'],
       messages: [
-        { id: 'm-tx-e1', at: ago(60 * 30), direction: 'in', from: 'Eli Park', text: 'Can you send me the price list again?' },
+        { id: 'm-tx-e1', at: ago(60 * 30), direction: 'in', from: 'Eli Park', text: 'Can you send me the price list again?', files: [{ name: 'IMG_0042.png', type: 'image/png', bytes: SHEET_PHOTO_PNG }] },
         { id: 'm-tx-e2', at: ago(60 * 29), direction: 'out', from: 'Tessa', text: 'Sent to your email.' },
         { id: 'm-tx-e3', at: ago(40), direction: 'in', from: 'Eli Park', text: 'Are we still on for Saturday morning?' },
       ],

@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { northfield } from '../../workspace/test/helpers'
+import { moveTo, skipStaleViewerEntries } from '../src/client/PictureViewer'
 import { mount, realFetch, sleep, standInWorker } from './compose-support'
 
 beforeAll(() => {
@@ -71,7 +72,7 @@ async function pressBack(h: ReturnType<typeof installHistory>) {
   return h
 }
 
-async function pointer(el: Element, type: 'pointerdown' | 'pointerup', at = { x: 5, y: 5 }) {
+async function pointer(el: Element, type: 'pointerdown' | 'pointerup' | 'click', at = { x: 5, y: 5 }) {
   const { act } = await import('react')
   await act(async () => {
     const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y })
@@ -177,6 +178,10 @@ describe('closing it', () => {
     const stage = pick('viewer-stage') as HTMLElement
     await pointer(stage, 'pointerdown')
     await pointer(stage, 'pointerup')
+    // The release alone closes nothing: the click that follows it is what closes, so that click is the viewer's and never lands on the page behind.
+    await sleep(40)
+    expect(viewer()).not.toBeNull()
+    await pointer(stage, 'click')
     await sleep(40)
     expect(viewer()).toBeNull()
     expect(h.position()).toBe(0)
@@ -207,6 +212,8 @@ describe('closing it', () => {
     const img = pick('viewer-image') as HTMLElement
     await pointer(img, 'pointerdown')
     await pointer(img, 'pointerup')
+    // With the pointer captured by the stage the click is the stage's even when the finger was on the picture: where the finger went DOWN decides.
+    await pointer(pick('viewer-stage') as HTMLElement, 'click')
     await sleep(40)
     expect(viewer()).not.toBeNull()
     expect(h.position()).toBe(1)
@@ -250,5 +257,58 @@ describe('closing it', () => {
     expect(modalOpen(document)).toBe(false)
     expect(document.activeElement).toBe(first)
     await page.unmount()
+  })
+})
+
+describe('the page moving on, and entries left over', () => {
+  test('a text chat’s picture is open when the page moves to another place (a tap on a notification): the place takes over the viewer’s entry, the viewer closes with no Back of its own, and one Back goes where it went before', async () => {
+    const h = installHistory()
+    const page = await openConversation('mail:c-tx-eli')
+    const thumb = page.q('picture-open')
+    expect(thumb).not.toBeNull()
+    await page.click(thumb)
+    expect(viewer()).not.toBeNull()
+    expect(h.position()).toBe(1)
+    const { act } = await import('react')
+    await act(async () => {
+      moveTo('/inbox/elsewhere')
+      await sleep(40)
+    })
+    expect(viewer()).toBeNull()
+    // Replaced, not pushed on: still two entries, the top one the new place, and nothing asked to go back.
+    expect(h.length()).toBe(2)
+    expect(h.position()).toBe(1)
+    expect(h.state()).toBeNull()
+    expect(h.backs()).toBe(0)
+    await pressBack(h)
+    expect(h.position()).toBe(0)
+    await page.unmount()
+  })
+
+  test('with no viewer open the page moves on by a new entry as it always did', async () => {
+    const h = installHistory()
+    moveTo('/inbox/elsewhere')
+    expect(h.length()).toBe(2)
+    expect(h.position()).toBe(1)
+  })
+
+  test('an entry with a viewer’s mark and no viewer (a reload with it open, a Forward onto one) is stepped back over, at the start and whenever one is landed on', async () => {
+    const h = installHistory()
+    window.history.pushState({ spacePictureViewer: '9' }, '')
+    expect(h.position()).toBe(1)
+    const stop = skipStaleViewerEntries()
+    expect(h.backs()).toBe(1)
+    await sleep(30)
+    expect(h.position()).toBe(0)
+    // Forward onto it (the fake has no Forward, so put it on top as a landing would).
+    const { act } = await import('react')
+    window.history.pushState({ spacePictureViewer: '10' }, '')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      await sleep(30)
+    })
+    expect(h.backs()).toBe(2)
+    expect(h.position()).toBe(0)
+    stop()
   })
 })
