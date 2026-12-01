@@ -307,7 +307,7 @@ export interface TextsWork {
  * again; the owner is told to check their phone. An outcome names the `key` the send was offered under, and only the claim that holds that very key settles.
  *
  * A read mark is `ok: true` once the phone was told (or already had the chat read, so nothing was sent), and `ok: false` with a short code when the bridge is certain it marked nothing (`NEWER_MESSAGE`: the phone holds
- * a message newer than `upTo` that the owner was not shown, so it left the chat as it was; `UNKNOWN_CHAT`, `LEFT_OUT`, `ID_NOT_KNOWN`, `PHONE_REFUSED`). A mark the bridge could not tell the end of (the phone did not answer)
+ * a message newer than `upTo` that the owner was not shown, so it left the chat as it was; `UNKNOWN_CHAT`, `LEFT_OUT`, `ID_NOT_KNOWN`, `PHONE_REFUSED`, `TOO_LATE`: the bridge was first offered it more than a minute before it could begin, so it is not made after the space has dropped it). A mark the bridge could not tell the end of (the phone did not answer)
  * is not reported: it is offered again until `TEXTS_READ_OFFER_MS` has passed. Only the mark that still holds that very `upTo` settles; a newer mark replaced it otherwise and is still offered.
  */
 export type TextsOutcome =
