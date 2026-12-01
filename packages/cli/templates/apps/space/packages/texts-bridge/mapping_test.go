@@ -264,8 +264,10 @@ func TestTheEventQueueNeverBlocksTheLibraryAndSaysWhenItDroppedEvents(t *testing
 	for i := 0; i < maxQueued+50; i++ {
 		q.push(PhoneEvent{Kind: EvOther})
 	}
+	// The pump may already hold one event when the queue fills (it takes the first before it waits to hand it on), or may not
+	// have started yet: maxQueued+1 or maxQueued+2 events come out, the last of them the overflow, and none blocks.
 	got, overflow := 0, false
-	for got < maxQueued+2 {
+	for !overflow {
 		select {
 		case ev := <-q.out:
 			if ev.Kind == EvOverflow {
@@ -276,7 +278,8 @@ func TestTheEventQueueNeverBlocksTheLibraryAndSaysWhenItDroppedEvents(t *testing
 			t.Fatalf("only %d events came out", got)
 		}
 	}
-	if !overflow {
-		t.Error("dropped events were not announced")
+	// The loop ends only on the overflow event, so reaching here means the dropped events were announced.
+	if got < maxQueued+1 || got > maxQueued+2 {
+		t.Errorf("%d events came out, want %d or %d", got, maxQueued+1, maxQueued+2)
 	}
 }

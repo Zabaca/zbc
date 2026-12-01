@@ -102,5 +102,12 @@ jobs:
           go-version-file: packages/cli/templates/apps/space/packages/texts-bridge/go.mod
           cache-dependency-path: packages/cli/templates/apps/space/packages/texts-bridge/go.sum
 
+      # The sign-in capture tests start the runner's Chrome headless. Ubuntu's
+      # AppArmor refuses the unprivileged user namespaces Chrome's sandbox
+      # needs, so Chrome exits at once; allowing them keeps the sandbox on
+      # rather than testing a browser started without one.
+      - name: Let Chrome's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - run: go vet ./...
       - run: go test ./...
