@@ -1,0 +1,9 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "sends": true,
+  "media": true,
+  "pictures": true,
+  "reads": true
+}

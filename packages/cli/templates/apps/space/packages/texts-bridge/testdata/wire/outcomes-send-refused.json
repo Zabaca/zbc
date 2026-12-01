@@ -1,0 +1,14 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "send",
+      "ok": false,
+      "reason": "UNKNOWN_CHAT",
+      "messageId": "d-3",
+      "key": "c3d9e1a4-5b2f-4a77-b8c0-6d4e2f9a1b58"
+    }
+  ]
+}

@@ -16,6 +16,8 @@ This folder is a copy the company owns. It is pulled into a project as `vendor/s
 | `packages/clients` | The company's list of Clients |
 | `packages/knowledge` | What the assistants may draw on, per business |
 | `packages/workspace` | The company layer: an install's declaration, its people, its switches and the sign-in check. It also holds the invented company the tests run on (`northfield/`) and the public check |
+| `packages/telegram-bridge` | The Telegram bridge: a program on a machine of the install's own that holds the owner's Telegram login and pushes their chats into the inbox through the Telegram door (Bun, GramJS) |
+| `packages/texts-bridge` | The texts bridge: the same for the owner's phone's texts, through Google Messages for web (Go). **AGPL-3.0-or-later**, not MIT: see Licence |
 | `kit` | The deploy kit: from an install's files to what zbc applies and the Worker's settings |
 | `starter` | The files a new install starts from, which `zbc add space` writes into a project (listed in `zbc-app.json`) |
 | `docs/install.md` | From nothing to a company's own space: what to have first, what to fill in, the first apply |
@@ -52,3 +54,5 @@ Everything in this folder is public, comments and tests included. It names no re
 ## Licence
 
 MIT, in `LICENSE`. Built by Zabaca.
+
+One folder is not MIT: `packages/texts-bridge` links libgm (part of mautrix-gmessages), which is AGPL-3.0-or-later, so that program is distributed under the AGPL, in its own `LICENSE`. It is a separate program: it runs on a machine of the install's own and reaches the space only through the texts door's HTTP calls (`packages/inbox/src/texts/wire.ts`), and nothing of it is imported by the MIT packages. An install that does not want AGPL code does not build or run it; the space works without it, with no texts mailbox.

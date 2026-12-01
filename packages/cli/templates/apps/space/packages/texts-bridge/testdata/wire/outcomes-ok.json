@@ -1,0 +1,12 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "fill",
+      "chatId": "890",
+      "ok": true
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "send",
+      "ok": true,
+      "messageId": "d-2",
+      "key": "0b7a9d52-31c4-4f8e-8a6b-5e2d9c1f7a34",
+      "at": "2026-05-14T19:04:45.405Z",
+      "chat": {
+        "id": "9100",
+        "kind": "person",
+        "name": "+15555550199",
+        "address": "+15555550199"
+      }
+    }
+  ]
+}

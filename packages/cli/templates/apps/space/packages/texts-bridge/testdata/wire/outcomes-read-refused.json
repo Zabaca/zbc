@@ -1,0 +1,14 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "read",
+      "chatId": "6",
+      "ok": false,
+      "reason": "NEWER_MESSAGE",
+      "upTo": "60505"
+    }
+  ]
+}

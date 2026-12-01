@@ -37,6 +37,11 @@ export const THIRD_PARTY_DOMAINS: Record<string, string> = {
   'cloudflare.net': 'Cloudflare Email Routing: the mail exchanger hosts',
   'trycloudflare.com': 'Cloudflare: quick tunnels',
   'googleapis.com': 'Google: API hosts (Gmail, Calendar, Pub/Sub, OAuth, push)',
+  '=messages.google.com': 'Google Messages for web: the texts bridge pairs with the phone through it',
+  'go.mau.fi': 'mautrix: the Go module path of libgm, the Google Messages library the texts bridge links',
+  'golang.org': 'Go: the module paths of the standard extensions (golang.org/x/...) and the toolchain',
+  'google.golang.org': 'Go: the module path of protobuf, which libgm speaks',
+  '=docker.io': 'Docker Hub: the registry of the texts bridge image’s pinned base images',
   '=accounts.google.com': 'Google: sign-in and consent',
   '=myaccount.google.com': 'Google: where a person reviews the access an app was given',
   '=console.cloud.google.com': 'Google Cloud: the console the setup guides send an operator to',
@@ -61,6 +66,8 @@ export const THIRD_PARTY_DOMAINS: Record<string, string> = {
   'githubusercontent.com': 'GitHub: raw files; the owner in a path is checked separately (`GITHUB_OWNERS`)',
   'adobe.com': 'Adobe: the XMP and PDF namespace URLs a document carries',
   'sil.org': 'SIL: the font licence’s address',
+  'fsf.org': 'Free Software Foundation: the address in the AGPL text of the texts bridge’s licence',
+  'gnu.org': 'GNU: the licences’ address in the AGPL text of the texts bridge’s licence',
   'biomejs.dev': 'Biome: the `$schema` URL of its configuration',
   'npmjs.com': 'npm: the package registry',
   'npmjs.org': 'npm: the package registry',
@@ -146,6 +153,11 @@ export const AUTHOR_REPOSITORIES = ['github.com/Zabaca/zbc', 'github.com/Zabaca/
 /** Organisations other than the author whose repositories the code names, each with why. An owner not here is a finding, whoever it is. */
 export const GITHUB_OWNERS: Record<string, string> = {
   notofonts: 'The Noto fonts project: the bundled font’s source',
+  google: 'Go modules the texts bridge depends on (uuid, go-cmp)',
+  gorilla: 'Go module the texts bridge depends on (websocket)',
+  mattn: 'Go modules the texts bridge depends on (go-colorable, go-isatty)',
+  rs: 'Go module the texts bridge depends on (zerolog)',
+  stretchr: 'Go module the texts bridge depends on (testify)',
 }
 
 /** An OAuth client id that counts up (`123456789012-abc…`), is all zeros, or is one digit and one letter is invented; a real one is a long number and random letters. */

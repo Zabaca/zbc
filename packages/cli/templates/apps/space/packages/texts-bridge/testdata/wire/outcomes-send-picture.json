@@ -1,0 +1,14 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "send",
+      "ok": true,
+      "messageId": "d-4",
+      "key": "7e5c3b1a-2d4f-4a6b-8c9d-0e1f2a3b4c5d",
+      "at": "2026-05-14T19:04:45.405Z"
+    }
+  ]
+}
