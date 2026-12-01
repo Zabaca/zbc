@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DELIVERY_PROBLEMS, deliveryLine, INBOX_CAPTION_MAX, INBOX_PICTURE_MAX_BYTES, type InboxAttachment, type InboxDeliveryNote } from '@space/workspace'
 import { type ChosenPicture, PICTURE_ACCEPT, whyNotFiles } from './compose'
+import { PictureButton } from './PictureViewer'
 
 /** Where the Worker gives a message's file: by the message and the file's place in its list. Same origin, behind the sign-in, never public. */
 export const fileUrl = (messageId: string, index: number, how: 'view' | 'download', version?: number): string =>
@@ -56,16 +57,19 @@ function FileChip({ messageId, index, file }: { messageId: string; index: number
   )
 }
 
-/** A picture: a thumbnail of fixed height (so the page does not jump as pictures arrive), a click opens it in a new tab. If the Worker will not give it, it becomes the chip it would have been. */
+/**
+ * A picture: a thumbnail of fixed height (so the page does not jump as pictures arrive), a tap opens it in the viewer over the page (PictureViewer.tsx), never in a tab of its own, which on the installed app
+ * is a way out of it. The viewer's Save is the file's download where the inbox gives one, else the same picture saved. If the Worker will not give it, it becomes the chip it would have been.
+ */
 function Thumb({ messageId, index, file }: { messageId: string; index: number; file: InboxAttachment }) {
   const [failed, setFailed] = useState(false)
   if (failed) return <FileChip messageId={messageId} index={index} file={file} />
   const url = fileUrl(messageId, index, 'view')
   return (
     <figure className="file-thumb" data-testid="file" data-file="picture">
-      <a href={url} target="_blank" rel="noopener noreferrer" title={`${label(file)}. Open it full size.`}>
+      <PictureButton className="file-thumb-open" label={`${label(file)}. Open it full screen.`} src={url} saveHref={file.download ? fileUrl(messageId, index, 'download') : url} name={file.name}>
         <img src={url} alt={file.name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-      </a>
+      </PictureButton>
       <figcaption>{label(file)}</figcaption>
     </figure>
   )
@@ -203,9 +207,9 @@ export function DraftPicture({ id, rev, picture, byClaude }: { id: string; rev: 
   return (
     <figure className="draft-picture" data-testid="draft-picture">
       {!failed && (
-        <a href={url} target="_blank" rel="noopener noreferrer" title="Open it full size.">
+        <PictureButton className="file-thumb-open" label="The picture this draft sends. Open it full screen." src={url} saveHref={url} name={`picture.${picture.type === 'image/jpeg' ? 'jpg' : 'png'}`}>
           <img src={url} alt="The picture this draft sends" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-        </a>
+        </PictureButton>
       )}
       <figcaption data-testid="draft-picture-note">
         {byClaude ? 'Claude attached this picture.' : 'This draft carries a picture.'} It goes as a photo, with the words above as its caption ({sizeWords(picture.size)}).
