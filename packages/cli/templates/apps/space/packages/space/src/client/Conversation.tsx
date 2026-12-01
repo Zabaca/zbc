@@ -814,6 +814,8 @@ export interface PaneProps {
   /** Which tab it is opened in: the Inbox (`mail`: the emails, no chat) or Meet (`chat`: the channel or direct message, no email). */
   scope: Scope
   convKey: string
+  /** The thread the reply box starts on, when the page was opened to write in it (New message's Telegram or Text): chosen once the conversation is read, as if the person had picked it. */
+  startThread?: string | null
   /** Counts up whenever the list is read again (chat said something changed, the page was shown again, a minute passed): the conversation is read again with it. */
   refreshes: number
   /** The row was opened from the Closed view: it offers Reopen. */
@@ -829,7 +831,7 @@ const failure = (r: Extract<Fetched<unknown>, { ok: false }>): State => {
   return { kind: 'failed', message: r.message ?? 'The space could not be reached just now.', signin: false }
 }
 
-export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, onChanged, go }: PaneProps) {
+export function ConversationPane({ me, scope, convKey, startThread = null, fromClosed, refreshes, onChanged, go }: PaneProps) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [now, setNow] = useState(() => Date.now())
   const [compose, setCompose] = useState<Compose>(() => newCompose(mintKey))
@@ -946,8 +948,14 @@ export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, on
   useEffect(() => {
     if (!answer || wayChosen.current) return
     const w = replyWays(answer)
+    if (startThread !== null && w.email.some((t) => t.conversationId === startThread)) {
+      wayChosen.current = true
+      setWay('email')
+      setThreadId(startThread)
+      return
+    }
     if (w.preferred) setWay(w.preferred)
-  }, [answer])
+  }, [answer, startThread])
 
   // OPENING IT MARKS IT READ, in both apps, at the position this answer reached: each unread email conversation at its `through`, and the chat up
   // to its newest message. Once for each position (a message that arrives while it is open makes a new one), and only while it is on screen.

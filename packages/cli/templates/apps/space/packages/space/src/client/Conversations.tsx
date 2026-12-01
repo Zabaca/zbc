@@ -21,6 +21,7 @@ import { DRAFT_BY } from './convo'
 import { ConversationPane } from './Conversation'
 import { DraftPane } from './DraftPane'
 import { NEW_EMAIL, NewEmailPane } from './NewEmail'
+import { NEW_MESSAGE, NewInboxMessagePane, START_THREAD } from './NewInboxMessage'
 import {
   CAME_LABEL,
   isTextRow,
@@ -90,7 +91,7 @@ export interface ScreenProps {
   /** Make a call with no conversation (New call), Meet's. Absent where the page offers none. */
   onNewCall?(): void
   /** Open the box for a new email, the Inbox's. */
-  onNewEmail?(): void
+  onNewMessage?(): void
   /** Load the next screen of older conversations, at the foot of a list that has more (the Inbox's). Absent where the page offers none. */
   onLoadOlder?(): void
   /** Older conversations are being read: the control says so and is held. */
@@ -447,10 +448,10 @@ export function ConversationsScreen(p: ScreenProps) {
       <section className="list" aria-labelledby="h-conv" aria-busy={p.loading}>
         <header className="list-head">
           <h1 id="h-conv">{name}</h1>
-          {mail && p.onNewEmail && (
-            <button type="button" className="btn new-call" onClick={p.onNewEmail} title="Write an email to anyone, from the mailbox you choose" data-testid="new-email-button">
+          {mail && p.onNewMessage && (
+            <button type="button" className="btn new-call" onClick={p.onNewMessage} title="Write to anyone, by email, Telegram or a text" data-testid="inbox-new-message">
               <Glyph name="plus" size={13} />
-              New email
+              New message
             </button>
           )}
           {!mail && p.onNewCall && (
@@ -741,7 +742,9 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
         ? undefined
         : selected === NEW_EMAIL
           ? <NewEmailPane key={NEW_EMAIL} to={new URLSearchParams(search).get('to') ?? ''} onChanged={listAgain} go={go} />
-          : <ConversationPane key={selected} scope="mail" me={me} convKey={selected} fromClosed={view === 'closed'} refreshes={refreshes} onChanged={listAgain} go={go} />
+          : selected === NEW_MESSAGE
+            ? <NewInboxMessagePane key={NEW_MESSAGE} go={go} />
+            : <ConversationPane key={selected} scope="mail" me={me} convKey={selected} startThread={new URLSearchParams(search).get(START_THREAD)} fromClosed={view === 'closed'} refreshes={refreshes} onChanged={listAgain} go={go} />
     : selected === null
       ? undefined
       : selected === 'phone'
@@ -770,7 +773,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
       selectedDraft={draftId}
       detail={detail}
       go={go}
-      {...(mail ? { onNewEmail: () => go(inboxPath(NEW_EMAIL)), onLoadOlder: loadOlder, loadingOlder } : switches.calls ? { onNewCall: () => void newCall() } : {})}
+      {...(mail ? { onNewMessage: () => go(inboxPath(NEW_MESSAGE)), onLoadOlder: loadOlder, loadingOlder } : switches.calls ? { onNewCall: () => void newCall() } : {})}
       newCallBusy={newCallBusy}
       newCallSay={newCallSay}
       refreshes={refreshes}

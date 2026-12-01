@@ -49,12 +49,16 @@ async function openWindow(size: keyof typeof SIZES) {
 
 for (const size of ['1440', '390'] as const) {
   describe(`Writing from the space at ${size}px`, () => {
-    test('New email opens a box with To, From, Subject and the words, offers each mailbox, and goes back to the list', async () => {
+    test('New message takes an address no one has to the New email box, with To, From, Subject and the words, offers each mailbox, and goes back to the list', async () => {
       const w = await openWindow(size)
       await w.page.goto(`${space.base}/inbox`)
-      await w.page.waitForSelector('[data-testid="new-email-button"]')
-      await w.page.click('[data-testid="new-email-button"]')
+      await w.page.waitForSelector('[data-testid="inbox-new-message"]')
+      await w.page.click('[data-testid="inbox-new-message"]')
+      await w.page.waitForSelector('[data-testid="new-message"]')
+      await w.page.fill('[data-testid="nm-search"]', 'someone@new.example')
+      await w.page.click('[data-testid="nm-typed"]')
       await w.page.waitForSelector('[data-testid="new-email"]')
+      expect(await w.page.inputValue('[data-testid="new-to"]')).toBe('someone@new.example')
       await w.page.waitForFunction(() => document.querySelectorAll('[data-testid="new-from"] option').length === 5)
       expect(await w.page.locator('[data-testid="new-from"] option').allTextContents()).toEqual([
         'Automatic: where they last wrote to, else your own Gmail',
@@ -71,6 +75,23 @@ for (const size of ['1440', '390'] as const) {
         await w.page.click('[data-testid="back"]')
         await w.page.waitForSelector('[data-testid="rows"]')
       }
+      expect(w.errors).toEqual([])
+    })
+
+    test('New message to someone on Telegram opens their conversation with the Telegram chat chosen; one with no chat is told to start one', async () => {
+      const w = await openWindow(size)
+      await w.page.goto(`${space.base}/inbox/new-message`)
+      await w.page.waitForSelector('[data-testid="new-message"]')
+      await w.page.fill('[data-testid="nm-search"]', 'Maria')
+      await w.page.click('[data-testid="nm-person"]')
+      await w.page.waitForSelector('[data-testid="nm-ways"]')
+      expect(await w.page.locator('[data-testid="nm-way"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-way')))).toEqual(['telegram'])
+      expect(await fits(w.page)).toBe(true)
+      await w.shot('new-message-ways')
+      await w.page.click('[data-testid="nm-way"][data-way="telegram"]')
+      await w.page.waitForSelector('[data-testid="compose-text"]')
+      expect(new URL(w.page.url()).searchParams.get('thread')).toBe('t-tg-maria')
+      expect(await w.page.locator('body').textContent()).toContain('Telegram message to Maria Lopez')
       expect(w.errors).toEqual([])
     })
 

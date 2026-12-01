@@ -182,3 +182,52 @@
     font-size: 16px;
   }
 }
+
+/* New message (NewInboxMessage.tsx): the people to pick from, then the ways to reach the one picked. */
+.nm-people,
+.nm-ways {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nm-person,
+.nm-way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nm-way {
+  align-items: center;
+  border-color: var(--line2);
+}
+.nm-way .sub {
+  flex-basis: 100%;
+  padding-left: 23px;
+}
+.nm-person:hover,
+.nm-person:focus-visible,
+.nm-way:hover,
+.nm-way:focus-visible {
+  border-color: var(--line2);
+  background: var(--raise);
+}
+.nm-person-name {
+  font-weight: 500;
+}
+.nm-picked {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
