@@ -305,24 +305,7 @@ describe('business senders come in whole, as automated senders, under Bulk', () 
   })
 })
 
-describe('groups and chats that are not carried', () => {
-  test('a group’s texts are refused whole and counted, and nothing of the group is stored', async () => {
-    const h = harness()
-    const res = await send(
-      h,
-      push(
-        [person(), group()],
-        [
-          message({ id: 'm1' }),
-          message({ id: 'g1', chatId: 'g-9001', sender: { name: 'Eli Park', address: '+15555550124' } }),
-        ],
-      ),
-    )
-    expect(res).toMatchObject({ stored: 1, groups: 1 })
-    expect(count(h, 'message')).toBe(1)
-    expect(rows(h, `SELECT 1 FROM conversation WHERE text_chat_id = 'g-9001'`)).toEqual([])
-  })
-
+describe('a chat the push did not describe', () => {
   test('a text whose chat the push did not describe is counted and not stored', async () => {
     const h = harness()
     expect(await send(h, push([], [message({ id: 'm1' })]))).toMatchObject({ stored: 0, skipped: 1 })

@@ -86,7 +86,7 @@ export interface TextsChat {
   kind: TextsChatKind
   name: string
   address?: string
-  /** A group's members other than the owner, when the phone lists them (at most `LIMITS.members`). A later version reads them; today a group is refused whole and counted (`PushResult.groups`). */
+  /** A group's members other than the owner, when the phone lists them (at most `LIMITS.members`). The inbox names a group by them when the phone gives it no name; who wrote a message is the message's `sender`, not this. */
   members?: TextsSender[]
 }
 
@@ -102,7 +102,10 @@ export interface TextsMessage {
   text: string
   /** Whether the owner has read it on the phone. An `out` message is read. Used as the state the message is filed in (a fill carries the phone's state, a live text is normally unread). */
   read: boolean
-  /** Who wrote it, when it is somebody else. Required for a message in a group; in a chat with one other side the inbox takes the sender from the chat and ignores this. */
+  /**
+   * Who wrote it, when it is somebody else. For a message in a group: the sender, whose number (`address`, when the phone knows it) is who the message is filed under, the same person as their one-to-one chat; a message with
+   * no number is filed under the group itself. In a chat with one other side the inbox takes the sender from the chat and ignores this.
+   */
   sender?: TextsSender
   /**
    * On the owner's own text only: the temporary id the phone gives its copy of a message it was asked to send, which for a send the space offered is that send's `key`. It lets the inbox recognise the copy of
@@ -171,7 +174,7 @@ export interface TextsWorkRequest {
  *
  * A `send` is a text the owner pressed Send on (or Claude sent from a stored draft on the owner's recorded instruction, under their switch): `text` is the draft's words byte for byte, plain text, at most
  * `TEXTS_SEND_MAX`; `key` is the repeat key made once with the claim; `messageId` is the draft's id, which the outcome names. It goes either into a chat the phone has (`chatId`, the bridge's own id of a
- * one-to-one chat) or to a number (`to`, E.164) the phone may never have texted, where the bridge asks the phone to open the conversation (or to find the one it has) and sends into it; exactly one of the two
+ * one-to-one chat or a group) or to a number (`to`, E.164) the phone may never have texted, where the bridge asks the phone to open the conversation (or to find the one it has) and sends into it; exactly one of the two
  * is present. Only a bridge whose work request says `sends: true` is offered one, once, and never again.
  */
 export type TextsOwed =
@@ -244,7 +247,7 @@ export interface PushResult {
   repeated: number
   /** Messages of chats the owner left out: not stored. */
   leftOut: number
-  /** Messages of a group chat: not stored until groups are carried (a later version), and counted so the bridge can say so. */
+  /** Messages of a group chat that were refused. Always 0 from a space that carries groups; an older one refused every group message here and counted it, so a bridge that sends groups can say so. */
   groups: number
   /** Messages that named a chat the push did not describe: not stored. */
   skipped: number

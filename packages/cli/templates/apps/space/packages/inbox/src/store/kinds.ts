@@ -80,3 +80,18 @@ export const whereHeldWords = (kind: MailboxKind | null): string =>
 
 /** A message the mailbox sent is filed in a folder of its own on the server (JMAP's Sent), not in a label that Close and Reopen could take off. */
 export const sentIsAFolder = (kind: MailboxKind | null): boolean => kind === 'jmap'
+
+/**
+ * Which kind of group-or-channel chat a conversation is, as ONE answer for every mailbox that has them: Telegram's own `telegram_kind` (`group` or `channel`), and a texts mailbox's group (`text_kind` = `group`), which is a
+ * `group` in every question the code asks of one (its messages are filed under their senders, it is judged by no one who last spoke in it, it is never Needs reply, People leaves its contact out). NULL for a one-to-one chat of
+ * either, and for everything else. The SQL for a query over `conversation` aliased as `alias`.
+ */
+export const chatKindSql = (alias = 'c'): string =>
+  `coalesce(${alias}.telegram_kind, CASE WHEN ${alias}.text_kind = 'group' THEN 'group' END)`
+
+/**
+ * The chat an identity stands for, as one answer: Telegram's `telegram_person.chat` (`group` or `channel`), and the identity that stands for a texts group (a `manual` identity whose address begins `text-group:`, which is no
+ * person's and no business sender's: `src/texts/sender.ts`), which stands for a `group`. NULL for every other identity. The SQL for a query over `identity` aliased as `idAlias` left-joined to `telegram_person` as `tpAlias`.
+ */
+export const identityChatSql = (idAlias: string, tpAlias: string): string =>
+  `coalesce(${tpAlias}.chat, CASE WHEN ${idAlias}.kind = 'manual' AND ${idAlias}.address LIKE 'text-group:%' THEN 'group' END)`

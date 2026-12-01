@@ -17,3 +17,12 @@ export const textSenderAddress = (kind: TextSenderKind, address: string): string
 
 /** Whether an identity's address is a business sender's. */
 export const isTextSenderAddress = (address: string): boolean => address.startsWith(TEXT_SENDER_PREFIX)
+
+/** What the identity that stands for a texts group begins: not `text:` (that is a business sender's, which the Bulk rule files by), so a group is never judged automated. */
+export const TEXT_GROUP_PREFIX = 'text-group:'
+
+/** The one spelling of the identity that stands for a group chat: a contact named by the group, whose only participant is the group's conversation, the way a Telegram group has one. The chat's id carries no colon. */
+export const textGroupAddress = (chatId: string): string => `${TEXT_GROUP_PREFIX}${chatId}`
+
+/** Whether an identity's address is a group's. */
+export const isTextGroupAddress = (address: string): boolean => address.startsWith(TEXT_GROUP_PREFIX)

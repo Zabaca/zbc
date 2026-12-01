@@ -105,8 +105,10 @@ import {
 } from '../types'
 import { type Classified, classifyAddress, parseCcList } from './address'
 import {
+  chatKindSql,
   domainIsOurs,
   EMAIL_KINDS,
+  identityChatSql,
   isEmailKind,
   isMailboxKind,
   isOurs,
@@ -748,7 +750,7 @@ export class Inbox {
   private identitiesOf(contactId: string): IdentityRow[] {
     return this.sql
       .exec(
-        `SELECT i.id, i.kind, i.address, tp.bot, tp.chat FROM identity i LEFT JOIN telegram_person tp ON tp.identity_id = i.id
+        `SELECT i.id, i.kind, i.address, tp.bot, ${identityChatSql('i', 'tp')} AS chat FROM identity i LEFT JOIN telegram_person tp ON tp.identity_id = i.id
           WHERE i.contact_id = ?1 ORDER BY i.created_at, i.rowid`,
         contactId,
       )
@@ -1487,7 +1489,7 @@ export class Inbox {
   protected conversationsWhere(where: string, bindings: unknown[], limit: number): ConversationSummary[] {
     const rows = this.sql
       .exec(
-        `SELECT c.id, c.last_activity_at, c.sort, c.sort_by, c.telegram_kind,
+        `SELECT c.id, c.last_activity_at, c.sort, c.sort_by, ${chatKindSql()} AS telegram_kind,
                 c.mailbox_id, mb.kind AS mailbox_kind,
                 mb.display_name AS mailbox_name, mb.address AS mailbox_address,
                 (SELECT count(*) FROM message d WHERE d.conversation_id = c.id AND d.status IN ${PENDING}) AS drafts,
@@ -1647,7 +1649,7 @@ export class Inbox {
         : `i.id IN (SELECT value FROM json_each(?1))`
     const rows = this.sql
       .exec(
-        `SELECT i.id AS identity_id, ct.name AS name, ci.kind AS kind, ci.address AS address, tp.bot AS bot, tp.chat AS chat
+        `SELECT i.id AS identity_id, ct.name AS name, ci.kind AS kind, ci.address AS address, tp.bot AS bot, ${identityChatSql('ci', 'tp')} AS chat
            FROM identity i
            JOIN contact ct ON ct.id = i.contact_id
            JOIN identity ci ON ci.contact_id = ct.id
@@ -1691,11 +1693,11 @@ export class Inbox {
    * in a Cloudflare mailbox there is no Gmail behind it and the inbox's own stamps are the whole state. A Cloudflare conversation's
    * sending is a later step's, and Gmail never touches it.
    */
-  /** Whether a conversation is a Telegram group's: its messages are filed under the members who wrote them. */
+  /** Whether a conversation is a Telegram group's or a texts group's: its messages are filed under the members who wrote them. */
   protected isTelegramGroup(conversationId: string): boolean {
     return (
       this.sql
-        .exec(`SELECT 1 FROM conversation WHERE id = ?1 AND telegram_kind = 'group'`, conversationId)
+        .exec(`SELECT 1 FROM conversation c WHERE c.id = ?1 AND ${chatKindSql('c')} = 'group'`, conversationId)
         .toArray()[0] !== undefined
     )
   }
@@ -1845,7 +1847,7 @@ export class Inbox {
     const automated = this.senderJudgments(null)
     return this.sql
       .exec(
-        `SELECT c.id, c.mailbox_id, c.last_activity_at, c.sort, c.sort_by, c.telegram_kind,
+        `SELECT c.id, c.mailbox_id, c.last_activity_at, c.sort, c.sort_by, ${chatKindSql()} AS telegram_kind,
                 mb.kind AS mailbox_kind,
                 mb.display_name AS mailbox_name, mb.address AS mailbox_address,
                 (SELECT count(*) FROM message d WHERE d.conversation_id = c.id AND d.status IN ${PENDING}) AS drafts
