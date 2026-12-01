@@ -16,9 +16,15 @@
  *   picture   (decision 39) the one picture of a send the bridge is being offered: bytes out, the only call that gives a file out
  *
  * Sends are a kind of work (`owed` items of kind `send`, reported back as `send` outcomes), asked for with the capability flag `sends` on the work request. Files are asked for with `media` (the bridge copies a message's
- * photo, voice note, picture or video, and reads a chat again for the files of messages the space stored before) and a send that carries a picture is offered only with `pictures`. Read marks to the phone come later,
- * asked for with a flag of their own. A flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless: an older space answers none of the file work and an older bridge says
+ * photo, voice note, picture or video, and reads a chat again for the files of messages the space stored before) and a send that carries a picture is offered only with `pictures`. A read mark to the phone (decision 40) is
+ * asked for with `reads`. A flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless: an older space answers none of the file work and an older bridge says
  * neither flag. Items of a kind a bridge does not know it ignores and never reports.
+ *
+ * ── A READ MARK IS AN OUTWARD SIGNAL ──────────────────────────────────────
+ * Marking a chat read on the owner's phone is seen by the other side (a person with read receipts sees "Read"), so the space owes one only when the OWNER opens that conversation in the space (their own mark-read through
+ * the space), never for a mirror, a catch-up, a push, Claude's script or a person of the install other than the owner. What is owed is exact: the newest incoming message that read stamped (`upTo`, the phone's own message id
+ * as the wire spells it), never the newest message the chat has. The phone's own read state comes the other way, as an `events` read mark and the `read` of a pushed message, and a read mark that came from the phone is never
+ * sent back. A mark is offered for `TEXTS_READ_OFFER_MS` and then dropped, whether or not a bridge asked: a phone that clears a whole conversation could otherwise clear messages the owner has not seen, hours later.
  *
  * ── A SEND IS OFFERED ONCE ────────────────────────────────────────────────
  * The space offers a send to the bridge by the first work request that carries `sends: true` after the owner pressed Send (or Claude sent a stored draft on the owner's recorded instruction), and NEVER AGAIN:
@@ -71,6 +77,13 @@ export const TEXTS_SEND_IN_FLIGHT_MS = TEXTS_SEND_BEGIN_WITHIN_MS + TEXTS_SEND_T
  */
 export const TEXTS_PICTURE_STEP_TIMEOUT_MS = 60_000
 export const TEXTS_PICTURE_IN_FLIGHT_MS = TEXTS_SEND_IN_FLIGHT_MS + 2 * TEXTS_PICTURE_STEP_TIMEOUT_MS
+
+/**
+ * How long a read mark the owner's opening of a chat owed is offered to the bridge: two minutes. After that it is dropped (audited), whether or not a bridge asked for it. The phone's read state is the conversation's, not one
+ * message's, so a mark that went out late (the bridge was down, the phone was off) could clear on the phone texts that arrived since and that the owner has not seen. The bridge itself marks only what it finds
+ * still unread and still ending at `upTo`, so this bound is the second lock, and the one that holds when the bridge's own check cannot be made.
+ */
+export const TEXTS_READ_OFFER_MS = 2 * 60_000
 
 /** A send's repeat key: a UUID, as the phone's own app makes its temporary message ids. Lower case. */
 export const TEXTS_SEND_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -227,6 +240,8 @@ export interface TextsWorkRequest {
   media?: boolean
   /** The bridge sends one picture with a text (decision 39): a send that carries a picture is offered only to a bridge that says so (an older one would send the words alone). */
   pictures?: boolean
+  /** The bridge marks a chat read on the phone (decision 40): the read marks the owner's opening of a chat owes are offered only to a bridge that says so. Without it nothing of the kind is offered and what was owed is dropped after `TEXTS_READ_OFFER_MS`. */
+  reads?: boolean
 }
 
 /**
@@ -237,6 +252,9 @@ export interface TextsWorkRequest {
  * `TEXTS_SEND_MAX`; `key` is the repeat key made once with the claim; `messageId` is the draft's id, which the outcome names. It goes either into a chat the phone has (`chatId`, the bridge's own id of a
  * one-to-one chat or a group) or to a number (`to`, E.164) the phone may never have texted, where the bridge asks the phone to open the conversation (or to find the one it has) and sends into it; exactly one of the two
  * is present. Only a bridge whose work request says `sends: true` is offered one, once, and never again; one that carries a `picture` only a bridge that also says `pictures: true`.
+ *
+ * A `read` is a read mark (decision 40): the owner opened this chat in the space and saw everything up to the message `upTo` (the phone's own id for it, as the wire spells it), so the phone is told to mark the chat read, as their
+ * own opening of it would. It is offered, only to a bridge that says `reads`, by every work request until an outcome settles it or `TEXTS_READ_OFFER_MS` has passed, and never for anything but the owner's own opening.
  *
  * A `media` is a file the space wants the bytes of: the bridge downloads exactly that message's file, if it is within `textsFileMax(mediaKind)`, and uploads it on the door's `media` call. It is offered by every work request until the
  * upload (or an outcome) settles it, and only to a bridge that says `media: true`.
@@ -254,6 +272,7 @@ export type TextsOwed =
       picture?: TextsPictureFacts
     }
   | { kind: 'media'; chatId: string; id: string; mediaKind: TextsCopiedKind }
+  | { kind: 'read'; chatId: string; upTo: string }
 
 /** What a send's picture is, as the work offer names it: its type and its length. Only a PNG or a JPEG goes out (told by the first bytes, `sniffPicture`). */
 export interface TextsPictureFacts {
@@ -286,6 +305,10 @@ export interface TextsWork {
  * own id for the message then; the space files the draft as sent under a provisional key and gives it the phone's id when the phone's copy arrives in a push (matched by `key`). A send refused for good is
  * `ok: false` with the short answer, and is reported ONLY when the bridge is certain nothing was sent: a send the phone may still make (no answer, the phone not answering) is NOT reported and is never offered
  * again; the owner is told to check their phone. An outcome names the `key` the send was offered under, and only the claim that holds that very key settles.
+ *
+ * A read mark is `ok: true` once the phone was told (or already had the chat read, so nothing was sent), and `ok: false` with a short code when the bridge is certain it marked nothing (`NEWER_MESSAGE`: the phone holds
+ * a message newer than `upTo` that the owner was not shown, so it left the chat as it was; `UNKNOWN_CHAT`, `LEFT_OUT`, `ID_NOT_KNOWN`, `PHONE_REFUSED`, `TOO_LATE`: the bridge was first offered it more than a minute before it could begin, so it is not made after the space has dropped it). A mark the bridge could not tell the end of (the phone did not answer)
+ * is not reported: it is offered again until `TEXTS_READ_OFFER_MS` has passed. Only the mark that still holds that very `upTo` settles; a newer mark replaced it otherwise and is still offered.
  */
 export type TextsOutcome =
   | { kind: 'fill'; chatId: string; ok: true }
@@ -293,6 +316,8 @@ export type TextsOutcome =
   | { kind: 'send'; messageId: string; key: string; ok: true; at: string; chat?: TextsChat }
   | { kind: 'send'; messageId: string; key: string; ok: false; reason: string }
   | { kind: 'media'; chatId: string; id: string; ok: false; reason: TextsMediaRefusal }
+  | { kind: 'read'; chatId: string; upTo: string; ok: true }
+  | { kind: 'read'; chatId: string; upTo: string; ok: false; reason: string }
 
 /**
  * Why a file the space asked for will never be copied: it was bigger than the limit once downloaded (`too-large`), the phone no longer has the message or its file (`gone`), or the bridge tried and could not (`failed`).
@@ -659,7 +684,7 @@ export function parseWorkRequest(raw: unknown): Parsed<TextsWorkRequest> {
   if (!isObj(raw)) return bad('Expected a JSON object body.')
   const acct = account(raw.account)
   if (!acct.ok) return acct
-  for (const flag of ['newest', 'sends', 'media', 'pictures'] as const) {
+  for (const flag of ['newest', 'sends', 'media', 'pictures', 'reads'] as const) {
     if (raw[flag] !== undefined && typeof raw[flag] !== 'boolean') return bad(`${flag}: true or false`)
   }
   return {
@@ -670,6 +695,7 @@ export function parseWorkRequest(raw: unknown): Parsed<TextsWorkRequest> {
       ...(raw.sends === true && { sends: true }),
       ...(raw.media === true && { media: true }),
       ...(raw.pictures === true && { pictures: true }),
+      ...(raw.reads === true && { reads: true }),
     },
   }
 }
@@ -724,7 +750,16 @@ function outcome(o: unknown, where: string): Parsed<TextsOutcome> {
       value: { kind: 'media', chatId: o.chatId, id: o.id, ok: false, reason: o.reason as TextsMediaRefusal },
     }
   }
-  if (o.kind !== 'fill') return bad(`${where}.kind: "fill", "send" or "media"`)
+  if (o.kind === 'read') {
+    if (!isId(o.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
+    if (!isId(o.upTo)) return bad(`${where}.upTo: the phone's own message id the read mark was offered for`)
+    if (o.ok === true) return { ok: true, value: { kind: 'read', chatId: o.chatId, upTo: o.upTo, ok: true } }
+    if (o.ok !== false) return bad(`${where}.ok: true or false`)
+    if (typeof o.reason !== 'string' || !REASON.test(o.reason))
+      return bad(`${where}.reason: the short answer, at most 120 plain characters`)
+    return { ok: true, value: { kind: 'read', chatId: o.chatId, upTo: o.upTo, ok: false, reason: o.reason } }
+  }
+  if (o.kind !== 'fill') return bad(`${where}.kind: "fill", "send", "media" or "read"`)
   if (!isId(o.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
   if (o.ok === true) return { ok: true, value: { kind: 'fill', chatId: o.chatId, ok: true } }
   if (o.ok !== false) return bad(`${where}.ok: true or false`)

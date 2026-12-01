@@ -110,7 +110,7 @@ _Also called_: Telegram (the pill, the card and the script's `telegram` command)
 _Avoid_: Telegram account (the mailbox is the inbox's row; the account is the owner's on Telegram)
 
 **Texts mailbox**:
-The fifth kind: one row for the owner's one phone (its address is the bridge's own id for the paired phone, its pill is "Texts"), filled by a **texts bridge** paired with the phone as Messages for web is, and by nothing else (ADR 0001 decision 36). Like a Cloudflare mailbox and a Telegram one the inbox's stamps are the whole read and closed state, nothing is written back to the phone, and it has no labels, no spam call and no position (the catch-up starts from the newest message held per chat). It is behind its own switch (`texts`). No text rings from the space: the phone already does.
+The fifth kind: one row for the owner's one phone (its address is the bridge's own id for the paired phone, its pill is "Texts"), filled by a **texts bridge** paired with the phone as Messages for web is, and by nothing else (ADR 0001 decision 36). Like a Cloudflare mailbox and a Telegram one the inbox's stamps are the whole read and closed state, the only thing written back to the phone is the read mark the owner's own opening of a chat owes (ADR 0001 decision 40), and it has no labels, no spam call and no position (the catch-up starts from the newest message held per chat). It is behind its own switch (`texts`). No text rings from the space: the phone already does.
 _Also called_: Texts (the pill, the card and the script's `texts` command).
 _Avoid_: SMS mailbox (many of the chats are not SMS), Messages (the phone's own app)
 

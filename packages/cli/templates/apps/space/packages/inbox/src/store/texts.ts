@@ -20,8 +20,8 @@
  * and says so; Bring back removes the row and owes the bridge a read of the chat's last 30 days (`texts-fill:<chat id>`), settled by the bridge's outcome. The owner may do both; Claude's script may leave a chat out and never bring one back.
  *
  * ── READ AND CLOSED ARE THE INBOX'S OWN STAMPS, AND NOTHING RINGS ─────────────────────────────────
- * As for Telegram: a message from the other side arrives with neither stamp (unread, open), so a new text reopens a closed conversation; the owner's own is filed read and closed. In a `mirror` (history only: the first fill and a Bring back; a catch-up of a gap is pushed as live) a message is filed with the phone's read state and does not reopen a conversation the owner closed. The phone's own read marks come as events and stamp the messages read; nothing is ever written
- * back to the phone yet. No text owes a notification: the owner's phone already rings for it, and it is the same phone.
+ * As for Telegram: a message from the other side arrives with neither stamp (unread, open), so a new text reopens a closed conversation; the owner's own is filed read and closed. In a `mirror` (history only: the first fill and a Bring back; a catch-up of a gap is pushed as live) a message is filed with the phone's read state and does not reopen a conversation the owner closed. The phone's own read marks come as events and stamp the messages read, and never owe anything back (a mark that came from the phone is not sent to it again). The one thing the space writes to the phone is
+ * the read mark the OWNER's opening of a conversation owes (decision 40, `textsReadToOwe`, below). No text owes a notification: the owner's phone already rings for it, and it is the same phone.
  */
 
 import { SNIPPET_CHARS } from '../cloudflare/parse'
@@ -57,6 +57,7 @@ import {
   TEXTS_COPIED_KINDS,
   TEXTS_FILL_DAYS,
   TEXTS_PICTURE_IN_FLIGHT_MS,
+  TEXTS_READ_OFFER_MS,
   TEXTS_SEND_IN_FLIGHT_MS,
   TEXTS_SEND_NOT_OFFERED_MS,
   TEXTS_SENDS_PER_WORK,
@@ -107,6 +108,33 @@ export const TEXTS_MEDIA_OWED_PREFIX = 'texts-media-owed:'
  * before decision 39 says nothing of its file; this is how they are given it, once per chat. No table and no column.
  */
 export const TEXTS_MEDIA_READ_PREFIX = 'texts-media-read:'
+
+/**
+ * The `setting` rows that say the phone is owed a READ MARK: `texts-read-owed:<chat id>`, the value a small JSON object (`OwedTextsRead`): the phone's id of the newest incoming message the owner's opening of the chat stamped read, when
+ * it was sent, and when the mark was owed. One row per chat, and a later mark replaces it. Written ONLY by the owner's own read through the space (`applyConversationChange`), never by a push, an event, a mirror, a catch-up or Claude.
+ * Deleted by the bridge's outcome, or after `TEXTS_READ_OFFER_MS` whether or not a bridge asked. No table and no column, so no migration.
+ */
+export const TEXTS_READ_OWED_PREFIX = 'texts-read-owed:'
+
+interface OwedTextsRead {
+  /** The phone's own message id, as the wire spells it: what the bridge marks the chat read up to. */
+  upTo: string
+  /** When that message was sent (ISO): a later mark only replaces an earlier one. */
+  sentAt: string
+  /** When the owner's reading owed the mark (ISO): the mark is dropped `TEXTS_READ_OFFER_MS` after it. */
+  at: string
+}
+
+const parseOwedTextsRead = (value: unknown): OwedTextsRead | null => {
+  try {
+    const v = JSON.parse(text(value)) as Record<string, unknown>
+    return typeof v.upTo === 'string' && typeof v.sentAt === 'string' && typeof v.at === 'string'
+      ? { upTo: v.upTo, sentAt: v.sentAt, at: v.at }
+      : null
+  } catch {
+    return null
+  }
+}
 
 /** The words of a message that is only a picture the owner sent, as the phone's own copy of one reads. */
 const PICTURE_ALONE = '[Photo]'
@@ -453,6 +481,12 @@ export class TextsStore extends TelegramStore {
       `DELETE FROM setting WHERE key IN (SELECT ?2 || id FROM message WHERE conversation_id = ?1)`,
       conversationId,
       TEXTS_MEDIA_OWED_PREFIX,
+    )
+    // And a read mark still owed for the chat: a chat left out is never touched on the phone, in or out.
+    this.sql.exec(
+      `DELETE FROM setting WHERE key IN (SELECT ?2 || text_chat_id FROM conversation WHERE id = ?1 AND text_chat_id IS NOT NULL)`,
+      conversationId,
+      TEXTS_READ_OWED_PREFIX,
     )
     const keys = this.sql
       .exec(`SELECT DISTINCT raw_key FROM message WHERE conversation_id = ?1 AND raw_key LIKE 'tg/%'`, conversationId)
@@ -860,8 +894,8 @@ export class TextsStore extends TelegramStore {
 
   /**
    * The bridge's work request, and its heartbeat. It answers the whole left-out list, the newest message held per chat when asked, and what the space owes the bridge (the reads of chats brought back, each offered until its
-   * outcome settles it). The "checked in" stamp is written at most once a minute: this is asked every few seconds. The capability flags (`sends`, `media`, `pictures`) are read by later slices; today nothing is offered
-   * that needs one.
+   * outcome settles it). The "checked in" stamp is written at most once a minute: this is asked every few seconds. Work that needs a capability flag (`sends`, `media`, `pictures`, `reads`) is offered only to a bridge that says it
+   * has it.
    */
   textsWork(request: TextsWorkRequest): Result<TextsWork> {
     return this.ports.transaction(() => {
@@ -878,6 +912,7 @@ export class TextsStore extends TelegramStore {
       // A send the bridge was not asked for in its five minutes is not offered now, whenever it came back.
       this.expireUnofferedSends()
       this.expireOwedTextsMedia(now)
+      const reads = this.owedTextsReads(mailboxId, now)
       let newest: TextsWork['newest']
       if (request.newest) {
         newest = {}
@@ -908,6 +943,12 @@ export class TextsStore extends TelegramStore {
         })
         .slice(0, LIMITS.owedPerWork)
         .map((r) => ({ kind: 'fill' as const, chatId: text(r.key).slice(FILL_PREFIX.length), days: TEXTS_FILL_DAYS }))
+      // The read marks the owner's opening of a chat owed, only to a bridge that says it marks reads (anything older than the offer window is already dropped, said or not).
+      if (request.reads === true) {
+        for (const r of reads.slice(0, Math.max(0, LIMITS.owedPerWork - owed.length))) {
+          owed.push({ kind: 'read', chatId: r.chatId, upTo: r.upTo })
+        }
+      }
       // The texts the owner sent, each offered once and only to a bridge that says it sends (one that carries a picture, only to a bridge that says it sends pictures too).
       if (request.sends === true) owed.push(...this.textsSendsToOffer(request.pictures === true))
       // The files the space wants and the chats to read again for the files of what it stored before, only to a bridge that says it copies files.
@@ -921,6 +962,100 @@ export class TextsStore extends TelegramStore {
         ...(mediaRead.length > 0 && { mediaRead }),
       })
     })
+  }
+
+  // ─── read marks the space owes the phone ─────────────────────────────
+
+  /**
+   * Opening a text conversation in the space is the one thing that owes the phone a read mark, and it is the OWNER's alone: this is called by `applyConversationChange` for a read made by the owner (the space's own mark-read),
+   * never for Claude (whose script has no read, and whose actor is not the owner's), never for another person of the install, and never for the phone's own read marks or a push (`textsEvents` and `pushTexts` stamp without it).
+   * A read mark is seen by the other side (read receipts), which is why it is held to the owner's own act.
+   *
+   * What is owed is exact. It is read BEFORE the stamps are written: the newest incoming message among the messages this very read is about to stamp read, which are the unread ones, which the caller has checked are no newer than
+   * what the page showed (`planStampChange`: an unread message stored beyond `through` refuses the read, so nothing unseen is ever among them). Never the newest message the chat has. A conversation with nothing unread owes
+   * nothing (it was read on the phone, or already here), and neither does one with no phone id to name.
+   */
+  protected textsReadToOwe(conversationId: string): { chatId: string; upTo: string; sentAt: string } | null {
+    const r = this.sql
+      .exec(
+        `SELECT c.text_chat_id AS chat, m.arrival_key AS key, m.sender_date AS sent_at
+           FROM message m JOIN conversation c ON c.id = m.conversation_id
+          WHERE m.conversation_id = ?1 AND m.direction = 'in' AND m.read_at IS NULL AND m.status NOT IN ${PENDING}
+            AND m.arrival_key IS NOT NULL AND m.sender_date IS NOT NULL AND c.text_chat_id IS NOT NULL
+          ORDER BY m.sender_date DESC, m.rowid DESC
+          LIMIT 1`,
+        conversationId,
+      )
+      .toArray()[0]
+    if (!r || r.chat === null || r.key === null || r.sent_at === null) return null
+    const chatId = text(r.chat)
+    const key = text(r.key)
+    if (!key.startsWith(`${chatId}:`)) return null
+    return { chatId, upTo: key.slice(chatId.length + 1), sentAt: text(r.sent_at) }
+  }
+
+  /** Owe the phone a read mark up to a message in a chat: one row per chat, and a later mark replaces an earlier one (never the other way). */
+  protected oweTextsRead(mark: { chatId: string; upTo: string; sentAt: string }, actor: string): void {
+    const key = `${TEXTS_READ_OWED_PREFIX}${mark.chatId}`
+    const held = this.sql.exec(`SELECT value FROM setting WHERE key = ?1`, key).toArray()[0]
+    const was = held ? parseOwedTextsRead(held.value) : null
+    if (was && was.sentAt > mark.sentAt) return
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      key,
+      JSON.stringify({ upTo: mark.upTo, sentAt: mark.sentAt, at: this.now() } satisfies OwedTextsRead),
+      this.now(),
+      actor,
+    )
+  }
+
+  /** What became of a read mark: it settles only the mark that still holds that very message (a newer one replaced it otherwise and is still offered). A refusal is put on record with the short reason. */
+  private settleTextsRead(mailboxId: string, o: Extract<TextsOutcome, { kind: 'read' }>): boolean {
+    const key = `${TEXTS_READ_OWED_PREFIX}${o.chatId}`
+    const held = this.sql.exec(`SELECT value FROM setting WHERE key = ?1`, key).toArray()[0]
+    if (!held || parseOwedTextsRead(held.value)?.upTo !== o.upTo) return false
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, key)
+    if (!o.ok) {
+      this.audit(
+        TEXTS_ACTOR,
+        'texts.read-mark-failed',
+        `mailbox:${mailboxId}`,
+        { chatId: o.chatId, upTo: o.upTo },
+        { reason: o.reason },
+      )
+    }
+    return true
+  }
+
+  /**
+   * The read marks still owed, oldest first. A mark older than `TEXTS_READ_OFFER_MS` is dropped here, on every work request whether or not the bridge says `reads` (and audited): a late mark could clear on the phone texts
+   * that arrived since and that the owner has not seen. A row that is not a mark is dropped too.
+   */
+  private owedTextsReads(mailboxId: string, now: Date): Array<{ chatId: string; upTo: string }> {
+    const live: Array<{ chatId: string; upTo: string }> = []
+    const leftOut = new Set(this.leftOutIds())
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_READ_OWED_PREFIX}%`)
+      .toArray()) {
+      const chatId = text(r.key).slice(TEXTS_READ_OWED_PREFIX.length)
+      const owed = parseOwedTextsRead(r.value)
+      if (owed && !leftOut.has(chatId) && now.getTime() - Date.parse(owed.at) < TEXTS_READ_OFFER_MS) {
+        live.push({ chatId, upTo: owed.upTo })
+        continue
+      }
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, text(r.key))
+      if (owed) {
+        this.audit(
+          TEXTS_ACTOR,
+          'texts.read-mark-expired',
+          `mailbox:${mailboxId}`,
+          { chatId, upTo: owed.upTo },
+          { reason: 'not made within the offer window' },
+        )
+      }
+    }
+    return live
   }
 
   // ─── files the bridge is asked for ───────────────────────────────────
@@ -1095,6 +1230,11 @@ export class TextsStore extends TelegramStore {
         if (o.kind === 'send') {
           // Both answers settle a send; one that names nothing waiting (the owner already answered for it, or it was settled) is counted and changes nothing.
           if (this.settleTextsSendOutcome(mailboxId, o)) out.settled += 1
+          else out.unknown += 1
+          continue
+        }
+        if (o.kind === 'read') {
+          if (this.settleTextsRead(mailboxId, o)) out.settled += 1
           else out.unknown += 1
           continue
         }

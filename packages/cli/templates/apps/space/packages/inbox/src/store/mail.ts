@@ -1359,9 +1359,13 @@ export class MailStore extends TextsStore {
         kind === 'telegram' && change === 'read' && actor === this.owner.email
           ? this.telegramReadToOwe(conversationId)
           : null
+      // The same for a text conversation (decision 40): the owner's opening of it owes the phone a read mark up to the newest incoming message this read stamps, and nothing else ever does.
+      const owedToTexts =
+        kind === 'texts' && change === 'read' && actor === this.owner.email ? this.textsReadToOwe(conversationId) : null
       if (labelsAreTruth(kind)) this.relabelThread(conversationId, change, actor, sentIsAFolder(kind))
       else this.stampManual(conversationId, change, actor)
       if (owedToTelegram) this.oweTelegramRead(owedToTelegram.chatId, owedToTelegram.upTo, actor)
+      if (owedToTexts) this.oweTextsRead(owedToTexts, actor)
       const after = this.conversationState(conversationId)
       if (JSON.stringify(before) !== JSON.stringify(after)) {
         this.audit(actor, `conversation.${change}`, `conversation:${conversationId}`, before, after)

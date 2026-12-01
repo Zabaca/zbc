@@ -20,7 +20,7 @@ export const isMailboxKind = (v: unknown): v is MailboxKind =>
 
 /**
  * No server's labels behind the conversation, and nothing of the owner's is written back to where it came from (Cloudflare, Telegram and texts): the inbox's own read and closed stamps are the whole state, a message
- * that came in counts without a server id, and the phone's or the chat app's own folders are never touched. (Texts' read marks to the phone are a later slice's, and go through their own owed work, never a label.)
+ * that came in counts without a server id, and the phone's or the chat app's own folders are never touched. (Texts' read marks to the phone go through their own owed work, the owner's opening alone, never a label: decision 40.)
  */
 export const ownsItsStamps = (kind: MailboxKind | null): boolean =>
   kind === 'cloudflare' || kind === 'telegram' || kind === 'texts'
