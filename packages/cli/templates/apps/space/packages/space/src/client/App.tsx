@@ -19,6 +19,7 @@ import { FormsTree } from './forms/FormsTree'
 import { safeStorage } from './forms/session'
 import { Glyph, TabIcon } from './icons'
 import { LiveProvider } from './liveHub'
+import { moveTo } from './PictureViewer'
 import { CalendarContext, MeetRailTree, NavContext, RailTree, SettingsFoot, useCalendarData, useNavData } from './nav'
 import { InstallContext, installWordsOf } from './install'
 import { OwnerContext } from './owner'
@@ -255,7 +256,7 @@ export function Shell() {
   }, [])
 
   const go: Go = useCallback((path) => {
-    window.history.pushState(null, '', path)
+    moveTo(path)
     setWhere(path)
     window.scrollTo(0, 0)
   }, [])
