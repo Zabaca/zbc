@@ -79,6 +79,10 @@ const SWEEPS_FILES_AFTER: ReadonlySet<string> = new Set([
   'telegramEvents',
   'keepTelegramMedia',
   'telegramOutcomes',
+  // the texts bridge's files and pictures are the same objects: a file kept for a message gone meanwhile, a send settled, a chat left out (its messages' files are dropped with it)
+  'keepTextsMedia',
+  'textsOutcomes',
+  'leaveOutTextChat',
   'sendDraft',
   'resolveSend',
   'discardComposed',

@@ -76,7 +76,7 @@ import {
 } from '../owner-words'
 import { ALL_MAIL, CLEF_JUNK_THRESHOLD, canSee, deviceOwnerOf, isBulk, type MailScope } from '../queue'
 import { TELEGRAM_CAPTION_MAX, TELEGRAM_TEXT_MAX } from '../telegram/wire'
-import { TEXTS_SEND_MAX } from '../texts/wire'
+import { TEXTS_CAPTION_MAX, TEXTS_SEND_MAX } from '../texts/wire'
 import {
   AGENT_PREFIX,
   type AttachmentInfo,
@@ -335,9 +335,12 @@ export interface TextsSendPlan {
   chatId: string | null
   /** The number (E.164) of a send with no chat yet; null for a send into a chat. */
   to: string | null
+  /** The words, or the caption when a `picture` goes with them. */
   body: string
   at: string
   instruction: SendInstruction | null
+  /** The picture the text goes out with (one, a PNG or a JPEG), or null for words alone. */
+  picture: SendPicture | null
 }
 
 /**
@@ -1867,9 +1870,9 @@ export class MailStore extends TextsStore {
     if (!canSee(this.mailScope(actor), this.sendingMailboxOf(msg))) return fail(403, notOnThatMailbox())
     const via = this.sendVia(msg)
     if (via.kind === 'telegram') return this.planTelegramSend(msg, via.chat, input, instruction, attaching)
-    // A picture goes on Telegram only: any other transport that is handed one (it never is: the Mailroom refuses files there first) sends nothing.
-    if (attaching !== null) return fail(422, 'A picture goes out on Telegram only. Nothing was sent.')
-    if (via.kind === 'texts') return this.planTextsSend(msg, via.target, input, instruction, actor)
+    if (via.kind === 'texts') return this.planTextsSend(msg, via.target, input, instruction, actor, attaching)
+    // A picture goes on Telegram and as a text only: any other transport that is handed one (it never is: the Mailroom refuses files there first) sends nothing.
+    if (attaching !== null) return fail(422, 'A picture goes out on Telegram or as a text only. Nothing was sent.')
     const sendable = this.checkSendable(msg, input.rev)
     if (!sendable.ok) return sendable
     // For Claude: the draft is the one the owner agreed to. Their instruction covers it as it stood, so a draft anybody but Claude
@@ -2304,6 +2307,13 @@ export class MailStore extends TextsStore {
         `Telegram takes at most ${TELEGRAM_TEXT_MAX} characters in a message. Shorten it, or send it yourself in Telegram.`,
       )
     }
+    if (texts && withPicture && body.length > TEXTS_CAPTION_MAX) {
+      // Never split into a second text: one press, one message.
+      return fail(
+        422,
+        `Words under a picture are at most ${TEXTS_CAPTION_MAX} characters. Shorten them, or send them as a text of their own. Nothing was sent.`,
+      )
+    }
     if (texts && body.length > TEXTS_SEND_MAX) {
       return fail(422, `A text goes out at most ${TEXTS_SEND_MAX} characters long. Shorten it. Nothing was sent.`)
     }
@@ -2414,16 +2424,20 @@ export class MailStore extends TextsStore {
     input: SendRequest,
     instruction: SendInstruction | null,
     actor: string,
+    attaching: PictureFacts | null,
   ): Result<SendPlan> {
     // The phone is the owner's: a person of the install who may send mail from a shared mailbox never sends a text as them.
     if (!isAgent(actor) && actor !== this.owner.email) return fail(403, onlyOwnerOrClaudeSends(this.owner.name))
-    const sendable = this.checkSendable(msg, input.rev, false, false, true)
+    const chosen = this.chooseSendPicture(msg, attaching)
+    if (!chosen.ok) return chosen
+    const picture = chosen.value
+    const sendable = this.checkSendable(msg, input.rev, false, picture !== null, true)
     if (!sendable.ok) return sendable
     const voided = instruction === null ? null : this.instructionVoidedBy(msg, instruction.at)
     if (voided !== null) return fail(409, voided)
-    // A text has no picture yet: a send that names one is not the one the owner approved.
+    // Claude's send names the picture it is sending, so the owner's word covers the picture they approved and no other (one is on a draft only by the owner's own press, kept when a refused send put the draft back).
     if (instruction !== null) {
-      const named = this.checkPictureNamed(null, input.picture)
+      const named = this.checkPictureNamed(picture, input.picture)
       if (!named.ok) return named
     }
     if (target.kind === 'chat') {
@@ -2454,6 +2468,7 @@ export class MailStore extends TextsStore {
       body: msg.body.trim(),
       at: this.now(),
       instruction,
+      picture,
     })
   }
 
@@ -2738,11 +2753,15 @@ export class MailStore extends TextsStore {
 
   /** A text is claimed: the bridge is owed it from here (its repeat key is made now and kept with it, in the same transaction as the claim), and the claim is audited with where it goes and the owner's instruction. */
   private recordTextsClaim(plan: TextsSendPlan, actor: string): void {
-    this.oweTextsSend(plan.id, { chatId: plan.chatId, to: plan.to }, actor)
+    // A picture attached by this very press is named on the draft in the same transaction as the claim (its object was written to the bucket first): a kept photo with its true length and its fingerprint, under the
+    // draft's own key, which the sent message keeps.
+    if (plan.picture?.fresh) this.namePicture(plan.id, plan.picture)
+    this.oweTextsSend(plan.id, { chatId: plan.chatId, to: plan.to }, actor, plan.picture)
     this.audit(actor, 'message.sending', `message:${plan.id}`, null, {
       ...(plan.chatId !== null ? { chat: plan.chatId } : { number: plan.to }),
       rev: plan.rev,
       ...(plan.instruction && { instruction: plan.instruction }),
+      ...(plan.picture && { picture: plan.picture.sha256 }),
     })
   }
 

@@ -27,17 +27,23 @@
 import { SNIPPET_CHARS } from '../cloudflare/parse'
 import { textsLoginEnded } from '../owner-words'
 import { ALL_MAIL, isBulk, type MailScope } from '../queue'
+import { attachmentOf, MEDIA_OWED_FOR_MS, mediaKey, planTextsFile } from '../telegram/media'
+import { TELEGRAM_PICTURE_TYPES } from '../telegram/wire'
 import { textGroupAddress, textSenderAddress } from '../texts/sender'
 import type {
   EventsResult,
   OutcomesResult,
   PushResult,
   TextsChat,
+  TextsCopiedKind,
   TextsEvents,
+  TextsFile,
+  TextsMediaRefusal,
   TextsMessage,
   TextsOutcome,
   TextsOutcomes,
   TextsOwed,
+  TextsPictureQuery,
   TextsPush,
   TextsRead,
   TextsState,
@@ -48,16 +54,26 @@ import type {
 import {
   E164,
   LIMITS,
+  TEXTS_COPIED_KINDS,
   TEXTS_FILL_DAYS,
+  TEXTS_PICTURE_IN_FLIGHT_MS,
   TEXTS_SEND_IN_FLIGHT_MS,
   TEXTS_SEND_NOT_OFFERED_MS,
   TEXTS_SENDS_PER_WORK,
 } from '../texts/wire'
-import { type MessageRow, TEXTS_ACTOR, type TextsLeftOut, type TextsMailboxStatus } from '../types'
-import { fail, ok, PENDING, type Result, text, textOrNull } from './store'
+import {
+  type AttachmentInfo,
+  type MessageRow,
+  TEXTS_ACTOR,
+  type TelegramFile,
+  type TextsLeftOut,
+  type TextsMailboxStatus,
+} from '../types'
+import { fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
 import {
   CHECK_IN_EVERY_MS,
   NOT_CHECKED_IN_AFTER_MS,
+  type PictureFacts,
   SEND_CLOCK_SKEW_MS,
   SEND_FAILED_PREFIX,
   TelegramStore,
@@ -80,6 +96,21 @@ export const PHONE_SINCE_KEY = 'texts-phone-since'
  */
 export const TEXTS_SEND_OWED_PREFIX = 'texts-send:'
 
+/**
+ * The `setting` rows that say the bridge is owed the bytes of a text's file: `texts-media-owed:<message id>`, the value a small JSON object (the chat, the phone's message id and the kind of file). One row per message, deleted when the
+ * file is kept, refused, or its message gone. No table and no column, so no migration.
+ */
+export const TEXTS_MEDIA_OWED_PREFIX = 'texts-media-owed:'
+
+/**
+ * The `setting` rows that say a chat's last 30 days were read again for their FILES (`TextsPush.mediaRead`): `texts-media-read:<chat id>`. Decisions 36 to 38 stored a text with only a bracketed label for its file, so every message stored
+ * before decision 39 says nothing of its file; this is how they are given it, once per chat. No table and no column.
+ */
+export const TEXTS_MEDIA_READ_PREFIX = 'texts-media-read:'
+
+/** The words of a message that is only a picture the owner sent, as the phone's own copy of one reads. */
+const PICTURE_ALONE = '[Photo]'
+
 /** What the card says of a send the bridge was never offered in five minutes (it was not running, or cannot send): plain, and nothing to check. */
 export const TEXTS_SEND_NOT_OFFERED_NOTE =
   'Not sent: the texts bridge was not running, or does not send yet. Press Send again.'
@@ -101,6 +132,10 @@ const TEXT_SEND_REFUSALS: Record<string, string> = {
   NOT_DEFAULT_APP: 'Google Messages is not the phone’s default texting app, so the phone will not send it.',
   PHONE_NOT_ANSWERING: 'The phone did not answer.',
   PHONE_UNREACHABLE: 'The bridge could not reach the phone.',
+  // A picture. The first three are the bridge's own, certain before anything is sent; the rest are what the phone said to a send that carried one.
+  PICTURE_NOT_FETCHED: 'The bridge could not get the picture from the space, so nothing was sent.',
+  PICTURE_NOT_UPLOADED: 'Google would not take the picture, so nothing was sent.',
+  BAD_PICTURE: 'The picture is not one the bridge will send, so nothing was sent.',
 }
 const textRefusalWords = (code: string): string => TEXT_SEND_REFUSALS[code] ?? `The phone said ${code}.`
 
@@ -117,19 +152,39 @@ export interface OwedTextSend {
   claimedAt: string
   /** When the bridge was first (and only) offered it; null while it has not asked. */
   offeredAt: string | null
+  /** Only on a send that goes out with a picture: the picture as it was when the draft was claimed (a claimed draft cannot be edited, so this is also what the bucket holds). */
+  picture?: PictureFacts
 }
 
 const parseOwedTextSend = (value: unknown): OwedTextSend | null => {
   try {
     const v = JSON.parse(text(value)) as Partial<OwedTextSend>
+    const p = v.picture
+    const pictureOk =
+      p === undefined ||
+      (TELEGRAM_PICTURE_TYPES.includes(p.type) && Number.isSafeInteger(p.size) && typeof p.sha256 === 'string')
     return typeof v.key === 'string' &&
       (v.chatId === null || typeof v.chatId === 'string') &&
       (v.to === null || typeof v.to === 'string') &&
       typeof v.by === 'string' &&
       typeof v.claimedAt === 'string' &&
-      (v.offeredAt === null || typeof v.offeredAt === 'string')
+      (v.offeredAt === null || typeof v.offeredAt === 'string') &&
+      pictureOk
       ? (v as OwedTextSend)
       : null
+  } catch {
+    return null
+  }
+}
+
+/** The row that owes a file: the chat, the phone's message id and the kind; null for anything that is not that. */
+function parseOwedTextsMedia(value: unknown): { chatId: string; id: string; kind: TextsCopiedKind } | null {
+  if (typeof value !== 'string') return null
+  try {
+    const v = JSON.parse(value) as Record<string, unknown>
+    if (typeof v.chatId !== 'string' || typeof v.id !== 'string') return null
+    if (!(TEXTS_COPIED_KINDS as readonly unknown[]).includes(v.kind)) return null
+    return { chatId: v.chatId, id: v.id, kind: v.kind as TextsCopiedKind }
   } catch {
     return null
   }
@@ -393,11 +448,23 @@ export class TextsStore extends TelegramStore {
       conversationId,
       TEXTS_SEND_OWED_PREFIX,
     )
+    // So is a file still owed for one of its messages, and the objects of the files already kept (and of the pictures the drafts carried) are left to the sweep: "leave this chat out" removes what the space holds of it, files included.
+    this.sql.exec(
+      `DELETE FROM setting WHERE key IN (SELECT ?2 || id FROM message WHERE conversation_id = ?1)`,
+      conversationId,
+      TEXTS_MEDIA_OWED_PREFIX,
+    )
+    const keys = this.sql
+      .exec(`SELECT DISTINCT raw_key FROM message WHERE conversation_id = ?1 AND raw_key LIKE 'tg/%'`, conversationId)
+      .toArray()
+      .map((r) => text(r.raw_key))
     this.sql.exec(
       `DELETE FROM assist_owed WHERE message_id IN (SELECT id FROM message WHERE conversation_id = ?1) OR conversation_id = ?1`,
       conversationId,
     )
     this.sql.exec(`DELETE FROM message WHERE conversation_id = ?1`, conversationId)
+    // After the messages are gone: a key some other message still names is not dropped.
+    for (const key of keys) this.releasePicture(key)
     this.sql.exec(`DELETE FROM participant WHERE conversation_id = ?1`, conversationId)
     this.sql.exec(`DELETE FROM conversation WHERE id = ?1`, conversationId)
   }
@@ -526,6 +593,16 @@ export class TextsStore extends TelegramStore {
         else result.repeated += 1
       }
       for (const id of filing.touched) this.touchConversation(id)
+      // Chats the bridge has now read again for their files are marked, in the same write as what it found there: a chat is asked for once (a chat with nothing to give is marked too).
+      for (const id of push.mediaRead ?? []) {
+        this.sql.exec(
+          `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING`,
+          `${TEXTS_MEDIA_READ_PREFIX}${id}`,
+          at,
+          at,
+          TEXTS_ACTOR,
+        )
+      }
       this.sql.exec(`UPDATE mailbox SET last_push_at = ?2, last_arrival_at = ?2 WHERE id = ?1`, mailboxId, at)
       return ok(result)
     })
@@ -535,9 +612,17 @@ export class TextsStore extends TelegramStore {
   private fileTextsMessage(f: Filing, chat: TextsChat, m: TextsMessage): boolean {
     const key = `${m.chatId}:${m.id}`
     const held = this.sql
-      .exec(`SELECT 1 FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, f.mailboxId, key)
+      .exec(
+        `SELECT id, conversation_id, deleted_at, attachments FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`,
+        f.mailboxId,
+        key,
+      )
       .toArray()[0]
-    if (held) return false
+    if (held) {
+      // A message held with no file that is pushed again WITH one (the bridge's re-read for files, `mediaRead`) is given the file; nothing else of a held message changes.
+      if (m.file) this.adoptTextsFile(held, { ...m, file: m.file }, f.at)
+      return false
+    }
     // The copy of a text the space sent, whose draft was already filed under a provisional key when the phone took it: it takes the phone's id and nothing is stored twice.
     if (m.out && this.givePhoneId(f.mailboxId, m, key)) return false
     let conv = f.conversations.get(chat.id)
@@ -639,13 +724,15 @@ export class TextsStore extends TelegramStore {
     const read = m.out || m.read
     const closed = m.out || a.closedOnArrival
     const stampAt = m.out ? m.at : f.at
+    // The file the message carries is named in the same write as its words (the bytes are owed to the bridge below): a file that is not copied is named with its size and left on the phone, with a line that says so.
+    const file = m.file ? planTextsFile(m.file) : null
     this.sql.exec(
       `INSERT INTO message (id, conversation_id, identity_id, direction, status, subject, body, why,
                             created_at, created_by, updated_at, updated_by, sent_at, sent_by, source_ref,
                             mailbox_id, from_header, to_header, sender_date, snippet, read_at, read_by, closed_at, closed_by,
                             arrival_key, attachments)
        VALUES (?1, ?2, ?3, ?4, 'sent', '', ?5, '', ?6, ?7, ?6, ?7, ?8, ?9, NULL,
-               ?10, ?11, '', ?8, ?12, ?13, ?14, ?15, ?16, ?17, '[]')`,
+               ?10, ?11, '', ?8, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`,
       id,
       conv.conversationId,
       a.identityId,
@@ -663,7 +750,29 @@ export class TextsStore extends TelegramStore {
       closed ? stampAt : null,
       closed ? TEXTS_ACTOR : null,
       a.key,
+      JSON.stringify(m.file && file ? [attachmentOf(m.file, file)] : []),
     )
+    if (m.file && file?.copy === 'owed') this.oweTextsMedia(id, m.chatId, m.id, file.kind, f.at)
+  }
+
+  /**
+   * A message the space already holds, pushed again with a file the space never recorded: it gets the file's entry and, when it is one to copy, the bytes are owed as for any message. A message that already names a file, or was
+   * deleted, is left as it is.
+   */
+  private adoptTextsFile(held: Record<string, unknown>, m: TextsMessage & { file: TextsFile }, at: string): void {
+    if (held.deleted_at !== null && held.deleted_at !== undefined) return
+    if (jsonArray<AttachmentInfo>(held.attachments).length > 0) return
+    const plan = planTextsFile(m.file)
+    const messageId = text(held.id)
+    this.sql.exec(
+      `UPDATE message SET attachments = ?2, updated_at = ?3, updated_by = ?4 WHERE id = ?1`,
+      messageId,
+      JSON.stringify([attachmentOf(m.file, plan)]),
+      at,
+      TEXTS_ACTOR,
+    )
+    if (plan.copy === 'owed') this.oweTextsMedia(messageId, m.chatId, m.id, plan.kind, at)
+    this.touchConversation(text(held.conversation_id))
   }
 
   /**
@@ -768,6 +877,7 @@ export class TextsStore extends TelegramStore {
       )
       // A send the bridge was not asked for in its five minutes is not offered now, whenever it came back.
       this.expireUnofferedSends()
+      this.expireOwedTextsMedia(now)
       let newest: TextsWork['newest']
       if (request.newest) {
         newest = {}
@@ -798,10 +908,177 @@ export class TextsStore extends TelegramStore {
         })
         .slice(0, LIMITS.owedPerWork)
         .map((r) => ({ kind: 'fill' as const, chatId: text(r.key).slice(FILL_PREFIX.length), days: TEXTS_FILL_DAYS }))
-      // The texts the owner sent, each offered once and only to a bridge that says it sends.
-      if (request.sends === true) owed.push(...this.textsSendsToOffer())
-      return ok({ leftOut: this.leftOutIds().slice(0, LIMITS.leftOut), ...(newest && { newest }), owed })
+      // The texts the owner sent, each offered once and only to a bridge that says it sends (one that carries a picture, only to a bridge that says it sends pictures too).
+      if (request.sends === true) owed.push(...this.textsSendsToOffer(request.pictures === true))
+      // The files the space wants and the chats to read again for the files of what it stored before, only to a bridge that says it copies files.
+      const takesMedia = request.media === true
+      if (takesMedia) owed.push(...this.owedTextsMedia())
+      const mediaRead = takesMedia ? this.textsChatsToReadForFiles(mailboxId) : []
+      return ok({
+        leftOut: this.leftOutIds().slice(0, LIMITS.leftOut),
+        ...(newest && { newest }),
+        owed,
+        ...(mediaRead.length > 0 && { mediaRead }),
+      })
     })
+  }
+
+  // ─── files the bridge is asked for ───────────────────────────────────
+
+  /**
+   * Write the row that says the bridge is owed the bytes of this message's file: one row per message, deleted when the file is kept, refused, or its message gone. `id` is the phone's own message id, which with the chat's is what
+   * the bridge names the file by.
+   */
+  private oweTextsMedia(messageId: string, chatId: string, id: string, kind: TelegramFile['kind'], at: string): void {
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING`,
+      `${TEXTS_MEDIA_OWED_PREFIX}${messageId}`,
+      JSON.stringify({ chatId, id, kind }),
+      at,
+      TEXTS_ACTOR,
+    )
+  }
+
+  /** The files the bridge is asked for now, newest first, a few at a time. Offered by every work request until the upload (or an outcome) settles each. */
+  private owedTextsMedia(): TextsOwed[] {
+    return this.sql
+      .exec(
+        `SELECT value FROM setting WHERE key LIKE ?1 ORDER BY updated_at DESC, key LIMIT ?2`,
+        `${TEXTS_MEDIA_OWED_PREFIX}%`,
+        LIMITS.mediaPerWork,
+      )
+      .toArray()
+      .flatMap((r) => {
+        const v = parseOwedTextsMedia(r.value)
+        return v ? [{ kind: 'media' as const, chatId: v.chatId, id: v.id, mediaKind: v.kind }] : []
+      })
+  }
+
+  /** A file asked for and not got in a week is given up on, so a bridge that is down for good does not leave "Copying from your phone" on a message for ever. */
+  private expireOwedTextsMedia(now: Date): void {
+    const before = new Date(now.getTime() - MEDIA_OWED_FOR_MS).toISOString()
+    for (const r of this.sql
+      .exec(
+        `SELECT key FROM setting WHERE key LIKE ?1 AND updated_at < ?2 LIMIT 50`,
+        `${TEXTS_MEDIA_OWED_PREFIX}%`,
+        before,
+      )
+      .toArray()) {
+      this.settleTextsMediaRow(text(r.key).slice(TEXTS_MEDIA_OWED_PREFIX.length), { copy: 'left', why: 'failed' })
+    }
+  }
+
+  /**
+   * The chats the bridge is asked to read again for their files (`TextsWork.mediaRead`): every chat that has a conversation and no marker yet, a few at a time, the most recently active first. A chat with nothing to give still gets
+   * its marker from the bridge's push, so it is asked once. A chat that was left out has no conversation and is never asked for.
+   */
+  private textsChatsToReadForFiles(mailboxId: string): string[] {
+    return this.sql
+      .exec(
+        `SELECT c.text_chat_id AS chat FROM conversation c
+          WHERE c.mailbox_id = ?1 AND c.text_chat_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM setting s WHERE s.key = ?2 || c.text_chat_id)
+          ORDER BY c.last_activity_at DESC LIMIT ?3`,
+        mailboxId,
+        TEXTS_MEDIA_READ_PREFIX,
+        LIMITS.mediaReadPerWork,
+      )
+      .toArray()
+      .map((r) => text(r.chat))
+  }
+
+  /** The message a bridge call names, when the space is still waiting on its file's bytes; null when it is not (never asked, or already settled). */
+  textsMediaOwedFor(
+    account: string,
+    chatId: string,
+    id: string,
+  ): Result<{ messageId: string; kind: TextsCopiedKind } | null> {
+    const mailbox = this.textsRow(account)
+    if (!mailbox.ok) return mailbox
+    const row = this.sql
+      .exec(
+        `SELECT id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2 AND deleted_at IS NULL`,
+        text(mailbox.value.id),
+        `${chatId}:${id}`,
+      )
+      .toArray()[0]
+    if (!row) return ok(null)
+    const owed = this.sql
+      .exec(`SELECT value FROM setting WHERE key = ?1`, `${TEXTS_MEDIA_OWED_PREFIX}${text(row.id)}`)
+      .toArray()[0]
+    const v = owed ? parseOwedTextsMedia(owed.value) : null
+    return ok(v ? { messageId: text(row.id), kind: v.kind } : null)
+  }
+
+  /**
+   * The file is in the bucket under `key`: the message's `raw_key` names it, its entry says it is kept and how many bytes it is, and the row that owed it goes. False (and nothing changed) when the message is gone or nothing was
+   * owed for it any more, so the caller deletes the object it just wrote.
+   */
+  finishTextsMedia(account: string, chatId: string, id: string, key: string, size: number): Result<boolean> {
+    return this.ports.transaction(() => {
+      const owed = this.textsMediaOwedFor(account, chatId, id)
+      if (!owed.ok) return owed
+      if (owed.value === null) return ok(false)
+      const row = this.sql
+        .exec(`SELECT attachments, conversation_id FROM message WHERE id = ?1`, owed.value.messageId)
+        .toArray()[0]
+      const files = jsonArray<AttachmentInfo>(row?.attachments)
+      const file = files[0]
+      if (!row || !file?.tg) return ok(false)
+      const { why: _why, ...tg } = file.tg
+      files[0] = { ...file, size, tg: { ...tg, copy: 'kept' } }
+      this.sql.exec(
+        `UPDATE message SET attachments = ?2, raw_key = ?3, updated_at = ?4, updated_by = ?5 WHERE id = ?1`,
+        owed.value.messageId,
+        JSON.stringify(files),
+        key,
+        this.now(),
+        TEXTS_ACTOR,
+      )
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_MEDIA_OWED_PREFIX}${owed.value.messageId}`)
+      this.touchConversation(text(row.conversation_id))
+      return ok(true)
+    })
+  }
+
+  /** The bridge could not get this message's file for the reason given, or it was larger than the limit once downloaded: the space stops asking and the line says why. False when nothing was owed. */
+  refuseTextsMedia(account: string, chatId: string, id: string, why: TextsMediaRefusal): Result<boolean> {
+    return this.ports.transaction(() => {
+      const mailbox = this.textsRow(account)
+      if (!mailbox.ok) return mailbox
+      return ok(this.refuseTextsMediaIn(text(mailbox.value.id), chatId, id, why))
+    })
+  }
+
+  private refuseTextsMediaIn(mailboxId: string, chatId: string, id: string, why: TextsMediaRefusal): boolean {
+    const row = this.sql
+      .exec(`SELECT id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, mailboxId, `${chatId}:${id}`)
+      .toArray()[0]
+    if (!row) return false
+    const settled = this.settleTextsMediaRow(text(row.id), { copy: 'left', why })
+    if (settled) this.audit(TEXTS_ACTOR, 'texts.media-left', `message:${text(row.id)}`, null, { why })
+    return settled
+  }
+
+  /** Mark a message's owed file as left on the phone for a reason and delete the row that owed it. False when no row owed it. */
+  private settleTextsMediaRow(messageId: string, to: { copy: 'left'; why: NonNullable<TelegramFile['why']> }): boolean {
+    const key = `${TEXTS_MEDIA_OWED_PREFIX}${messageId}`
+    if (!this.sql.exec(`SELECT 1 FROM setting WHERE key = ?1`, key).toArray()[0]) return false
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, key)
+    const row = this.sql.exec(`SELECT attachments, conversation_id FROM message WHERE id = ?1`, messageId).toArray()[0]
+    const files = jsonArray<AttachmentInfo>(row?.attachments)
+    const file = files[0]
+    if (!row || !file?.tg) return true
+    files[0] = { ...file, tg: { ...file.tg, ...to } }
+    this.sql.exec(
+      `UPDATE message SET attachments = ?2, updated_at = ?3, updated_by = ?4 WHERE id = ?1`,
+      messageId,
+      JSON.stringify(files),
+      this.now(),
+      TEXTS_ACTOR,
+    )
+    this.touchConversation(text(row.conversation_id))
+    return true
   }
 
   /**
@@ -818,6 +1095,12 @@ export class TextsStore extends TelegramStore {
         if (o.kind === 'send') {
           // Both answers settle a send; one that names nothing waiting (the owner already answered for it, or it was settled) is counted and changes nothing.
           if (this.settleTextsSendOutcome(mailboxId, o)) out.settled += 1
+          else out.unknown += 1
+          continue
+        }
+        if (o.kind === 'media') {
+          // A file the bridge will never copy (too large once downloaded, gone from the phone, or not got): the space stops asking and the line says why.
+          if (this.refuseTextsMediaIn(mailboxId, o.chatId, o.id, o.reason)) out.settled += 1
           else out.unknown += 1
           continue
         }
@@ -957,7 +1240,9 @@ export class TextsStore extends TelegramStore {
    * until they have: a "did not go out" before then could be followed by the send.
    */
   protected textsSendInFlight(owed: OwedTextSend): boolean {
-    return owed.offeredAt !== null && this.ports.now().getTime() - Date.parse(owed.offeredAt) <= TEXTS_SEND_IN_FLIGHT_MS
+    // A send that carries a picture has the fetch and the upload to get through first (`TEXTS_PICTURE_IN_FLIGHT_MS`); a text's bound is unchanged.
+    const bound = owed.picture === undefined ? TEXTS_SEND_IN_FLIGHT_MS : TEXTS_PICTURE_IN_FLIGHT_MS
+    return owed.offeredAt !== null && this.ports.now().getTime() - Date.parse(owed.offeredAt) <= bound
   }
 
   /** Whether the person is shown "sending" and not "check your phone": it may still land, or the bridge has not been offered it yet and it was claimed less than five minutes ago. */
@@ -996,7 +1281,12 @@ export class TextsStore extends TelegramStore {
    * A draft has been claimed for sending (`MailStore.claimSend`, inside its transaction): owe the bridge the text, under a repeat key made now and kept with it. A fresh claim drops the note about an earlier refusal.
    * `target` is the chat it goes into or the number it goes to (exactly one).
    */
-  protected oweTextsSend(messageId: string, target: { chatId: string | null; to: string | null }, by: string): void {
+  protected oweTextsSend(
+    messageId: string,
+    target: { chatId: string | null; to: string | null },
+    by: string,
+    picture: PictureFacts | null = null,
+  ): void {
     const at = this.now()
     const owed: OwedTextSend = {
       key: crypto.randomUUID(),
@@ -1005,6 +1295,7 @@ export class TextsStore extends TelegramStore {
       by,
       claimedAt: at,
       offeredAt: null,
+      ...(picture && { picture: { type: picture.type, size: picture.size, sha256: picture.sha256 } }),
     }
     this.sql.exec(
       `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
@@ -1021,7 +1312,7 @@ export class TextsStore extends TelegramStore {
    * The texts to offer now, at most `TEXTS_SENDS_PER_WORK`, oldest first. The first offer is stamped and is the only one: a send that was offered is never offered again, so what happens to it is the bridge's outcome or the owner's answer.
    * A row whose draft is gone or no longer waiting is left for the outcome or the owner's answer to clear, and never offered.
    */
-  private textsSendsToOffer(): TextsOwed[] {
+  private textsSendsToOffer(takesPictures: boolean): TextsOwed[] {
     const out: TextsOwed[] = []
     for (const r of this.sql
       .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_SEND_OWED_PREFIX}%`)
@@ -1030,6 +1321,9 @@ export class TextsStore extends TelegramStore {
       const messageId = text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)
       const owed = parseOwedTextSend(r.value)
       if (!owed || owed.offeredAt !== null) continue
+      // A send that carries a picture is offered only to a bridge that says it sends pictures: an older one would send the words alone. It is not stamped as offered, so it waits its five minutes from its claim and then
+      // goes back to being a draft with its picture (`expireUnofferedSends`).
+      if (owed.picture !== undefined && !takesPictures) continue
       const draft = this.message(messageId)
       if (draft?.status !== 'sending') continue
       this.sql.exec(
@@ -1043,9 +1337,34 @@ export class TextsStore extends TelegramStore {
         key: owed.key,
         text: draft.body.trim(),
         ...(owed.chatId !== null ? { chatId: owed.chatId } : { to: owed.to as string }),
+        ...(owed.picture !== undefined && { picture: { type: owed.picture.type, size: owed.picture.size } }),
       })
     }
     return out
+  }
+
+  /**
+   * The `picture` call of the bridge's door: the picture of a send the bridge is being offered, and only that. Named by the send's id and the repeat key it was offered under (both of which only a bridge that was offered the
+   * send knows), answered only while the send is still owed, carries a picture, was offered, and may still land (`textsSendInFlight`: the picture is fetched inside the send's own bound, so it is never given out after the
+   * space would let the owner answer for the send). Anything else is a refusal, and the bridge sends nothing. The bytes themselves are read by the keeper (the bucket is the Durable Object's), which checks the object is the
+   * length and the fingerprint recorded here. The same call is unfollowed: it changes nothing.
+   */
+  textsPictureFor(query: TextsPictureQuery): Result<{ key: string; facts: PictureFacts }> {
+    const mailbox = this.textsRow(query.account)
+    if (!mailbox.ok) return mailbox
+    const refused = fail(409, 'The space is not offering that picture.')
+    const owed = this.textsSendOwed(query.messageId)
+    if (!owed || owed.key !== query.key || owed.picture === undefined || owed.offeredAt === null) return refused
+    if (!this.textsSendInFlight(owed)) return refused
+    const draft = this.message(query.messageId)
+    if (draft?.status !== 'sending') return refused
+    const held = jsonArray<AttachmentInfo>(
+      this.sql.exec(`SELECT attachments FROM message WHERE id = ?1`, query.messageId).toArray()[0]?.attachments,
+    )[0]
+    const key = mediaKey(query.messageId)
+    // The row must still name the picture the claim recorded: the object, its fingerprint and its key.
+    if (draft.rawKey !== key || held?.tg?.copy !== 'kept' || held.tg.sha256 !== owed.picture.sha256) return refused
+    return ok({ key, facts: owed.picture })
   }
 
   /**
@@ -1123,6 +1442,7 @@ export class TextsStore extends TelegramStore {
       if (this.leftOutIds().includes(chat.id)) {
         // The chat the number opened is one the owner left out: the text went out, and nothing of it is kept here.
         this.sql.exec(`DELETE FROM message WHERE id = ?1 AND status = 'sending'`, draft.id)
+        this.releasePicture(draft.rawKey)
         this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${draft.id}`)
         this.audit(owed.by, 'message.send', `message:${draft.id}`, null, { chat: chat.id, filed: false })
         return true
@@ -1145,9 +1465,14 @@ export class TextsStore extends TelegramStore {
         draft.instruction?.where ?? null,
         draft.instruction?.at ?? null,
       )
+      // A picture the draft carried goes to the copy in the stream, which has not kept a file of its own (its download is dropped, and there is one object, not two); a copy that already kept its own object keeps it, and the
+      // draft's is deleted with the draft.
+      if (owed.picture !== undefined) this.givePictureToTextsCopy(draft, text(held.id))
       this.sql.exec(`DELETE FROM message WHERE id = ?1 AND status = 'sending'`, draft.id)
+      this.releasePicture(draft.rawKey)
     } else {
-      const words = draft.body.trim()
+      // A picture with no words under it reads as the phone's own copy of one does.
+      const words = owed.picture !== undefined && draft.body.trim() === '' ? PICTURE_ALONE : draft.body.trim()
       this.sql.exec(
         `UPDATE message SET status = 'sent', conversation_id = ?8, mailbox_id = ?2, arrival_key = ?3, body = ?9, from_header = ?4, to_header = '', sender_date = ?5,
                 snippet = ?6, sent_at = ?5, sent_by = ?7, read_at = ?5, read_by = ?7, closed_at = ?5, closed_by = ?7
@@ -1165,8 +1490,31 @@ export class TextsStore extends TelegramStore {
     }
     this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_SEND_OWED_PREFIX}${draft.id}`)
     this.touchConversation(conversationId)
-    this.audit(owed.by, 'message.send', `message:${draft.id}`, null, { chat: chatId })
+    // Which picture went out on the owner's word is kept with the send (its fingerprint; the sent message's own file entry holds it too).
+    this.audit(owed.by, 'message.send', `message:${draft.id}`, null, {
+      chat: chatId,
+      ...(owed.picture !== undefined && { picture: owed.picture.sha256 }),
+    })
     return true
+  }
+
+  /**
+   * The phone's copy of a sent picture that arrived in a push first takes the draft's picture (its key and its kept entry, with the true length and the fingerprint), unless it has already kept an object of its own. Either way
+   * its own owed download is dropped: there is one object, and no second download.
+   */
+  private givePictureToTextsCopy(draft: MessageRow, heldId: string): void {
+    const copy = this.sql.exec(`SELECT raw_key FROM message WHERE id = ?1`, heldId).toArray()[0]
+    if (!copy || draft.rawKey === undefined) return
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${TEXTS_MEDIA_OWED_PREFIX}${heldId}`)
+    if (textOrNull(copy.raw_key) !== null) return
+    this.sql.exec(
+      `UPDATE message SET attachments = ?2, raw_key = ?3, updated_at = ?4, updated_by = ?5 WHERE id = ?1`,
+      heldId,
+      JSON.stringify(draft.attachments),
+      draft.rawKey,
+      this.now(),
+      TEXTS_ACTOR,
+    )
   }
 
   /**
@@ -1182,19 +1530,31 @@ export class TextsStore extends TelegramStore {
       const draft = owed ? this.message(text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)) : null
       if (!owed || !draft || draft.status !== 'sending') continue
       const byKey = m.key !== undefined && m.key === owed.key
-      if (!byKey) {
-        const sameChat = owed.chatId !== null ? owed.chatId === chat.id : owed.to !== null && owed.to === chat.address
-        if (!sameChat || draft.body.trim() !== m.text || !this.textsSendInFlight(owed)) continue
-        if (Date.parse(m.at) < Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS) continue
-      }
+      if (!byKey && !this.sameSendByWords(owed, draft.body.trim(), chat, m)) continue
       this.completeTextsSend(mailboxId, draft, owed, { at: m.at, chat, id: m.id })
       return
     }
   }
 
   /**
+   * Whether a phone message with no key is the send waiting in `owed`, by what it says: the same chat (or the number's), the send may still land, the same words exactly and the same kind of message, claimed no more than a
+   * clock's skew after the copy is stamped. A send that carries a picture is settled by a picture with its words (never the phone's own label for one), a send of words by a message with no file. A picture with NO words is
+   * never settled from the stream: the only words its copy has are the label, which any picture he sent from his phone in that chat meanwhile also has, so it waits for the key or the bridge's outcome.
+   */
+  private sameSendByWords(owed: OwedTextSend, words: string, chat: TextsChat, m: TextsMessage): boolean {
+    const sameChat = owed.chatId !== null ? owed.chatId === chat.id : owed.to !== null && owed.to === chat.address
+    if (!sameChat || !this.textsSendInFlight(owed)) return false
+    if (owed.picture !== undefined) {
+      const shownPicture = m.file?.kind === 'photo' || m.file?.kind === 'image'
+      if (words === '' || !shownPicture || m.text !== words) return false
+    } else if (m.file !== undefined || words !== m.text) return false
+    return Date.parse(m.at) >= Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS
+  }
+
+  /**
    * The copy of a send that was already filed under its provisional key arrives with the phone's own id: that message takes it (and the phone's time), and nothing is stored. Matched by the repeat key the copy carries; failing
-   * that, by the same words in the same chat, filed as sent in the last ten minutes. True when a message took it.
+   * that, by the same words in the same chat, filed as sent in the last ten minutes. A copy that carries a file matches only a picture sent with words under it, and one without a file only a send of words (a picture
+   * with no words is never matched by its label: any picture he sent from his phone meanwhile reads the same). True when a message took it.
    */
   private givePhoneId(mailboxId: string, m: TextsMessage, key: string): boolean {
     const prefix = `${m.chatId}:sent:`
@@ -1207,12 +1567,15 @@ export class TextsStore extends TelegramStore {
     if (!found) {
       found = this.sql
         .exec(
-          `SELECT id FROM message WHERE mailbox_id = ?1 AND direction = 'out' AND substr(arrival_key, 1, length(?2)) = ?2 AND body = ?3 AND sender_date >= ?4 AND sender_date <= ?5 ORDER BY rowid LIMIT 1`,
+          `SELECT id FROM message WHERE mailbox_id = ?1 AND direction = 'out' AND substr(arrival_key, 1, length(?2)) = ?2 AND body = ?3 AND sender_date >= ?4 AND sender_date <= ?5
+              AND ((?6 = 1 AND attachments != '[]' AND body != ?7) OR (?6 = 0 AND attachments = '[]')) ORDER BY rowid LIMIT 1`,
           mailboxId,
           prefix,
           m.text,
           new Date(Date.parse(m.at) - 10 * 60_000).toISOString(),
           new Date(Date.parse(m.at) + 10 * 60_000).toISOString(),
+          m.file === undefined ? 0 : 1,
+          PICTURE_ALONE,
         )
         .toArray()[0]
     }
@@ -1242,22 +1605,25 @@ export class TextsStore extends TelegramStore {
 
   /**
    * Whether the phone's own copy of this claimed draft is held: a message of the owner's, in the same chat, with exactly its words, sent after the draft was claimed. Used only to refuse "it did not go out" when the
-   * copy is already here.
+   * copy is already here. A picture with no words reads as the phone's own copy of one does (`[Photo]`) and its copy must carry a file, so a picture that did go out is never answered "did not go out" and sent twice.
    */
   protected textsHoldsCopyOf(draft: { id: string; conversationId: string | null; body: string }): boolean {
     const owed = this.textsSendOwed(draft.id)
     if (!owed) return false
     const conversationId = draft.conversationId ?? (owed.to === null ? null : this.textConversationOfNumber(owed.to))
     if (conversationId === null) return false
+    const words = draft.body.trim()
+    const picture = owed.picture !== undefined
     return (
       this.sql
         .exec(
           `SELECT 1 FROM message WHERE conversation_id = ?1 AND direction = 'out' AND status = 'sent' AND arrival_key IS NOT NULL
-              AND body = ?2 AND coalesce(sent_at, created_at) >= ?3 AND id != ?4`,
+              AND body = ?2 AND coalesce(sent_at, created_at) >= ?3 AND id != ?4 AND (?5 = 0 OR attachments != '[]')`,
           conversationId,
-          draft.body.trim(),
+          picture && words === '' ? PICTURE_ALONE : words,
           new Date(Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS).toISOString(),
           draft.id,
+          picture ? 1 : 0,
         )
         .toArray()[0] !== undefined
     )

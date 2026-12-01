@@ -6,13 +6,25 @@
  * What is left is the inbox's own rule: only the bridge's token, by its id (`TEXTS_ACCESS_CLIENT_ID`, a var of the space), is admitted. Claude's token and the Telegram bridge's are refused here, and this token is
  * refused on theirs: each machine has its own token on its own path (packages/workspace/docs/adr/0002, amended).
  *
- * It serves five calls and nothing else (src/texts/wire.ts): push, events, work, outcomes and status. No page, no file out, no read of mail, nothing of Claude's.
+ * It serves seven calls and nothing else (src/texts/wire.ts): push, events, work, outcomes and status, `media`, which takes one file's bytes for a message the space asked for, and `picture`, which gives the bridge the one
+ * picture of a send it is being offered. No page, no other file out, no read of mail, nothing of Claude's.
  */
 
 import { type Context, Hono } from 'hono'
 import type { ServiceIdentity, StoreApi } from '../app'
 import type { Result } from '../store/store'
-import { LIMITS, parseEvents, parseOutcomes, parsePush, parseStatus, parseWorkRequest } from './wire'
+import {
+  LIMITS,
+  parseEvents,
+  parseMediaQuery,
+  parseOutcomes,
+  parsePictureQuery,
+  parsePush,
+  parseStatus,
+  parseWorkRequest,
+  TEXTS_SMALL_FILE_MAX_BYTES,
+  TEXTS_VIDEO_MAX_BYTES,
+} from './wire'
 
 export interface TextsEnv {
   /** The Access client id of the bridge's service token (a var; an id is not a credential). Unset, the router admits nobody. */
@@ -28,11 +40,46 @@ export interface TextsDeps {
 
 const refuseBody = (error: string) => ({ error })
 
+/** The most any one file may weigh at the door, whatever its kind: the larger of the two limits. The door refuses past it before it reads a byte; the keeper then holds the file to its own kind's limit. */
+const MOST_BYTES = Math.max(TEXTS_SMALL_FILE_MAX_BYTES, TEXTS_VIDEO_MAX_BYTES)
+
+/** A body read to its end into memory, or null as soon as it passes `max` bytes (the rest is not read). */
+async function readUpTo(body: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.length
+    if (total > max) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.length
+  }
+  return out
+}
+
 /** A store result as the answer: the value, or the refusal with its status. */
 const answer = (c: Context, r: Result<unknown>) => (r.ok ? c.json(r.value) : c.json(refuseBody(r.error), r.status))
 
-/** The five calls the door serves, by path. */
-export const TEXTS_CALLS = ['/api/push', '/api/events', '/api/work', '/api/outcomes', '/api/status'] as const
+/** The calls the door serves, by path. */
+export const TEXTS_CALLS = [
+  '/api/push',
+  '/api/events',
+  '/api/work',
+  '/api/outcomes',
+  '/api/status',
+  '/api/media',
+  '/api/picture',
+] as const
 
 export function createTextsApp(deps: TextsDeps) {
   const app = new Hono<{ Bindings: TextsEnv }>()
@@ -56,7 +103,7 @@ export function createTextsApp(deps: TextsDeps) {
       console.warn('texts door: named but not the bridge')
       return c.json(refuseBody('This account has no access to the texts door.'), 403)
     }
-    // The five calls and nothing else; the bridge sends nothing but POST.
+    // The seven calls and nothing else; the bridge sends nothing but POST.
     const path = new URL(c.req.url).pathname
     if (!(TEXTS_CALLS as readonly string[]).includes(path)) return c.json(refuseBody('Not found.'), 404)
     if (c.req.method !== 'POST') return c.json(refuseBody('Not found.'), 404)
@@ -116,6 +163,47 @@ export function createTextsApp(deps: TextsDeps) {
     const parsed = parseStatus(raw.value)
     if (!parsed.ok) return c.json(refuseBody(parsed.error), 422)
     return answer(c, await deps.store(c.env).call('textsStatus', parsed.value))
+  })
+
+  // A photo, a voice note, a picture or a video the space asked for (an `owed` item of kind `media`): the file is the body, and the query says whose it is. The store keeps it only for a message it is waiting on.
+  //
+  // The body is NOT read here (src/telegram/app.ts says why: a video is up to 50 MB, a Durable Object's RPC carries 32 MiB at most). It goes on as the stream it arrived as and the bucket takes it from the stream, which needs
+  // its length first: the bridge's `Content-Length`, which the keeper then holds the stream to, byte for byte. A request with none is read up to the small files' limit in memory and a larger one is refused (411); one past
+  // the largest limit of any kind is refused before a byte is read (413), and the keeper holds it to the limit of the file's own kind.
+  app.post('/api/media', async (c) => {
+    const q = parseMediaQuery({ account: c.req.query('account'), chat: c.req.query('chat'), id: c.req.query('id') })
+    if (!q.ok) return c.json(refuseBody(q.error), 422)
+    const declared = c.req.header('content-length')
+    let length = declared !== undefined && /^\d{1,12}$/.test(declared) ? Number(declared) : null
+    if (length !== null && length > MOST_BYTES) {
+      return c.json(refuseBody('The file is larger than the inbox copies.'), 413)
+    }
+    let body: ReadableStream<Uint8Array> | null = c.req.raw.body
+    if (!body) return c.json(refuseBody('Expected the file as the body.'), 400)
+    if (length === null) {
+      const small = await readUpTo(body, TEXTS_SMALL_FILE_MAX_BYTES)
+      if (small === null) return c.json(refuseBody('Send the length of the file.'), 411)
+      length = small.length
+      body = new Response(small as unknown as BodyInit).body as ReadableStream<Uint8Array>
+    }
+    return answer(c, await deps.store(c.env).call('keepTextsMedia', { ...q.value, body, length }))
+  })
+
+  // The picture of a send the bridge is being offered: the one call that gives a file OUT. The query names the account, the send and the repeat key the bridge was offered it under; the store answers only while that very send is
+  // owed, carries a picture, was offered and may still land (`textsPictureFor`), and anything else is a refusal after which the bridge sends nothing. The answer is the bytes, as the type the inbox sniffed them to be, and changes
+  // nothing (an unfollowed call). Claude's door has no such route.
+  app.post('/api/picture', async (c) => {
+    const q = parsePictureQuery({
+      account: c.req.query('account'),
+      message: c.req.query('message'),
+      key: c.req.query('key'),
+    })
+    if (!q.ok) return c.json(refuseBody(q.error), 422)
+    const got = await deps.store(c.env).call('readTextsPicture', q.value)
+    if (!got.ok) return c.json(refuseBody(got.error), got.status)
+    return new Response(got.value.bytes as unknown as BodyInit, {
+      headers: { 'content-type': got.value.type, 'content-length': String(got.value.bytes.length) },
+    })
   })
 
   app.all('*', (c) => c.json(refuseBody('Not found.'), 404))

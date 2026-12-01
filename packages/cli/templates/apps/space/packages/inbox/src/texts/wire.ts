@@ -3,8 +3,8 @@
  * owner's phone) restates it in its own language and a test of the install's holds the two to one parser. Zero dependencies and no I/O, so a Worker bundles it and the bridge's tests drive it.
  * The prose version, with an example of every call, is `docs/texts-bridge-wire.md`.
  *
- * ── THE FIVE CALLS ────────────────────────────────────────────────────────
- * The bridge's door serves five calls and nothing else (src/texts/app.ts), each a POST of one JSON object to `/api/<name>` under the door's path:
+ * ── THE CALLS ─────────────────────────────────────────────────────────────
+ * The bridge's door serves five calls of JSON, and since decision 39 two that carry a file, and nothing else (src/texts/app.ts), each a POST to `/api/<name>` under the door's path:
  *
  *   push      messages the phone told the bridge of (live) or the bridge read out of the phone's history (a first fill, a catch-up, a Bring back), with the chats they are in
  *   events    edits, deletions (counted, never applied) and read marks the phone told the bridge of
@@ -12,10 +12,13 @@
  *             stamps "checked in" from it at most once a minute
  *   outcomes  what became of the work it was owed (the read of a chat brought back, a text the phone took or refused), so the space stops offering it
  *   status    what the bridge says of itself: live, catching up, the phone not answering since a time, signed out, or another browser took the session
+ *   media     (decision 39) one file the space asked for (an `owed` item of kind `media`): the file's bytes, at most `textsFileMax(kind)`; the body carries a Content-Length and the query names the account, the chat and the message
+ *   picture   (decision 39) the one picture of a send the bridge is being offered: bytes out, the only call that gives a file out
  *
- * Sends are a kind of work (`owed` items of kind `send`, reported back as `send` outcomes), asked for with the capability flag `sends` on the work request; read marks to the phone and files
- * come later, each asked for with a flag of its own (`media`, `pictures`). A flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless. Items of a
- * kind a bridge does not know it ignores and never reports.
+ * Sends are a kind of work (`owed` items of kind `send`, reported back as `send` outcomes), asked for with the capability flag `sends` on the work request. Files are asked for with `media` (the bridge copies a message's
+ * photo, voice note, picture or video, and reads a chat again for the files of messages the space stored before) and a send that carries a picture is offered only with `pictures`. Read marks to the phone come later,
+ * asked for with a flag of their own. A flag this space does not know is ignored, so a newer bridge on an older space (or the reverse) is harmless: an older space answers none of the file work and an older bridge says
+ * neither flag. Items of a kind a bridge does not know it ignores and never reports.
  *
  * ── A SEND IS OFFERED ONCE ────────────────────────────────────────────────
  * The space offers a send to the bridge by the first work request that carries `sends: true` after the owner pressed Send (or Claude sent a stored draft on the owner's recorded instruction), and NEVER AGAIN:
@@ -39,6 +42,15 @@ export const TEXTS_FILL_DAYS = 30
 export const TEXTS_SEND_MAX = 4_000
 
 /**
+ * The most words a picture may go out with: 1,024 characters, a bound of ours (the same as the page's for a Telegram caption). Whether the phone takes words under a picture in every chat is a hand-test question (a caption
+ * is reported rejected in some RCS chats); the phone's refusal is certain and puts the draft back, so nothing is lost by trying. The words alone stay at `TEXTS_SEND_MAX`.
+ */
+export const TEXTS_CAPTION_MAX = 1_024
+
+/** The most a picture the owner sends may weigh: 10 MB, the same number as Telegram's (`TELEGRAM_PICTURE_MAX_BYTES`), written here as its own constant: the send checks use this one for a text and Telegram's for Telegram. */
+export const TEXTS_PICTURE_MAX_BYTES = 10 * 1024 * 1024
+
+/**
  * HOW LONG A SEND MAY STILL BE GOING OUT, in one place (the bridge and the inbox both read it). A send is offered once. The bridge makes the sends it is offered one after another and gives each
  * `TEXTS_SEND_TIMEOUT_MS` (its chat's lookup included) to be answered, and it BEGINS NONE later than `TEXTS_SEND_BEGIN_WITHIN_MS` after it received the offer: a send that waited longer behind slow ones is refused
  * (`TOO_LATE`, nothing was sent), so no number of sends claimed while the phone is slow can push one past the bound below. At most `TEXTS_SENDS_PER_WORK` are offered by one work request.
@@ -52,8 +64,50 @@ export const TEXTS_SENDS_PER_WORK = 5
 export const TEXTS_SEND_NOT_OFFERED_MS = 5 * 60_000
 export const TEXTS_SEND_IN_FLIGHT_MS = TEXTS_SEND_BEGIN_WITHIN_MS + TEXTS_SEND_TIMEOUT_MS + 60_000
 
+/**
+ * A send that carries a picture has two more steps before the one request that sends it, each given its own bound by the bridge: getting the picture from the space (`picture`) and putting it up to Google. The send's own
+ * `TEXTS_SEND_TIMEOUT_MS` then starts, so a picture's send may still land `2 * TEXTS_PICTURE_STEP_TIMEOUT_MS` later than a text's: `TEXTS_PICTURE_IN_FLIGHT_MS` is its in-flight bound, and the only send it changes.
+ * (A picture that cannot be fetched or put up is certain: nothing was sent, and the bridge says so.)
+ */
+export const TEXTS_PICTURE_STEP_TIMEOUT_MS = 60_000
+export const TEXTS_PICTURE_IN_FLIGHT_MS = TEXTS_SEND_IN_FLIGHT_MS + 2 * TEXTS_PICTURE_STEP_TIMEOUT_MS
+
 /** A send's repeat key: a UUID, as the phone's own app makes its temporary message ids. Lower case. */
 export const TEXTS_SEND_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * The most a photo, a voice note or a picture sent as a file may weigh to be copied, and the most a video may: 10 MB and 50 MB, the limits the owner set for Telegram's files and for texts' alike. The same numbers as
+ * `telegramFileMax` on purpose, written here so the bridge restates one contract. Business senders' files are copied too, within the same limits.
+ */
+export const TEXTS_SMALL_FILE_MAX_BYTES = 10 * 1024 * 1024
+export const TEXTS_VIDEO_MAX_BYTES = 50 * 1024 * 1024
+/** What a file of a kind the inbox copies may weigh. */
+export const textsFileMax = (kind: TextsCopiedKind): number =>
+  kind === 'video' ? TEXTS_VIDEO_MAX_BYTES : TEXTS_SMALL_FILE_MAX_BYTES
+
+/**
+ * What a message's file is, from the message alone, before any download. A `photo` is a jpeg, png, webp or gif; a `voice` is audio (a voice note, or any audio file); a `video` is a video; an `image` is a picture the inbox saves
+ * and does not draw (heic, heif); and `file` is anything else (a contact card, a document). The first four are copied within their limits (`isCopiedKind`); a `file` is named with its size and left on the phone. The bridge tells the kind from the type
+ * the phone declares, and the inbox tells what a file really is from its first bytes, so neither trusts the other.
+ */
+export const TEXTS_FILE_KINDS = ['photo', 'voice', 'video', 'image', 'file'] as const
+export type TextsFileKind = (typeof TEXTS_FILE_KINDS)[number]
+/** The kinds that are copied: everything but a plain `file`. */
+export const TEXTS_COPIED_KINDS = ['photo', 'voice', 'video', 'image'] as const
+export type TextsCopiedKind = (typeof TEXTS_COPIED_KINDS)[number]
+export const isCopiedKind = (kind: string): kind is TextsCopiedKind =>
+  (TEXTS_COPIED_KINDS as readonly string[]).includes(kind)
+
+/**
+ * What the bridge knows of a message's file before any download: its kind, its size and type as the phone declared them (hints: the inbox trusts neither, the bytes decide what a file is) and, for audio and video, its
+ * length in seconds when the phone says. Never a file name: a name is a stranger's text. A message with several files carries the first that is copied (else the first); the rest are named in its words by their labels and are not copied.
+ */
+export interface TextsFile {
+  kind: TextsFileKind
+  size?: number
+  mime?: string
+  seconds?: number
+}
 
 /**
  * What kind of chat this is, as the bridge tells it from what the phone gives. `person` is a chat with one number (E.164); `short-code` a shortcode (3 to 8 digits); `named-sender` a sender that
@@ -112,6 +166,8 @@ export interface TextsMessage {
    * its own send (and give the draft the phone's id) instead of storing a second message. A text typed on the phone carries one too, which names no send and is ignored. Left out when the phone gives none.
    */
   key?: string
+  /** The file the message carries (its first copied one), when it carries one. The space decides from this whether the bridge is asked for the bytes. */
+  file?: TextsFile
 }
 
 export interface TextsPush {
@@ -124,6 +180,11 @@ export interface TextsPush {
   mirror?: boolean
   chats: TextsChat[]
   messages: TextsMessage[]
+  /**
+   * Chats whose last 30 days the bridge has now read again for their FILES: a message the space stored before it knew the message had a file (decisions 36 to 38 carried only a bracketed label) is given the file's entry when
+   * it is pushed again with one. Stored in the same write as the messages, as a marker per chat, and the chat is never asked for again, so it is read once for this. A chat with nothing to give is marked too.
+   */
+  mediaRead?: string[]
 }
 
 export interface TextsEdit {
@@ -162,9 +223,9 @@ export interface TextsWorkRequest {
   newest?: boolean
   /** The bridge sends texts. Without it no send is ever offered (and one claimed meanwhile goes back to being a draft after five minutes). */
   sends?: boolean
-  /** The bridge takes files (a later version). */
+  /** The bridge copies files (decision 39): the space offers the files it wants and the chats to read again for the files of messages it stored before. Without it nothing of the kind is offered. */
   media?: boolean
-  /** The bridge sends pictures (a later version). */
+  /** The bridge sends one picture with a text (decision 39): a send that carries a picture is offered only to a bridge that says so (an older one would send the words alone). */
   pictures?: boolean
 }
 
@@ -175,11 +236,30 @@ export interface TextsWorkRequest {
  * A `send` is a text the owner pressed Send on (or Claude sent from a stored draft on the owner's recorded instruction, under their switch): `text` is the draft's words byte for byte, plain text, at most
  * `TEXTS_SEND_MAX`; `key` is the repeat key made once with the claim; `messageId` is the draft's id, which the outcome names. It goes either into a chat the phone has (`chatId`, the bridge's own id of a
  * one-to-one chat or a group) or to a number (`to`, E.164) the phone may never have texted, where the bridge asks the phone to open the conversation (or to find the one it has) and sends into it; exactly one of the two
- * is present. Only a bridge whose work request says `sends: true` is offered one, once, and never again.
+ * is present. Only a bridge whose work request says `sends: true` is offered one, once, and never again; one that carries a `picture` only a bridge that also says `pictures: true`.
+ *
+ * A `media` is a file the space wants the bytes of: the bridge downloads exactly that message's file, if it is within `textsFileMax(mediaKind)`, and uploads it on the door's `media` call. It is offered by every work request until the
+ * upload (or an outcome) settles it, and only to a bridge that says `media: true`.
  */
 export type TextsOwed =
   | { kind: 'fill'; chatId: string; days: number }
-  | { kind: 'send'; messageId: string; key: string; text: string; chatId?: string; to?: string }
+  | {
+      kind: 'send'
+      messageId: string
+      key: string
+      text: string
+      chatId?: string
+      to?: string
+      /** Only on a send that goes out with a picture: its type and length. The bytes are fetched on the door's `picture` call. */
+      picture?: TextsPictureFacts
+    }
+  | { kind: 'media'; chatId: string; id: string; mediaKind: TextsCopiedKind }
+
+/** What a send's picture is, as the work offer names it: its type and its length. Only a PNG or a JPEG goes out (told by the first bytes, `sniffPicture`). */
+export interface TextsPictureFacts {
+  type: 'image/png' | 'image/jpeg'
+  size: number
+}
 
 /** The newest message the inbox holds of a chat: its id and its time, which is what the catch-up compares the phone's own listing against (ids are not ordered). */
 export interface TextsNewest {
@@ -194,6 +274,8 @@ export interface TextsWork {
   newest?: Record<string, TextsNewest>
   /** What the space owes the bridge, oldest first, at most `LIMITS.owedPerWork` at once. */
   owed: TextsOwed[]
+  /** Only to a bridge that says `media`: chats to read again, 30 days, for the FILES of messages the space stored before it knew they had one (`TextsPush.mediaRead`), a few at a time, the most recently active first. */
+  mediaRead?: string[]
 }
 
 /**
@@ -210,6 +292,34 @@ export type TextsOutcome =
   | { kind: 'fill'; chatId: string; ok: false; reason: string }
   | { kind: 'send'; messageId: string; key: string; ok: true; at: string; chat?: TextsChat }
   | { kind: 'send'; messageId: string; key: string; ok: false; reason: string }
+  | { kind: 'media'; chatId: string; id: string; ok: false; reason: TextsMediaRefusal }
+
+/**
+ * Why a file the space asked for will never be copied: it was bigger than the limit once downloaded (`too-large`), the phone no longer has the message or its file (`gone`), or the bridge tried and could not (`failed`).
+ * A file that was copied is not an outcome: its upload on the `media` call settles it.
+ */
+export const TEXTS_MEDIA_REFUSALS = ['too-large', 'gone', 'failed'] as const
+export type TextsMediaRefusal = (typeof TEXTS_MEDIA_REFUSALS)[number]
+
+/** What the `media` call answers: the file is kept, at this many bytes. */
+export interface MediaResult {
+  kept: true
+  size: number
+}
+
+/** What the `media` call names, in its query: the account, the chat and the message whose file the body is. */
+export interface TextsMediaQuery {
+  account: string
+  chatId: string
+  id: string
+}
+
+/** What the `picture` call names, in its query: the account, the send (the `messageId` the work offer gave) and the repeat key it was offered under. */
+export interface TextsPictureQuery {
+  account: string
+  messageId: string
+  key: string
+}
 
 export interface TextsOutcomes {
   account: { id: string }
@@ -277,6 +387,10 @@ export const LIMITS = {
   eventsPerCall: 500,
   idsPerDeletion: 100,
   owedPerWork: 50,
+  /** At most this many files are asked for in one work request, newest first. */
+  mediaPerWork: 10,
+  /** At most this many chats are asked to be read again for their files in one work request. */
+  mediaReadPerWork: 5,
   outcomesPerCall: 100,
   /** The most chats that may be left out at once: what the work request answers in full every time. */
   leftOut: 1_000,
@@ -376,6 +490,35 @@ function chat(v: unknown, where: string): Parsed<TextsChat> {
   return { ok: true, value: { id: v.id, kind, name: name.value, address: address.value } }
 }
 
+/** A file's size as a declared number: a whole number of bytes, at most a terabyte (a 64-bit length is not needed to say "far too large"). */
+const FILE_SIZE_MAX = 2 ** 40
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v)
+
+function fileOf(v: unknown, where: string): Parsed<TextsFile> {
+  if (!isObj(v)) return bad(`${where}: an object`)
+  if (typeof v.kind !== 'string' || !(TEXTS_FILE_KINDS as readonly string[]).includes(v.kind))
+    return bad(`${where}.kind: ${TEXTS_FILE_KINDS.map((k) => `"${k}"`).join(', ')}`)
+  if (v.size !== undefined && !(isInt(v.size) && v.size >= 0 && v.size <= FILE_SIZE_MAX))
+    return bad(`${where}.size: a whole number of bytes`)
+  if (
+    v.mime !== undefined &&
+    (typeof v.mime !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,60}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,80}$/.test(v.mime))
+  )
+    return bad(`${where}.mime: a media type`)
+  if (v.seconds !== undefined && !(isInt(v.seconds) && v.seconds >= 0 && v.seconds <= 86_400 * 7))
+    return bad(`${where}.seconds: a whole number of seconds`)
+  return {
+    ok: true,
+    value: {
+      kind: v.kind as TextsFileKind,
+      ...(v.size !== undefined && { size: v.size as number }),
+      ...(v.mime !== undefined && { mime: (v.mime as string).toLowerCase() }),
+      ...(v.seconds !== undefined && { seconds: v.seconds as number }),
+    },
+  }
+}
+
 function message(v: unknown, where: string): Parsed<TextsMessage> {
   if (!isObj(v)) return bad(`${where}: an object`)
   if (!isId(v.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
@@ -393,6 +536,12 @@ function message(v: unknown, where: string): Parsed<TextsMessage> {
   }
   // A key that is not a key's shape is dropped, not refused: a refused push would hold the whole batch up behind a label.
   const key = v.out && typeof v.key === 'string' && TEXTS_SEND_KEY.test(v.key) ? v.key : undefined
+  let file: TextsFile | undefined
+  if (v.file !== undefined) {
+    const parsed = fileOf(v.file, `${where}.file`)
+    if (!parsed.ok) return parsed
+    file = parsed.value
+  }
   return {
     ok: true,
     value: {
@@ -404,6 +553,7 @@ function message(v: unknown, where: string): Parsed<TextsMessage> {
       read: v.out || v.read,
       ...(who && !v.out && { sender: who }),
       ...(key !== undefined && { key }),
+      ...(file && { file }),
     },
   }
 }
@@ -432,6 +582,12 @@ export function parsePush(raw: unknown): Parsed<TextsPush> {
   if (!chats.ok) return chats
   const messages = each(raw.messages, 'messages', message)
   if (!messages.ok) return messages
+  let mediaRead: string[] | undefined
+  if (raw.mediaRead !== undefined) {
+    if (!Array.isArray(raw.mediaRead) || raw.mediaRead.length > LIMITS.chatsPerPush || !raw.mediaRead.every(isId))
+      return bad(`mediaRead: a list of at most ${LIMITS.chatsPerPush} chat ids`)
+    mediaRead = raw.mediaRead as string[]
+  }
   return {
     ok: true,
     value: {
@@ -439,6 +595,7 @@ export function parsePush(raw: unknown): Parsed<TextsPush> {
       ...(raw.mirror === true && { mirror: true }),
       chats: chats.value,
       messages: messages.value,
+      ...(mediaRead && mediaRead.length > 0 && { mediaRead }),
     },
   }
 }
@@ -556,7 +713,18 @@ function sendOutcome(o: Obj, where: string): Parsed<TextsOutcome> {
 function outcome(o: unknown, where: string): Parsed<TextsOutcome> {
   if (!isObj(o)) return bad(`${where}: an object`)
   if (o.kind === 'send') return sendOutcome(o, where)
-  if (o.kind !== 'fill') return bad(`${where}.kind: "fill" or "send"`)
+  if (o.kind === 'media') {
+    if (!isId(o.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
+    if (!isId(o.id)) return bad(`${where}.id: the phone's own message id`)
+    if (o.ok !== false) return bad(`${where}.ok: false (a file that was copied is settled by its upload)`)
+    if (typeof o.reason !== 'string' || !(TEXTS_MEDIA_REFUSALS as readonly string[]).includes(o.reason))
+      return bad(`${where}.reason: ${TEXTS_MEDIA_REFUSALS.map((r) => `"${r}"`).join(', ')}`)
+    return {
+      ok: true,
+      value: { kind: 'media', chatId: o.chatId, id: o.id, ok: false, reason: o.reason as TextsMediaRefusal },
+    }
+  }
+  if (o.kind !== 'fill') return bad(`${where}.kind: "fill", "send" or "media"`)
   if (!isId(o.chatId)) return bad(`${where}.chatId: the bridge’s chat id`)
   if (o.ok === true) return { ok: true, value: { kind: 'fill', chatId: o.chatId, ok: true } }
   if (o.ok !== false) return bad(`${where}.ok: true or false`)
@@ -597,4 +765,29 @@ export function parseStatus(raw: unknown): Parsed<TextsStatusReport> {
       ...(typeof raw.reason === 'string' && { reason: raw.reason }),
     },
   }
+}
+
+/** The `media` call's query: `?account=<id>&chat=<chat id>&id=<message id>`, each checked as the shape it is. */
+export function parseMediaQuery(q: {
+  account?: string | undefined
+  chat?: string | undefined
+  id?: string | undefined
+}): Parsed<TextsMediaQuery> {
+  if (!isId(q.account)) return bad('account: the bridge’s own id for the paired phone (letters, digits and . _ = ~ -)')
+  if (!isId(q.chat)) return bad('chat: the bridge’s chat id')
+  if (!isId(q.id)) return bad('id: the phone’s own message id')
+  return { ok: true, value: { account: q.account, chatId: q.chat, id: q.id } }
+}
+
+/** The `picture` call's query: `?account=<id>&message=<the offered messageId>&key=<the offered key>`, each checked as the shape it is. */
+export function parsePictureQuery(q: {
+  account?: string | undefined
+  message?: string | undefined
+  key?: string | undefined
+}): Parsed<TextsPictureQuery> {
+  if (!isId(q.account)) return bad('account: the bridge’s own id for the paired phone (letters, digits and . _ = ~ -)')
+  if (!isMessageId(q.message)) return bad('message: the id of the send the space offered')
+  if (typeof q.key !== 'string' || !TEXTS_SEND_KEY.test(q.key))
+    return bad('key: the repeat key the send was offered under')
+  return { ok: true, value: { account: q.account, messageId: q.message, key: q.key } }
 }

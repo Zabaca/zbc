@@ -133,7 +133,7 @@ for (const size of ['1440', '390'] as const) {
       await w.page.waitForSelector('[data-testid="compose-text"]')
       await w.page.setInputFiles('[data-testid="picture-input"]', { name: 'cat.png', mimeType: 'image/png', buffer: Buffer.from('<script>alert(1)</script>') })
       await w.page.waitForSelector('[data-testid="picture-why"]')
-      expect(await w.page.locator('[data-testid="picture-why"]').textContent()).toBe('cat.png is not a PNG or a JPEG, so Telegram would not take it as a picture.')
+      expect(await w.page.locator('[data-testid="picture-why"]').textContent()).toBe('cat.png is not a PNG or a JPEG, so it cannot go as a picture.')
       expect(await w.page.locator('[data-testid="send"]').isDisabled()).toBe(true)
       expect(await fits(w.page)).toBe(true)
       await w.shot('telegram-picture-refused')
@@ -141,7 +141,8 @@ for (const size of ['1440', '390'] as const) {
       await w.page.goto(`${w.base}/inbox/${encodeURIComponent('mail:c-tg-status')}`)
       await w.page.waitForSelector('[data-testid="composer-none"]')
       expect(await w.page.locator('[data-testid="attach-picture"]').count()).toBe(0)
-      await w.page.goto(`${w.base}/inbox/${encodeURIComponent('dana@harbordental.example')}`)
+      // A person who is written to by email only takes none (Dana, who is also written to by text, now does: a text chat takes one picture).
+      await w.page.goto(`${w.base}/inbox/${encodeURIComponent('lena@fischerbakery.example')}`)
       await w.page.waitForSelector('[data-testid="composer"]')
       expect(await w.page.locator('[data-testid="attach-picture"]').count()).toBe(0)
       expect(w.errors).toEqual([])

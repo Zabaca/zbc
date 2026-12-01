@@ -702,8 +702,8 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
         canReply: c.canReply,
         // Files go only from a Cloudflare mailbox, which sends through Cloudflare; the owner's Gmail accounts send none.
         canAttach: c.canReply && c.mailboxKind === 'cloudflare',
-        // A Telegram chat with a person or a group that has a reply box takes ONE picture; a channel has no reply box. Additive: a thread of any other kind leaves it out.
-        ...(c.canReply && c.mailboxKind === 'telegram' && { canPicture: true as const }),
+        // A Telegram chat with a person or a group that has a reply box takes ONE picture; a channel has no reply box; so does a text chat that has one (a person's chat or a group). Additive: a thread of any other kind leaves it out.
+        ...(c.canReply && (c.mailboxKind === 'telegram' || c.mailboxKind === 'texts') && { canPicture: true as const }),
         // The space draws the spam button (as the retired inbox page did) over a conversation in a mailbox that is in Bulk or has no contact linked to a Client; written once, here. Not over a Telegram chat: it is answered, and it is not mail.
         canMarkSpam:
           c.canReply && c.mailboxKind !== 'telegram' && (c.bulk || !c.parties.some((p) => p.clientId !== null)),

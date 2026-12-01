@@ -37,6 +37,7 @@ import {
   type TelegramCopiedKind,
   telegramFileMax,
 } from '../telegram/wire'
+import { TEXTS_PICTURE_MAX_BYTES } from '../texts/wire'
 import {
   CALENDAR_ACTOR,
   type ConversationChange,
@@ -1206,7 +1207,7 @@ export class Mailroom {
     files: readonly ChosenFile[],
   ): Promise<Result<MessageRow>> {
     // At most ONE picture, a PNG or a JPEG by its own first bytes and within the send limit, from the owner's press (Claude's door carries no bytes: a picture on a draft of Claude's is put there by its own route).
-    const attached = await this.pictureToAttach(files, actor)
+    const attached = await this.pictureToAttach(files, actor, 'Telegram')
     if (!attached.ok) return attached
     const attaching = attached.value
     const planned = this.store.planSend(id, input, actor, attaching?.facts ?? null)
@@ -1238,7 +1239,8 @@ export class Mailroom {
    * The send of a draft that goes out as a text, as the owner, through the texts bridge. The same path as Telegram's up to the call: the store plans (the same checks, the switch and the owner's instruction for Claude), the draft is
    * CLAIMED (one conditional write; the claim also owes the bridge the text under a repeat key made with it), and then there is no call to make: the bridge takes the send with its next work request, once, and reports what the
    * phone said, which files the message as sent or puts the draft back with the reason. What comes back here is the draft as claimed, `sending`; the space shows it as "sending as a text" and the page changes by itself when the
-   * outcome arrives. Nothing here ever sends twice, and a send the bridge never reported stays `sending`, shown as "check your phone", for the owner to settle (`resolveSend`). A text carries words only, so a file is refused.
+   * outcome arrives. Nothing here ever sends twice, and a send the bridge never reported stays `sending`, shown as "check your phone", for the owner to settle (`resolveSend`). A text carries words and, from decision 39, at most ONE
+   * picture from the owner's press, checked and written to the bucket as Telegram's is (a PNG or a JPEG by its first bytes, within `TEXTS_PICTURE_MAX_BYTES`, under the draft's own key); Claude's door carries no bytes.
    */
   private async sendViaTexts(
     id: string,
@@ -1246,12 +1248,28 @@ export class Mailroom {
     actor: string,
     files: readonly ChosenFile[],
   ): Promise<Result<MessageRow>> {
-    if (files.length > 0) return fail(422, 'A text carries words only for now. Nothing was sent.')
-    const planned = this.store.planSend(id, input, actor, null)
+    const attached = await this.pictureToAttach(files, actor, 'a text')
+    if (!attached.ok) return attached
+    const attaching = attached.value
+    const planned = this.store.planSend(id, input, actor, attaching?.facts ?? null)
     if (!planned.ok) return planned
     if (planned.value.transport !== 'texts') return fail(409, NEVER_CROSSES)
+    // The object is written first and the claim names it on the draft after, in its own transaction; a claim that fails leaves an object nobody names, which is deleted again.
+    const bucket = this.ports.cloudflare?.bucket
+    if (attaching !== null) {
+      if (!bucket) return fail(503, 'The inbox has no bucket to keep the picture in, so nothing was sent.')
+      try {
+        await putPicture(bucket, id, attaching.bytes)
+      } catch (error) {
+        console.error('texts: the bucket would not take a picture', describe(error))
+        return fail(503, 'The inbox could not keep the picture, so nothing was sent.')
+      }
+    }
     const claimed = this.store.claimSend(planned.value, actor)
-    if (!claimed.ok) return claimed
+    if (!claimed.ok) {
+      if (attaching !== null && bucket) await dropPicture(bucket, id)
+      return claimed
+    }
     const waiting = this.store.messageById(id)
     return waiting
       ? ok(waiting)
@@ -1265,25 +1283,36 @@ export class Mailroom {
   private async pictureToAttach(
     files: readonly ChosenFile[],
     actor: string,
+    where: 'Telegram' | 'a text',
   ): Promise<Result<{ facts: PictureFacts; bytes: Uint8Array } | null>> {
     if (files.length === 0) return ok(null)
     if (isAgent(actor))
-      return fail(422, 'A picture on a Telegram draft is put there by its own route. Nothing was sent.')
-    if (files.length > 1) return fail(422, 'A Telegram message carries one picture. Nothing was sent.')
-    return this.pictureFromBytes((files[0] as ChosenFile).bytes, 'Nothing was sent.')
+      return fail(
+        422,
+        `A picture on ${where === 'Telegram' ? 'a Telegram' : 'a text'} draft is put there by its own route. Nothing was sent.`,
+      )
+    if (files.length > 1)
+      return fail(
+        422,
+        `${where === 'Telegram' ? 'A Telegram message' : 'A text'} carries one picture. Nothing was sent.`,
+      )
+    return this.pictureFromBytes((files[0] as ChosenFile).bytes, 'Nothing was sent.', where)
   }
 
-  /** One picture's bytes, checked: not empty, within the send limit, a PNG or a JPEG by its first bytes. `ending` is what the refusal says happened (or did not). */
+  /** One picture's bytes, checked: not empty, within the send limit, a PNG or a JPEG by its first bytes. `ending` is what the refusal says happened (or did not); `where` is what it goes out as. */
   private async pictureFromBytes(
     bytes: Uint8Array,
     ending: string,
+    where: 'Telegram' | 'a text' = 'Telegram',
   ): Promise<Result<{ facts: PictureFacts; bytes: Uint8Array }>> {
+    const on = where === 'Telegram' ? 'on Telegram' : 'in a text'
     if (bytes.length === 0) return fail(422, `That picture is empty. ${ending}`)
-    if (bytes.length > TELEGRAM_PICTURE_MAX_BYTES) {
-      return fail(422, `A picture goes on Telegram up to ${TELEGRAM_PICTURE_MAX_BYTES / (1024 * 1024)} MB. ${ending}`)
+    const most = where === 'Telegram' ? TELEGRAM_PICTURE_MAX_BYTES : TEXTS_PICTURE_MAX_BYTES
+    if (bytes.length > most) {
+      return fail(422, `A picture goes ${on} up to ${most / (1024 * 1024)} MB. ${ending}`)
     }
     const type = sniffPicture(bytes)
-    if (type === null) return fail(422, `A picture goes on Telegram as a PNG or a JPEG. This is neither. ${ending}`)
+    if (type === null) return fail(422, `A picture goes ${on} as a PNG or a JPEG. This is neither. ${ending}`)
     return ok({ facts: { type, size: bytes.length, sha256: await sha256Hex(bytes) }, bytes })
   }
 

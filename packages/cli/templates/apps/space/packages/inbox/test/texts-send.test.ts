@@ -907,7 +907,7 @@ describe('Claude’s send of a text draft is the existing instructed send, and n
     expect(owedSends((await work(h)).owed)).toEqual([])
   })
 
-  test('naming a picture on a text is refused: a text carries words only', async () => {
+  test('naming a picture on a draft that carries none is refused: it is not the draft the owner approved', async () => {
     const h = harness()
     await oneToOne(h, { at: EARLY })
     await allow(h)
