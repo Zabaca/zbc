@@ -178,7 +178,7 @@ interface Filing {
   mirror: boolean
   /** One identity and one conversation per chat in the push, found or made the first time a message needs it. */
   conversations: Map<string, ConversationFound>
-  /** Whether a conversation is open as the messages filed so far leave it: a mirror's message must not reopen one the owner closed, and no message in a group reopens one. */
+  /** Whether a conversation is open as the messages filed so far leave it: a mirror's message must not reopen one the owner closed. */
   openNow: Map<string, boolean>
   /** A group's senders, once each per push, by number. */
   senders: Map<string, { id: string; name: string }>
@@ -493,7 +493,7 @@ export class TextsStore extends TelegramStore {
 
   /**
    * File what the bridge pushed, in ONE transaction: the people, the conversations and the messages. A message already held (the same chat and the phone's id) stores nothing. A message of a chat on the left-out list is
-   * refused and counted, and so is a message of a group (not carried yet); the answer names the left-out chats so a bridge that missed the list learns it.
+   * refused and counted; a group's messages are filed as any chat's (one conversation under the contact that stands for the group, each message under its sender); the answer names the left-out chats so a bridge that missed the list learns it.
    */
   pushTexts(push: TextsPush): Result<PushResult> {
     return this.ports.transaction(() => {
@@ -546,10 +546,9 @@ export class TextsStore extends TelegramStore {
       f.conversations.set(chat.id, conv)
       f.openNow.set(chat.id, conv.isNew ? true : this.conversationState(conv.conversationId).open)
     }
-    // In a mirror a message must not reopen a conversation the owner closed: it is filed closed too. A live message from the other side is filed open, which reopens it. A message in a GROUP never reopens
-    // one the owner closed, mirror or not (a text names no one it is to, so a busy group would otherwise come back with every message): it is filed closed there.
+    // In a mirror a message must not reopen a conversation the owner closed: it is filed closed too. A live message from the other side is filed open, which reopens it, a group's as a one-to-one chat's.
     const group = chat.kind === 'group'
-    const closedOnArrival = (f.mirror || group) && f.openNow.get(chat.id) === false
+    const closedOnArrival = f.mirror && f.openNow.get(chat.id) === false
     // A message in a group is filed under whoever wrote it (the person of their number, the same as their one-to-one chat); every other message under the chat's one identity.
     const who =
       group && !m.out

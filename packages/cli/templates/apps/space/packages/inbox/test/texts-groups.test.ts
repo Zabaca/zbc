@@ -5,7 +5,7 @@ import { account, ELI, group, groupMessage, MINA, message, person, push } from '
 
 /**
  * GROUPS. A group chat is one conversation under one contact that stands for it, named as the phone names it; every member who writes is a person (the same one as their one-to-one chat); it is never Needs reply, a
- * message in it never reopens a group the owner closed, and it can be answered from the space. The seam is the same as the other texts suites': the bridge's door as a function over the real store on a real SQLite, then
+ * live message in it reopens a group the owner closed as a one-to-one chat's does (a mirror never does), and it can be answered from the space. The seam is the same as the other texts suites': the bridge's door as a function over the real store on a real SQLite, then
  * Claude's script and the space's own views for what comes back. What this cannot show is the phone: that the library describes a group, its members and who wrote each text as the bridge's fake says it does.
  */
 
@@ -247,7 +247,7 @@ describe('every member who writes is a person', () => {
   })
 })
 
-describe('a group is never Needs reply, and never reopens', () => {
+describe('a group is never Needs reply, and reopens as a one-to-one chat does', () => {
   test('its row is under the group’s own contact whoever wrote last, and says it needs no reply however its newest message went', async () => {
     const h = harness()
     await feed(
@@ -277,22 +277,53 @@ describe('a group is never Needs reply, and never reopens', () => {
     expect((await queue(h, 'bulk')).rows).toHaveLength(0)
   })
 
-  test('a closed group stays closed for every text that comes in, live or caught up, and an open one stays open', async () => {
+  test('a live text from someone else reopens a closed group, unread and open, and it is still not Needs reply', async () => {
     const h = harness()
     await feed(h, push([group()], [groupMessage({ id: 'g1', sender: ELI, at: EARLY })]))
     await close(h, conversationOf(h, G))
     expect((await queue(h)).rows).toHaveLength(0)
     await feed(h, push([group()], [groupMessage({ id: 'g2', sender: MINA, at: '2026-10-20T11:30:00Z' })]))
+    expect((await queue(h)).rows).toHaveLength(1)
+    expect((await queue(h, 'closed')).rows).toHaveLength(0)
+    expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([true, false])
+    expect(rows(h, `SELECT 1 FROM message WHERE notify IS NOT NULL`)).toEqual([])
+    const people = unwrap(await h.space().people(await asker(OWNER)))
+    expect(people.people[0]?.conversations[0]).toMatchObject({ listed: true, needsReply: false })
+  })
+
+  test('a catch-up text (pushed without mirror) reopens a closed group, and a text of the owner’s own does not', async () => {
+    const h = harness()
+    await feed(h, push([group()], [groupMessage({ id: 'g1', sender: ELI, at: EARLY })]))
+    await close(h, conversationOf(h, G))
+    await feed(h, push([group()], [groupMessage({ id: 'g2', out: true, at: '2026-10-20T11:20:00Z' })]))
+    expect((await queue(h)).rows).toHaveLength(0)
+    expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([true, true])
+    await feed(h, push([group()], [groupMessage({ id: 'g3', sender: MINA, at: '2026-10-20T11:30:00Z' })]))
+    expect((await queue(h)).rows).toHaveLength(1)
+  })
+
+  test('texts read back from the phone (a mirror) are filed closed on a closed group and never reopen it', async () => {
+    const h = harness()
+    await feed(h, push([group()], [groupMessage({ id: 'g1', sender: ELI, at: EARLY })]))
+    await close(h, conversationOf(h, G))
     await feed(
       h,
-      push([group()], [groupMessage({ id: 'g3', sender: MINA, at: '2026-10-20T11:31:00Z' })], { mirror: true }),
+      push([group()], [groupMessage({ id: 'g2', sender: MINA, at: '2026-10-20T11:31:00Z' })], { mirror: true }),
     )
     expect((await queue(h)).rows).toHaveLength(0)
     expect((await queue(h, 'closed')).rows).toHaveLength(1)
-    expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([true, true, true])
+    expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([true, true])
   })
 
-  test('a one-to-one chat still reopens: only a group does not', async () => {
+  test('an open group stays open for every text that comes in', async () => {
+    const h = harness()
+    await feed(h, push([group()], [groupMessage({ id: 'g1', sender: ELI, at: EARLY })]))
+    await feed(h, push([group()], [groupMessage({ id: 'g2', sender: MINA, at: '2026-10-20T11:30:00Z' })]))
+    expect((await queue(h)).rows).toHaveLength(1)
+    expect(messages(h, G).map((m) => m.closed_at !== null)).toEqual([false, false])
+  })
+
+  test('a one-to-one chat reopens too, the same rule', async () => {
     const h = harness()
     await feed(h, push([person()], [message({ id: 'm1', at: EARLY })]))
     await close(h, conversationOf(h, 'c-2001'))
