@@ -79,17 +79,17 @@ describe('the list as drawn', () => {
     expect(html).toContain('data-scope="chat"')
   })
 
-  test('the Inbox has New email, search and the chips; Meet has New call and chat’s live state, and neither has the other’s', async () => {
-    const mail = screen(await answerFor({}, 'mail'), { onNewEmail: () => undefined, onNewCall: () => undefined })
-    expect(mail).toContain('data-testid="new-email-button"')
+  test('the Inbox has New message, search and the chips; Meet has New call and chat’s live state, and neither has the other’s', async () => {
+    const mail = screen(await answerFor({}, 'mail'), { onNewMessage: () => undefined, onNewCall: () => undefined })
+    expect(mail).toContain('data-testid="inbox-new-message"')
     expect(mail).toContain('data-testid="search"')
     expect(mail).toContain('data-testid="filter-all"')
     expect(mail).not.toContain('data-testid="new-call"')
-    const meet = screen(await answerFor({}, 'chat'), { scope: 'chat', onNewEmail: () => undefined, onNewCall: () => undefined, live: 'open', channelTools: <div data-testid="channel-tools" /> })
+    const meet = screen(await answerFor({}, 'chat'), { scope: 'chat', onNewMessage: () => undefined, onNewCall: () => undefined, live: 'open', channelTools: <div data-testid="channel-tools" /> })
     expect(meet).toContain('data-testid="new-call"')
     expect(meet).toContain('data-testid="channel-tools"')
     expect(meet).toContain('Chat is live')
-    for (const id of ['new-email-button', 'search', 'filter-all']) expect(meet).not.toContain(`data-testid="${id}"`)
+    for (const id of ['inbox-new-message', 'search', 'filter-all']) expect(meet).not.toContain(`data-testid="${id}"`)
     // Chat is live only in Meet: the Inbox never shows it, whatever the socket says.
     expect(screen(null, { live: 'open' })).not.toContain('Chat is live')
   })
