@@ -1,0 +1,24 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "chats": [
+    {
+      "id": "150",
+      "kind": "person",
+      "name": "Kadra Cormoor",
+      "address": "+12025550114"
+    }
+  ],
+  "messages": [
+    {
+      "chatId": "150",
+      "id": "echo-1",
+      "at": "2026-05-14T19:06:45.405Z",
+      "out": true,
+      "text": "Friday works for me.",
+      "read": true,
+      "key": "6f1c2f0e-7d4b-4c8e-9a52-0d3b1e5a7c90"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "media",
+      "chatId": "6",
+      "ok": false,
+      "reason": "gone",
+      "id": "m-gone"
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 Placeholders: `<env>` (the deploy environment of the space), `<bridge-env>` (the environment, and its secrets file, that deploys the bridge), `<space-host>` (for example `space.northfield.example`), `<owner>` (the install's owner).
 
+**The bridge's code is `packages/telegram-bridge`** in this folder (Bun, GramJS): its `CLAUDE.md` says how to sign it in, run it and test it.
+
 What it adds to an install: a third mailbox kind in the inbox's store (**migration 16, store version 17, one-way**), a second machine path on the space (`/agent/telegram`, its own Access application and token), and a **bridge**, a program on a machine of the install's own that holds the owner's Telegram login and pushes the owner's chats into the inbox through that door. Why and how: ADR 0001 decision 27 (`../adr/0001-the-inbox-is-its-own-worker-over-gmail.md`), and the company layer's ADR 0002 (`../../../workspace/docs/adr/0002-one-service-token-comes-through-the-space-on-one-path-to-one-app.md`, amended). The wire the bridge speaks is `../../src/telegram/wire.ts` (a contract and a bounded parser). Everything below is run from the deploying machine with Cloudflare, sops and the bridge's host reachable; a build has no Cloudflare access, no Telegram login and no bridge host, and nothing in a build touched any of them.
 
 The first part of this runbook is the first install (the order, then the hand tests). The "Upgrading" paragraphs among the hand tests say what an existing install does when a version adds a feature: each says the order of the two applies (the space and the bridge) and whether it needs a bookmark.

@@ -1,0 +1,585 @@
+{
+  "note": "Objects the Messages library made on the phone, serialized as protobuf. Every word, name, number, id and key in them was replaced by an invented one; times are shifted back by a whole number of weeks. See README.md.",
+  "timeShiftWeeks": 28,
+  "cases": [
+    {
+      "name": "rcs-one-to-one",
+      "description": "a one-to-one RCS chat with a person",
+      "transport": "rcs",
+      "who": "person",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/rcs-one-to-one/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/rcs-one-to-one/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-one-to-one/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-one-to-one/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DISPLAYED"
+        },
+        {
+          "path": "cases/rcs-one-to-one/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "media",
+          "readable": "n/a",
+          "status": "INCOMING_COMPLETE",
+          "media": [
+            "image/gif"
+          ]
+        },
+        {
+          "path": "cases/rcs-one-to-one/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DISPLAYED"
+        },
+        {
+          "path": "cases/rcs-one-to-one/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "system",
+          "readable": "n/a",
+          "status": "TOMBSTONE_PROTOCOL_SWITCH_TO_ENCRYPTED_RCS"
+        }
+      ]
+    },
+    {
+      "name": "sms-one-to-one",
+      "description": "a one-to-one SMS chat with a person",
+      "transport": "sms",
+      "who": "person",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/sms-one-to-one/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/sms-one-to-one/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/sms-one-to-one/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/sms-one-to-one/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/sms-one-to-one/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/sms-one-to-one/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/sms-one-to-one/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_COMPLETE"
+        }
+      ]
+    },
+    {
+      "name": "rcs-group",
+      "description": "an RCS group",
+      "transport": "rcs",
+      "who": "group",
+      "group": true,
+      "unread": false,
+      "conversation": "cases/rcs-group/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/rcs-group/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-group/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-group/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-group/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/rcs-group/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DISPLAYED"
+        },
+        {
+          "path": "cases/rcs-group/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        }
+      ]
+    },
+    {
+      "name": "mms-group",
+      "description": "an SMS/MMS group",
+      "transport": "sms",
+      "who": "group",
+      "group": true,
+      "unread": false,
+      "conversation": "cases/mms-group/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/mms-group/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/mms-group/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/mms-group/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/mms-group/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/mms-group/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/mms-group/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_COMPLETE"
+        }
+      ]
+    },
+    {
+      "name": "short-code",
+      "description": "a business sender that is a short code",
+      "transport": "sms",
+      "who": "short code",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/short-code/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/short-code/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/short-code/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/short-code/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/short-code/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/short-code/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/short-code/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        }
+      ]
+    },
+    {
+      "name": "picture",
+      "description": "a chat with a picture",
+      "transport": "rcs",
+      "who": "person",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/picture/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/picture/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/picture/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/picture/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DELIVERED"
+        },
+        {
+          "path": "cases/picture/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/picture/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/picture/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "media",
+          "readable": "n/a",
+          "status": "INCOMING_COMPLETE",
+          "media": [
+            "image/png"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "voice-note",
+      "description": "a chat with a voice note or other audio",
+      "transport": "rcs",
+      "who": "person",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/voice-note/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/voice-note/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/voice-note/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DISPLAYED"
+        },
+        {
+          "path": "cases/voice-note/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/voice-note/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/voice-note/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/voice-note/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "media",
+          "readable": "n/a",
+          "status": "INCOMING_COMPLETE",
+          "media": [
+            "audio/wav"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unread",
+      "description": "a person chat the phone marks unread",
+      "transport": "rcs",
+      "who": "person",
+      "group": false,
+      "unread": true,
+      "conversation": "cases/unread/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/unread/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/unread/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DELIVERED"
+        },
+        {
+          "path": "cases/unread/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/unread/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/unread/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_COMPLETE"
+        },
+        {
+          "path": "cases/unread/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        }
+      ]
+    },
+    {
+      "name": "read-with-reply",
+      "description": "a person chat the phone marks read (one where the owner answered is preferred)",
+      "transport": "rcs",
+      "who": "person",
+      "group": false,
+      "unread": false,
+      "conversation": "cases/read-with-reply/conversation.pb",
+      "type": "conversations.Conversation",
+      "messages": [
+        {
+          "path": "cases/read-with-reply/message-01.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/read-with-reply/message-02.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/read-with-reply/message-03.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/read-with-reply/message-04.pb",
+          "type": "conversations.Message",
+          "fromMe": true,
+          "kind": "text",
+          "readable": "yes",
+          "status": "OUTGOING_DISPLAYED"
+        },
+        {
+          "path": "cases/read-with-reply/message-05.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        },
+        {
+          "path": "cases/read-with-reply/message-06.pb",
+          "type": "conversations.Message",
+          "fromMe": false,
+          "kind": "text",
+          "readable": "yes",
+          "status": "INCOMING_COMPLETE"
+        }
+      ]
+    }
+  ],
+  "live": [
+    {
+      "path": "live/event-01-message.pb",
+      "type": "conversations.Message",
+      "kind": "message",
+      "isOld": false
+    },
+    {
+      "path": "live/event-02-message.pb",
+      "type": "conversations.Message",
+      "kind": "message",
+      "isOld": false
+    },
+    {
+      "path": "live/event-03-message.pb",
+      "type": "conversations.Message",
+      "kind": "message",
+      "isOld": false
+    },
+    {
+      "path": "live/event-04-message.pb",
+      "type": "conversations.Message",
+      "kind": "message",
+      "isOld": false
+    }
+  ],
+  "notFound": [
+    "named-sender",
+    "business-chat"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "outcomes": [
+    {
+      "kind": "fill",
+      "chatId": "c-gone",
+      "ok": false,
+      "reason": "CONVERSATION_NOT_FOUND"
+    }
+  ]
+}

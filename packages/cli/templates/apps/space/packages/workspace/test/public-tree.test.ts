@@ -15,5 +15,6 @@ describe('the space’s tree is fit to publish', () => {
     expect(files.length).toBeGreaterThan(500)
     const found = runCheck(checkPublic, files).map((hit) => `${hit.path}:${hit.line}  ${hit.kind}  ${hit.detail}`)
     expect(found).toEqual([])
-  })
+    // The scan reads the whole folder (two bridges and a licence text among it), longer than bun's default five seconds on a slow machine: a test that fails on a name, never on the clock.
+  }, 60_000)
 })

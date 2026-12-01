@@ -2,9 +2,10 @@
 #
 # The space (packages/cli/templates/apps/space/) is pulled into a consumer's
 # repository as a git subtree of its public copy, so a defect here ships to
-# every company that runs one. It is a workspace of eight packages and a kit,
-# members of this repository's workspace, and this is the gate its tests,
-# typechecks and public check run behind.
+# every company that runs one. It is a workspace of nine Bun packages and a
+# kit, members of this repository's workspace, plus the texts bridge (Go, AGPL,
+# a program of its own), and this is the gate their tests, typechecks and
+# public check run behind.
 #
 # Its own workflow, as `walgit-e2e` is the walgit template's: `core-tests.yml`
 # is scoped, deliberately and in writing, to `templates/infra/`.
@@ -72,13 +73,34 @@ jobs:
           done
 
       # `bun test` strips types rather than checking them.
-      - name: Typecheck the eight packages and the kit
+      - name: Typecheck the packages and the kit
         run: bun run typecheck
 
       # The suites build throwaway git repositories; an ambient signing setting
       # must not be what fails them.
-      - name: Test the eight packages and the kit
+      - name: Test the packages and the kit
         env:
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_CONFIG_SYSTEM: /dev/null
         run: bun run test
+
+  # The texts bridge is Go and builds outside the Bun workspace. Its tests run on
+  # recorded objects and fakes: no phone, no Google, no space.
+  texts-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: packages/cli/templates/apps/space/packages/texts-bridge
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/cli/templates/apps/space/packages/texts-bridge/go.mod
+          cache-dependency-path: packages/cli/templates/apps/space/packages/texts-bridge/go.sum
+
+      - run: go vet ./...
+      - run: go test ./...

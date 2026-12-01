@@ -1,0 +1,6 @@
+*_test.go
+testdata
+CLAUDE.md
+Dockerfile
+.dockerignore
+.gitignore

@@ -1,0 +1,84 @@
+{
+  "account": {
+    "id": "phone-1"
+  },
+  "chats": [
+    {
+      "id": "150",
+      "kind": "person",
+      "name": "Kadra Cormoor",
+      "address": "+12025550114"
+    },
+    {
+      "id": "25",
+      "kind": "person",
+      "name": "Nilan Felwick",
+      "address": "+12025550103"
+    },
+    {
+      "id": "804",
+      "kind": "group",
+      "name": "Reed timber amber slate quartz harbor nickel otter valley anchor slate canyon delta linen",
+      "members": [
+        {
+          "address": "+12025550101",
+          "name": "Zolan Vorwick"
+        },
+        {
+          "address": "+12025550106",
+          "name": "Kamir Tovstad"
+        },
+        {
+          "address": "+12025550107",
+          "name": "Vemir Belstad"
+        },
+        {
+          "address": "+12025550108",
+          "name": "Mimir Corstad"
+        },
+        {
+          "address": "+12025550109",
+          "name": "Lumir Dunstad"
+        },
+        {
+          "address": "+12025550110",
+          "name": "(202) 555-0110"
+        },
+        {
+          "address": "+12025550111",
+          "name": "Tamir Felstad"
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "chatId": "150",
+      "id": "missed-1",
+      "at": "2026-05-14T19:05:45.405Z",
+      "out": false,
+      "text": "Your code is 000000",
+      "read": false
+    },
+    {
+      "chatId": "25",
+      "id": "21139",
+      "at": "2026-05-12T04:58:03.496Z",
+      "out": false,
+      "text": "Pine quill raven juniper nectar sage meadow field bridge",
+      "read": true
+    },
+    {
+      "chatId": "804",
+      "id": "20558",
+      "at": "2025-11-11T04:45:23.164Z",
+      "out": false,
+      "text": "Indigo indigo lantern nectar amber fern ribbon canyon silver olive plum summit sage moss tulip quill yarrow meadow quill reed cedar birch walnut raven brook winter yarrow anchor stone zephyr falcon",
+      "read": true,
+      "sender": {
+        "address": "+12025550110",
+        "name": "(202) 555-0110"
+      }
+    }
+  ]
+}
