@@ -12,8 +12,9 @@ import { draftViewOf } from '../src/drafts'
 import { byHand } from '../src/guards'
 import { askingWords, stuckWords } from '../src/client/HandWork'
 import { ConversationsScreen } from '../src/client/Conversations'
-import { replyLine, replyTarget, replyWays } from '../src/client/convo'
+import { profileFacts, replyLine, replyTarget, replyWays } from '../src/client/convo'
 import { DraftCard, LEAVE_OUT_WORDS } from '../src/client/Conversation'
+import { whoLine } from '../src/client/format'
 import { SettingsFoot, statusLines, treeOf } from '../src/client/nav'
 import { TextsCard } from '../src/client/Settings'
 import { textsWords } from '../src/client/texts'
@@ -102,6 +103,26 @@ describe('a text a draft can go out as', () => {
     expect(askingWords({ kind: 'sms', sentFrom: undefined as never }, 'out')).toContain('on your phone')
     expect(describeOutcome({ result: 'done', status: 'sending' } as never, 'email', 'text').notice.text).toContain('Sending as a text')
     expect(describeOutcome({ result: 'outcome-unknown' } as never, 'email', 'text').notice.text).toContain('Check your phone')
+  })
+})
+
+describe('a text group', () => {
+  const thread = { conversationId: 't-g', subject: '', kind: 'manual', through: 3, unread: false, open: true, bulk: false, mailbox: 'Texts', canReply: true, canMarkSpam: false, textChat: true, telegramChat: 'group', at: 1, alsoOn: [] } as never
+
+  test('is a text group and not a Telegram one, in the line under its name, the reply line, the profile and the card of a draft to it', () => {
+    const row = { type: 'person', mailbox: 'Texts', telegramChat: 'group', side: 'outside', addresses: [], client: null } as never
+    expect(whoLine(row)).toBe('Text group')
+    expect(whoLine({ ...(row as object), mailbox: 'Telegram' } as never)).toBe('Telegram group')
+    expect(replyLine('Book club', thread)).toEqual({ all: false, text: 'Text message to the group Book club' })
+    expect(profileFacts({ kind: 'outside', name: 'Book club', client: null, addresses: [], chat: false, telegramChat: 'group', textChat: true })).toEqual([['Kind', 'Text group']])
+    expect(profileFacts({ kind: 'outside', name: 'Founders', client: null, addresses: [], chat: false, telegramChat: 'group' })).toEqual([['Kind', 'Telegram group']])
+    const noop = () => undefined
+    const view = draftViewOf({ id: 'd1', conversationId: 't-g', contactId: 'c1', toName: 'Book club', to: '', subject: '', text: 'On my way', rev: 0, author: 'claude', stuck: false, at: 1, kind: 'sms', canText: true, cc: [] } as never, { through: 3, canReply: true })
+    expect(view.sendable).toBe(true)
+    const card = html(<DraftCard draft={view} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    expect(card).toContain('To Book club, a group text')
+    expect(card).not.toContain('&lt;')
+    expect(card).toContain('Send as it stands')
   })
 })
 

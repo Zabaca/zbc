@@ -1,6 +1,6 @@
 // What the Inbox's and Meet's lists say, as plain functions of the answer: times, labels, the unread breakdown and the notices. No React here, so the wording is checked on its own (test/client.test.tsx draws it too).
 import type { PartStatus, Refused, SpacePart } from '@space/workspace'
-import type { ListedPerson, ListedRow, LastBy, MailboxFilter } from '../conversations'
+import { type ListedPerson, type ListedRow, type LastBy, type MailboxFilter, TEXTS_MAILBOX_NAME } from '../conversations'
 import { draftIdAt } from './route'
 
 // ── Filters ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -163,9 +163,6 @@ export function cameGlyph(row: ListedRow): 'mail' | 'phone' | 'note' | 'chat' | 
   }
 }
 
-/** The texts mailbox's name, the pill a text's row carries from the inbox. A row in it is a Text (a business sender's too, which the inbox files as a note-kind handle): one pill, and the mailbox's name is not said twice. */
-export const TEXTS_MAILBOX_NAME = 'Texts'
-
 /** Whether a row is in the texts mailbox. */
 export const isTextRow = (row: ListedRow): boolean => row.type === 'person' && row.mailbox === TEXTS_MAILBOX_NAME
 
@@ -178,7 +175,7 @@ export function whoLine(row: ListedRow): string {
   if (row.type === 'channel') return `${row.privacy === 'private' ? 'Private channel' : 'Channel'}, ${plural(row.memberCount, 'person', 'people')}`
   // A Client's name is a pill under the row (the inbox's own rows have it there), so this line is who they are: their address.
   if (row.side === 'team') return 'Teammate'
-  if (row.telegramChat !== null) return row.telegramChat === 'group' ? 'Telegram group' : 'Telegram channel'
+  if (row.telegramChat !== null) return row.telegramChat === 'group' ? (isTextRow(row) ? 'Text group' : 'Telegram group') : 'Telegram channel'
   return row.addresses[0] ?? 'Outside'
 }
 

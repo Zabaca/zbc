@@ -66,6 +66,7 @@ export const TELEGRAM_CHANNEL_HEADING = 'Telegram channel'
 
 function threadHeading(answer: ConversationAnswer, conversationId: string, fallbackSubject: string): string {
   const thread = answer.threads.find((t) => t.conversationId === conversationId)
+  if (thread?.textChat === true) return thread.telegramChat === 'group' ? 'Text group' : 'Text messages'
   if (thread?.kind === 'sms') return 'Text messages'
   if (thread?.kind === 'manual') return 'Note'
   if (thread?.kind === 'telegram') return thread.telegramChat === 'group' ? TELEGRAM_GROUP_HEADING : thread.telegramChat === 'channel' ? TELEGRAM_CHANNEL_HEADING : TELEGRAM_HEADING
@@ -233,7 +234,7 @@ export function replyTarget(answer: ConversationAnswer, way: Way, threadId: stri
  * line over the box says so with their names.
  */
 export function replyLine(person: string, thread: ThreadView): { all: boolean; text: string } {
-  if (thread.textChat === true) return { all: false, text: `Text message to ${person}` }
+  if (thread.textChat === true) return { all: false, text: thread.telegramChat === 'group' ? `Text message to the group ${person}` : `Text message to ${person}` }
   if (thread.kind === 'telegram') return { all: false, text: thread.telegramChat === 'group' ? `Telegram message to the group ${person}` : `Telegram message to ${person}` }
   const others = thread.alsoOn.map((p) => p.name)
   if (others.length === 0) return { all: false, text: `Email to ${person}` }
@@ -277,7 +278,7 @@ export function profileFacts(profile: Profile): [string, string][] {
   switch (profile.kind) {
     case 'outside':
       // A Telegram group or channel is a place and not a person: it has no Client, no address and no chat of its own to say.
-      if (profile.telegramChat !== undefined) return [['Kind', profile.telegramChat === 'group' ? 'Telegram group' : 'Telegram channel']]
+      if (profile.telegramChat !== undefined) return [['Kind', profile.telegramChat === 'group' ? (profile.textChat === true ? 'Text group' : 'Telegram group') : 'Telegram channel']]
       return [
         ['Client', profile.client ? profile.client.name : 'Not linked to a Client'],
         ['Email', profile.addresses.length > 0 ? profile.addresses.join(', ') : 'No email address on file'],

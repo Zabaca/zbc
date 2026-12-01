@@ -6,7 +6,7 @@
 import { type ClipboardEvent, Fragment, type KeyboardEvent, type MouseEvent, type Ref, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { InboxRead, InboxSpamResult, MeetDeleted, MeetMessage } from '@space/workspace'
 import type { ConversationAnswer, DraftView, ReadOutcome } from '../conversation'
-import type { Scope } from '../conversations'
+import { type Scope, TEXTS_MAILBOX_NAME } from '../conversations'
 import { type HistorySource, type MailMessage, changeChat, mergeHistory, oldestId, refreshSources, sourceId, sourcesToPage, withEarlierPage } from '../history'
 import { byHand } from '../guards'
 import type { Me } from '../me'
@@ -311,6 +311,8 @@ export function DraftCard({ draft, state, onSend, onDismiss, onChanged }: { draf
         <div className="sub" data-testid="draft-to">
           {draft.kind === 'telegram' ? (
             <>To {draft.toName} on Telegram</>
+          ) : draft.kind === 'sms' && draft.to === '' ? (
+            <>To {draft.toName}, a group text</>
           ) : (
             <>
               To {draft.toName} {'<'}
@@ -499,7 +501,7 @@ function Composer(p: ViewProps) {
           <select value={thread.conversationId} onChange={(e) => p.onThread(e.target.value)} disabled={locked} aria-label="Reply in which email thread" data-testid="thread-select">
             {ways.email.map((t) => (
               <option key={t.conversationId} value={t.conversationId}>
-                In: {t.kind === 'telegram' ? (t.telegramChat === 'group' ? 'Telegram group' : 'Telegram') : t.textChat === true ? 'Texts' : t.subject.trim() || '(no subject)'}
+                In: {t.kind === 'telegram' ? (t.telegramChat === 'group' ? 'Telegram group' : 'Telegram') : t.textChat === true ? (t.telegramChat === 'group' ? 'Text group' : 'Texts') : t.subject.trim() || '(no subject)'}
                 {t.open ? '' : ' (closed)'}
               </option>
             ))}
@@ -658,7 +660,9 @@ export function ConversationView(p: ViewProps) {
       ? `${row.privacy === 'private' ? 'Private channel' : 'Channel'}, ${row.memberCount} people`
       : row.type === 'person' && row.telegramChat !== null
         ? row.telegramChat === 'group'
-          ? 'Telegram group'
+          ? row.mailbox === TEXTS_MAILBOX_NAME
+            ? 'Text group'
+            : 'Telegram group'
           : 'Telegram channel'
         : row.client
           ? row.client.name
