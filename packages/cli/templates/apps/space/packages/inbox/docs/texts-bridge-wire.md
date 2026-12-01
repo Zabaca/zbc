@@ -149,4 +149,4 @@ What the bridge says of itself. It is sent when the state changes and may be rep
 
 ## What this contract does not carry yet
 
-Nothing is owed to it by a slice of the option. 
+Nothing yet.
