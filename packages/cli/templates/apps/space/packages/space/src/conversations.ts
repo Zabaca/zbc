@@ -44,6 +44,9 @@ import { isCount } from './guards'
  * `everything` is not a list a page can ask for (`parseView` never makes it): it is how a person's conversation is found, the main list's merge
  * over every conversation the inbox has with them, open, closed or Bulk, and meet's too, so a row opened from any list is there.
  */
+/** The texts mailbox's name, the pill a text's row carries from the inbox. A row in it is a Text (a business sender's too, which the inbox files as a note-kind handle): one pill, and the mailbox's name is not said twice. */
+export const TEXTS_MAILBOX_NAME = 'Texts'
+
 export type View =
   | { kind: 'main' }
   | { kind: 'unread' }

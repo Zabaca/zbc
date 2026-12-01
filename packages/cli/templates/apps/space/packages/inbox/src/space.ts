@@ -127,6 +127,7 @@ import { type Reach, readPlace } from './store/paging'
 import type { SpaceConversation, SpaceParty } from './store/space'
 import type { Result } from './store/store'
 import { telegramFileNote } from './telegram/media'
+import { isTextGroupAddress } from './texts/sender'
 import { TEXTS_ID } from './texts/wire'
 import {
   type AttachmentInfo,
@@ -776,7 +777,8 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
     conversationId: d.conversationId,
     contactId: d.contactId,
     toName: d.contactName,
-    to: d.kind === 'email' ? (normalizeAddress(d.address) ?? d.address) : d.address,
+    // A draft in a texts group is to the group's own contact, whose address is no number and no one's to copy: it is named, and says nothing of where it goes ("" and a text kind).
+    to: d.kind === 'email' ? (normalizeAddress(d.address) ?? d.address) : isTextGroupAddress(d.address) ? '' : d.address,
     cc: await copiedTo(d.cc, nameOf),
     subject: d.subject,
     text: d.body,

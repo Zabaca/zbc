@@ -719,13 +719,13 @@ export function RenameButton({ profile, onChanged }: { profile: InboxContactProf
 }
 
 /**
- * The Telegram groups they write in, newest first, each opening the group's row in the Inbox. Their own conversation holds what passed between the
+ * The groups they write in (Telegram's and texts'), newest first, each opening the group's row in the Inbox. Their own conversation holds what passed between the
  * two of you and the group's chatter is not in it, so this is where the groups are found from them. Nothing when they write in none.
  */
 export function WritesIn({ groups, go }: { groups: InboxContactProfile['groups']; go?: Go }) {
   if (!groups || groups.length === 0) return null
   return (
-    <section className="writes-in" data-testid="writes-in" aria-label="Telegram groups they write in">
+    <section className="writes-in" data-testid="writes-in" aria-label="Groups they write in">
       <h3 className="sub">Writes in</h3>
       <ul>
         {groups.map((g) => {

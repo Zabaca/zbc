@@ -1,4 +1,4 @@
-import type { TextsChat, TextsMessage, TextsPush } from '../src/texts/wire'
+import type { TextsChat, TextsMessage, TextsPush, TextsSender } from '../src/texts/wire'
 
 /** The paired phone in tests: the bridge's own id for it. */
 export const account = { id: 'phone-1' }
@@ -57,4 +57,20 @@ export function message(over: Partial<TextsMessage> & { id: string }): TextsMess
 
 export function push(chats: TextsChat[], messages: TextsMessage[], over: { mirror?: boolean } = {}): TextsPush {
   return { account, chats, messages, ...(over.mirror && { mirror: true }) }
+}
+
+/** Who writes in the book club, invented. Eli may have a chat of his own, Mina has none. */
+export const ELI: TextsSender = { address: '+15555550124', name: 'Eli Park' }
+export const MINA: TextsSender = { address: '+15555550125', name: 'Mina Cho' }
+
+/** A message in the book club (g-9001), from `sender` unless a test says it is the owner's own. */
+export function groupMessage(over: Partial<TextsMessage> & { id: string; sender?: TextsSender }): TextsMessage {
+  return {
+    chatId: 'g-9001',
+    at: '2026-11-05T10:00:00.000Z',
+    out: false,
+    read: false,
+    text: `group message ${over.id}`,
+    ...over,
+  }
 }

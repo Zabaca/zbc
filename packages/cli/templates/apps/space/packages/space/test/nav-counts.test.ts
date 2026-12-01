@@ -279,7 +279,7 @@ describe('the menu counts rows, as the list does', () => {
     expect(inMailbox.count).toBe(2)
   })
 
-  test('texts: a person is a row like any other, a business sender is Bulk, a closed chat is Closed, a group is no row; the menu equals the rows for every view, and the texts mailbox’s own count equals its list', async () => {
+  test('texts: a person is a row like any other, a business sender is Bulk, a closed chat is Closed, a group is a row of its own; the menu equals the rows for every view, and the texts mailbox’s own count equals its list', async () => {
     const plain = await world()
     const s = await world({ texts: true })
     const before = await plain.nav()
@@ -289,14 +289,14 @@ describe('the menu counts rows, as the list does', () => {
     expect(menu.views.unread.count).toBe((await s.rows('unread')).count)
     expect(menu.views.bulk).toEqual({ count: (await s.rows('bulk')).count, unread: (await s.rows('bulk')).unread })
     expect(menu.views.closed.count).toBe((await s.rows('closed')).count)
-    // Tess is one more row of the Inbox (and unread); the short code is one more of Bulk; the closed chat is one more under Closed.
-    expect(menu.views.inbox.count).toBe(before.views.inbox.count + 1)
-    expect(menu.views.inbox.unread).toBe(before.views.inbox.unread + 1)
+    // Tess and the Neighbours group are two more rows of the Inbox (and unread); the short code is one more of Bulk; the closed chat is one more under Closed.
+    expect(menu.views.inbox.count).toBe(before.views.inbox.count + 2)
+    expect(menu.views.inbox.unread).toBe(before.views.inbox.unread + 2)
     expect(menu.views.bulk.count).toBe(before.views.bulk.count + 1)
     expect(menu.views.closed.count).toBe(before.views.closed.count + 1)
     expect(await s.named('all')).toContain('Tess Texter')
     expect(await s.named('all')).not.toContain('55501')
-    expect(await s.named('all')).not.toContain('Neighbours')
+    expect(await s.named('all')).toContain('Neighbours')
     expect(await s.named('bulk')).toContain('55501')
     expect(await s.named('closed')).toContain('Eli Closed')
     // The texts mailbox is not one of the business mailboxes of the menu, and its own count is its open rows that are not Bulk, as a list of it holds them.
@@ -305,7 +305,7 @@ describe('the menu counts rows, as the list does', () => {
     const counts = s.h.inbox.spaceRowCounts([], ALL_MAIL)
     const inMailbox = await s.rows(`mailbox:${texts}`)
     expect(counts.mailboxes[texts]).toEqual({ count: inMailbox.count, unread: inMailbox.unread })
-    expect(inMailbox.count).toBe(1)
+    expect(inMailbox.count).toBe(2)
   })
 
   test('a mailbox on the mail server is a mailbox of the menu like Ridgeway’s: its people are rows, a mail app’s Archive is Closed, and its own count equals its list', async () => {

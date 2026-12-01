@@ -37,6 +37,7 @@ import type {
   SendsFrom,
 } from '../types'
 import { AssistStore } from './assist'
+import { chatKindSql } from './kinds'
 import { cut, type Place, type Reach } from './paging'
 import { isInside, type Placed, type PlacementCandidate, placeConversation } from './placement'
 import { type RowCounts, rowCounts } from './row-counts'
@@ -99,11 +100,11 @@ export interface SpaceConversation {
   through: number
   /** It is in a mailbox the inbox can send on, so a reply can be sent on it. False for a Telegram channel, which has no reply box. */
   canReply: boolean
-  /** Which kind of Telegram chat this is when it is a group or a channel; null for everything else, a one-to-one Telegram chat included. */
+  /** Which kind of chat this is when it is a group or a channel (a texts group is a `group`); null for everything else, a one-to-one chat of either included. */
   telegramChat: 'group' | 'channel' | null
   /**
-   * For a Telegram GROUP only: whether it needs a reply, which is that a message addressed to the owner (a mention of them, or a reply to one of theirs) came in after their last message there
-   * (a message its sender deleted does not count). Null for everything else, where the newest message's direction says it.
+   * For a Telegram GROUP: whether it needs a reply, which is that a message addressed to the owner (a mention of them, or a reply to one of theirs) came in after their last message there
+   * (a message its sender deleted does not count). For a texts group it is always false (a text names no one it is to, so a busy group never needs a reply). Null for everything else, where the newest message's direction says it.
    */
   needsReply: boolean | null
   parties: SpaceParty[]
@@ -433,7 +434,7 @@ export class SpaceStore extends AssistStore {
                 max(coalesce(m.sent_at, m.created_at)) AS last_wrote_at
            FROM message m
            JOIN identity si ON si.id = m.identity_id
-           JOIN conversation c ON c.id = m.conversation_id AND c.telegram_kind = 'group'
+           JOIN conversation c ON c.id = m.conversation_id AND ${chatKindSql('c')} = 'group'
            JOIN participant p ON p.conversation_id = c.id
            JOIN identity gi ON gi.id = p.identity_id
            JOIN contact gc ON gc.id = gi.contact_id
@@ -938,8 +939,8 @@ export class SpaceStore extends AssistStore {
     >()
     for (const r of this.sql
       .exec(
-        `SELECT c.id AS id, c.mailbox_id IS NOT NULL AS has_mailbox, c.telegram_kind AS telegram_kind, c.text_kind AS text_kind,
-                CASE WHEN c.telegram_kind = 'group' THEN EXISTS (
+        `SELECT c.id AS id, c.mailbox_id IS NOT NULL AS has_mailbox, ${chatKindSql()} AS telegram_kind, c.text_kind AS text_kind,
+                CASE WHEN c.text_kind = 'group' THEN 0 WHEN c.telegram_kind = 'group' THEN EXISTS (
                   SELECT 1 FROM message a
                    WHERE a.conversation_id = c.id AND a.direction = 'in' AND a.telegram_to_me = 1 AND a.deleted_at IS NULL AND a.status NOT IN ${PENDING}
                      AND coalesce(a.sent_at, a.created_at) > coalesce(
@@ -962,11 +963,11 @@ export class SpaceStore extends AssistStore {
         at: textOrNull(r.at),
         through: Number(r.through),
         // A Telegram chat is answered through the bridge, one-to-one or in a group; a channel is one the owner follows and has no reply box, so a draft on it is a hand draft.
-        // A text chat with one person is answered through the texts bridge; a business sender's chat (a short code, a named sender, a business chat) cannot be answered, and a group is not carried yet, so a draft
-        // on either is a hand draft (Copy words, Mark sent) and no reply box offers a Send the inbox could not make.
+        // A text chat with one person, or a group, is answered through the texts bridge; a business sender's chat (a short code, a named sender, a business chat) cannot be answered, so a draft on it is a hand
+        // draft (Copy words, Mark sent) and no reply box offers a Send the inbox could not make.
         canReply:
           Number(r.has_mailbox) === 1 &&
-          (r.mailbox_kind === 'texts' ? r.text_kind === 'person' : true) &&
+          (r.mailbox_kind === 'texts' ? r.text_kind === 'person' || r.text_kind === 'group' : true) &&
           !(r.mailbox_kind === 'telegram' && r.telegram_kind === 'channel'),
         telegramChat: r.telegram_kind === 'group' || r.telegram_kind === 'channel' ? r.telegram_kind : null,
         needsReply: r.needs_reply === null || r.needs_reply === undefined ? null : Number(r.needs_reply) === 1,

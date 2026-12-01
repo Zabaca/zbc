@@ -27,7 +27,7 @@
 import { SNIPPET_CHARS } from '../cloudflare/parse'
 import { textsLoginEnded } from '../owner-words'
 import { ALL_MAIL, isBulk, type MailScope } from '../queue'
-import { textSenderAddress } from '../texts/sender'
+import { textGroupAddress, textSenderAddress } from '../texts/sender'
 import type {
   EventsResult,
   OutcomesResult,
@@ -91,8 +91,9 @@ const TEXT_SEND_REFUSALS: Record<string, string> = {
   PHONE_REFUSED: 'The phone would not send it.',
   NO_SIM: 'The phone has no SIM to send from.',
   NUMBER_NOT_TEXTABLE: 'The phone would not open a conversation with that number.',
+  NUMBER_OPENED_A_GROUP: 'The phone answered that number with a group conversation, so nothing was sent.',
   UNKNOWN_CHAT: 'The phone does not know this chat.',
-  NOT_A_PERSON: 'This is not a chat with one person, so the bridge does not send into it.',
+  BUSINESS_SENDER: 'A business sender’s chat cannot be answered by text from here.',
   LEFT_OUT: 'This chat is left out of the space, so nothing is sent into it.',
   EMPTY: 'There was nothing to send.',
   TOO_LONG: 'The text is too long to send.',
@@ -177,8 +178,10 @@ interface Filing {
   mirror: boolean
   /** One identity and one conversation per chat in the push, found or made the first time a message needs it. */
   conversations: Map<string, ConversationFound>
-  /** Whether a conversation is open as the messages filed so far leave it: a mirror's message must not reopen one the owner closed. */
+  /** Whether a conversation is open as the messages filed so far leave it: a mirror's message must not reopen one the owner closed, and no message in a group reopens one. */
   openNow: Map<string, boolean>
+  /** A group's senders, once each per push, by number. */
+  senders: Map<string, { id: string; name: string }>
   touched: Set<string>
 }
 
@@ -437,6 +440,16 @@ export class TextsStore extends TelegramStore {
    * business sender is an automated sender's identity of its own, joined to nobody's number. A name the phone gives later replaces a contact's name only while that name is still the number it was made under: a rename by the owner stands.
    */
   private textsIdentity(chat: TextsChat): { id: string; contactId: string } {
+    // A group is one contact that stands for it, named by the group (as a Telegram group's is): a `manual` identity of its own that is nobody's number and no business sender's, so People leaves it out and the Bulk rule
+    // never files it. Nobody is joined to it.
+    if (chat.kind === 'group') {
+      const made = this.identityFor(
+        { kind: 'manual', address: textGroupAddress(chat.id) },
+        this.groupName(chat),
+        TEXTS_ACTOR,
+      )
+      return { id: made.id, contactId: made.contactId }
+    }
     const address = chat.address as string
     const classified =
       chat.kind === 'person'
@@ -497,6 +510,7 @@ export class TextsStore extends TelegramStore {
         mirror: push.mirror === true,
         conversations: new Map(),
         openNow: new Map(),
+        senders: new Map(),
         touched: new Set(),
       }
       // Oldest first, so the conversation's first message is its oldest and rowid order follows time.
@@ -508,7 +522,6 @@ export class TextsStore extends TelegramStore {
           result.leftOut += 1
           if (!result.leftOutChats.includes(m.chatId)) result.leftOutChats.push(m.chatId)
         } else if (!chat) result.skipped += 1
-        else if (chat.kind === 'group') result.groups += 1
         else if (this.fileTextsMessage(filing, chat, m)) result.stored += 1
         else result.repeated += 1
       }
@@ -533,9 +546,16 @@ export class TextsStore extends TelegramStore {
       f.conversations.set(chat.id, conv)
       f.openNow.set(chat.id, conv.isNew ? true : this.conversationState(conv.conversationId).open)
     }
-    // In a mirror a message must not reopen a conversation the owner closed: it is filed closed too. A live message from the other side is filed open, which reopens it.
-    const closedOnArrival = f.mirror && f.openNow.get(chat.id) === false
-    this.insertTextsMessage({ f, conv, chat, m, key, closedOnArrival })
+    // In a mirror a message must not reopen a conversation the owner closed: it is filed closed too. A live message from the other side is filed open, which reopens it. A message in a GROUP never reopens
+    // one the owner closed, mirror or not (a text names no one it is to, so a busy group would otherwise come back with every message): it is filed closed there.
+    const group = chat.kind === 'group'
+    const closedOnArrival = (f.mirror || group) && f.openNow.get(chat.id) === false
+    // A message in a group is filed under whoever wrote it (the person of their number, the same as their one-to-one chat); every other message under the chat's one identity.
+    const who =
+      group && !m.out
+        ? this.groupSender(f, conv, m)
+        : { identityId: conv.identityId, from: m.out ? this.owner.mailName : conv.name }
+    this.insertTextsMessage({ f, conv, chat, m, key, closedOnArrival, ...who })
     if (!m.out && !closedOnArrival) f.openNow.set(chat.id, true)
     f.touched.add(conv.conversationId)
     // The copy of a text that is still waiting as a claimed draft settles it, whichever of the bridge's outcome and this copy comes first.
@@ -543,10 +563,41 @@ export class TextsStore extends TelegramStore {
     return true
   }
 
-  /** The conversation of a chat, made when it is new, with the chat's one other side (made when new) as its only participant. */
+  /**
+   * Who a message in a group is filed under: the `sms` identity of the sender's number (a contact that holds the number is them; otherwise one is made, named as the phone names them), made once per push. A sender with no
+   * number the phone knows is filed under the group's own contact, as a message with no sender. The sender is NOT a participant of the group's conversation, so their own history (their one-to-one conversation) never holds
+   * a group message: it holds only what passed between the two of them. The row header is the name the phone gives the sender, else the name of their contact, never the number when there is a name.
+   */
+  private groupSender(f: Filing, conv: ConversationFound, m: TextsMessage): { identityId: string; from: string } {
+    const address = m.sender?.address
+    if (address === undefined) return { identityId: conv.identityId, from: collapse(m.sender?.name ?? '') || conv.name }
+    const learned = collapse(m.sender?.name ?? '')
+    let sender = f.senders.get(address)
+    if (!sender) {
+      const made = this.identityFor({ kind: 'sms', address }, learned || address, TEXTS_ACTOR)
+      this.learnTextName(made, address, learned)
+      const named = text(this.sql.exec(`SELECT name FROM contact WHERE id = ?1`, made.contactId).one().name)
+      sender = { id: made.id, name: named }
+      f.senders.set(address, sender)
+    }
+    return { identityId: sender.id, from: learned !== '' && !NUMBER_SHAPED.test(learned) ? learned : sender.name }
+  }
+
+  /** The name a group is shown under when the phone gives it none: its members' names, as many as fit, else a plain one. */
+  private groupName(chat: TextsChat): string {
+    const named = collapse(chat.name)
+    if (named !== '') return named
+    const members = (chat.members ?? [])
+      .map((x) => collapse(x.name))
+      .filter((n) => n !== '' && !NUMBER_SHAPED.test(n))
+      .slice(0, 3)
+    return members.length > 0 ? members.join(', ') : 'Group text'
+  }
+
+  /** The conversation of a chat, made when it is new, with the chat's one other side (made when new) as its only participant; a group's is the contact that stands for it. */
   private textsConversation(mailboxId: string, chat: TextsChat, at: string): ConversationFound {
     const identity = this.textsIdentity(chat)
-    const name = collapse(chat.name) || (chat.address as string)
+    const name = chat.kind === 'group' ? this.groupName(chat) : collapse(chat.name) || (chat.address as string)
     const existing = this.sql
       .exec(`SELECT id FROM conversation WHERE mailbox_id = ?1 AND text_chat_id = ?2`, mailboxId, chat.id)
       .toArray()[0]
@@ -580,6 +631,9 @@ export class TextsStore extends TelegramStore {
     m: TextsMessage
     key: string
     closedOnArrival: boolean
+    /** Who the message is filed under, and the name its row is headed by: the chat's one identity, or in a group the sender's. */
+    identityId: string
+    from: string
   }): void {
     const { f, conv, m } = a
     const id = this.ports.newId()
@@ -595,7 +649,7 @@ export class TextsStore extends TelegramStore {
                ?10, ?11, '', ?8, ?12, ?13, ?14, ?15, ?16, ?17, '[]')`,
       id,
       conv.conversationId,
-      conv.identityId,
+      a.identityId,
       m.out ? 'out' : 'in',
       m.text,
       f.at,
@@ -603,7 +657,7 @@ export class TextsStore extends TelegramStore {
       m.at,
       m.out ? TEXTS_ACTOR : null,
       f.mailboxId,
-      m.out ? this.owner.mailName : conv.name,
+      a.from,
       collapse(m.text).slice(0, SNIPPET_CHARS),
       read ? stampAt : null,
       read ? TEXTS_ACTOR : null,
@@ -876,11 +930,15 @@ export class TextsStore extends TelegramStore {
    * another kind, one on an email conversation or on a business sender's chat, a number the phone cannot be asked about, no texts mailbox yet): that draft is sent by hand, as before.
    */
   protected textsTargetOf(msg: MessageRow): TextsTarget | null {
-    if (msg.kind !== 'sms' || msg.direction !== 'out') return null
+    if (msg.direction !== 'out') return null
     if (msg.conversationId) {
+      // A person's chat is answered by an `sms` draft (its participant is their number); a group's by the draft on the contact that stands for it (a `manual` identity).
       const chat = this.textsChatOf(msg.conversationId)
-      return chat && chat.kind === 'person' ? { kind: 'chat', chat } : null
+      const goes =
+        chat && ((chat.kind === 'person' && msg.kind === 'sms') || (chat.kind === 'group' && msg.kind === 'manual'))
+      return chat && goes ? { kind: 'chat', chat } : null
     }
+    if (msg.kind !== 'sms') return null
     const mailbox = this.textsMailboxRow()
     return mailbox && E164.test(msg.address)
       ? { kind: 'number', to: msg.address, mailboxId: mailbox.id, account: mailbox.address }
@@ -911,11 +969,19 @@ export class TextsStore extends TelegramStore {
 
   /** A draft as read, with `textable` on a text the bridge can send and `sendingOnPhone` on one that is still going out. */
   private withTextsState(m: MessageRow): MessageRow {
-    if (m.kind !== 'sms' || m.direction !== 'out') return m
-    if (m.status === 'draft') return this.textsTargetOf(m) ? { ...m, textable: true } : m
-    if (m.status !== 'sending') return m
+    if (
+      m.direction !== 'out' ||
+      (m.kind !== 'sms' && m.kind !== 'manual') ||
+      (m.status !== 'draft' && m.status !== 'sending')
+    )
+      return m
+    const target = this.textsTargetOf(m)
+    if (target === null) return m
+    // A draft in a group is a text like any other to everything that reads it: its identity is the group's own contact (a `manual` one), which is no kind a person would send as.
+    const text: MessageRow = target.kind === 'chat' && target.chat.kind === 'group' ? { ...m, kind: 'sms' } : m
+    if (m.status === 'draft') return { ...text, textable: true }
     const owed = this.textsSendOwed(m.id)
-    return owed && this.textsSendWaiting(owed) ? { ...m, sendingOnPhone: true } : m
+    return owed && this.textsSendWaiting(owed) ? { ...text, sendingOnPhone: true } : text
   }
 
   override listDrafts(scope: MailScope = ALL_MAIL): MessageRow[] {

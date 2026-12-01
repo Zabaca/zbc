@@ -35,7 +35,7 @@ import {
   normalizeAddress,
   readInboxFrom,
 } from '@space/workspace'
-import { type ListedConversation, type Scope, isConversationRow, teamPersonFor, mergeConversations } from './conversations'
+import { type ListedConversation, type Scope, TEXTS_MAILBOX_NAME, isConversationRow, teamPersonFor, mergeConversations } from './conversations'
 import { DOCUMENTS_SHOWN, type DocumentsPart, documentsPartOf } from './documents'
 import { isCount, isRecord } from './guards'
 import { isCalendarEventsOrNull } from './calendar'
@@ -143,7 +143,7 @@ export interface DraftView {
 
 /** The profile beside the conversation. The People fields (business, role, notes) are People's: the page reads them by the row's key (`/api/person`, people.ts) and edits them there. */
 export type Profile =
-  | { kind: 'outside'; name: string; client: { id: number; name: string; listed: boolean } | null; addresses: string[]; chat: boolean; telegramChat?: 'group' | 'channel' }
+  | { kind: 'outside'; name: string; client: { id: number; name: string; listed: boolean } | null; addresses: string[]; chat: boolean; telegramChat?: 'group' | 'channel'; textChat?: true }
   | { kind: 'team'; name: string; address: string | null; signIn: string | null; role: 'owner' | 'member' | null; chat: boolean }
   | { kind: 'channel'; name: string; privacy: 'open' | 'private'; memberCount: number }
 
@@ -532,7 +532,7 @@ function profileOf(ask: Asking, row: ListedConversation): Profile {
     const person = row.addresses.map((a) => teamPersonFor(ask.install, a)).find((p) => p !== null) ?? null
     return { kind: 'team', name: row.name, address: person?.address ?? row.addresses[0] ?? null, signIn: person?.signIn ?? null, role: person?.role ?? null, chat: row.chat !== null }
   }
-  return { kind: 'outside', name: row.name, client: row.client, addresses: row.addresses, chat: row.chat !== null, ...(row.telegramChat !== null && { telegramChat: row.telegramChat }) }
+  return { kind: 'outside', name: row.name, client: row.client, addresses: row.addresses, chat: row.chat !== null, ...(row.telegramChat !== null && { telegramChat: row.telegramChat }), ...(row.telegramChat !== null && row.mailbox === TEXTS_MAILBOX_NAME && { textChat: true as const }) }
 }
 
 // ── Older messages ────────────────────────────────────────────────────────────────────────────────────────────────────────
