@@ -96,6 +96,16 @@ function serviceWorker(): Plugin {
   }
 }
 
+/** The build's id beside the page as `build-id.txt`, so a test (and a person) can read which build a `dist/` is: the same value the page and the Worker were given (`define` below). */
+function buildIdFile(build: string): Plugin {
+  return {
+    name: 'space-build-id-file',
+    generateBundle() {
+      if (this.environment.name === 'client') this.emitFile({ type: 'asset', fileName: 'build-id.txt', source: build })
+    },
+  }
+}
+
 // The Workers AI binding (the inbox's spam check) is a remote one, which `vite dev` and `vite preview` can reach only with a Cloudflare login or API token; a worktree has neither, so
 // `SPACE_DEV_LOCAL=1` leaves remote bindings off (the end-to-end tests set it), and mail files not judged, which is the spam check's no-binding path.
 
@@ -103,10 +113,16 @@ export default defineConfig(({ command }) => {
   const declaration = declarationFor(command)
   const content = contentFor(declaration)
   writeSettingsFor(declaration, content)
+  // One id for this build, in the page and in the Worker (src/build-id.ts): a page opened before a deploy finds it is old by the id the Worker's answers carry. A dev server has one for its whole run.
+  // PINNED ONCE PER PROCESS, in the environment: Vite resolves this config again for each build environment (the page and the Worker), and the Cloudflare plugin does not share one resolution, so an id made fresh here
+  // would be a different one in each half and every page would find itself old. The first resolution makes it, the others read it.
+  if (command === 'build') process.env.SPACE_BUILD_ID ??= Date.now().toString(36)
+  const build = command === 'build' ? (process.env.SPACE_BUILD_ID as string) : 'dev'
   return {
+    define: { __SPACE_BUILD__: JSON.stringify(build) },
     // `@forms/declaration`, `@knowledge/declaration`, `@meet/declaration`, `@inbox/declaration`, `@calendar/declaration` and `@clients/declaration` are forms', the knowledge app's, meet's, the inbox's, the calendar's and the Clients part's own names for the same file: all six run in this Worker (src/parts.ts), so a build for another company
     // (SPACE_DECLARATION) gives them that company's people and businesses, the knowledge store's object, meet's Workspace object, the inbox's owner, the calendar's owners and time zone and the Clients part's owners and source included.
     resolve: { alias: { '@space/declaration': declaration, '@forms/declaration': declaration, '@knowledge/declaration': declaration, '@meet/declaration': declaration, '@inbox/declaration': declaration, '@inbox/content': content, '@calendar/declaration': declaration, '@clients/declaration': declaration } },
-    plugins: [serviceWorker(), react(), tailwindcss(), pdfjsWasm(), recovery(), cloudflare({ configPath: settingsPath, remoteBindings: process.env.SPACE_DEV_LOCAL !== '1' })],
+    plugins: [serviceWorker(), buildIdFile(build), react(), tailwindcss(), pdfjsWasm(), recovery(), cloudflare({ configPath: settingsPath, remoteBindings: process.env.SPACE_DEV_LOCAL !== '1' })],
   }
 })

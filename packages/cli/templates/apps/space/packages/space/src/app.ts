@@ -21,6 +21,7 @@
 // ONE SIGN-IN CHECK PER REQUEST (packages/workspace/docs/adr/0003). `whoIsAsking` below is it. Forms, the knowledge app, meet and the inbox, which run in this Worker, are
 // handed the person it named. Claude's door (agent.ts) is the one other check, and it too is made once: the token it verifies is handed to the inbox's router in-process.
 
+import { BUILD_HEADER, buildId } from './build-id'
 import { type Context, Hono } from 'hono'
 import { GMAIL_RETURN_PATH, GMAIL_START_PATH, guestPrefixOf, HOME_TAB, type Http, identify, type InboxFile, type Install, LIVE_NAME, LIVE_SOCKET_PATH, parseByteRange, refusalStatus, type SignedIn, signedIn, type WaitUntil } from '@space/workspace'
 import { MEET_READS, bookMeeting, callChat, cards, deleteChat, isMeetWrite, meetName, parseAfter, parseCall, parseCards, parseHuddle, parseMeeting, parseName, pastCalls, phone, phoneRead, startCall, startHuddle, usage } from './calls'
@@ -232,6 +233,20 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
   const app = new Hono<App>()
   const partsFor: PartsFor = deps.parts ?? createParts(deps)
   const guestsFor: GuestPartsFor = deps.guests ?? (createGuestParts(deps) as GuestPartsFor)
+
+  // Every answer names the build it came from (src/build-id.ts), so a page opened before a deploy can tell it is old. Set on the way out, on every answer including the refusals, and never on one a later layer made immutable.
+  app.use('*', async (c, next) => {
+    await next()
+    const id = buildId()
+    if (id === '') return
+    try {
+      c.res.headers.set(BUILD_HEADER, id)
+    } catch {
+      const res = new Response(c.res.body, c.res)
+      res.headers.set(BUILD_HEADER, id)
+      c.res = res
+    }
+  })
 
   // The guests' and signers' paths (src/guests.ts): answered before everything below, and never by it. A request under /r/, /w/, /s/ or /book/ is a guest's whatever it carries, a team assertion included (it is not read there), and
   // a request that is not under one goes on to the checks as ever.

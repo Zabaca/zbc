@@ -1,10 +1,12 @@
 // The space's page: a shell with the seven tabs and, under each, what it holds. People is the directory with a profile for each person (People.tsx). Knowledge is the organisation's one knowledge base, with a row of businesses to read it by (KnowledgeTab.tsx). Today is what needs the person from the three apps (Today.tsx). Inbox and Meet (two tabs, not one) are the lists of email conversations and of channels, direct messages, calls and the Phone (Conversations.tsx draws both). Forms (drawn here as part of the page, and loaded when the tab is first opened: ADR 0007) is forms' admin screens (forms/FormsTab.tsx). The look is
 // the tabs down the side on a computer and, on a phone, a strip across the top with
 // the icon above the label.
-import { Fragment, lazy, type MouseEvent, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
+import { Fragment, lazy, type MouseEvent, type ReactNode, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { TabId } from '@space/workspace'
 import type { Me } from '../me'
+import { OUT_OF_DATE_WORDS } from '../build-id'
 import { takeRecovery } from '../recover'
+import { isOutOfDate, noteBuild, onOutOfDate } from './api'
 import { Boundary } from './Boundary'
 import { CalendarTab } from './Calendar'
 import { Conversations } from './Conversations'
@@ -234,6 +236,10 @@ export function Shell() {
   useEffect(() => {
     let live = true
     fetch('/api/me', { headers: { accept: 'application/json' } })
+      .then((r) => {
+        noteBuild(r)
+        return r
+      })
       .then((r) => (r.ok ? (r.json() as Promise<Me>) : Promise.reject(new Error(String(r.status)))))
       .then((m) => live && setMe(m))
       .catch(() => live && setFailed(true))
@@ -283,7 +289,22 @@ export function Shell() {
 export function App() {
   return (
     <LiveProvider>
+      <OutOfDate />
       <Shell />
     </LiveProvider>
+  )
+}
+
+/** The line over the page when an answer showed the space was deployed after this page was opened (src/build-id.ts): the page is old, writes are refused until it is reloaded. Nothing at all while the page is current. */
+export function OutOfDate() {
+  const old = useSyncExternalStore(onOutOfDate, isOutOfDate, () => false)
+  if (!old) return null
+  return (
+    <p className="out-of-date" role="alert" data-testid="out-of-date">
+      {OUT_OF_DATE_WORDS}{' '}
+      <button type="button" className="btn" onClick={() => window.location.reload()}>
+        Reload the page
+      </button>
+    </p>
   )
 }

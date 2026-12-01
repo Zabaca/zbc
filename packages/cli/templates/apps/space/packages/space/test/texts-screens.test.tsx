@@ -13,7 +13,7 @@ import { byHand } from '../src/guards'
 import { askingWords, stuckWords } from '../src/client/HandWork'
 import { ConversationsScreen } from '../src/client/Conversations'
 import { replyLine, replyTarget, replyWays } from '../src/client/convo'
-import { LEAVE_OUT_WORDS } from '../src/client/Conversation'
+import { DraftCard, LEAVE_OUT_WORDS } from '../src/client/Conversation'
 import { SettingsFoot, statusLines, treeOf } from '../src/client/nav'
 import { TextsCard } from '../src/client/Settings'
 import { textsWords } from '../src/client/texts'
@@ -76,6 +76,25 @@ describe('a text a draft can go out as', () => {
     // A send going out, or one nobody confirmed, is neither: the card says so and offers nothing.
     expect(byHand(draftViewOf({ ...base, canText: true, sending: true }, chat))).toBe(false)
     expect(byHand(draftViewOf({ ...base, canText: true, stuck: true }, chat))).toBe(false)
+  })
+
+  test('the card of a text going out says so in words about the phone, never Telegram’s, offers nothing to do by hand, and a stuck one says to check the phone', () => {
+    const noop = () => undefined
+    const card = (over: object) =>
+      html(<DraftCard draft={{ ...draftViewOf({ ...base, canText: true }, { through: 3, canReply: true }), ...over } as never} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    const going = card({ sending: true, sendable: false })
+    expect(going).toContain('Sending as a text')
+    expect(going).not.toContain('Telegram')
+    expect(going).not.toContain('Mark sent')
+    expect(going).not.toContain('cannot send')
+    const ready = card({})
+    expect(ready).toContain('Send as it stands')
+    expect(ready).not.toContain('Mark sent')
+    expect(card({ stuck: true, sendable: false })).toContain('Check your phone')
+    // Only a draft the inbox cannot send is by hand, and says so in words about a text.
+    const hand = html(<DraftCard draft={draftViewOf(base, { through: 3, canReply: true }) as never} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    expect(hand).toContain('Mark sent')
+    expect(hand).toContain('cannot send a text message')
   })
 
   test('the words say "as a text" and "check your phone", and a bridge’s answer is told as a text', () => {
@@ -332,6 +351,12 @@ describe('a text conversation', () => {
     expect(ways.email).toHaveLength(1)
     expect(replyLine('Eli Park', ways.email[0] as never)).toEqual({ all: false, text: 'Text message to Eli Park' })
     expect(replyTarget(answer, 'email', null)).toMatchObject({ way: 'email', target: { via: 'email', copyEveryone: false } })
+    // The reply box over a text chat is the text one, whatever the chat holds: it says it is a text message, its button says Send (not Send email), and none of mail's tools (a call link, a booking, files) is drawn.
+    expect(host.querySelector('[data-testid="reply-line"]')?.textContent).toContain('Text message to Eli Park')
+    expect(host.querySelector('[data-testid="reply-line"]')?.textContent).not.toContain('Email')
+    expect(host.querySelector('[data-testid="send"]')?.textContent).toBe('Send')
+    expect(host.querySelector('[data-testid="start-call"], [data-testid="add-call-link"], .call-tools')).toBeNull()
+    expect(host.textContent).not.toContain('Send email')
     await done()
   })
 
