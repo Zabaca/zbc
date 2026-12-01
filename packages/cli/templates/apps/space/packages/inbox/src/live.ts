@@ -46,6 +46,8 @@ export const CHANGING_CALLS = [
   // a photo or a voice note the bridge brought (a thumbnail or a player appears), and what became of one it could not get (the line under the message), or of a send
   'keepTelegramMedia',
   'telegramOutcomes',
+  // a file of a text the bridge brought (a thumbnail or a player appears)
+  'keepTextsMedia',
   // the texts bridge: texts, edits, deletions and read marks it pushed, what it says of itself (Settings' card and the menu's line), what became of a chat brought back, and a chat left out or brought back
   'pushTexts',
   'textsEvents',
@@ -107,6 +109,7 @@ export const UNFOLLOWED_CALLS = [
   'textsLeftOutList',
   // the picture of a send the bridge is being offered: a read, nothing a screen follows
   'readTelegramPicture',
+  'readTextsPicture',
   'jmapMailboxes',
   // the calendar's door: who is connected, and a calendar-only access token. Nothing a mail screen draws.
   'calendarAccess',

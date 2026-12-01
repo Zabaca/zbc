@@ -88,7 +88,7 @@ describe('who gets through the texts door', () => {
 })
 
 describe('what the texts door serves', () => {
-  test('its five calls, by POST, and nothing else: no read of mail, nothing of Claude’s, no file, no encoded spelling of a path', async () => {
+  test('its seven calls, by POST, and nothing else: no read of mail, nothing of Claude’s, no other file, no encoded spelling of a path', async () => {
     const h = harness()
     for (const path of [
       '/',
@@ -97,8 +97,9 @@ describe('what the texts door serves', () => {
       '/api/conversations/x',
       '/api/drafts',
       '/api/push/',
-      '/api/media',
-      '/api/picture',
+      '/api/media/',
+      '/api/picture/',
+      '/api/files',
       '/apix',
       '/api',
       '/%61pi/push',

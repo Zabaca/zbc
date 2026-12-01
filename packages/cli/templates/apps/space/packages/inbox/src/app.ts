@@ -356,6 +356,9 @@ export const TELEGRAM_METHODS = [
 export const TELEGRAM_MEDIA_METHODS = [
   'keepTelegramMedia',
   'readTelegramPicture',
+  // the texts bridge's files are kept by the same keeper (decision 39): its door's `media` and `picture` calls
+  'keepTextsMedia',
+  'readTextsPicture',
 ] as const satisfies readonly (keyof TelegramMediaKeeper)[]
 
 /**

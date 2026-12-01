@@ -378,6 +378,11 @@ export interface TelegramFile {
   sha256?: string
   /** Only on `left`: `too-large` (over the limit, from its declared size or once downloaded), `kind` (only photos, voice notes, pictures sent as files and videos are copied), `channel` (a channel's media is named only), `bot` (so is a bot's chat: both are Bulk), `gone` (Telegram no longer has it), `failed` (the bridge could not get it). */
   why?: 'too-large' | 'kind' | 'channel' | 'bot' | 'gone' | 'failed'
+  /**
+   * `texts` on the file of a TEXT (decision 39: the texts bridge's files are kept as Telegram's are, in the same entry and under the same keys), so the line under a file that is not shown speaks of the phone and not of Telegram.
+   * Absent on a Telegram file (every entry stored before decision 39 is Telegram's).
+   */
+  from?: 'texts'
 }
 
 /** The six kinds of report Cloudflare's Email Sending publishes (src/delivery.ts); the contract's `DeliveryState` is the same list. */

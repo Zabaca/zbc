@@ -99,7 +99,7 @@ describe('choosing a picture', () => {
     const page = await openConversation(MARIA)
     await page.attach(page.q('picture-input'), [picture('cat.png', [...new TextEncoder().encode('<script>alert(1)</script>')])])
     await page.wait(30)
-    expect(page.q('picture-why')?.textContent).toBe('cat.png is not a PNG or a JPEG, so Telegram would not take it as a picture.')
+    expect(page.q('picture-why')?.textContent).toBe('cat.png is not a PNG or a JPEG, so it cannot go as a picture.')
     expect(page.q<HTMLButtonElement>('send')?.disabled).toBe(true)
     expect(page.q('picture-preview')).toBeNull()
     await page.click(page.q('picture-take-out'))
@@ -114,7 +114,7 @@ describe('choosing a picture', () => {
     big.set(PNG)
     await page.attach(page.q('picture-input'), [new File([big], 'huge.png', { type: 'image/png' })])
     await page.wait(30)
-    expect(page.q('picture-why')?.textContent).toBe('huge.png is over 10 MB, the most Telegram takes in a picture.')
+    expect(page.q('picture-why')?.textContent).toBe('huge.png is over 10 MB, the most a picture can be.')
     expect(page.q<HTMLButtonElement>('send')?.disabled).toBe(true)
     await page.click(page.q('picture-take-out'))
 

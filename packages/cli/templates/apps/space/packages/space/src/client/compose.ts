@@ -83,7 +83,7 @@ export const pictureOf = (c: Compose): ChosenPicture | undefined => c.picture
 /** Why a picture of this size cannot go, in words, or null: the size is known at once. */
 export function whyNotSize(file: Pick<File, 'size' | 'name'>): string | null {
   if (file.size === 0) return `${file.name} is empty.`
-  if (file.size > INBOX_PICTURE_MAX_BYTES) return `${file.name} is over ${INBOX_PICTURE_MAX_BYTES / (1024 * 1024)} MB, the most Telegram takes in a picture.`
+  if (file.size > INBOX_PICTURE_MAX_BYTES) return `${file.name} is over ${INBOX_PICTURE_MAX_BYTES / (1024 * 1024)} MB, the most a picture can be.`
   return null
 }
 
@@ -99,7 +99,7 @@ export const withPicture = (c: Compose, file: File): Compose =>
 export const pictureChecked = (c: Compose, file: File, isPicture: boolean): Compose =>
   c.picture === undefined || c.picture.file !== file || c.picture.problem !== 'checking'
     ? c
-    : { ...c, picture: { file, problem: isPicture ? null : `${file.name} is not a PNG or a JPEG, so Telegram would not take it as a picture.` } }
+    : { ...c, picture: { file, problem: isPicture ? null : `${file.name} is not a PNG or a JPEG, so it cannot go as a picture.` } }
 
 /**
  * The picture on the clipboard of a paste, when the paste IS a picture: a PNG or a JPEG file and no plain words. Any paste with plain words is the browser's own (a spreadsheet's cells carry both a picture and their

@@ -706,7 +706,7 @@ export function standInInbox(
             ...(t.mailbox?.id === TEXTS_MAILBOX_ID && { textChat: true as const }),
             ...(options.withFiles && { canAttach: (t.kind ?? 'email') === 'email' && t.mailbox != null }),
             // A Telegram chat with a person or a group that has a reply box takes one picture.
-            ...(options.withFiles && t.kind === 'telegram' && t.telegramChat !== 'channel' && { canPicture: true }),
+            ...(options.withFiles && ((t.kind === 'telegram' && t.telegramChat !== 'channel') || (t.mailbox?.id === TEXTS_MAILBOX_ID && !(t.bulk ?? false))) && { canPicture: true }),
           })),
         messages: all.slice(start, end).map((m) => ({ id: m.id, conversationId: m.conversationId, subject: m.subject, direction: m.direction, at: m.at, from: m.from, text: m.text, textCut: false, ...readOf(m, contact), ...filesOf(m, threads.find((t) => t.id === m.conversationId) as Kept), ...(m.calendar !== undefined && { calendar: { ...m.calendar, fromYou: m.calendar.organizer?.address === 'tessa@northfield.example' } }), ...(m.sentByHand === true && { sentByHand: true }), ...(m.edited === true && { edited: true }), ...(m.deleted === true && { deleted: true }), alsoOn: m.on.filter((o) => o !== contact.id).map(party) })),
         more: start > 0,
@@ -952,10 +952,12 @@ export function standInInbox(
         }
         // The inbox sends files from a business mailbox only, and says so rather than dropping them (its own refusal, in its words).
         // A Telegram chat that has a reply box takes ONE picture (a PNG or a JPEG, by its bytes), as the real inbox does; the stand-in checks the bytes' first marks the same way.
-        const picture = thread.kind === 'telegram' && thread.telegramChat !== 'channel' && send.attachments?.length === 1
+        // So does a text chat with a person or a group (a business sender's has no reply box).
+        const takesPicture = (thread.kind === 'telegram' && thread.telegramChat !== 'channel') || (thread.mailbox?.id === TEXTS_MAILBOX_ID && !(thread.bulk ?? false))
+        const picture = takesPicture && send.attachments?.length === 1
         if (picture && sniffPicture(send.attachments?.[0]?.bytes ?? new Uint8Array(0)) === null) {
           release()
-          return refused('bad-request', 'A picture goes on Telegram as a PNG or a JPEG. This is neither, so nothing was sent.')
+          return refused('bad-request', `A picture goes ${thread.kind === 'telegram' ? 'on Telegram' : 'in a text'} as a PNG or a JPEG. This is neither, so nothing was sent.`)
         }
         // Words are needed everywhere but under a picture, which can speak for itself (the real inbox refuses an empty body at the send; the page lets a file-carrying form through with none).
         if (send.text.trim() === '' && !picture) {

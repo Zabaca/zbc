@@ -615,12 +615,26 @@ export function harness(
     who: Record<string, unknown> | null,
     path: string,
     body?: unknown,
-    options: { method?: string; headers?: Record<string, string>; audience?: string; raw?: string } = {},
+    options: {
+      method?: string
+      headers?: Record<string, string>
+      audience?: string
+      raw?: string
+      /** A file's bytes as the body (the `media` call), with the length a real request carries. */
+      bytes?: Uint8Array
+    } = {},
   ) {
     const h: Record<string, string> = { ...options.headers }
     if (who) h['cf-access-jwt-assertion'] = await mint(who, { audience: options.audience ?? TEXTS_AUD })
-    const payload = options.raw ?? (body === undefined ? undefined : JSON.stringify(body))
-    if (payload !== undefined) h['content-type'] = 'application/json'
+    const payload =
+      (options.bytes as unknown as BodyInit | undefined) ??
+      options.raw ??
+      (body === undefined ? undefined : JSON.stringify(body))
+    // A real request carries its length (the bridge's does, and the door refuses one that does not); a Request built here does not set the header itself.
+    if (options.bytes !== undefined) {
+      h['content-type'] = 'application/octet-stream'
+      h['content-length'] ??= String(options.bytes.length)
+    } else if (payload !== undefined) h['content-type'] = 'application/json'
     const res = await textsDoor(
       new Request(`https://space.northfield.example${path}`, {
         method: options.method ?? 'POST',
@@ -628,12 +642,13 @@ export function harness(
         body: payload,
       }),
     )
-    const text = await res.text()
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    const text = new TextDecoder().decode(bytes)
     let json: any = null
     try {
       json = JSON.parse(text)
     } catch {}
-    return { status: res.status, json, text, headers: res.headers }
+    return { status: res.status, json, text, bytes, headers: res.headers }
   }
 
   /**

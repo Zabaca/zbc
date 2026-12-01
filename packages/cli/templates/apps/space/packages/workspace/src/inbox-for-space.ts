@@ -228,7 +228,7 @@ export interface InboxThread {
    */
   canAttach?: boolean
   /**
-   * Whether a reply on it takes ONE picture: true for a Telegram chat with a person or a group that has a reply box, sent as a Telegram photo. The picture goes the same
+   * Whether a reply on it takes ONE picture: true for a Telegram chat with a person or a group that has a reply box, sent as a Telegram photo, and for a text chat that has one, sent as a picture in a text. The picture goes the same
    * way a business mailbox's files do (`InboxSend.attachments`, one file of at most `INBOX_PICTURE_MAX_BYTES`, a PNG or a JPEG, with the words as its caption of at most `INBOX_CAPTION_MAX`). `canAttach` stays the business
    * mailboxes' (several files, any type). ABSENT for everything else and from an inbox that predates it: read as false, so the composer offers no picture.
    */
@@ -603,7 +603,7 @@ export type InboxSend =
   /**
    * A reply in a thread the person chose (choosing the thread when there are several). `copyEveryone` as the composer has it.
    * `attachments` are the files that go with it: ONLY on a thread whose `InboxThread.canAttach` is true. On any other the inbox refuses (`bad-request`) and sends nothing, so
-   * files are never dropped quietly from a send that goes out without them. At most `INBOX_MOST_FILES` files, `INBOX_MOST_FILE_BYTES` together. On a thread whose `canPicture` is true (a Telegram chat), `attachments` is ONE
+   * files are never dropped quietly from a send that goes out without them. At most `INBOX_MOST_FILES` files, `INBOX_MOST_FILE_BYTES` together. On a thread whose `canPicture` is true (a Telegram chat, or a text chat that has a reply box), `attachments` is ONE
    * picture instead (`INBOX_PICTURE_MAX_BYTES`, a PNG or a JPEG) and `text` is its caption (`INBOX_CAPTION_MAX`), which may be empty when a picture is there.
    */
   | { key: ComposeKey; conversationId: string; through: number; subject?: string; text: string; copyEveryone?: boolean; attachments?: readonly InboxFile[] }

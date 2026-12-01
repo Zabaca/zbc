@@ -21,7 +21,15 @@
  */
 import type { RawBucket } from '../cloudflare/arrivals'
 import { fail, ok, type Result } from '../store/store'
-import type { TelegramStore } from '../store/telegram'
+import type { PictureFacts } from '../store/telegram'
+import type { TextsStore } from '../store/texts'
+import {
+  type TextsFile,
+  type TextsMediaQuery,
+  type MediaResult as TextsMediaResult,
+  type TextsPictureQuery,
+  textsFileMax,
+} from '../texts/wire'
 import type { TelegramFile } from '../types'
 import {
   isCopiedKind,
@@ -43,7 +51,13 @@ export const MEDIA_DROP_PREFIX = 'telegram-media-drop:'
 /** How long a file the bridge has not got is still asked for (a week), after which it is given up on as `failed` and the line says so. */
 export const MEDIA_OWED_FOR_MS = 7 * 86_400_000
 
-/** The object key of a message's file. Its own prefix: no mail ever has it. */
+/**
+ * The object key of a message's file. Its own prefix: no mail ever has it.
+ *
+ * THE KEYSPACE IS THE BRIDGES' FILES. Every file a bridge brings, and every picture the inbox sends for one, is the object `tg/<message id>` in the raw-mail bucket: Telegram's, and since decision 39 the texts bridge's (the prefix is
+ * named for its first user; renaming it would orphan every object kept, and a message id is unique across the store, so the two never meet). Everything that reads, serves or deletes one of these objects is shared; what differs is
+ * who asked for the file (`telegram-media-owed:` or `texts-media-owed:` rows) and the words the line under a file that is not shown says (`TelegramFile.from`).
+ */
 export const mediaKey = (messageId: string): string => `tg/${messageId}`
 
 /** What a message's file is called where a file is listed. Words, never Telegram's own file name (a name is a stranger's text); the extension is only for a download's name. */
@@ -58,24 +72,40 @@ export const MEDIA_NAMES: Record<TelegramFile['kind'], string> = {
   image: 'Image',
 }
 
-/** The extension a download of an image or video is named with, from the type the sender's app declared (a table of ours: nothing of the declared text reaches a name). */
+/** The extension a download is named with, from the type the sender's app declared (a table of ours: nothing of the declared text reaches a name). */
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
   'image/webp': 'webp',
+  'image/gif': 'gif',
   'image/heic': 'heic',
   'image/heif': 'heif',
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
   'video/webm': 'webm',
+  'video/3gpp': '3gp',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/aac': 'aac',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/amr': 'amr',
+  'audio/3gpp': '3gp',
 }
 
-/** The name of a file in a list of files: words, with the extension of its declared type when it is an image or a video. */
+/**
+ * The name of a file in a list of files: words, with the extension of its declared type when it is an image, a video, a photo or a voice note and the type is one in the table (a texts photo may be a png or a gif, a texts voice
+ * note an m4a or a wav; Telegram's are a jpeg and an ogg, which is what their base names already say).
+ */
 export function mediaName(media: TelegramMedia): string {
   const base = MEDIA_NAMES[media.kind]
-  if (media.kind !== 'image' && media.kind !== 'video') return base
   const extension = media.mime === undefined ? undefined : EXTENSIONS[media.mime.toLowerCase()]
-  return extension === undefined ? base : `${base}.${extension}`
+  if (extension === undefined) return base
+  if (media.kind === 'image' || media.kind === 'video') return `${base}.${extension}`
+  if (media.kind === 'photo' || media.kind === 'voice') return `${base.replace(/\.[a-z0-9]+$/, '')}.${extension}`
+  return base
 }
 
 /**
@@ -90,6 +120,14 @@ export function planTelegramFile(media: TelegramMedia, chatKind: 'user' | 'bot' 
   if (media.size !== undefined && media.size > telegramFileMax(media.kind))
     return { ...base, copy: 'left', why: 'too-large' }
   return { ...base, copy: 'owed' }
+}
+
+/**
+ * What becomes of the file a text carries at arrival: the same rule as Telegram's for a person's chat (a photo, a voice note, a picture sent as a file or a video within its limit is owed to the bridge, everything else stays on the
+ * phone), marked as the texts bridge's so the line under it says "your phone". A business sender's file is copied too, as a group's is: nothing is kept out for its kind (the owner's choice).
+ */
+export function planTextsFile(file: TextsFile): TelegramFile {
+  return { ...planTelegramFile(file, 'user'), from: 'texts' }
 }
 
 /** The `attachments` entry for a message's file, as the store keeps it. */
@@ -109,6 +147,7 @@ export const attachmentOf = (
  */
 export function telegramFileNote(tg: TelegramFile): string | undefined {
   if (tg.copy === 'kept') return undefined
+  if (tg.from === 'texts') return textsFileNote(tg)
   if (tg.copy === 'owed') return 'Copying from Telegram.'
   switch (tg.why) {
     case 'too-large':
@@ -122,12 +161,43 @@ export function telegramFileNote(tg: TelegramFile): string | undefined {
   }
 }
 
+/** The line under a text's file that is not shown: the same sentences as Telegram's, about the phone. */
+function textsFileNote(tg: TelegramFile): string {
+  if (tg.copy === 'owed') return 'Copying from your phone.'
+  switch (tg.why) {
+    case 'too-large':
+      return 'Too large to copy. Open it on your phone.'
+    case 'gone':
+      return 'Your phone no longer has this file. Open the chat on your phone.'
+    case 'failed':
+      return 'Could not be copied. Open it on your phone.'
+    default:
+      return 'Not copied here. Open it on your phone.'
+  }
+}
+
 const startsWith = (bytes: Uint8Array, signature: readonly number[], at = 0): boolean =>
   bytes.length >= at + signature.length && signature.every((b, i) => bytes[at + i] === b)
 
-/** A voice note by its first bytes: Telegram's are Opus in an Ogg file, which begins "OggS". The only audio type the inbox plays; anything else is saved, never played. */
-export const sniffVoice = (bytes: Uint8Array): 'audio/ogg' | null =>
-  startsWith(bytes, [0x4f, 0x67, 0x67, 0x53]) ? 'audio/ogg' : null
+const ascii = (text: string): number[] => [...text].map((c) => c.charCodeAt(0))
+
+/**
+ * A voice note (or audio file) by its first bytes, as the type to play it as. Telegram's are Opus in an Ogg file ("OggS"). A phone's are an MP4 audio file (`ftyp` at byte 4: an m4a), an MP3 ("ID3", or an MPEG frame
+ * header), an AAC stream in ADTS frames or a WAV ("RIFF", "WAVE"): the types a browser plays. Anything else (an AMR or a 3GP clip, which browsers do not play) is saved, never played. The bytes decide, never the declared type.
+ */
+export function sniffVoice(
+  bytes: Uint8Array,
+): 'audio/ogg' | 'audio/mp4' | 'audio/mpeg' | 'audio/aac' | 'audio/wav' | null {
+  if (startsWith(bytes, ascii('OggS'))) return 'audio/ogg'
+  if (startsWith(bytes, ascii('ftyp'), 4)) return startsWith(bytes, ascii('3gp'), 8) ? null : 'audio/mp4'
+  if (startsWith(bytes, ascii('RIFF')) && startsWith(bytes, ascii('WAVE'), 8)) return 'audio/wav'
+  if (startsWith(bytes, ascii('ID3'))) return 'audio/mpeg'
+  // An MPEG audio frame: eleven set bits, then the version and layer (layer III is 0b01 in bits 17 and 18). An ADTS AAC frame is the same eleven bits with layer 00.
+  if (bytes.length >= 2 && bytes[0] === 0xff && ((bytes[1] as number) & 0xe0) === 0xe0) {
+    return ((bytes[1] as number) & 0x06) === 0 ? 'audio/aac' : 'audio/mpeg'
+  }
+  return null
+}
 
 /**
  * A video by its first bytes: an MP4 or a QuickTime movie (a box named `ftyp` at byte 4; the brand `qt  ` is QuickTime's) or a WebM (an EBML header). The only video types the inbox plays; anything else is saved,
@@ -149,8 +219,15 @@ export interface KeepInput extends TelegramMediaQuery {
   length: number
 }
 
+/** The same, for a file the texts bridge brought: its message is named by the chat and the phone's own id (a string). */
+export interface KeepTextsInput extends TextsMediaQuery {
+  body: ReadableStream<Uint8Array>
+  length: number
+}
+
 export interface KeeperPorts {
-  store: TelegramStore
+  /** The store, which is the texts half and so the Telegram half too: this keeper keeps the files of both bridges. */
+  store: TextsStore
   bucket: RawBucket
   /**
    * The stream, held to exactly `length` bytes: more or fewer is an error that fails the write. R2 takes a stream only when it knows its length (`FixedLengthStream`), so the Durable Object passes that; the default
@@ -275,7 +352,17 @@ export class TelegramMediaKeeper {
    * are read here, only after the object is the length the draft names, and are checked again by their first bytes and their fingerprint before they leave. The bridge is the only caller, and Claude is never handed one.
    */
   async readTelegramPicture(query: TelegramPictureQuery): Promise<Result<PictureOut>> {
-    const found = this.ports.store.telegramPictureFor(query)
+    return this.readPicture(this.ports.store.telegramPictureFor(query))
+  }
+
+  /**
+   * The same for the texts bridge's door: the store says whether the text is owed, carries a picture, was offered and may still land (`textsPictureFor`), and the bytes are read, checked and given as Telegram's are.
+   */
+  async readTextsPicture(query: TextsPictureQuery): Promise<Result<PictureOut>> {
+    return this.readPicture(this.ports.store.textsPictureFor(query))
+  }
+
+  private async readPicture(found: Result<{ key: string; facts: PictureFacts }>): Promise<Result<PictureOut>> {
     if (!found.ok) return found
     const { key, facts } = found.value
     try {
@@ -295,6 +382,41 @@ export class TelegramMediaKeeper {
       )
       return fail(502, 'The inbox could not read the picture.')
     }
+  }
+
+  /**
+   * One file of a text, for the message the store is waiting on: the same rules as `keepTelegramMedia` (refused when nothing is owed for that message, empty, or over the limit of its kind; the object written first and the
+   * store told after; a stream held to its length), for a message named by its chat and the phone's own id. The object is `tg/<message id>`, as every bridge file is.
+   */
+  async keepTextsMedia(input: KeepTextsInput): Promise<Result<TextsMediaResult>> {
+    const owed = this.ports.store.textsMediaOwedFor(input.account, input.chatId, input.id)
+    const refuse = async <T>(r: Result<T>): Promise<Result<T>> => {
+      await input.body.cancel().catch(() => undefined)
+      return r
+    }
+    if (!owed.ok) return refuse(owed)
+    if (owed.value === null) return refuse(fail(409, NOT_OWED))
+    if (input.length === 0) return refuse(fail(422, 'The file is empty.'))
+    if (input.length > textsFileMax(owed.value.kind)) {
+      this.ports.store.refuseTextsMedia(input.account, input.chatId, input.id, 'too-large')
+      return refuse(fail(413, 'The file is larger than the inbox copies.'))
+    }
+    const key = mediaKey(owed.value.messageId)
+    try {
+      await this.ports.bucket.put(key, (this.ports.bounded ?? countedStream)(input.body, input.length), {
+        customMetadata: { chat: input.chatId, id: input.id },
+      })
+    } catch (error) {
+      console.error('texts media: the bucket would not take a file', error instanceof Error ? error.message : error)
+      return fail(503, 'The inbox could not keep the file.')
+    }
+    const kept = this.ports.store.finishTextsMedia(input.account, input.chatId, input.id, key, input.length)
+    if (!kept.ok || !kept.value) {
+      // Two uploads for one message can pass the check above together: the loser must not delete the copy the winner just kept (it is the same key).
+      if (this.ports.store.telegramMediaKeyOf(owed.value.messageId) !== key) await this.drop(key)
+      return kept.ok ? fail(409, NOT_OWED) : kept
+    }
+    return ok({ kept: true, size: input.length })
   }
 
   /** Delete the objects the store says are to go (a message deleted for everyone). Each row is removed only after its object is; a failure leaves the row for the next sweep. Answers how many went. */

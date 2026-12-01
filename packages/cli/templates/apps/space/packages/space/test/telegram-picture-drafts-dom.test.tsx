@@ -162,7 +162,7 @@ describe('Edit on a draft with a picture', () => {
     await page.click(page.q('edit-draft'))
     await page.attach(page.q('picture-input'), [picture('cat.png', [...new TextEncoder().encode('<script>alert(1)</script>')])])
     await page.wait(30)
-    expect(page.q('picture-why')?.textContent).toBe('cat.png is not a PNG or a JPEG, so Telegram would not take it as a picture.')
+    expect(page.q('picture-why')?.textContent).toBe('cat.png is not a PNG or a JPEG, so it cannot go as a picture.')
     expect(page.q<HTMLButtonElement>('save-draft')?.disabled).toBe(true)
     await page.click(page.q('picture-take-out'))
     expect(page.q('picture-why')).toBeNull()

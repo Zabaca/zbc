@@ -1177,7 +1177,7 @@ export function ConversationPane({ me, scope, convKey, fromClosed, refreshes, on
     const picture = begun.picture?.file
     const canCarryPicture = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.canPicture === true)
     if (picture !== undefined && !canCarryPicture) {
-      setCompose({ ...compose, notice: { tone: 'error', text: 'A picture can go in a Telegram chat only. Take it out, or reply in a Telegram chat. Nothing was sent.' } })
+      setCompose({ ...compose, notice: { tone: 'error', text: 'A picture can go in a Telegram chat or a text chat only. Take it out, or reply in one of those. Nothing was sent.' } })
       busy.current = false
       return
     }
