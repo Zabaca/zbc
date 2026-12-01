@@ -1553,7 +1553,8 @@ export class TextsStore extends TelegramStore {
 
   /**
    * The copy of a send that was already filed under its provisional key arrives with the phone's own id: that message takes it (and the phone's time), and nothing is stored. Matched by the repeat key the copy carries; failing
-   * that, by the same words in the same chat, filed as sent in the last ten minutes. True when a message took it.
+   * that, by the same words in the same chat, filed as sent in the last ten minutes. A copy that carries a file matches only a picture sent with words under it, and one without a file only a send of words (a picture
+   * with no words is never matched by its label: any picture he sent from his phone meanwhile reads the same). True when a message took it.
    */
   private givePhoneId(mailboxId: string, m: TextsMessage, key: string): boolean {
     const prefix = `${m.chatId}:sent:`
@@ -1566,12 +1567,15 @@ export class TextsStore extends TelegramStore {
     if (!found) {
       found = this.sql
         .exec(
-          `SELECT id FROM message WHERE mailbox_id = ?1 AND direction = 'out' AND substr(arrival_key, 1, length(?2)) = ?2 AND body = ?3 AND sender_date >= ?4 AND sender_date <= ?5 ORDER BY rowid LIMIT 1`,
+          `SELECT id FROM message WHERE mailbox_id = ?1 AND direction = 'out' AND substr(arrival_key, 1, length(?2)) = ?2 AND body = ?3 AND sender_date >= ?4 AND sender_date <= ?5
+              AND ((?6 = 1 AND attachments != '[]' AND body != ?7) OR (?6 = 0 AND attachments = '[]')) ORDER BY rowid LIMIT 1`,
           mailboxId,
           prefix,
           m.text,
           new Date(Date.parse(m.at) - 10 * 60_000).toISOString(),
           new Date(Date.parse(m.at) + 10 * 60_000).toISOString(),
+          m.file === undefined ? 0 : 1,
+          PICTURE_ALONE,
         )
         .toArray()[0]
     }
@@ -1601,22 +1605,25 @@ export class TextsStore extends TelegramStore {
 
   /**
    * Whether the phone's own copy of this claimed draft is held: a message of the owner's, in the same chat, with exactly its words, sent after the draft was claimed. Used only to refuse "it did not go out" when the
-   * copy is already here.
+   * copy is already here. A picture with no words reads as the phone's own copy of one does (`[Photo]`) and its copy must carry a file, so a picture that did go out is never answered "did not go out" and sent twice.
    */
   protected textsHoldsCopyOf(draft: { id: string; conversationId: string | null; body: string }): boolean {
     const owed = this.textsSendOwed(draft.id)
     if (!owed) return false
     const conversationId = draft.conversationId ?? (owed.to === null ? null : this.textConversationOfNumber(owed.to))
     if (conversationId === null) return false
+    const words = draft.body.trim()
+    const picture = owed.picture !== undefined
     return (
       this.sql
         .exec(
           `SELECT 1 FROM message WHERE conversation_id = ?1 AND direction = 'out' AND status = 'sent' AND arrival_key IS NOT NULL
-              AND body = ?2 AND coalesce(sent_at, created_at) >= ?3 AND id != ?4`,
+              AND body = ?2 AND coalesce(sent_at, created_at) >= ?3 AND id != ?4 AND (?5 = 0 OR attachments != '[]')`,
           conversationId,
-          draft.body.trim(),
+          picture && words === '' ? PICTURE_ALONE : words,
           new Date(Date.parse(owed.claimedAt) - SEND_CLOCK_SKEW_MS).toISOString(),
           draft.id,
+          picture ? 1 : 0,
         )
         .toArray()[0] !== undefined
     )

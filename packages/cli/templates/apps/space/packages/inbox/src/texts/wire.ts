@@ -47,7 +47,7 @@ export const TEXTS_SEND_MAX = 4_000
  */
 export const TEXTS_CAPTION_MAX = 1_024
 
-/** The most a picture the owner sends may weigh: 10 MB, the same as Telegram's (`TELEGRAM_PICTURE_MAX_BYTES`, which the inbox's send checks use for both). */
+/** The most a picture the owner sends may weigh: 10 MB, the same number as Telegram's (`TELEGRAM_PICTURE_MAX_BYTES`), written here as its own constant: the send checks use this one for a text and Telegram's for Telegram. */
 export const TEXTS_PICTURE_MAX_BYTES = 10 * 1024 * 1024
 
 /**

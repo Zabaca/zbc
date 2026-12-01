@@ -541,6 +541,75 @@ describe('the phone took it, or did not', () => {
   })
 })
 
+describe('a picture that went out is never answered "did not go out"', () => {
+  const copy = (over: Record<string, unknown> = {}) =>
+    message({
+      id: 'm88',
+      out: true,
+      text: '[Photo]',
+      at: '2026-10-20T12:10:00Z',
+      file: { kind: 'photo', size: 9, mime: 'image/png' },
+      ...over,
+    } as never)
+
+  test('a picture with no words, whose key-less copy is held (it reads "[Photo]"), refuses "it did not go out": the picture cannot go out twice', async () => {
+    const h = harness()
+    const { offered } = await pressed(h, { text: '' })
+    h.tick(TEXTS_PICTURE_IN_FLIGHT_MS + 1000)
+    await feed(h, push([person()], [copy()]))
+    const said = (await h.store.call('resolveSend', offered.messageId, false, OWNER_EMAIL)) as {
+      ok: boolean
+      status?: number
+      error?: string
+    }
+    expect(said.ok).toBe(false)
+    expect(said.status).toBe(409)
+    expect(said.error).toContain('did go out')
+    expect(messages(h, CHAT).map((m) => m.status)).toEqual(['sent', 'sending', 'sent'])
+  })
+
+  test('a words-only send is not taken for a picture that carries the same words, and a picture is not taken for words', async () => {
+    const h = harness()
+    const { offered } = await pressed(h, { text: 'look' })
+    h.tick(TEXTS_PICTURE_IN_FLIGHT_MS + 1000)
+    // a text of the same words with no file does not say the picture went out
+    await feed(h, push([person()], [message({ id: 'm5', out: true, text: 'look', at: '2026-10-20T12:10:00Z' })]))
+    const early = (await h.store.call('resolveSend', offered.messageId, false, OWNER_EMAIL)) as { ok: boolean }
+    expect(early.ok).toBe(true)
+  })
+
+  test('a key-less copy that carries a file is not given to a send of words that was filed under a provisional key; a captionless picture is never matched by its label', async () => {
+    const h = harness()
+    await oneToOne(h)
+    unwrap(await press(h, CHAT, { text: 'hi', files: [] }))
+    const sent = offeredSends((await work(h)).owed)[0] as OfferedSend
+    await outcomes(h, [{ kind: 'send', messageId: sent.messageId, ok: true, at: '2026-10-20T12:00:02Z' }])
+    const echo = await feed(h, push([person()], [copy({ text: 'hi', at: '2026-10-20T12:00:03Z' })]))
+    expect(echo).toMatchObject({ stored: 1, repeated: 0 })
+    expect(messages(h, CHAT).map((m) => m.arrival_key)).toEqual([
+      `${CHAT}:m1`,
+      `${CHAT}:sent:${sent.key}`,
+      `${CHAT}:m88`,
+    ])
+
+    const g = harness()
+    const { offered } = await pressed(g, { text: '' })
+    await outcomes(g, [{ kind: 'send', messageId: offered.messageId, ok: true, at: '2026-10-20T12:00:02Z' }])
+    const other = await feed(g, push([person()], [copy({ at: '2026-10-20T12:00:03Z' })]))
+    expect(other).toMatchObject({ stored: 1, repeated: 0 })
+    expect(messages(g, CHAT)[1]?.arrival_key).toBe(`${CHAT}:sent:${offered.key}`)
+  })
+
+  test("a captioned picture's key-less copy with its file is the send, and takes the phone's id", async () => {
+    const h = harness()
+    const { offered } = await pressed(h)
+    await outcomes(h, [{ kind: 'send', messageId: offered.messageId, ok: true, at: '2026-10-20T12:00:02Z' }])
+    const echo = await feed(h, push([person()], [copy({ text: CAPTION, at: '2026-10-20T12:00:03Z' })]))
+    expect(echo).toMatchObject({ stored: 0, repeated: 1 })
+    expect(messages(h, CHAT)[1]?.arrival_key).toBe(`${CHAT}:m88`)
+  })
+})
+
 describe('Claude and a picture', () => {
   async function refusedPictureDraft(h: H) {
     const { offered } = await pressed(h)
