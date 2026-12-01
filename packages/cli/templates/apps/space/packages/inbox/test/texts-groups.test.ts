@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { AGENT, asHttp, asker, harness, OWNER, TEXTS_BRIDGE } from '../test-support/harness'
+import { AGENT, asHttp, asker, harness, OWNER, ownerDraft, TEXTS_BRIDGE } from '../test-support/harness'
 import { OWNER_EMAIL } from '../test-support/owner'
 import { account, ELI, group, groupMessage, MINA, message, person, push } from '../test-support/texts'
 
@@ -455,6 +455,20 @@ describe('answering in a group', () => {
     expect(drafts[0]?.refusal).toContain('business sender’s chat cannot be answered')
   })
 
+  test('a send to a number the phone answered with a group is refused in words, and nothing is sent', async () => {
+    const h = harness()
+    await feed(h, push([person()], [message({ id: 'm1', at: EARLY })]))
+    const draft = unwrap((await ownerDraftTo(h, '+15555550199')) as never) as { id: string; rev: number }
+    unwrap(await h.space().send(await asker(OWNER), { key: KEY(7), draftId: draft.id, rev: draft.rev, through: null }))
+    const offered = offers((await work(h)).owed)[0]
+    expect(offered).toMatchObject({ to: '+15555550199' })
+    await outcomes(h, [
+      { kind: 'send', messageId: offered?.messageId, key: offered?.key, ok: false, reason: 'NUMBER_OPENED_A_GROUP' },
+    ])
+    const drafts = (await h.request(AGENT, 'GET', '/api/drafts')).json as { refusal?: string }[]
+    expect(drafts[0]?.refusal).toContain('group conversation, so nothing was sent')
+  })
+
   test('a business sender’s chat still has no reply box', async () => {
     const h = harness()
     await feed(
@@ -471,4 +485,9 @@ describe('answering in a group', () => {
     )
     expect(hist.threads[0]?.canReply).toBe(false)
   })
+})
+
+const ownerDraftTo = async (h: H, number: string) => ({
+  ok: true,
+  value: (await ownerDraft(h, { address: number, name: 'New Person', body: 'Hello', subject: '' })).json,
 })

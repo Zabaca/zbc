@@ -91,6 +91,7 @@ const TEXT_SEND_REFUSALS: Record<string, string> = {
   PHONE_REFUSED: 'The phone would not send it.',
   NO_SIM: 'The phone has no SIM to send from.',
   NUMBER_NOT_TEXTABLE: 'The phone would not open a conversation with that number.',
+  NUMBER_OPENED_A_GROUP: 'The phone answered that number with a group conversation, so nothing was sent.',
   UNKNOWN_CHAT: 'The phone does not know this chat.',
   BUSINESS_SENDER: 'A business sender’s chat cannot be answered by text from here.',
   LEFT_OUT: 'This chat is left out of the space, so nothing is sent into it.',
