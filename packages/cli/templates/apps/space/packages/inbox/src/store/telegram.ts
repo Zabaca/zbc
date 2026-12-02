@@ -31,6 +31,7 @@
  *
  * A group message is ADDRESSED to the owner (`message.telegram_to_me`) when Telegram marks it as mentioning them or it replies to one of their own messages. Only an addressed message
  * rings, shows Needs reply, and reopens a closed group: any other message in a closed group is filed closed too (so it does not reopen it), and in an open group it is an ordinary unread one.
+ * Except after the owner writes: their own message is filed closed, and a group closed with their words newest takes the next message open, addressed or not (ADR 0001 decision 41).
  *
  * ── NOTIFICATIONS, BY THE MAIL RULE ──────────────────────────────────────
  * A message stored by a LIVE push (`push.live`: the bridge's live drain, as against a first fill, a read-through or a catch-up) is put to the Telegram branch of the notification
@@ -164,7 +165,10 @@ interface Filing {
   conversations: Map<string, ConversationFound>
   /** A group's senders, once each per push. */
   senders: Map<string, { id: string; name: string }>
-  /** Whether a group's conversation is open as the messages filed so far leave it: a message not addressed to the owner must not reopen a closed group. */
+  /**
+   * Whether a group's conversation takes the next message open, as the messages filed so far leave it: open, or closed by nothing but the owner's own words (their newest message is
+   * newer than every close of another's). A message not addressed to the owner must not reopen a group the owner closed, but once they write in it the answers come in.
+   */
   openNow: Map<string, boolean>
   /** The messages this push stored, for the notification rule once their conversations are touched. */
   fresh: FreshMessage[]
@@ -556,7 +560,12 @@ export class TelegramStore extends ArrivalStore {
       conv = this.telegramConversation(f.mailboxId, chat, f.at)
       f.conversations.set(m.chatId, conv)
       if (chat.kind === 'group')
-        f.openNow.set(m.chatId, conv.isNew ? true : this.conversationState(conv.conversationId).open)
+        f.openNow.set(
+          m.chatId,
+          conv.isNew ||
+            this.conversationState(conv.conversationId).open ||
+            this.ownerSpokeSinceClose(conv.conversationId),
+        )
     }
     // A message in a group is filed under whoever wrote it; every other message under the chat's one identity.
     const who =
@@ -576,7 +585,8 @@ export class TelegramStore extends ArrivalStore {
       toMe: who.toMe,
       closedOnArrival: who.closed,
     })
-    if (chat.kind === 'group' && !m.out && !who.closed) f.openNow.set(m.chatId, true)
+    // A message from another that was filed open leaves the group open; the owner's own (filed closed, as every one of theirs is) leaves it taking the answers that follow.
+    if (chat.kind === 'group' && !who.closed) f.openNow.set(m.chatId, true)
     // The owner's own message from the stream may be the send the space is waiting on.
     if (m.out) this.adoptStreamCopy(conv.conversationId, m)
     f.fresh.push({ id, conv, chat, m, toMe: who.toMe === true })
@@ -630,6 +640,24 @@ export class TelegramStore extends ArrivalStore {
     const toMe =
       m.mentionsMe === true || (m.replyTo !== undefined && this.isOwnMessage(f.mailboxId, m.chatId, m.replyTo))
     return { identityId, from, toMe, closed: !toMe && f.openNow.get(m.chatId) === false }
+  }
+
+  /**
+   * Whether the owner wrote in this conversation after it was last closed: their newest message's closed stamp (filed closed with its own time) is newer than every other message's.
+   * A Close the owner makes after writing stamps the open messages later than their words, so the group goes quiet again; a group closed with nothing said since stays closed.
+   */
+  private ownerSpokeSinceClose(conversationId: string): boolean {
+    const r = this.sql
+      .exec(
+        `SELECT (SELECT max(closed_at) FROM message WHERE conversation_id = ?1 AND direction = 'out' AND closed_at IS NOT NULL) AS own,
+                (SELECT max(closed_at) FROM message WHERE conversation_id = ?1 AND direction = 'in' AND closed_at IS NOT NULL) AS shut`,
+        conversationId,
+      )
+      .toArray()[0]
+    const own = r ? textOrNull(r.own) : null
+    const shut = r ? textOrNull(r.shut) : null
+    // By the instant, not the text: Telegram's times and the store's clock are written with different precision.
+    return own !== null && (shut === null || Date.parse(own) > Date.parse(shut))
   }
 
   /** Whether the message `<chat>:<id>` is one of the owner's own: what a reply in a group names when it answers them. */

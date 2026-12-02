@@ -364,6 +364,58 @@ describe('a group rings, needs a reply and reopens only for a message to Tessa',
     expect(owed(h)).toHaveLength(1)
   })
 
+  test('a closed group he writes in takes the answers that follow, rings nothing for them, and his Close quiets it again', async () => {
+    const h = harness()
+    await send(h, push([group()], [groupMessage({ id: 1, sender: ANA })]))
+    const id = conversationOf(h, G)
+    await close(h, id)
+
+    // His own words are filed closed, as every one of his is: the group stays out of the Inbox until someone answers.
+    await send(
+      h,
+      live(
+        [group()],
+        [groupMessage({ id: 2, at: '2026-10-20T12:05:00.000Z', text: 'what did you think?', out: true })],
+      ),
+    )
+    expect((await queue(h, 'inbox')).rows).toEqual([])
+
+    // An answer that neither mentions him nor replies to him still comes in, because he spoke after the group was closed.
+    await send(
+      h,
+      live([group()], [groupMessage({ id: 3, at: '2026-10-20T12:06:00.000Z', sender: BEN, text: 'looks good' })]),
+    )
+    expect((await queue(h, 'inbox')).rows).toHaveLength(1)
+    expect(owed(h)).toEqual([])
+
+    // His Close after that is a Close like any: chatter stays out again.
+    h.tick(600_000)
+    await close(h, id)
+    await send(
+      h,
+      live([group()], [groupMessage({ id: 4, at: '2026-10-20T12:12:00.000Z', sender: BEN, text: 'anyone?' })]),
+    )
+    expect((await queue(h, 'inbox')).rows).toEqual([])
+    expect((await queue(h, 'closed')).rows).toHaveLength(1)
+  })
+
+  test('in one push, his words in a closed group open it to the answer after them', async () => {
+    const h = harness()
+    await send(h, push([group()], [groupMessage({ id: 1, sender: ANA })]))
+    await close(h, conversationOf(h, G))
+    await send(
+      h,
+      live(
+        [group()],
+        [
+          groupMessage({ id: 2, at: '2026-10-20T12:05:00.000Z', out: true }),
+          groupMessage({ id: 3, at: '2026-10-20T12:06:00.000Z', sender: BEN }),
+        ],
+      ),
+    )
+    expect((await queue(h, 'inbox')).rows).toHaveLength(1)
+  })
+
   test('chatter after a mention in an open group does not take the mention away, and his own reply does', async () => {
     const h = harness()
     await send(

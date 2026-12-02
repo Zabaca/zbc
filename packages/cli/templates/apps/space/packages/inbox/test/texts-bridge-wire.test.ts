@@ -11,7 +11,9 @@ import * as wireModule from '../src/texts/wire'
  */
 const bridge = join(import.meta.dir, '../../texts-bridge')
 const dir = join(bridge, 'testdata/wire')
-const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
+const files = readdirSync(dir)
+  .filter((f) => f.endsWith('.json'))
+  .sort()
 
 type Parsed = { ok: true; value: unknown } | { ok: false; error: string }
 type Parser = (raw: unknown) => Parsed
@@ -19,7 +21,8 @@ type Parser = (raw: unknown) => Parsed
 describe('the texts bridge restates the inbox wire contract', () => {
   test('the recorded requests exist', () => {
     expect(files.length).toBeGreaterThan(10)
-    for (const call of ['push', 'work', 'outcomes', 'status', 'events']) expect(files.some((f) => f.startsWith(`${call}-`))).toBe(true)
+    for (const call of ['push', 'work', 'outcomes', 'status', 'events'])
+      expect(files.some((f) => f.startsWith(`${call}-`))).toBe(true)
   })
 
   const wire = Promise.resolve(wireModule as unknown as Record<string, Parser | unknown>)
@@ -47,13 +50,16 @@ describe('the texts bridge restates the inbox wire contract', () => {
     })
   }
 
-  test('the push files hold every kind of chat the bridge describes, and the limits are the parser\'s own', async () => {
+  test("the push files hold every kind of chat the bridge describes, and the limits are the parser's own", async () => {
     const kinds = new Set<string>()
     for (const file of files.filter((f) => f.startsWith('push-'))) {
       for (const c of JSON.parse(readFileSync(join(dir, file), 'utf8')).chats) kinds.add(c.kind)
     }
     expect([...kinds].sort()).toEqual(['business', 'group', 'named-sender', 'person', 'short-code'])
-    const w = (await wire) as { LIMITS: { messagesPerPush: number; chatsPerPush: number; text: number; name: number }; TEXTS_FILL_DAYS: number }
+    const w = (await wire) as {
+      LIMITS: { messagesPerPush: number; chatsPerPush: number; text: number; name: number }
+      TEXTS_FILL_DAYS: number
+    }
     // the bounds the Go side builds its pushes under (space.go) are the parser's
     expect(w.LIMITS.messagesPerPush).toBe(500)
     expect(w.LIMITS.chatsPerPush).toBe(200)
@@ -62,7 +68,7 @@ describe('the texts bridge restates the inbox wire contract', () => {
     expect(w.TEXTS_FILL_DAYS).toBe(30)
   })
 
-  test('the pushes carry files of the kinds the bridge tells, a marker for a chat read again, and a refused file; and the limits the Go side restates are the parser\'s own', async () => {
+  test("the pushes carry files of the kinds the bridge tells, a marker for a chat read again, and a refused file; and the limits the Go side restates are the parser's own", async () => {
     const kinds = new Set<string>()
     let marker = false
     for (const file of files.filter((f) => f.startsWith('push-'))) {
@@ -95,7 +101,7 @@ describe('the texts bridge restates the inbox wire contract', () => {
     expect(goNumber('maxSendText')).toBe(w.TEXTS_SEND_MAX as number)
   })
 
-  test('the bridge says it marks reads, tells the space what the phone shows read, and reports the marks the owner\'s opening owed', () => {
+  test("the bridge says it marks reads, tells the space what the phone shows read, and reports the marks the owner's opening owed", () => {
     const heartbeat = JSON.parse(readFileSync(join(dir, 'work-heartbeat.json'), 'utf8'))
     expect(heartbeat.reads).toBe(true)
     const told = JSON.parse(readFileSync(join(dir, 'events-reads.json'), 'utf8'))
