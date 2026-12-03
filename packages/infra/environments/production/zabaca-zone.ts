@@ -85,6 +85,8 @@ export default cloudflareZoneModule.instance({
       { type: 'AAAA', name: 'games.zabaca.com', content: '100::', proxied: true },
       // Zabaca/croft's website and docs (a Worker routed on this host).
       { type: 'AAAA', name: 'croft.zabaca.com', content: '100::', proxied: true },
+      // Zabaca/investment's private sleeve dashboard (a Worker routed on this host, behind Access).
+      { type: 'AAAA', name: 'investment.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'ceo.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'crux.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'ledger.zabaca.com', content: '100::', proxied: true },
