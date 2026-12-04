@@ -174,6 +174,8 @@ export interface ListedPerson extends PersonRow {
   clients: ClientRef[]
   /** The Client the inbox only suggests, for a person with none linked: the dashed pill. Display only; confirming it is the inbox's Link. */
   suggestedClient: ClientRef | null
+  /** In the Drafts view, when the earliest draft on this person's conversations that is scheduled is to be sent (epoch ms); ABSENT when none is scheduled and in every other view. */
+  scheduledAt?: number
   /** How many drafts wait on this person's conversations in this view (Claude's, the assistant's, the owner's own): what the Drafts view of the menu keeps a row for. */
   drafts: number
   /** The row is a Telegram group (one row under its own name; the words are the newest message, named by who wrote it) or a channel, null for everyone else. */

@@ -55,6 +55,7 @@ import { PhonePane } from './PhonePane'
 import { useSwitches } from './switches'
 import { callPath, conversationKey, conversationPath, draftIdAt, draftPath, follow, inboxPath, tabNameOf, tabPathOf } from './route'
 import { postView, READ_HELD_MS } from './views'
+import { whenWords } from './invite'
 
 /** Fewest characters a search is sent for: one letter finds half the inbox. */
 export const SEARCH_MIN = 2
@@ -130,7 +131,7 @@ function Lead({ row }: { row: ListedRow }) {
   )
 }
 
-function Row({ row, scope, now, on, go }: { row: ListedRow; scope: Scope; now: number; on: boolean; go(path: string): void }) {
+function Row({ row, scope, now, zone, on, go }: { row: ListedRow; scope: Scope; now: number; zone: string; on: boolean; go(path: string): void }) {
   const subject = row.type === 'person' ? newestSubject(row) : null
   const breakdown = row.unread > 0 ? unreadBreakdown(row) : ''
   const shared = row.type === 'person' && row.sharedWith.length > 0 ? row.sharedWith : null
@@ -195,6 +196,11 @@ function Row({ row, scope, now, on, go }: { row: ListedRow; scope: Scope; now: n
                 {row.drafts === 1 ? 'Draft waiting' : `${row.drafts} drafts waiting`}
               </span>
             )}
+            {row.type === 'person' && row.scheduledAt !== undefined && (
+              <span className="kindtag" data-testid="scheduled-tag">
+                Sends {whenWords(row.scheduledAt, zone)}
+              </span>
+            )}
             {row.unread > 0 && (
               <span className="pill accent" title={breakdown} aria-label={`${row.unread} new: ${breakdown}`} data-testid="unread">
                 {row.unread} new
@@ -220,7 +226,7 @@ const LOOSE_KIND = { email: 'Email draft', sms: 'Text draft', manual: 'Direct me
  * A draft that sits on no conversation (a first email to a new address, a first LinkedIn message to a new contact), under the Drafts view's "Not on a conversation yet": a row that opens its own
  * page at `/inbox/draft/<id>`, where the card has every action a draft in a conversation has.
  */
-function LooseRow({ draft, now, on, go }: { draft: LooseDraft; now: number; on: boolean; go(path: string): void }) {
+function LooseRow({ draft, now, zone, on, go }: { draft: LooseDraft; now: number; zone: string; on: boolean; go(path: string): void }) {
   const path = draftPath(draft.id)
   return (
     <li>
@@ -242,6 +248,11 @@ function LooseRow({ draft, now, on, go }: { draft: LooseDraft; now: number; on: 
           <span className="row-badges">
             <span className="kindtag">{draft.stuck ? 'Not confirmed as sent' : DRAFT_BY[draft.author]}</span>
             {draft.kind != null && <span className="kindtag">{LOOSE_KIND[draft.kind]}</span>}
+            {draft.scheduled !== undefined && (
+              <span className="kindtag" data-testid="scheduled-tag">
+                Sends {whenWords(draft.scheduled.at, zone)}
+              </span>
+            )}
           </span>
         </span>
       </a>
@@ -530,14 +541,14 @@ export function ConversationsScreen(p: ScreenProps) {
                     </h2>
                     <ul className="rows">
                       {loose.map((d) => (
-                        <LooseRow key={d.id} draft={d} now={now} on={d.id === p.selectedDraft} go={p.go} />
+                        <LooseRow key={d.id} draft={d} now={now} zone={me.company.timeZone} on={d.id === p.selectedDraft} go={p.go} />
                       ))}
                     </ul>
                   </section>
                 )}
                 <ul className="rows" data-testid="rows">
                   {rows.map((r) => (
-                    <Row key={r.key} row={r} scope={scope} now={now} on={r.key === p.selected} go={p.go} />
+                    <Row key={r.key} row={r} scope={scope} now={now} zone={me.company.timeZone} on={r.key === p.selected} go={p.go} />
                   ))}
                 </ul>
                 {mail && answer?.more && answer.floor && p.onLoadOlder && <LoadOlder busy={p.loadingOlder === true} onLoad={p.onLoadOlder} />}
@@ -737,7 +748,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   // The Inbox: a draft, a new email, or a person's emails. Meet: a call or the Phone is a screen of its own; every other key is a channel or a direct message.
   const detail = mail
     ? draftId !== null
-      ? <DraftPane key={draftId} draftId={draftId} refreshes={refreshes} onChanged={listAgain} go={go} replace={replace} />
+      ? <DraftPane key={draftId} draftId={draftId} refreshes={refreshes} onChanged={listAgain} go={go} replace={replace} zone={me.company.timeZone} />
       : selected === null
         ? undefined
         : selected === NEW_EMAIL

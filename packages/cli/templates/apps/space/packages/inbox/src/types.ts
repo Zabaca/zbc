@@ -23,6 +23,9 @@ export const SEND_NAMES_NO_TEXT =
  */
 export const SEND_FIELDS = ['rev', 'through', 'instruction', 'picture'] as const
 
+/** What a scheduled send names: the send's own fields, and the time to make it at (`at`, a full ISO time with its offset). Nothing else rides along: the words and recipients are the stored draft's. */
+export const SCHEDULE_FIELDS = [...SEND_FIELDS, 'at'] as const
+
 /** An instruction is Claude's record of what the owner told it, so it can ride only on Claude's send. */
 export const ONLY_CLAUDE_CARRIES_INSTRUCTION = 'Only Claude’s send carries an instruction.'
 
@@ -268,6 +271,13 @@ export interface MessageRow {
   sendingOnPhone?: true
   /** On a draft the texts bridge can send (an `sms` draft in a one-to-one text chat, or to a number with no conversation, where the texts mailbox exists): true. Absent otherwise. Set like `sendingOnPhone`, never stored. */
   textable?: true
+  /** On a Telegram draft to a person the owner has no one-to-one chat with here (they share only a group) that the bridge may open a chat for: true. Absent otherwise. Set like `textable`, never stored. */
+  telegramOpens?: true
+  /**
+   * On a draft that waits for a time to be sent at (scheduled by the owner, or by Claude on the owner's instruction): when (ISO) and whose schedule it is. Absent otherwise. Read from the draft's `send-at:` setting row (src/store/schedule.ts),
+   * so it is on every read of the draft and gone once the draft is claimed, held or cancelled.
+   */
+  scheduledSend?: { at: string; by: 'owner' | 'claude' | 'person' }
   /**
    * What Cloudflare reported of this message's recipients, when it is a message the inbox sent as a Cloudflare mailbox and a report has come in (src/delivery.ts).
    * Absent otherwise, and on every read that does not ask the store for it.

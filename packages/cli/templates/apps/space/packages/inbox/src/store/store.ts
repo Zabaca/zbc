@@ -117,6 +117,7 @@ import {
   ownsItsStamps,
 } from './kinds'
 import { mailboxesOfPerson, peopleOnMailbox, personKey, putPeople, settleMailboxPeople as settlePeople } from './people'
+import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } from './schedule'
 import type { InboxSql } from './schema'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 
@@ -236,7 +237,8 @@ export const messageSelect = (owner: string): string => `
          m.attachments, m.labels, m.instruction_text, m.instruction_where, m.instruction_at, m.raw_key,
          m.edited_at, m.deleted_at, m.calendar,
          i.kind, i.address, i.contact_id, c.name AS contact_name,
-         CASE WHEN m.direction = 'out' AND m.status = 'draft' THEN (SELECT value FROM setting WHERE key = 'telegram-send-failed:' || m.id) END AS send_refusal,
+         CASE WHEN m.direction = 'out' AND m.status = 'draft' THEN (SELECT value FROM setting WHERE key = '${SEND_NOTE_PREFIX}' || m.id) END AS send_refusal,
+         CASE WHEN m.direction = 'out' AND m.status = 'draft' THEN (SELECT value FROM setting WHERE key = '${SCHEDULE_PREFIX}' || m.id) END AS scheduled_send,
          CASE WHEN m.direction = 'out' AND m.status IN ${PENDING} THEN COALESCE((SELECT value FROM setting WHERE key = '${CC_STATE_PREFIX}' || m.id), '') END AS cc_state,
          CASE WHEN m.direction = 'out' THEN cf.address END AS sent_from,
          CASE WHEN m.direction = 'out' AND m.status IN ${PENDING} THEN sf.address END AS sends_from_address,
@@ -271,6 +273,14 @@ function pictureOf(r: Row): { picture: NonNullable<MessageRow['picture']> } | Re
   const tg = file?.tg
   if (!file || !tg || tg.kind !== 'photo' || tg.copy !== 'kept' || typeof tg.sha256 !== 'string') return {}
   return { picture: { type: file.mimeType ?? '', size: file.size, fingerprint: tg.sha256 } }
+}
+
+/** The schedule a draft's `send-at:` row holds, as the row of the draft carries it: when, and whose. Nothing for a draft with none (or a row that cannot be read). */
+function scheduledOf(
+  value: unknown,
+): { scheduledSend: NonNullable<MessageRow['scheduledSend']> } | Record<string, never> {
+  const held = parseSchedule(value)
+  return held === null ? {} : { scheduledSend: { at: held.at, by: held.by } }
 }
 
 export function messageRow(r: Row): MessageRow {
@@ -316,6 +326,7 @@ export function messageRow(r: Row): MessageRow {
     ...(typeof r.edited_at === 'string' && { editedAt: r.edited_at }),
     ...(typeof r.deleted_at === 'string' && { deletedAt: r.deleted_at }),
     ...(typeof r.send_refusal === 'string' && { refusal: r.send_refusal }),
+    ...scheduledOf(r.scheduled_send),
     ...(typeof r.cc_state === 'string' && ccFacts(ccStateRead(r.cc_state, text(r.cc_header)))),
     ...(typeof r.sent_from === 'string' && { sentFrom: r.sent_from }),
     ...(typeof r.sends_from_address === 'string' && {
@@ -2963,10 +2974,28 @@ export class Inbox {
         this.sql.exec(`UPDATE message SET attachments = '[]', raw_key = NULL WHERE id = ?1`, id)
         this.releasePicture(before.rawKey)
       }
+      this.endScheduleOnEdit(id)
       const after = this.message(id) as MessageRow
       this.audit(actor, 'draft.update', `message:${id}`, before, after)
       return ok(after)
     })
+  }
+
+  /**
+   * An edit of a draft ends its schedule: the words it was scheduled with are gone, and a send at the time would name a revision that has moved. The card says so (the note a refused send leaves), so a schedule that vanishes is
+   * never a surprise, and the person schedules the draft as it now stands. Run inside the edit's transaction, before the audit entry, so it adds no entry of its own to a draft's record (Claude's own edit, which leaves its
+   * instruction standing, stays one entry).
+   */
+  protected endScheduleOnEdit(id: string): void {
+    const ended = this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`).rowsWritten
+    if (ended === 0) return
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, 'schedule')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      `${SEND_NOTE_PREFIX}${id}`,
+      'The schedule was cancelled because the draft was changed. Schedule it again as it now stands.',
+      this.now(),
+    )
   }
 
   /**
@@ -2984,6 +3013,13 @@ export class Inbox {
       this.sql.exec(`DELETE FROM message WHERE id = ?1`, id)
       this.sql.exec(`DELETE FROM draft_chat WHERE draft_id = ?1`, id)
       this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${CC_STATE_PREFIX}${id}`)
+      // A send held for a time goes with the draft it was for.
+      this.sql.exec(
+        `DELETE FROM setting WHERE key IN (?1, ?2, ?3)`,
+        `${SCHEDULE_PREFIX}${id}`,
+        `${SEND_NOTE_PREFIX}${id}`,
+        `${SEND_WATCH_PREFIX}${id}`,
+      )
       // The picture a Telegram draft carries goes with it (the object is deleted by the sweep).
       this.releasePicture(before.rawKey)
       this.tombstone(before.sourceRef, actor)
@@ -3034,6 +3070,8 @@ export class Inbox {
         )
       }
       const conversationId = this.fileSent(id, before, at, actor)
+      // A draft sent by hand has no send left to wait for a time.
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`)
       this.audit(actor, 'message.mark-sent', `message:${id}`, before, this.message(id))
       this.touchConversation(conversationId)
       return ok(this.message(id) as MessageRow)

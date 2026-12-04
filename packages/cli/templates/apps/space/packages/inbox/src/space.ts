@@ -70,6 +70,7 @@ import {
   type InboxReadMark,
   type InboxReadResult,
   type InboxReopenResult,
+  type InboxScheduleRequest,
   type InboxScope,
   type InboxSearch,
   type InboxSend,
@@ -778,7 +779,8 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
     contactId: d.contactId,
     toName: d.contactName,
     // A draft in a texts group is to the group's own contact, whose address is no number and no one's to copy: it is named, and says nothing of where it goes ("" and a text kind).
-    to: d.kind === 'email' ? (normalizeAddress(d.address) ?? d.address) : isTextGroupAddress(d.address) ? '' : d.address,
+    to:
+      d.kind === 'email' ? (normalizeAddress(d.address) ?? d.address) : isTextGroupAddress(d.address) ? '' : d.address,
     cc: await copiedTo(d.cc, nameOf),
     subject: d.subject,
     text: d.body,
@@ -788,6 +790,8 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
     stuck: d.status === 'sending' && d.sendingOnTelegram !== true && d.sendingOnPhone !== true,
     ...((d.sendingOnTelegram === true || d.sendingOnPhone === true) && { sending: true }),
     ...(d.textable === true && { canText: true as const }),
+    ...(d.telegramOpens === true && { canTelegram: true as const }),
+    ...(d.scheduledSend !== undefined && { scheduled: { at: ms(d.scheduledSend.at), by: d.scheduledSend.by } }),
     at: ms(d.createdAt),
     why: d.why,
     editedBy: draftEditedBy(d.createdBy, d.updatedBy, d.rev),
@@ -847,6 +851,42 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
       const saved = await store.call('updateDraft', patch.id, patch.patch, actor)
       if (!saved.ok) return outcomeOf(saved)
       return answered(await draftOf(saved.value, namesFrom(mail)))
+    })
+  }
+
+  /**
+   * "Send later": hold a draft's send for a time, as the person who asks (the owner, or a person of the install on the mailboxes they are on). The store plans the send now with every check a send has and stores what it will
+   * name (`MailStore.scheduleSend`); the space makes the send itself at the time. Nothing is sent now and the draft is not changed. The time arrives as epoch milliseconds and goes to the store as the full ISO time it asks for.
+   */
+  async function scheduleSend(asker: SignedIn, schedule: InboxScheduleRequest): Promise<SpaceReply<InboxDraft>> {
+    return asPerson(asker, async ({ actor, scope: mail }) => {
+      if (!isRecord(schedule) || typeof schedule.draftId !== 'string' || !ID.test(schedule.draftId))
+        return refused('not-found', 'No such message.')
+      if (!isCount(schedule.rev)) return BAD('Say which version of the draft you were shown (rev).')
+      if (schedule.through !== null && !isCount(schedule.through))
+        return BAD('Say how far into the conversation you read (through), or null for a draft on none.')
+      if (typeof schedule.at !== 'number' || !Number.isFinite(schedule.at)) return BAD('Say when to send it (at).')
+      if (!(await seesMessage(deps, mail, schedule.draftId))) return refused('not-found', 'No such message.')
+      const at = new Date(schedule.at)
+      if (Number.isNaN(at.getTime())) return BAD('Say when to send it (at).')
+      const saved = await store.call(
+        'scheduleSend',
+        schedule.draftId,
+        { rev: schedule.rev, through: schedule.through },
+        actor,
+        at.toISOString(),
+      )
+      return saved.ok ? answered(await draftOf(saved.value, namesFrom(mail))) : outcomeOf(saved)
+    })
+  }
+
+  /** Take a draft's schedule off, as the person who asks. The draft is as it was, and waits for Send. */
+  async function cancelSchedule(asker: SignedIn, draftId: string): Promise<SpaceReply<InboxDraft>> {
+    return asPerson(asker, async ({ actor, scope: mail }) => {
+      if (typeof draftId !== 'string' || !ID.test(draftId)) return refused('not-found', 'No such message.')
+      if (!(await seesMessage(deps, mail, draftId))) return refused('not-found', 'No such message.')
+      const done = await store.call('cancelScheduledSend', draftId, actor)
+      return done.ok ? answered(await draftOf(done.value, namesFrom(mail))) : outcomeOf(done)
     })
   }
 
@@ -1275,6 +1315,8 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
     drafts,
     draftAt,
     send,
+    scheduleSend,
+    cancelSchedule,
     editDraft,
     putDraftPicture,
     resolveSend,

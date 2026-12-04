@@ -1,5 +1,6 @@
 import { onlyOwnerNotifications } from '../owner-words'
 import { canSee, type MailScope } from '../queue'
+import type { HeldSend } from '../scheduled-sends'
 import type { DeviceWithKeys, MailStore, OwedNotification } from '../store/mail'
 import { personKey } from '../store/people'
 import { fail, ok, type Result } from '../store/store'
@@ -17,6 +18,7 @@ import {
   bookingPayload,
   COLLAPSE_AFTER,
   fresh,
+  heldSendPayload,
   leadPayload,
   messagePayload,
   NOTIFY_WINDOW_S,
@@ -176,6 +178,23 @@ export class Notifications {
     const payload = leadPayload(lead)
     for (const device of devices) await this.deliverTo(key, device, payload)
     console.log(`notify: lead ${lead.leadId} handed to ${devices.length} device(s)`)
+    return { handed: devices.length }
+  }
+
+  /**
+   * A scheduled send that was held and not made (src/scheduled-sends.ts), told now to the devices of the person it was scheduled by (the owner, for a send Claude scheduled), if they may see the mailbox it goes from: not through
+   * the owed marks, which are a message's. Answers how many devices were handed it. With no key nothing is sent. The draft's note is on its card either way.
+   */
+  async notifyHeldSend(held: HeldSend): Promise<{ handed: number }> {
+    const key = this.ports.key
+    if (!key) return { handed: 0 }
+    const scope = this.ports.store.mailScope(held.forActor)
+    const devices = this.ports.store
+      .deviceKeys()
+      .filter((d) => d.owner === personKey(held.forActor) && canSee(scope, held.mailboxId))
+    const payload = heldSendPayload(held)
+    for (const device of devices) await this.deliverTo(key, device, payload)
+    console.log(`notify: a held send of ${held.draftId} handed to ${devices.length} device(s)`)
     return { handed: devices.length }
   }
 

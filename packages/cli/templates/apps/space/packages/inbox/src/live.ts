@@ -23,6 +23,9 @@ export const CHANGING_CALLS = [
   'markSent',
   'unmarkSent',
   'importOutbox',
+  // a draft's send held for a time, or taken off one (the card shows the time)
+  'scheduleSend',
+  'cancelScheduledSend',
   // the Mailroom: close, reopen and read marks, mailboxes, drafts, sending
   'changeConversation',
   'connectMailbox',

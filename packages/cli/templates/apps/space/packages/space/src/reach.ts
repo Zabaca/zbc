@@ -398,7 +398,9 @@ export function isInboxDraft(d: unknown): d is InboxDraft {
     (d.refusal === undefined || isText(d.refusal)) &&
     (d.picture === undefined || (isRecord(d.picture) && isText(d.picture.type) && isCount(d.picture.size))) &&
     (d.sending === undefined || typeof d.sending === 'boolean') &&
-    (d.sendsFrom === undefined || isSendsFrom(d.sendsFrom))
+    (d.sendsFrom === undefined || isSendsFrom(d.sendsFrom)) &&
+    (d.canTelegram === undefined || d.canTelegram === true) &&
+    (d.scheduled === undefined || (isRecord(d.scheduled) && isCount(d.scheduled.at) && (d.scheduled.by === 'owner' || d.scheduled.by === 'claude' || d.scheduled.by === 'person')))
   )
 }
 

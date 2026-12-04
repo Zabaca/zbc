@@ -80,6 +80,8 @@ import {
   SEND_IN_FLIGHT_MS,
   SEND_RETRY_FOR_MS,
   TELEGRAM_COPIED_KINDS,
+  TELEGRAM_NEW_CHAT_WINDOW_MS,
+  TELEGRAM_NEW_CHATS_PER_DAY,
   TELEGRAM_PICTURE_TYPES,
   TELEGRAM_SERVICE_CHAT,
   TELEGRAM_SMALL_FILE_MAX_BYTES,
@@ -98,6 +100,7 @@ import {
 } from '../types'
 import { classifyAddress } from './address'
 import { ArrivalStore } from './arrival'
+import { SEND_NOTE_PREFIX } from './schedule'
 import { CHANGED_SINCE_SHOWN, fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
 
 /** How often the bridge's work requests may write the "checked in" stamp: at most once a minute. */
@@ -133,7 +136,16 @@ export const READ_OWED_PREFIX = 'telegram-read-owed:'
 export const SEND_OWED_PREFIX = 'telegram-send:'
 
 /** `telegram-send-failed:<message id>`: why Telegram would not take a send, in words, kept on the draft that went back to being one so the person sees it. Deleted when the draft is sent again. */
-export const SEND_FAILED_PREFIX = 'telegram-send-failed:'
+export const SEND_FAILED_PREFIX = SEND_NOTE_PREFIX
+
+/**
+ * `telegram-open:<message id>`: the time a draft was claimed as the FIRST message to a person with no one-to-one chat (`TELEGRAM_NEW_CHATS_PER_DAY` is counted over these, in a rolling `TELEGRAM_NEW_CHAT_WINDOW_MS`). Deleted again
+ * when the claim is undone before anything reached Telegram, and pruned once it is older than the window. No table and no column, so no migration.
+ */
+export const OPEN_CHAT_PREFIX = 'telegram-open:'
+
+/** The bridge's own answers to a send that never reached Telegram: the claim gives its place in the day's new chats back. Everything else Telegram said counts (a flood answer above all). */
+const NEVER_REACHED_TELEGRAM: ReadonlySet<string> = new Set(['USER_NOT_KNOWN', 'UNKNOWN_CHAT', 'NOT_CARRIED'])
 
 /**
  * The timing of a send is `src/telegram/wire.ts`'s (`SEND_RETRY_FOR_MS`, `SEND_IN_FLIGHT_MS`): offered for five minutes from the first offer (a repeat under the same random id inside this time is safe:
@@ -194,6 +206,9 @@ interface ConversationFound {
 
 const collapse = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
+/** A person's Telegram user id as the wire spells it: digits, never a group's or a channel's (those start with `-`). */
+const PERSON_ID = /^[1-9][0-9]{0,18}$/
+
 /** The Telegram chat a conversation is, and the account's mailbox it is in. */
 export interface TelegramChatFacts {
   mailboxId: string
@@ -202,6 +217,8 @@ export interface TelegramChatFacts {
   chatId: string
   /** `user`, `bot`, `group` or `channel`; null for a conversation made before groups were carried. */
   kind: string | null
+  /** True for the first message to a person with no one-to-one chat in the space: the chat does not exist yet, and the send opens it (`telegramOpeningOf`). Absent for a chat the conversation already is. */
+  opening?: true
 }
 
 /** A picture a Telegram draft carries: its type by its first bytes, its length and the SHA-256 of its bytes (its fingerprint, lowercase hex). */
@@ -232,6 +249,8 @@ export interface OwedSend {
   offeredAt: string | null
   /** Only on a send that goes out as a photo: the picture, as it was when the draft was claimed (a claimed draft cannot be edited, so this is also what the bucket holds). */
   picture?: PictureFacts
+  /** Only on the first message to a person with no one-to-one chat in the space: the bridge opens the chat (`TelegramOwed` `open`), and the sent message is filed in a conversation made for it. */
+  open?: true
 }
 
 /** The row that owes a file: the chat and message to download and what kind it is; null for anything that is not that. */
@@ -298,6 +317,12 @@ const SEND_REFUSALS: Record<string, string> = {
   MESSAGE_EMPTY: 'There was nothing to send.',
   NO_RANDOM_ID: 'The bridge could not make this send. Nothing was sent.',
   UNKNOWN_CHAT: 'The bridge does not know this chat.',
+  // A first message to someone with no chat yet. The bridge opens that chat only for a person it has already seen (a message of theirs in a group) and never looks anyone up.
+  USER_NOT_KNOWN:
+    'The Telegram bridge has not seen this person since it last started, so it cannot start a chat with them. Wait until they write in a group you share, or send it yourself in Telegram and press Mark sent.',
+  PEER_FLOOD:
+    'Telegram is limiting new chats from your account, as it does when an account writes first to many people. Nothing was sent. Wait a day, and send it yourself in Telegram if it cannot wait.',
+  USER_RESTRICTED: 'Telegram has restricted this account from writing to people first. Nothing was sent.',
   GAVE_UP: 'The bridge tried and Telegram would not take it.',
   // A picture. The codes are Telegram's documented answers to a photo; which ones a real send meets is the hand test.
   CHAT_SEND_PHOTOS_FORBIDDEN: 'This group does not allow pictures.',
@@ -1355,6 +1380,78 @@ export class TelegramStore extends ArrivalStore {
       : null
   }
 
+  /**
+   * Where the FIRST message to a person goes when the draft is on no conversation: a Telegram draft to someone the owner shares only a group with (their identity was made from a message of theirs in a group), who has no
+   * one-to-one chat in the space. Either `chat` (the chat the send will open: the person's user id, in the Telegram mailbox) or `why`, the plain sentence that says why this draft cannot be sent that way and what the owner can do. Null
+   * for a draft that is not a Telegram message on no conversation. One person per draft, never a group or a channel (their ids start with `-`, and their identity says which they are), never a bot, never someone the owner
+   * already has a chat with (the reply goes on that chat, where what they wrote is read first), never Telegram's service chat or the owner's own.
+   */
+  protected telegramOpeningOf(msg: MessageRow): { chat: TelegramChatFacts } | { why: string } | null {
+    if (msg.direction !== 'out' || msg.conversationId !== null || msg.kind !== 'telegram') return null
+    const mailbox = this.sql
+      .exec(`SELECT id, address FROM mailbox WHERE kind = 'telegram' ORDER BY rowid LIMIT 1`)
+      .toArray()[0]
+    if (!mailbox) {
+      return {
+        why: 'There is no Telegram account connected here, so nothing was sent. Send it yourself in Telegram, then press Mark sent.',
+      }
+    }
+    const person = this.sql
+      .exec(
+        `SELECT tp.bot AS bot, tp.chat AS chat FROM identity i JOIN telegram_person tp ON tp.identity_id = i.id
+          WHERE i.kind = 'telegram' AND i.address = ?1`,
+        msg.address,
+      )
+      .toArray()[0]
+    if (!PERSON_ID.test(msg.address) || !person || person.chat !== null) {
+      return {
+        why: 'A Telegram message goes to one person, or in the chat it answers, and this draft is on neither (a group or a channel is answered in its own chat). Send it yourself in Telegram, then press Mark sent.',
+      }
+    }
+    if (Number(person.bot) === 1) {
+      return {
+        why: 'A bot is written to in its own chat, and the space does not start one. Send it yourself in Telegram, then press Mark sent.',
+      }
+    }
+    const account = text(mailbox.address)
+    if (!this.telegramMaySendTo(msg.address, account)) {
+      return { why: 'The inbox never writes to Telegram’s own service chat or to your Saved Messages.' }
+    }
+    const held = this.sql
+      .exec(`SELECT 1 FROM conversation WHERE mailbox_id = ?1 AND telegram_chat_id = ?2`, text(mailbox.id), msg.address)
+      .toArray()[0]
+    if (held) {
+      return {
+        why: `${msg.contactName} already has a chat with you here, and a message to them goes in that chat, where what they wrote is read first. Write it there, or send it yourself in Telegram and press Mark sent. Nothing was sent.`,
+      }
+    }
+    return { chat: { mailboxId: text(mailbox.id), account, chatId: msg.address, kind: null, opening: true } }
+  }
+
+  /** How many first messages to people with no chat were claimed in the last `TELEGRAM_NEW_CHAT_WINDOW_MS`, and when the oldest of them stops counting (null when none counts). */
+  protected newChatsOpened(): { n: number; frees: string | null } {
+    const since = new Date(this.ports.now().getTime() - TELEGRAM_NEW_CHAT_WINDOW_MS).toISOString()
+    const r = this.sql
+      .exec(
+        `SELECT count(*) AS n, min(value) AS oldest FROM setting WHERE key LIKE ?1 AND value > ?2`,
+        `${OPEN_CHAT_PREFIX}%`,
+        since,
+      )
+      .one()
+    const oldest = textOrNull(r.oldest)
+    return {
+      n: Number(r.n),
+      frees: oldest === null ? null : new Date(Date.parse(oldest) + TELEGRAM_NEW_CHAT_WINDOW_MS).toISOString(),
+    }
+  }
+
+  /** The refusal that says the day's new chats are used up (a plain sentence naming the limit), or null while there is room. */
+  protected newChatsRefusal(): string | null {
+    const { n } = this.newChatsOpened()
+    if (n < TELEGRAM_NEW_CHATS_PER_DAY) return null
+    return `The space has already started ${TELEGRAM_NEW_CHATS_PER_DAY} new Telegram chats in the last day, which is as many as it starts for you: Telegram limits an account that writes first to many people. Nothing was sent. Try again tomorrow, or send it yourself in Telegram and press Mark sent.`
+  }
+
   /** The picture a draft carries, as it stands: a kept photo under the draft's own key with its fingerprint. Null for a draft with none (or one whose entry is not that). */
   protected pictureOfDraft(msg: MessageRow): PictureFacts | null {
     const file = msg.attachments[0]
@@ -1420,6 +1517,7 @@ export class TelegramStore extends ArrivalStore {
       const planned = this.planDraftPicture(id, rev, actor)
       if (!planned.ok) return planned
       this.namePicture(id, picture)
+      this.endScheduleOnEdit(id)
       this.sql.exec(
         `UPDATE message SET rev = rev + 1, updated_at = ?2, updated_by = ?3 WHERE id = ?1`,
         id,
@@ -1462,6 +1560,11 @@ export class TelegramStore extends ArrivalStore {
 
   /** A draft as read, with `sendingOnTelegram` set on a Telegram send that is still going out. */
   private withSendState(m: MessageRow): MessageRow {
+    // A draft to someone with no chat yet can be sent where the first message may open one: the card then offers Send.
+    if (m.status === 'draft' && m.kind === 'telegram' && m.conversationId === null) {
+      const opening = this.telegramOpeningOf(m)
+      return opening !== null && 'chat' in opening ? { ...m, telegramOpens: true } : m
+    }
     if (m.status !== 'sending' || m.kind !== 'telegram') return m
     const owed = this.telegramSendOwed(m.id)
     return owed && this.telegramSendWaiting(owed) ? { ...m, sendingOnTelegram: true } : m
@@ -1482,7 +1585,13 @@ export class TelegramStore extends ArrivalStore {
    * A draft has been claimed for sending (`MailStore.claimSend`, inside its transaction): owe the bridge the message, under a random id made now and kept with it. Telegram stores a message sent twice
    * with one random id once, which is the only reason the same offer may be made again. A fresh claim drops the note about an earlier refusal.
    */
-  protected oweTelegramSend(messageId: string, chatId: string, by: string, picture: PictureFacts | null = null): void {
+  protected oweTelegramSend(
+    messageId: string,
+    chatId: string,
+    by: string,
+    picture: PictureFacts | null = null,
+    opening = false,
+  ): void {
     const at = this.now()
     const owed: OwedSend = {
       randomId: newRandomId(),
@@ -1491,6 +1600,19 @@ export class TelegramStore extends ArrivalStore {
       claimedAt: at,
       offeredAt: null,
       ...(picture && { picture: { type: picture.type, size: picture.size, sha256: picture.sha256 } }),
+      ...(opening && { open: true as const }),
+    }
+    if (opening) {
+      // One place in the day's new chats, taken with the claim (and given back if nothing reaches Telegram). Rows past the window are pruned here, so the table never grows.
+      const since = new Date(this.ports.now().getTime() - TELEGRAM_NEW_CHAT_WINDOW_MS).toISOString()
+      this.sql.exec(`DELETE FROM setting WHERE key LIKE ?1 AND value <= ?2`, `${OPEN_CHAT_PREFIX}%`, since)
+      this.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        `${OPEN_CHAT_PREFIX}${messageId}`,
+        at,
+        by,
+      )
     }
     this.sql.exec(
       `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
@@ -1539,6 +1661,7 @@ export class TelegramStore extends ArrivalStore {
         text: owed.picture !== undefined && msg.body.trim() === '' ? '' : msg.body,
         randomId: owed.randomId,
         ...(owed.picture !== undefined && { picture: { type: owed.picture.type, size: owed.picture.size } }),
+        ...(owed.open === true && { open: true as const }),
       })
     }
     return out
@@ -1581,7 +1704,8 @@ export class TelegramStore extends ArrivalStore {
     // The claim that holds THIS random id: a late answer for a send the owner took back and sent again names the old key and settles nothing.
     if (!owed || owed.randomId !== report.randomId) return false
     const draft = this.message(report.messageId)
-    if (draft?.status !== 'sending' || draft.conversationId === null) return false
+    // A draft on no conversation is settled only when it is the first message to a person (`open`): the conversation is made when it is filed.
+    if (draft?.status !== 'sending' || (draft.conversationId === null && owed.open !== true)) return false
     return this.completeTelegramSend(draft, owed, report.telegramId, report.at)
   }
 
@@ -1590,13 +1714,22 @@ export class TelegramStore extends ArrivalStore {
    * comes first, and the same either way.
    */
   private completeTelegramSend(draft: MessageRow, owed: OwedSend, telegramId: number, at: string): boolean {
-    const conversationId = draft.conversationId as string
-    const mailboxId = text(
-      this.sql.exec(`SELECT mailbox_id FROM conversation WHERE id = ?1`, conversationId).one().mailbox_id,
-    )
+    let conversationId = draft.conversationId
+    let mailboxId: string
+    if (conversationId === null) {
+      // The first message to a person: the chat is open now, and the sent message is filed in a conversation with them, made here when the copy in the bridge's stream has not made it already.
+      const opened = this.openedConversation(draft, owed, at)
+      if (opened === null) return false
+      conversationId = opened.conversationId
+      mailboxId = opened.mailboxId
+    } else {
+      mailboxId = text(
+        this.sql.exec(`SELECT mailbox_id FROM conversation WHERE id = ?1`, conversationId).one().mailbox_id,
+      )
+    }
     const key = `${owed.chatId}:${telegramId}`
     const held = this.sql
-      .exec(`SELECT id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, mailboxId, key)
+      .exec(`SELECT id, conversation_id FROM message WHERE mailbox_id = ?1 AND arrival_key = ?2`, mailboxId, key)
       .toArray()[0]
     if (held) {
       this.sql.exec(
@@ -1615,7 +1748,7 @@ export class TelegramStore extends ArrivalStore {
       this.releasePicture(draft.rawKey)
     } else {
       this.sql.exec(
-        `UPDATE message SET status = 'sent', mailbox_id = ?2, arrival_key = ?3, telegram_msg_id = ?4, from_header = ?5, to_header = '', sender_date = ?6,
+        `UPDATE message SET status = 'sent', conversation_id = ?9, mailbox_id = ?2, arrival_key = ?3, telegram_msg_id = ?4, from_header = ?5, to_header = '', sender_date = ?6,
                 snippet = ?7, sent_at = ?6, sent_by = ?8, read_at = ?6, read_by = ?8, closed_at = ?6, closed_by = ?8
           WHERE id = ?1 AND status = 'sending'`,
         draft.id,
@@ -1626,6 +1759,7 @@ export class TelegramStore extends ArrivalStore {
         at,
         collapse(draft.body).slice(0, SNIPPET_CHARS),
         owed.by,
+        conversationId,
       )
       // A picture with no words under it reads as Telegram's own copy of one does.
       if (owed.picture !== undefined && draft.body.trim() === '') {
@@ -1645,6 +1779,40 @@ export class TelegramStore extends ArrivalStore {
       ...(owed.picture !== undefined && { picture: owed.picture.sha256 }),
     })
     return true
+  }
+
+  /**
+   * The conversation a first message to a person is filed in: the one-to-one chat with them in the Telegram mailbox, made now when the space holds none (the copy of the message in the bridge's own stream makes the same
+   * conversation when it arrives first, as the chat's id is the person's), with the draft's identity (their Telegram identity, which a group message of theirs made) as its one participant. Null when no mailbox or identity can be found.
+   */
+  private openedConversation(
+    draft: MessageRow,
+    owed: OwedSend,
+    at: string,
+  ): { conversationId: string; mailboxId: string } | null {
+    const mailbox = this.sql.exec(`SELECT id FROM mailbox WHERE kind = 'telegram' ORDER BY rowid LIMIT 1`).toArray()[0]
+    const identity = this.sql.exec(`SELECT identity_id FROM message WHERE id = ?1`, draft.id).toArray()[0]
+    if (!mailbox || !identity) return null
+    const mailboxId = text(mailbox.id)
+    const existing = this.sql
+      .exec(`SELECT id FROM conversation WHERE mailbox_id = ?1 AND telegram_chat_id = ?2`, mailboxId, owed.chatId)
+      .toArray()[0]
+    const conversationId = existing ? text(existing.id) : this.ports.newId()
+    if (!existing) {
+      this.sql.exec(
+        `INSERT INTO conversation (id, created_at, last_activity_at, mailbox_id, telegram_chat_id, telegram_kind) VALUES (?1, ?2, ?2, ?3, ?4, 'user')`,
+        conversationId,
+        at,
+        mailboxId,
+        owed.chatId,
+      )
+    }
+    this.sql.exec(
+      `INSERT OR IGNORE INTO participant (conversation_id, identity_id, role) VALUES (?1, ?2, 'from')`,
+      conversationId,
+      text(identity.identity_id),
+    )
+    return { conversationId, mailboxId }
   }
 
   /**
@@ -1730,6 +1898,7 @@ export class TelegramStore extends ArrivalStore {
       owed,
       `Telegram would not take this, so nothing was sent. ${refusalWords(report.reason)}`,
       `Telegram: ${report.reason}`,
+      !NEVER_REACHED_TELEGRAM.has(report.reason),
     )
     return true
   }
@@ -1748,12 +1917,21 @@ export class TelegramStore extends ArrivalStore {
       if (!owed || owed.offeredAt !== null || now - Date.parse(owed.claimedAt) <= SEND_RETRY_FOR_MS) continue
       const draft = this.message(text(r.key).slice(SEND_OWED_PREFIX.length))
       if (draft?.status !== 'sending') continue
-      this.returnSendToDraft(draft, owed, SEND_NOT_OFFERED_NOTE, 'the bridge was not running')
+      this.returnSendToDraft(draft, owed, SEND_NOT_OFFERED_NOTE, 'the bridge was not running', false)
     }
   }
 
   /** The claim undone: a draft again with no instruction on it, the owed row gone, `note` kept on the draft for the person to read, and the audit saying why. */
-  private returnSendToDraft(draft: MessageRow, owed: OwedSend, note: string, auditReason: string): void {
+  private returnSendToDraft(
+    draft: MessageRow,
+    owed: OwedSend,
+    note: string,
+    auditReason: string,
+    reachedTelegram = true,
+  ): void {
+    // A first message that never reached Telegram gives its place in the day's new chats back; one Telegram answered (a flood answer above all) keeps it.
+    if (owed.open === true && !reachedTelegram)
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${OPEN_CHAT_PREFIX}${draft.id}`)
     this.sql.exec(
       `UPDATE message SET status = 'draft', instruction_text = NULL, instruction_where = NULL, instruction_at = NULL WHERE id = ?1 AND status = 'sending'`,
       draft.id,

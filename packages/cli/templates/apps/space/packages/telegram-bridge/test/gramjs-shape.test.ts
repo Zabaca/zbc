@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import bigInt from 'big-integer'
 import { Api } from 'telegram'
 import { BinaryReader } from 'telegram/extensions'
-import { mediaOf, messageOf } from '../src/mapping'
+import { mediaOf, messageOf, userHashesOf } from '../src/mapping'
 
 /**
  * The mappers over objects THE LIBRARY ITSELF MAKES. The other tests use objects of GramJS's shape written by hand, and a hand-written object leaves an absent field out, which is `undefined`. GramJS never does:
@@ -63,5 +63,16 @@ describe('what the library really gives', () => {
     // The one object of the library's own making that carries `accessHash` unset here is a User read without it; a min user has none.
     const minUser = new BinaryReader(Buffer.from(new Api.User({ id: bigInt(7), min: true }).getBytes())).tgReadObject()
     expect(minUser.accessHash).toBeNull()
+  })
+
+  test('the access hash of a person the library described is kept for a first message, and a user it left without one is not (an empty hash is none)', () => {
+    const read = (u: Api.User) => new BinaryReader(Buffer.from(u.getBytes())).tgReadObject()
+    const dana = read(new Api.User({ id: bigInt(2001), accessHash: bigInt('7777777777777777'), firstName: 'Dana' }))
+    const minUser = read(new Api.User({ id: bigInt(7), min: true }))
+    // A min user can carry a hash, and it cannot address the person: it is skipped, and so can never replace a good one.
+    const minWithHash = read(new Api.User({ id: bigInt(2001), min: true, accessHash: bigInt('1') }))
+    const gone = read(new Api.User({ id: bigInt(8), accessHash: bigInt(5), deleted: true }))
+    const empty = read(new Api.UserEmpty({ id: bigInt(9) }) as never)
+    expect([...userHashesOf([dana, minUser, minWithHash, gone, empty, undefined as never])]).toEqual([['2001', '7777777777777777']])
   })
 })

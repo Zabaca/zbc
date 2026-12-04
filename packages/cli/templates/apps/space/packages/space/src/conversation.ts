@@ -137,6 +137,8 @@ export interface DraftView {
   picture?: { type: string; size: number } | null
   /** A Telegram send still going out: the card says so and offers nothing (not `stuck`, not sendable). False otherwise and from an inbox that does not say. */
   sending: boolean
+  /** When the draft is to be sent and whose schedule it is; ABSENT for a draft with none (and from an inbox that does not say). The card shows the time and offers Change and Cancel. */
+  scheduled?: { at: number; by: 'owner' | 'claude' | 'person' }
   /** False when the send cannot be made from here: stuck, on a thread this answer does not hold, or with a Cc the inbox did not name. The page then points at the inbox. */
   sendable: boolean
 }

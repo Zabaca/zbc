@@ -20,6 +20,9 @@ interface Alarmed {
   mailroom: { runAlarm: () => Promise<unknown> }
   jmapRoom: { runAlarm: () => Promise<unknown> }
   wanted: { gmail: number | null; jmap: number | null }
+  scheduled: { runDue: () => Promise<unknown> }
+  inbox: { scheduleSend: (...a: unknown[]) => unknown; nextScheduledSendAt: () => string | null }
+  call(method: string, args: unknown[]): Promise<unknown>
 }
 let InboxDO: new (ctx: unknown, env: unknown) => Alarmed
 
@@ -27,7 +30,7 @@ beforeAll(async () => {
   InboxDO = ((await import('../src/durable')) as unknown as { InboxDO: typeof InboxDO }).InboxDO
 })
 
-async function made() {
+async function made(standing: number | null = null) {
   const start = deferredStart()
   const db = new Database(':memory:')
   db.run('PRAGMA foreign_keys = ON')
@@ -36,7 +39,7 @@ async function made() {
     storage: {
       sql: sqlOver(db),
       transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
-      getAlarm: async () => null,
+      getAlarm: async () => standing,
       setAlarm: async (at: number) => void alarms.push(at),
     },
     blockConcurrencyWhile: start.blockConcurrencyWhile,
@@ -96,5 +99,90 @@ describe('the alarm', () => {
     spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => void order.push('jmap'))
     await object.alarm()
     expect(order).toEqual(['jmap'])
+  })
+})
+
+describe('the sends held for a time', () => {
+  test('are made last, after Gmail and the mail server, so each is judged against what has arrived and been filed; the alarm still completes', async () => {
+    const { object } = await made()
+    const order: string[] = []
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => void order.push('gmail'))
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => void order.push('jmap'))
+    spyOn(object.scheduled, 'runDue').mockImplementation(async () => void order.push('scheduled'))
+    await object.alarm()
+    expect(order).toEqual(['gmail', 'jmap', 'scheduled'])
+  })
+
+  test('are made even when Gmail failed (a business mailbox’s or Telegram’s send does not wait on Gmail), and Gmail’s failure still fails the alarm', async () => {
+    const { object, order } = await made()
+    const boom = new Error('gmail is down')
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {
+      throw boom
+    })
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => void order.push('jmap'))
+    spyOn(object.scheduled, 'runDue').mockImplementation(async () => void order.push('scheduled'))
+    await expect(object.alarm()).rejects.toBe(boom)
+    expect(order).toEqual(['jmap', 'scheduled'])
+  })
+
+  test('scheduling one asks for the alarm at its time when none is set; the one alarm is shared, so it only ever moves EARLIER: a sooner alarm already set is left alone, and a refused schedule asks for nothing', async () => {
+    const at = Date.now() + 3_600_000
+    const ok = { ok: true, value: {} }
+    for (const [standing, expected] of [
+      [null, [at]],
+      [at + 1_000, [at]],
+      [at - 1_000, []],
+    ] as const) {
+      const { object, alarms } = await made(standing)
+      spyOn(object.inbox, 'scheduleSend').mockImplementation(() => ok)
+      spyOn(object.inbox, 'nextScheduledSendAt').mockImplementation(() => new Date(at).toISOString())
+      alarms.length = 0
+      await object.call('scheduleSend', [
+        'd1',
+        { rev: 1, through: null },
+        'tessa@northfield.example',
+        new Date(at).toISOString(),
+      ])
+      expect(alarms, `with ${standing === null ? 'no alarm' : `an alarm at ${standing - at}`}`).toEqual([...expected])
+    }
+    const { object, alarms } = await made(null)
+    spyOn(object.inbox, 'scheduleSend').mockImplementation(() => ({ ok: false, status: 409, error: 'no' }))
+    alarms.length = 0
+    await object.call('scheduleSend', ['d1', {}, 'x', 'y'])
+    expect(alarms).toEqual([])
+  })
+
+  test('after a run, a schedule still due is asked for again in a minute and not at once (a send that cannot be made must not make the alarm spin), and one in the future at its own time', async () => {
+    for (const [offset, expected] of [
+      [-5_000, 60_000],
+      [3_600_000, 3_600_000],
+    ] as const) {
+      const { object, alarms } = await made()
+      spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+      spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+      spyOn(object.scheduled, 'runDue').mockImplementation(async () => {})
+      const before = Date.now()
+      spyOn(object.inbox, 'nextScheduledSendAt').mockImplementation(() => new Date(before + offset).toISOString())
+      alarms.length = 0
+      await object.alarm()
+      expect(alarms).toHaveLength(1)
+      const asked = (alarms[0] as number) - before
+      expect(Math.abs(asked - expected)).toBeLessThan(2_000)
+    }
+  })
+
+  test('a schedule that came due while the alarm was busy is not pushed back a minute: it was never read by that run, so it is asked for at its own time, which has passed', async () => {
+    const { object, alarms } = await made()
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    const cameDue = Date.now() + 40
+    // The run reads its sends at once, and takes longer than it takes this one to come due.
+    spyOn(object.scheduled, 'runDue').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    spyOn(object.inbox, 'nextScheduledSendAt').mockImplementation(() => new Date(cameDue).toISOString())
+    alarms.length = 0
+    await object.alarm()
+    expect(alarms).toEqual([cameDue])
   })
 })

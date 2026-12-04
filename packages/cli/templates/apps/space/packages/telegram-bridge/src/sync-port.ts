@@ -175,6 +175,12 @@ export interface SyncPort {
    * a voice note, a picture sent as a file or a video), whatever its size is declared to be, and never past `max` bytes: a file that turns out larger is `too-large` and is not returned. Throws when Telegram does not answer or refuses for a reason that may pass.
    */
   fetchMedia(chat: PortChat, id: number, max: number): Promise<MediaFetch>
+  /**
+   * The one-to-one chat with a person the bridge has SEEN (on a dialog, a message, a group's sender: anything Telegram described to it since it started), by their user id, as a chat it can write to: their access hash is
+   * known, so no lookup of anyone is made. Null for anyone it has not seen. This is how the first message to someone the owner shares only a group with is sent (the space's `open` send); it never searches, resolves a
+   * username or imports a contact.
+   */
+  knownUser(userId: string): PortChat | null
   /** Called for each live update the bridge cares about, in the order Telegram gave them. */
   onChange(listener: (change: Change) => void): void
 }

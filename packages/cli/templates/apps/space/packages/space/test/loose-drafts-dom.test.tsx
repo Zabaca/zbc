@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { T0, northfield } from '../../workspace/test/helpers'
+import { toLocal } from '../src/client/invite'
 import { type Called, mount, realFetch, standInWorker } from './compose-support'
 import { OWNER_SIGNED_IN } from './signed-in'
 
@@ -23,7 +24,7 @@ async function openDraft(id: string) {
   const changed: number[] = []
   const went: string[] = []
   const replaced: string[] = []
-  const page = await mount((h) => h(DraftPane, { draftId: id, refreshes: 0, onChanged: () => void changed.push(1), go: (p: string) => void went.push(p), replace: (p: string) => void replaced.push(p) }) as never)
+  const page = await mount((h) => h(DraftPane, { draftId: id, refreshes: 0, onChanged: () => void changed.push(1), go: (p: string) => void went.push(p), replace: (p: string) => void replaced.push(p), zone: "UTC" }) as never)
   return { page, changed, went, replaced }
 }
 
@@ -99,6 +100,83 @@ describe('a first email to a new address', () => {
   })
 })
 
+describe('Send later', () => {
+  const HOUR = 3_600_000
+  /** The box's own spelling of a moment on the zone these tests give the card ("UTC"). */
+  const box = (ms: number) => toLocal(ms, 'UTC')
+
+  test('a card that can be sent offers Send later beside Send; the picker names the company’s clock and sends nothing until it is set', async () => {
+    const worker = standInWorker()
+    const { page } = await openDraft(FIRST)
+    expect(page.q('send-later')?.textContent).toBe('Send later')
+    expect(page.q('send-later-form')).toBeNull()
+    await page.click(page.q('send-later'))
+    expect(page.q('send-later-form')).not.toBeNull()
+    expect(page.q('send-later-form')?.textContent).toContain('On UTC time, the company')
+    expect(page.q<HTMLInputElement>('send-later-when')?.value).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+    expect(calls(worker.calls, '/api/inbox/draft-schedule')).toEqual([])
+    expect(calls(worker.calls, '/api/email')).toEqual([])
+    await page.unmount()
+  })
+
+  test('setting a time names the draft, the revision shown, no position and the instant; the card then shows when it will be sent and offers Send now, Change time and Cancel send, and the draft is not sent', async () => {
+    const worker = standInWorker()
+    const { page, changed } = await openDraft(FIRST)
+    await page.click(page.q('send-later'))
+    const when = Math.ceil((Date.now() + 5 * HOUR) / 60_000) * 60_000
+    await page.type(page.q('send-later-when'), box(when))
+    await page.click(page.q('send-later-set'))
+    const set = calls(worker.calls, '/api/inbox/draft-schedule')
+    expect(set).toHaveLength(1)
+    expect(set[0]?.body).toEqual({ draftId: FIRST, rev: 1, through: null, at: when })
+    expect(page.q('send-later-form')).toBeNull()
+    expect(page.q('draft-scheduled-words')?.textContent).toContain('Scheduled to send')
+    expect(page.q('draft-scheduled-words')?.textContent).toContain('not sent if anything has changed')
+    expect(page.q('send-later')).toBeNull()
+    expect(page.q('send-draft')?.textContent).toBe('Send now')
+    expect(page.q('schedule-change')).not.toBeNull()
+    expect(page.q('schedule-cancel')).not.toBeNull()
+    expect(changed.length).toBeGreaterThan(0)
+    expect(worker.apps.inbox.sent).toEqual([])
+    await page.unmount()
+  })
+
+  test('a time that has passed cannot be set: the button is off and says why, and nothing is asked', async () => {
+    const worker = standInWorker()
+    const { page } = await openDraft(FIRST)
+    await page.click(page.q('send-later'))
+    await page.type(page.q('send-later-when'), box(Date.now() - HOUR))
+    expect(page.q('send-later-past')?.textContent).toBe('That time has passed.')
+    expect(page.q<HTMLButtonElement>('send-later-set')?.disabled).toBe(true)
+    await page.submit(page.q('send-later-when'))
+    expect(calls(worker.calls, '/api/inbox/draft-schedule')).toEqual([])
+    await page.unmount()
+  })
+
+  test('Change time opens the picker at the time it has and sets another; Cancel send takes it off, and the card offers Send later again', async () => {
+    const worker = standInWorker()
+    const { page } = await openDraft(FIRST)
+    const first = Math.ceil((Date.now() + 3 * HOUR) / 60_000) * 60_000
+    await page.click(page.q('send-later'))
+    await page.type(page.q('send-later-when'), box(first))
+    await page.click(page.q('send-later-set'))
+
+    await page.click(page.q('schedule-change'))
+    expect(page.q<HTMLInputElement>('send-later-when')?.value).toBe(box(first))
+    const second = first + 2 * HOUR
+    await page.type(page.q('send-later-when'), box(second))
+    await page.click(page.q('send-later-set'))
+    expect(calls(worker.calls, '/api/inbox/draft-schedule').map((c) => (c.body as { at: number }).at)).toEqual([first, second])
+
+    await page.click(page.q('schedule-cancel'))
+    expect(calls(worker.calls, '/api/inbox/draft-unschedule')[0]?.body).toEqual({ draftId: FIRST })
+    expect(page.q('draft-scheduled')).toBeNull()
+    expect(page.q('send-later')?.textContent).toBe('Send later')
+    expect(page.q('send-draft')?.textContent).toBe('Send as it stands')
+    await page.unmount()
+  })
+})
+
 describe('a first LinkedIn message to a new contact', () => {
   test('has the words and the address to copy and Mark sent, and no Send; Mark sent files it and the page moves to the person’s conversation', async () => {
     const worker = standInWorker()
@@ -158,13 +236,14 @@ describe('the address of a draft that has a conversation, or is gone', () => {
 })
 
 describe('the Drafts view lists them', () => {
-  async function screenFor(view: 'drafts' | 'all', who: 'all' | 'team' = 'all', selectedDraft: string | null = null) {
+  async function screenFor(view: 'drafts' | 'all', who: 'all' | 'team' = 'all', selectedDraft: string | null = null, scheduled: { draftId: string; at: number }[] = []) {
     const { ConversationsScreen } = await import('../src/client/Conversations')
     const { meOf } = await import('../src/app')
     const { MAIN } = await import('../src/conversations')
     const { fixtureApps } = await import('../src/stand-ins')
     const { conversations } = await import('../src/list')
     const apps = fixtureApps(T0, '1')
+    for (const { draftId, at } of scheduled) await apps.inbox.scheduleSend(OWNER_SIGNED_IN, { draftId, rev: 1, through: null, at })
     const kind = view === 'drafts' ? ({ kind: 'drafts' } as const) : MAIN
     const answer = await conversations({ apps: { inbox: apps.inbox, meet: apps.meet }, install: northfield(), signedIn: OWNER_SIGNED_IN, self: ['tessa@northfield.example'], answerWithinMs: 100 }, kind)
     const me = meOf({ address: 'tessa@northfield.example', name: 'Tessa' }, northfield())
@@ -189,6 +268,24 @@ describe('the Drafts view lists them', () => {
     // The people with a draft on a conversation are rows below them, as before.
     expect(html.indexOf('data-testid="loose-drafts"')).toBeLessThan(html.indexOf('data-testid="rows"'))
     expect(html).toContain('data-testid="drafts-tag"')
+  })
+
+  test('a draft that is scheduled says when it will be sent, in the company’s clock, on its row: a draft on no conversation and a person with one on a conversation', async () => {
+    const at = Date.now() + 3 * 3_600_000
+    const html = await screenFor('drafts', 'all', null, [
+      { draftId: 'd-first-email', at },
+      { draftId: 'd-tg-1', at: at + 3_600_000 },
+      { draftId: 'd-tg-refused', at: at + 7_200_000 },
+    ])
+    const loose = [...html.matchAll(/data-testid="loose-draft" data-draft="([^"]+)".*?<\/a>/gs)].map((m) => [m[1], m[0].match(/data-testid="scheduled-tag">([^<]*)</)?.[1] ?? null])
+    expect(loose).toEqual([
+      ['d-first-email', expect.stringMatching(/^Sends \w{3}, \w{3} \d+, \d+:\d\d [AP]M P[SD]T$/)],
+      ['d-linkedin-1', null],
+    ])
+    const tags = [...html.matchAll(/data-testid="scheduled-tag">([^<]*)</g)].map((m) => m[1])
+    // The first email's, and one for each of the two people whose conversations hold a scheduled draft (each shows its earliest).
+    expect(tags).toHaveLength(3)
+    expect(html).not.toContain('Sends undefined')
   })
 
   test('the one that is open is marked, and a phone gives the screen to its page', async () => {

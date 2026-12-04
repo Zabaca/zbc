@@ -82,7 +82,7 @@ describe('a text a draft can go out as', () => {
   test('the card of a text going out says so in words about the phone, never Telegram’s, offers nothing to do by hand, and a stuck one says to check the phone', () => {
     const noop = () => undefined
     const card = (over: object) =>
-      html(<DraftCard draft={{ ...draftViewOf({ ...base, canText: true }, { through: 3, canReply: true }), ...over } as never} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+      html(<DraftCard draft={{ ...draftViewOf({ ...base, canText: true }, { through: 3, canReply: true }), ...over } as never} state={undefined} zone="UTC" onSend={noop} onDismiss={noop} onChanged={noop} />)
     const going = card({ sending: true, sendable: false })
     expect(going).toContain('Sending as a text')
     expect(going).not.toContain('Telegram')
@@ -93,7 +93,7 @@ describe('a text a draft can go out as', () => {
     expect(ready).not.toContain('Mark sent')
     expect(card({ stuck: true, sendable: false })).toContain('Check your phone')
     // Only a draft the inbox cannot send is by hand, and says so in words about a text.
-    const hand = html(<DraftCard draft={draftViewOf(base, { through: 3, canReply: true }) as never} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    const hand = html(<DraftCard draft={draftViewOf(base, { through: 3, canReply: true }) as never} state={undefined} zone="UTC" onSend={noop} onDismiss={noop} onChanged={noop} />)
     expect(hand).toContain('Mark sent')
     expect(hand).toContain('cannot send a text message')
   })
@@ -119,7 +119,7 @@ describe('a text group', () => {
     const noop = () => undefined
     const view = draftViewOf({ id: 'd1', conversationId: 't-g', contactId: 'c1', toName: 'Book club', to: '', subject: '', text: 'On my way', rev: 0, author: 'claude', stuck: false, at: 1, kind: 'sms', canText: true, cc: [] } as never, { through: 3, canReply: true })
     expect(view.sendable).toBe(true)
-    const card = html(<DraftCard draft={view} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    const card = html(<DraftCard draft={view} state={undefined} zone="UTC" onSend={noop} onDismiss={noop} onChanged={noop} />)
     expect(card).toContain('To Book club, a group text')
     expect(card).not.toContain('&lt;')
     expect(card).toContain('Send as it stands')

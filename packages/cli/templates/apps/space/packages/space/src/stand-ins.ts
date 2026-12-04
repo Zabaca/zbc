@@ -24,6 +24,7 @@ import {
   type InboxDraft,
   type InboxDraftAt,
   type InboxDraftEdit,
+  type InboxScheduleRequest,
   type InboxDraftPicture,
   type InboxForSpace,
   type InboxDeliveryNote,
@@ -219,8 +220,12 @@ export interface StandInDraft {
   sendsFrom?: { name: string; address: string }
   /** Where it goes when that is not the contact's first address (a number, a handle). */
   to?: string
-  /** On a Telegram draft Telegram would not take: why, in words. */
+  /** On a Telegram draft Telegram would not take, or a scheduled send that was held: why, in words. */
   refusal?: string
+  /** A Telegram draft on no conversation the inbox can open a chat for (the person shares only a group): the card offers Send. */
+  canTelegram?: boolean
+  /** When the draft is scheduled to be sent, and whose schedule it is. */
+  scheduled?: { at: number; by: 'owner' | 'claude' | 'person' }
   /** The picture a Telegram draft carries: the inbox lists its type and length (`picture`) and gives its bytes back through `attachment` for this draft's id, index 0. */
   picture?: { name: string; type: string; bytes: Uint8Array }
 }
@@ -240,6 +245,9 @@ export interface StandInInbox extends InboxForSpace {
   fileReads: { messageId: string; index: number; how: string; range?: FileRange }[]
   /** The pictures the space put on drafts, in order (`putDraftPicture`): the draft, the revision named, the file's name and its length. */
   pictureWrites: { draftId: string; rev: number; name: string; size: number }[]
+  /** The schedules the space asked for (`scheduleSend`) and the schedules it took off (`cancelSchedule`), in order. */
+  schedules: { draftId: string; rev: number; through: number | null; at: number }[]
+  cancelled: string[]
   /** The sends that actually went out, in order: a refused one, a failed one and a repeated one are not here. */
   sent: InboxSend[]
   /** Who each held draft that went out reached: its contact's address and everyone its Cc names. What a person was shown must be this. */
@@ -291,6 +299,8 @@ export function standInInbox(
   const asked: StandInInbox['asked'] = { scopes: [], searches: [], askers: [], histories: [], reads: [], sends: [], closes: [], reopens: [], edits: [], spam: [], settled: [], marked: [], unmarked: [], opened: [] }
   const fileReads: StandInInbox['fileReads'] = []
   const pictureWrites: StandInInbox['pictureWrites'] = []
+  const schedules: StandInInbox['schedules'] = []
+  const cancelled: StandInInbox['cancelled'] = []
   const sent: InboxSend[] = []
   const reached: StandInInbox['reached'] = []
   const script: StandInInbox['script'] = { send: [] }
@@ -463,7 +473,7 @@ export function standInInbox(
   const order = (a: { id: string; at: number }, b: { id: string; at: number }) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const draftView = (d: StandInDraft): InboxDraft => {
     const c = byId.get(d.contactId)
-    const listed = { id: d.id, conversationId: d.conversationId, contactId: d.contactId, toName: c?.name ?? d.contactId, to: d.to ?? c?.addresses[0] ?? '', subject: d.subject, text: d.text, rev: d.rev ?? 1, author: d.author ?? 'claude', stuck: d.stuck ?? false, at: d.at, why: d.why ?? '', editedBy: d.editedBy ?? null, canCopyEveryone: d.conversationId !== null && (d.kind ?? 'email') === 'email', copiesEveryone: d.copiesEveryone ?? (d.cc?.length ?? 0) > 0, ...(d.kind !== undefined && { kind: d.kind }), ...(d.canText === true && { canText: true as const }), ...(d.sentFrom !== undefined && { sentFrom: d.sentFrom }), ...(d.sendsFrom !== undefined && { sendsFrom: d.sendsFrom }), ...(d.refusal !== undefined && { refusal: d.refusal }), ...(d.picture !== undefined && { picture: { type: d.picture.type, size: d.picture.bytes.length } }) }
+    const listed = { id: d.id, conversationId: d.conversationId, contactId: d.contactId, toName: c?.name ?? d.contactId, to: d.to ?? c?.addresses[0] ?? '', subject: d.subject, text: d.text, rev: d.rev ?? 1, author: d.author ?? 'claude', stuck: d.stuck ?? false, at: d.at, why: d.why ?? '', editedBy: d.editedBy ?? null, canCopyEveryone: d.conversationId !== null && (d.kind ?? 'email') === 'email', copiesEveryone: d.copiesEveryone ?? (d.cc?.length ?? 0) > 0, ...(d.kind !== undefined && { kind: d.kind }), ...(d.canText === true && { canText: true as const }), ...(d.sentFrom !== undefined && { sentFrom: d.sentFrom }), ...(d.sendsFrom !== undefined && { sendsFrom: d.sendsFrom }), ...(d.refusal !== undefined && { refusal: d.refusal }), ...(d.canTelegram === true && { canTelegram: true as const }), ...(d.scheduled !== undefined && { scheduled: d.scheduled }), ...(d.picture !== undefined && { picture: { type: d.picture.type, size: d.picture.bytes.length } }) }
     // A draft with `cc: null` is answered as an inbox that predates the field would: without it.
     return d.cc === null ? (listed as InboxDraft) : { ...listed, cc: d.cc ?? [] }
   }
@@ -476,6 +486,8 @@ export function standInInbox(
     asked,
     fileReads,
     pictureWrites,
+    schedules,
+    cancelled,
     sent,
     reached,
     script,
@@ -730,6 +742,32 @@ export function standInInbox(
       if (draft) return answered({ state: 'draft', draft: draftView(draft) })
       const home = filed.get(draftId)
       return home ? answered({ state: 'filed', ...home }) : refused('not-found', 'No such message.')
+    },
+
+    // "Send later": the revision shown is required and a draft that is no longer a draft is refused; the draft then carries the time. Nothing is sent. A schedule of a draft that is `stuck` or not found is refused as the inbox refuses it.
+    async scheduleSend(asker: SignedIn, schedule: InboxScheduleRequest): Promise<SpaceReply<InboxDraft>> {
+      asked.askers.push(asker.person.address)
+      await wait()
+      const draft = drafts.find((d) => d.id === schedule.draftId)
+      if (!draft) return refused('not-found', 'No such message.')
+      if (draft.stuck) return refused('conflict', 'Only a draft can be scheduled.')
+      if ((draft.rev ?? 1) !== schedule.rev) return refused('conflict', CHANGED_WORDS)
+      if (schedule.at <= now()) return refused('bad-request', 'That time has passed. Pick a time ahead, or send it now.')
+      schedules.push({ draftId: schedule.draftId, rev: schedule.rev, through: schedule.through, at: schedule.at })
+      draft.scheduled = { at: schedule.at, by: 'owner' }
+      delete draft.refusal
+      return answered(draftView(draft))
+    },
+
+    async cancelSchedule(asker: SignedIn, draftId: string): Promise<SpaceReply<InboxDraft>> {
+      asked.askers.push(asker.person.address)
+      await wait()
+      const draft = drafts.find((d) => d.id === draftId)
+      if (!draft) return refused('not-found', 'No such message.')
+      if (draft.scheduled === undefined) return refused('conflict', 'Nothing is scheduled for this draft.')
+      cancelled.push(draftId)
+      delete draft.scheduled
+      return answered(draftView(draft))
     },
 
     // The inbox's own draft edit: the revision shown is required, a draft changed since is refused with nothing saved, a body cannot be blanked, and a message that is not a draft is not edited.

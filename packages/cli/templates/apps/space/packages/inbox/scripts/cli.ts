@@ -145,6 +145,21 @@ export const USAGE = `usage: inbox.ts <command>
                                        \`textable\`. It is offered to the bridge ONCE and never again, so a text with no answer stays
                                        \`sending\`, shown to the owner as "check your phone": never send it again yourself. A text
                                        carries words only. A business sender's chat (a short code, a named sender) cannot be answered
+  schedule <message-id> <@file|-|json> hold the send of a STORED draft for a time ("send it at 3pm"), because the owner told you to:
+                                       the fields of send, and at (when to send it). The space makes the send itself then, so you
+                                       need not be there. Every refusal a send has is made twice: now, in the send's own words
+                                       (no instruction, their switch off, the draft changed since the owner spoke, a reply that
+                                       arrived: nothing is scheduled), and AT THE TIME, on what is true then. A message that arrived
+                                       on the conversation after what you read or after the owner spoke, a draft or its recipients
+                                       changed after they spoke, or their switch turned off all mean the draft is NOT sent: it stays a
+                                       draft with no schedule and the reason on it (\`refusal\`, "Held: ..."), the owner is told, and
+                                       you go back to them. at is a full ISO time with an offset (a time with no offset is refused).
+                                       Scheduling again replaces the time; the instruction is recorded as a send's is, when the send is
+                                       made. A time the space missed (it was not running) is made at the next chance, and held if it
+                                       is more than an hour late. \`drafts\` prints a scheduled draft's time as \`scheduledSend\`
+                                       (at, and by: owner or claude). Changing the draft ends the schedule: schedule it again
+  unschedule <message-id>              take the schedule off a draft, as it was. Needs no instruction, and changes nothing else; the
+                                       owner is not told (it only makes a send less likely)
   sending                              whether Claude may send now: the owner's switch, off until they turn it on
   sent-by-claude                       every message Claude sent, newest first, each with its instruction (the app
                                        marks each one in its own conversation and has no page of them)
@@ -276,6 +291,9 @@ A draft that carries a picture (\`drafts\` prints it as \`picture\`) is sent onl
 refused (422), another fingerprint is refused (409), and one named for a draft with none is refused (409): nothing goes out.
 Nothing else is accepted: a send names a draft and carries no text.
 
+schedule fields: the send's (rev, through, instruction, picture), and at: when to send it, an ISO time with seconds and an offset
+(like 2026-12-05T15:00:00-08:00), ahead of now and at most 90 days ahead. Nothing else is accepted.
+
 invite fields: account (the address of a connected account, as \`calendar events\` lists it), title, start, end (ISO with an offset),
 guests (a list of email addresses; the account's own is dropped; at most 50), description (optional), meet (a Google Meet link:
 on unless false), instruction (as for send, and the same rule: the owner's words in a session with you). An event is at most 36 hours.
@@ -355,6 +373,22 @@ function sendBody(raw: unknown): {
     instruction,
     ...(given.picture === undefined ? {} : { picture: given.picture }),
   }
+}
+
+/**
+ * What `schedule` asks of its argument before it asks the inbox anything: the fields of a send (`sendBody`, so the same instruction and the same refusals) and `at`, when to send it, a full ISO time with seconds and an
+ * offset. The inbox checks all of it again, and plans the send now; this is so that a call that cannot succeed makes no request at all.
+ */
+function scheduleBody(raw: unknown): ReturnType<typeof sendBody> & { at: string } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+    throw new UsageError('the schedule is a JSON object')
+  const { at, ...send } = raw as Record<string, unknown>
+  if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(at.trim())) {
+    throw new UsageError(
+      'at is when to send it: an ISO time with seconds and an offset, like 2026-12-05T15:00:00-08:00',
+    )
+  }
+  return { ...sendBody(send), at: at.trim() }
 }
 
 /**
@@ -623,6 +657,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<CliResult> {
             sendBody(await json(args[1], 'the send')),
           ),
         )
+      case 'schedule':
+        return show(
+          await call(
+            'POST',
+            `/api/drafts/${id(args[0], 'message id')}/schedule`,
+            scheduleBody(await json(args[1], 'the schedule')),
+          ),
+        )
+      case 'unschedule':
+        return show(await call('DELETE', `/api/drafts/${id(args[0], 'message id')}/schedule`))
       case 'sending':
         return show(await call('GET', '/api/settings/claude-sending'))
       case 'sent-by-claude':

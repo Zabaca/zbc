@@ -295,3 +295,81 @@ describe('the position a send takes', () => {
     await r.stop()
   })
 })
+
+describe('the first message to a person the space has no chat with (`open`)', () => {
+  test('goes to a person the bridge has seen, as a one-to-one chat, once, and is reported like any send', async () => {
+    const t = fakeTelegram()
+    const s = fakeSpace({ position: POS })
+    // Dana shares a group with the owner and is in no dialog of their own; the library described her on a group message.
+    t.state.chats = [group('-4455', 'Family')]
+    t.state.knownUsers.set('3003', '777000111')
+    s.store.owed = [send('3003', 'Hello Dana', { open: true })]
+    const r = start(t, s)
+    await live(r)
+    await until(() => s.outcomeCalls.length > 0, 'the outcome')
+    expect(t.state.sent).toEqual([{ chatId: '3003', text: 'Hello Dana', randomId: RID, peer: 'user' }])
+    expect(s.outcomeCalls[0]).toEqual([{ kind: 'send', messageId: 'm-3003', randomId: RID, ok: true, telegramId: 900, at: expect.any(String) }])
+    await r.stop()
+  })
+
+  test('to a person the bridge has not seen is reported failed with USER_NOT_KNOWN and nothing is sent: it looks no one up', async () => {
+    const t = fakeTelegram()
+    const s = fakeSpace({ position: POS })
+    t.state.chats = [group('-4455', 'Family')]
+    s.store.owed = [send('3003', 'Hello Dana', { open: true })]
+    const r = start(t, s)
+    await live(r)
+    await until(() => s.outcomeCalls.length > 0)
+    expect(t.state.sent).toEqual([])
+    expect(s.outcomeCalls[0]).toEqual([{ kind: 'send', messageId: 'm-3003', randomId: RID, ok: false, reason: 'USER_NOT_KNOWN' }])
+    await r.stop()
+  })
+
+  test('a send NOT marked open to a person with no dialog is still refused as an unknown chat, even when the person is known', async () => {
+    const t = fakeTelegram()
+    const s = fakeSpace({ position: POS })
+    t.state.knownUsers.set('3003', '777000111')
+    s.store.owed = [send('3003', 'Hello Dana')]
+    const r = start(t, s)
+    await live(r)
+    await until(() => s.outcomeCalls.length > 0)
+    expect(t.state.sent).toEqual([])
+    expect(s.outcomeCalls[0]).toEqual([{ kind: 'send', messageId: 'm-3003', randomId: RID, ok: false, reason: 'UNKNOWN_CHAT' }])
+    await r.stop()
+  })
+
+  test('is never made to a group or a channel, whatever the space offers, and never with a picture', async () => {
+    const t = fakeTelegram()
+    const s = fakeSpace({ position: POS })
+    t.state.knownUsers.set('-4455', '1')
+    t.state.knownUsers.set('3003', '777000111')
+    s.store.owed = [
+      send('-4455', 'Hello', { open: true, messageId: 'm-group' }),
+      send('-1009876543', 'Hello', { open: true, messageId: 'm-channel' }),
+      send('3003', 'Hello', { open: true, messageId: 'm-picture', picture: { type: 'image/png', size: 10 } }),
+    ]
+    const r = start(t, s)
+    await live(r)
+    await until(() => s.outcomeCalls.length > 0)
+    expect(t.state.sent).toEqual([])
+    expect(s.outcomeCalls[0]?.map((o) => [(o as { messageId: string }).messageId, (o as { reason?: string }).reason])).toEqual([
+      ['m-group', 'NOT_CARRIED'],
+      ['m-channel', 'NOT_CARRIED'],
+      ['m-picture', 'NOT_CARRIED'],
+    ])
+    await r.stop()
+  })
+
+  test('Telegram’s flood answer to a first message is final: reported failed, never offered again by this bridge', async () => {
+    const t = fakeTelegram()
+    const s = fakeSpace({ position: POS })
+    t.state.knownUsers.set('3003', '777000111')
+    t.state.sendFailures.push(code('PEER_FLOOD'))
+    s.store.owed = [send('3003', 'Hello Dana', { open: true })]
+    const r = start(t, s)
+    await live(r)
+    await until(() => s.outcomeCalls.length > 0)
+    expect(s.outcomeCalls[0]).toEqual([{ kind: 'send', messageId: 'm-3003', randomId: RID, ok: false, reason: 'PEER_FLOOD' }])
+    await r.stop()
+  })
+})

@@ -122,6 +122,8 @@ export function fakeTelegram() {
     media: new Map<string, (MediaFetch | Error)[]>(),
     /** Every file the bridge asked Telegram for, in order, with the limit it gave. */
     fetched: [] as { chatId: string; id: number; max: number }[],
+    /** The people the library has described to the bridge (user id to access hash), as `knownUser` answers for them. */
+    knownUsers: new Map<string, string>(),
   }
   let listener: (c: Change) => void = () => {}
   const handles = new WeakMap<object, number>()
@@ -159,6 +161,12 @@ export function fakeTelegram() {
       state.marked.push({ chatId: c.id, upTo, peer: c.peer })
       // A person's or basic group's mark takes a position of the account's (`messages.AffectedMessages`); a channel's answer carries none.
       return c.peer === 'channel' ? null : (state.affected ?? null)
+    },
+    knownUser: (userId) => {
+      const accessHash = state.knownUsers.get(userId)
+      return accessHash === undefined
+        ? null
+        : { id: userId, kind: 'user', peer: 'user', accessHash, muted: false, archived: false, readInboxMaxId: 0, topMessageId: 0, topMessageAt: null }
     },
     sendMessage: async (c, text, randomId) => {
       asked.push(`sendMessage ${c.id} randomId=${randomId}`)

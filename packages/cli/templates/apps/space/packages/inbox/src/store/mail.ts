@@ -117,6 +117,19 @@ import {
   whereHeldWords,
 } from './kinds'
 import { personKey } from './people'
+import {
+  parseSchedule,
+  parseWatch,
+  SCHEDULE_ACTOR,
+  SCHEDULE_AHEAD_DAYS,
+  SCHEDULE_AHEAD_MAX_MS,
+  SCHEDULE_PREFIX,
+  type ScheduledBy,
+  type ScheduledSend,
+  SEND_NOTE_PREFIX,
+  SEND_WATCH_PREFIX,
+  type SendWatch,
+} from './schedule'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 import {
   type CloudflareSender,
@@ -319,6 +332,8 @@ export interface TelegramSendPlan {
   instruction: SendInstruction | null
   /** The picture the message goes out with (as a Telegram photo), or null for words alone. */
   picture: SendPicture | null
+  /** True for the first message to a person with no one-to-one chat in the space: the bridge opens the chat, and the claim takes a place in the day's new chats. Absent for a send into a chat the space holds. */
+  opening?: true
 }
 
 /**
@@ -1873,7 +1888,13 @@ export class MailStore extends TextsStore {
     // A send goes out only from a mailbox the sender is on (Claude's is the owner's): a person of the install is let send, and only from theirs. Checked here, where every route to a send passes, as the rest of the rule is.
     if (!canSee(this.mailScope(actor), this.sendingMailboxOf(msg))) return fail(403, notOnThatMailbox())
     const via = this.sendVia(msg)
-    if (via.kind === 'telegram') return this.planTelegramSend(msg, via.chat, input, instruction, attaching)
+    if (via.kind === 'telegram') {
+      // A first message to someone opens a chat from the owner's own Telegram account: it is the owner's (and Claude's on their word), never a person of the install's.
+      if (via.chat.opening === true && !isAgent(actor) && actor !== this.owner.email) {
+        return fail(403, onlyOwnerOrClaudeSends(this.owner.name))
+      }
+      return this.planTelegramSend(msg, via.chat, input, instruction, attaching)
+    }
     if (via.kind === 'texts') return this.planTextsSend(msg, via.target, input, instruction, actor, attaching)
     // A picture goes on Telegram and as a text only: any other transport that is handed one (it never is: the Mailroom refuses files there first) sends nothing.
     if (attaching !== null) return fail(422, 'A picture goes out on Telegram or as a text only. Nothing was sent.')
@@ -1998,6 +2019,9 @@ export class MailStore extends TextsStore {
     // A draft on a Telegram conversation goes out through the bridge. One on no conversation has no chat to go to and is a hand draft.
     const chat = msg.conversationId ? this.telegramChatOf(msg.conversationId) : null
     if (chat) return { kind: 'telegram', chat }
+    // A draft to a person the owner shares only a group with (no one-to-one chat yet) opens that chat, where the bridge knows them (`telegramOpeningOf`).
+    const opening = this.telegramOpeningOf(msg)
+    if (opening !== null && 'chat' in opening) return { kind: 'telegram', chat: opening.chat }
     // A text goes out through the texts bridge: into the one-to-one text chat it is on, or to the number it is to when it is on no conversation. Any other text draft is a hand draft.
     const target = this.textsTargetOf(msg)
     if (target) return { kind: 'texts', target }
@@ -2021,6 +2045,204 @@ export class MailStore extends TextsStore {
   sendTransportOf(id: string): 'gmail' | 'cloudflare' | 'jmap' | 'telegram' | 'texts' {
     const msg = this.message(id)
     return msg ? this.sendVia(msg).kind : 'gmail'
+  }
+
+  // ─── a send held for a time (the scheduled send: src/store/schedule.ts says what the row is) ───
+
+  /**
+   * Hold a draft's send for a time: the owner's "Send later", or Claude's, on the owner's instruction, with the same fields as `send`. It is the send's own plan run now (`planSend`, which writes nothing), so a draft that
+   * could not be sent at this moment is refused at once with the send's own words (no recipients, no subject, Claude's switch off, no instruction, a reply arrived over what was read), and what is stored is what the send will
+   * name: the revision, `through`, the instruction and the picture's fingerprint. Nothing is claimed, sent or changed on the draft, its revision included. At the time the space makes the send itself (`ScheduledSends.runDue`, the
+   * alarm's) through the same path as a press, and every refusal that path has is made THEN, on what is true THEN; this checks only that it is worth waiting for. Scheduling again replaces the time and the one who scheduled
+   * (a schedule is one person's, and the send is made as them). The time is a full ISO time ahead of now, at most `SCHEDULE_AHEAD_DAYS` ahead.
+   */
+  scheduleSend(id: string, input: SendRequest, actor: string, rawAt: unknown): Result<MessageRow> {
+    return this.ports.transaction(() => {
+      const at = isoOrNull(rawAt)
+      if (at === null)
+        return fail(
+          422,
+          'Say when to send it, as a full time with its offset (at), for example 2030-01-31T15:00:00-08:00.',
+        )
+      const now = this.ports.now().getTime()
+      if (Date.parse(at) <= now) return fail(422, 'That time has passed. Pick a time ahead, or send it now.')
+      if (Date.parse(at) > now + SCHEDULE_AHEAD_MAX_MS) {
+        return fail(422, `A send is scheduled at most ${SCHEDULE_AHEAD_DAYS} days ahead.`)
+      }
+      // The send, planned and not made: every refusal the send has, asked of the draft as it stands.
+      const planned = this.planSend(id, input, actor)
+      if (!planned.ok) return planned
+      const by: ScheduledBy = isAgent(actor) ? 'claude' : actor === this.owner.email ? 'owner' : 'person'
+      const row: ScheduledSend = {
+        at,
+        actor,
+        by,
+        rev: planned.value.rev,
+        through: input.through ?? null,
+        instruction: planned.value.instruction,
+        picture: isAgent(actor) && typeof input.picture === 'string' ? input.picture.trim().toLowerCase() : null,
+        scheduledAt: this.now(),
+      }
+      const before = this.scheduleOf(id)
+      this.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        `${SCHEDULE_PREFIX}${id}`,
+        JSON.stringify(row),
+        this.now(),
+        actor,
+      )
+      // A fresh schedule drops the note an earlier hold left: the card shows the time now.
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_NOTE_PREFIX}${id}`)
+      this.audit(actor, 'draft.schedule', `message:${id}`, before === null ? null : { at: before.at }, {
+        at,
+        by,
+        ...(row.instruction && { instruction: row.instruction }),
+      })
+      return ok(this.message(id) as MessageRow)
+    })
+  }
+
+  /**
+   * Take the schedule off a draft: the owner's, a person's or Claude's (a schedule only ever makes a send less likely, so nobody needs an instruction to undo one), by whoever may send from the draft's mailbox. The draft is
+   * as it was. A draft with no schedule is a 409 in words, and nothing changes.
+   */
+  cancelScheduledSend(id: string, actor: string): Result<MessageRow> {
+    if (!isAgent(actor) && actor !== this.owner.email && !this.isTeam(actor)) {
+      return fail(403, onlyOwnerOrClaudeSends(this.owner.name))
+    }
+    return this.ports.transaction(() => {
+      const msg = this.message(id)
+      if (!msg) return fail(404, 'No such message.')
+      if (!canSee(this.mailScope(actor), this.sendingMailboxOf(msg))) return fail(403, notOnThatMailbox())
+      const before = this.scheduleOf(id)
+      if (before === null) return fail(409, 'Nothing is scheduled for this draft.')
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`)
+      this.audit(actor, 'draft.unschedule', `message:${id}`, { at: before.at }, null)
+      return ok(this.message(id) as MessageRow)
+    })
+  }
+
+  /** The schedule a draft holds, or null. */
+  private scheduleOf(id: string): ScheduledSend | null {
+    const r = this.sql.exec(`SELECT value FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`).toArray()[0]
+    return r ? parseSchedule(r.value) : null
+  }
+
+  /** The schedules whose time has come, earliest first. A row that cannot be read is not one. */
+  dueScheduledSends(): { id: string; schedule: ScheduledSend }[] {
+    return this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SCHEDULE_PREFIX}%`)
+      .toArray()
+      .flatMap((r) => {
+        const schedule = parseSchedule(r.value)
+        return schedule !== null && Date.parse(schedule.at) <= this.ports.now().getTime()
+          ? [{ id: text(r.key).slice(SCHEDULE_PREFIX.length), schedule }]
+          : []
+      })
+      .sort((a, b) => (a.schedule.at < b.schedule.at ? -1 : a.schedule.at > b.schedule.at ? 1 : 0))
+  }
+
+  /** When the next scheduled send is due (ISO), or null when none waits: what the alarm is set for. */
+  nextScheduledSendAt(): string | null {
+    let next: string | null = null
+    for (const r of this.sql.exec(`SELECT value FROM setting WHERE key LIKE ?1`, `${SCHEDULE_PREFIX}%`).toArray()) {
+      const schedule = parseSchedule(r.value)
+      if (schedule !== null && (next === null || schedule.at < next)) next = schedule.at
+    }
+    return next
+  }
+
+  /**
+   * The send is about to be made: the schedule is SPENT, by the first caller to read it. One conditional delete on the very schedule that was read (its time), so a person who cancelled or changed it in between is
+   * obeyed: false means it is not that schedule any more, and nothing is sent.
+   */
+  takeScheduledSend(id: string, at: string): boolean {
+    const taken = this.sql.exec(
+      `DELETE FROM setting WHERE key = ?1 AND json_extract(value, '$.at') = ?2`,
+      `${SCHEDULE_PREFIX}${id}`,
+      at,
+    )
+    return taken.rowsWritten > 0
+  }
+
+  /** A scheduled send that was made and is owed to a bridge is watched (`SEND_WATCH_PREFIX`): the alarm tells the person if the bridge sends it back. */
+  watchSend(id: string, schedule: ScheduledSend): void {
+    const watch: SendWatch = { at: schedule.at, actor: schedule.actor, by: schedule.by, since: this.now() }
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      `${SEND_WATCH_PREFIX}${id}`,
+      JSON.stringify(watch),
+      this.now(),
+      SCHEDULE_ACTOR,
+    )
+  }
+
+  /** The sends being watched. */
+  sendWatches(): { id: string; watch: SendWatch }[] {
+    return this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SEND_WATCH_PREFIX}%`)
+      .toArray()
+      .flatMap((r) => {
+        const watch = parseWatch(r.value)
+        return watch === null ? [] : [{ id: text(r.key).slice(SEND_WATCH_PREFIX.length), watch }]
+      })
+  }
+
+  /** A watch that is settled, or whose draft is gone. */
+  dropSendWatch(id: string): void {
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_WATCH_PREFIX}${id}`)
+  }
+
+  /** A schedule of a draft that is gone or is no longer one (it was sent another way, deleted, marked sent): nothing is left to say. */
+  dropScheduledSend(id: string): void {
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`)
+  }
+
+  /**
+   * A scheduled send that was NOT made: the draft stays a draft with no schedule, the note says why in words (the card shows it), and the audit has it, as the space's own entry (which also ends any instruction Claude
+   * held for the draft: the owner's word has to be given again).
+   */
+  holdScheduledSend(id: string, schedule: ScheduledSend, note: string): void {
+    this.ports.transaction(() => {
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`)
+      this.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        `${SEND_NOTE_PREFIX}${id}`,
+        note,
+        this.now(),
+        SCHEDULE_ACTOR,
+      )
+      this.audit(SCHEDULE_ACTOR, 'draft.send-held', `message:${id}`, { at: schedule.at, by: schedule.by }, { note })
+      const msg = this.message(id)
+      if (msg?.conversationId) this.touchConversation(msg.conversationId)
+    })
+  }
+
+  /**
+   * What a notification of a held send needs: who the draft is to, and the key the space opens their conversation by (the address in its one spelling, else the first email the contact has, else `mail:<contact id>`: the same
+   * rule a Telegram message's notification follows), and the mailbox the person asking may or may not see. Null for a draft that is gone.
+   */
+  heldNotice(
+    id: string,
+  ): { name: string; person: string; conversationId: string | null; mailboxId: string | null } | null {
+    const msg = this.message(id)
+    if (!msg) return null
+    const email = this.sql
+      .exec(
+        `SELECT address FROM identity WHERE contact_id = ?1 AND kind = 'email' ORDER BY rowid LIMIT 1`,
+        msg.contactId,
+      )
+      .toArray()[0]
+    const person = msg.kind === 'email' ? msg.address : (textOrNull(email?.address) ?? `mail:${msg.contactId}`)
+    return {
+      name: msg.contactName,
+      person,
+      conversationId: msg.conversationId,
+      mailboxId: this.sendingMailboxOf(msg),
+    }
   }
 
   /**
@@ -2273,9 +2495,13 @@ export class MailStore extends TextsStore {
     if (msg.jmapId !== undefined)
       return fail(409, 'This message is already on the mail server, so it was not sent again.')
     if (msg.kind === 'telegram' && !telegram) {
+      // Why a draft on no chat cannot open one (a group, a bot, a person who already has a chat here), in words, else the plain rule.
+      const opening = this.telegramOpeningOf(msg)
       return fail(
         422,
-        'A Telegram message goes in the chat it answers, and this draft is on none. Send it yourself in Telegram, then press Mark sent.',
+        opening !== null && 'why' in opening
+          ? opening.why
+          : 'A Telegram message goes in the chat it answers, and this draft is on none. Send it yourself in Telegram, then press Mark sent.',
       )
     }
     if (msg.kind !== 'email' && !telegram && !texts) {
@@ -2372,6 +2598,10 @@ export class MailStore extends TextsStore {
     instruction: SendInstruction | null,
     attaching: PictureFacts | null,
   ): Result<SendPlan> {
+    // The first message to a person with no chat: words only (a picture goes into a chat that exists), and a place in the day's new chats. There is no conversation, so no position to check.
+    if (chat.opening === true && attaching !== null) {
+      return fail(422, 'A first message to someone carries words only. Nothing was sent.')
+    }
     const chosen = this.chooseSendPicture(msg, attaching)
     if (!chosen.ok) return chosen
     const picture = chosen.value
@@ -2383,6 +2613,25 @@ export class MailStore extends TextsStore {
     if (instruction !== null) {
       const named = this.checkPictureNamed(picture, input.picture)
       if (!named.ok) return named
+    }
+    if (chat.opening === true) {
+      if (!this.telegramMaySendTo(chat.chatId, chat.account)) {
+        return fail(422, 'The inbox never writes to Telegram’s own service chat or to your Saved Messages.')
+      }
+      const full = this.newChatsRefusal()
+      if (full !== null) return fail(409, full)
+      return ok({
+        transport: 'telegram' as const,
+        id: msg.id,
+        rev: msg.rev,
+        mailboxId: chat.mailboxId,
+        chatId: chat.chatId,
+        body: msg.body,
+        at: this.now(),
+        instruction,
+        picture: null,
+        opening: true as const,
+      })
     }
     if (chat.kind === 'channel') return fail(422, 'A Telegram channel is one you follow: there is nothing to reply to.')
     if (!this.telegramMaySendTo(chat.chatId, chat.account)) {
@@ -2601,6 +2850,8 @@ export class MailStore extends TextsStore {
       }
       if (action === 'draft.create') created = true
       else if (action === 'draft.update') recipients = recipients || recipientsDiffer(a.before, a.after)
+      // Claude's own schedule of the send the owner spoke of changes nothing in the draft. Anyone else's (the owner's own, a hold, a cancel) is a change of its record, as any entry is.
+      else if (action === 'draft.schedule' && isAgent(text(a.actor))) continue
       else if (!SEND_ATTEMPT_ACTIONS.has(action)) other = true
     }
     if (created) return draftCreatedAfterInstruction(owner)
@@ -2704,6 +2955,9 @@ export class MailStore extends TextsStore {
       } else if (plan.instruction !== null) {
         return fail(403, ONLY_CLAUDE_CARRIES_INSTRUCTION)
       }
+      // The day's new chats, asked again inside the claim: the plan was made a moment ago, and a plan is not a place.
+      const full = this.newChatsRefusalFor(plan)
+      if (full !== null) return fail(409, full)
       const claimed = this.sql.exec(
         `UPDATE message SET status = 'sending', rfc_message_id = ?3,
                 instruction_text = ?4, instruction_where = ?5, instruction_at = ?6
@@ -2719,18 +2973,10 @@ export class MailStore extends TextsStore {
       if (claimed.rowsWritten === 0) {
         return fail(409, 'This draft was changed or sent by something else a moment ago, so nothing was sent.')
       }
+      // A draft that is being sent has no schedule left to wait for: a press of Send now spends one that was set for later (the time then finds a message that is not a draft, and says nothing).
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${plan.id}`)
       if (plan.transport === 'telegram') {
-        // The send is owed to the bridge from here: its repeat key is made now and kept with it, in the same transaction as the claim.
-        // A picture attached by this very press is named on the draft in the same transaction as the claim (its object was written to the bucket first): a kept Telegram photo with its true length and its
-        // fingerprint, under the draft's own key, which the sent message keeps.
-        if (plan.picture?.fresh) this.namePicture(plan.id, plan.picture)
-        this.oweTelegramSend(plan.id, plan.chatId, actor, plan.picture)
-        this.audit(actor, 'message.sending', `message:${plan.id}`, null, {
-          chat: plan.chatId,
-          rev: plan.rev,
-          ...(plan.instruction && { instruction: plan.instruction }),
-          ...(plan.picture && { picture: plan.picture.sha256 }),
-        })
+        this.recordTelegramClaim(plan, actor)
         return ok(null)
       }
       if (plan.transport === 'texts') {
@@ -2752,6 +2998,26 @@ export class MailStore extends TextsStore {
         ...(plan.instruction && { instruction: plan.instruction }),
       })
       return ok(null)
+    })
+  }
+
+  /** The sentence that refuses a claim of the first message to a person when the day's new chats are used up, or null (any other claim, or room left). */
+  private newChatsRefusalFor(plan: SendPlan): string | null {
+    return plan.transport === 'telegram' && plan.opening === true ? this.newChatsRefusal() : null
+  }
+
+  /** A Telegram message is claimed: the bridge is owed it from here (its repeat key is made now and kept with it, in the same transaction as the claim), and the claim is audited with where it goes and the owner's instruction. */
+  private recordTelegramClaim(plan: TelegramSendPlan, actor: string): void {
+    // A picture attached by this very press is named on the draft in the same transaction as the claim (its object was written to the bucket first): a kept Telegram photo with its true length and its
+    // fingerprint, under the draft's own key, which the sent message keeps.
+    if (plan.picture?.fresh) this.namePicture(plan.id, plan.picture)
+    this.oweTelegramSend(plan.id, plan.chatId, actor, plan.picture, plan.opening === true)
+    this.audit(actor, 'message.sending', `message:${plan.id}`, null, {
+      chat: plan.chatId,
+      rev: plan.rev,
+      ...(plan.opening === true && { opening: true }),
+      ...(plan.instruction && { instruction: plan.instruction }),
+      ...(plan.picture && { picture: plan.picture.sha256 }),
     })
   }
 

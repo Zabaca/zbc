@@ -26,6 +26,7 @@ import { generateVapidKey, parseVapidKey } from '../src/notify/webpush'
 import { inboxOwnerOf, mailboxPeopleOf } from '../src/owner'
 import { createPushApp } from '../src/push-door'
 import { Restores } from '../src/restore'
+import { ScheduledSends } from '../src/scheduled-sends'
 import { createSpaceInbox } from '../src/space'
 import { SpaceReads } from '../src/space-reads'
 import { LeadStore } from '../src/store/leads'
@@ -305,6 +306,17 @@ export function harness(
     jmap: jmapRoom,
   })
 
+  /** The sends held for a time, made by the alarm as the Durable Object runs them (src/scheduled-sends.ts): through the Mailroom's own send, and a held one told to the devices of whoever scheduled it. */
+  const scheduled = new ScheduledSends({
+    store: inbox,
+    send: (id, input, actor) => mailroom.sendDraft(id, input, actor),
+    notify: async (held) => {
+      await notifications.notifyHeldSend(held)
+    },
+    now: clock,
+    zone: install.company.timeZone,
+  })
+
   const declaration = parseDeclared(options.mailboxes ?? [RIDGEWAY], owner.email)
   const declared: DeclaredMailbox[] = declaration.ok ? declaration.mailboxes : []
   const ai = options.ai === undefined ? new FakeAi() : options.ai
@@ -372,6 +384,7 @@ export function harness(
       // As the Durable Object's alarm does: kept messages, then Gmail.
       await mailroom.runAlarm()
       await jmapRoom.runAlarm()
+      await scheduled.runDue()
       runs += 1
     }
     throw new Error(`the alarm was still asking to run after ${limit} runs`)
@@ -737,6 +750,8 @@ export function harness(
     jmapSecrets: jmapEnv,
     jmapDeclared,
     arrivals,
+    /** The sends held for a time: `scheduled.runDue()` is what the alarm does for each whose time has come. */
+    scheduled,
     assistant,
     model,
     ai,
