@@ -69,8 +69,10 @@ describe('what the library really gives', () => {
     const read = (u: Api.User) => new BinaryReader(Buffer.from(u.getBytes())).tgReadObject()
     const dana = read(new Api.User({ id: bigInt(2001), accessHash: bigInt('7777777777777777'), firstName: 'Dana' }))
     const minUser = read(new Api.User({ id: bigInt(7), min: true }))
+    // A min user can carry a hash, and it cannot address the person: it is skipped, and so can never replace a good one.
+    const minWithHash = read(new Api.User({ id: bigInt(2001), min: true, accessHash: bigInt('1') }))
     const gone = read(new Api.User({ id: bigInt(8), accessHash: bigInt(5), deleted: true }))
     const empty = read(new Api.UserEmpty({ id: bigInt(9) }) as never)
-    expect([...userHashesOf([dana, minUser, gone, empty, undefined as never])]).toEqual([['2001', '7777777777777777']])
+    expect([...userHashesOf([dana, minUser, minWithHash, gone, empty, undefined as never])]).toEqual([['2001', '7777777777777777']])
   })
 })

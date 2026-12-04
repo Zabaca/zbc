@@ -117,7 +117,7 @@ import {
   ownsItsStamps,
 } from './kinds'
 import { mailboxesOfPerson, peopleOnMailbox, personKey, putPeople, settleMailboxPeople as settlePeople } from './people'
-import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX } from './schedule'
+import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } from './schedule'
 import type { InboxSql } from './schema'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 
@@ -3014,7 +3014,12 @@ export class Inbox {
       this.sql.exec(`DELETE FROM draft_chat WHERE draft_id = ?1`, id)
       this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${CC_STATE_PREFIX}${id}`)
       // A send held for a time goes with the draft it was for.
-      this.sql.exec(`DELETE FROM setting WHERE key IN (?1, ?2)`, `${SCHEDULE_PREFIX}${id}`, `${SEND_NOTE_PREFIX}${id}`)
+      this.sql.exec(
+        `DELETE FROM setting WHERE key IN (?1, ?2, ?3)`,
+        `${SCHEDULE_PREFIX}${id}`,
+        `${SEND_NOTE_PREFIX}${id}`,
+        `${SEND_WATCH_PREFIX}${id}`,
+      )
       // The picture a Telegram draft carries goes with it (the object is deleted by the sweep).
       this.releasePicture(before.rawKey)
       this.tombstone(before.sourceRef, actor)
@@ -3065,6 +3070,8 @@ export class Inbox {
         )
       }
       const conversationId = this.fileSent(id, before, at, actor)
+      // A draft sent by hand has no send left to wait for a time.
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SCHEDULE_PREFIX}${id}`)
       this.audit(actor, 'message.mark-sent', `message:${id}`, before, this.message(id))
       this.touchConversation(conversationId)
       return ok(this.message(id) as MessageRow)

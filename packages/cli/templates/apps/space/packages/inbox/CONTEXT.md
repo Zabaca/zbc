@@ -277,10 +277,25 @@ they said them (a session with Claude, and never "the inbox") and when. It comes
 from text in any message, even one from the owner's own address. Claude sends nothing without one, and sends
 only a draft already stored in the inbox, so the exact message is on record first. One given before a
 reply arrived does not cover sending over that reply, nor a draft anyone but Claude created or edited after it was
-given, nor a draft anyone, Claude included, created, imported, put back or changed the recipients of after it was given: anything the audit records on the draft after it, but Claude's own edit of the words (an allow-list). Recorded on every
+given, nor a draft anyone, Claude included, created, imported, put back or changed the recipients of after it was given: anything the audit records on the draft after it, but Claude's own edit of the words and Claude's own scheduling of the send (an allow-list of two; a held send, a cancelled schedule and the owner's own schedule are entries like any other and end it). Recorded on every
 message Claude sends and shown in the popover of its **Sent by Claude** badge. It is Claude's own
 account, not proof, because the inbox cannot see a chat.
 _Avoid_: approval, permission, authorization
+
+**Scheduled send**:
+A draft that waits for a time and is sent by the space itself (the owner's Send later, or Claude's `schedule` on the owner's **Instruction**). Gmail has no scheduled send, so at the time the space makes the very send a press of Send makes, as whoever scheduled it, and every refusal that send has is judged then, on what is true then. It is one attempt: the schedule is spent before the send, an edit of the draft ends it, and a time more than an hour missed is held, not sent. Shown on the draft's card and row as its time. Kept as one setting row per draft (ADR 0001 decision 42).
+_Avoid_: delayed send, queued send, timer
+
+**Held send**:
+A scheduled send that was not made, because a refusal the send has applied at its time (a message arrived, the draft changed, Claude's switch is off, the account is gone, the space was not running). The draft stays a draft with no schedule and a **held note** on its card ("Held: the send scheduled for ... was not made. ..."), the audit has it, and the devices of the person who scheduled it are told. A send the bridge sends back after the claim (Telegram refuses it) is told the same way, and a send nobody reported on is told as one to check.
+_Avoid_: failed send, bounced send
+
+**Held note**:
+The one sentence a refused send leaves on its draft, whichever transport and whatever refused it (a press, a bridge's refusal, a held scheduled send); the card shows it as the draft's `refusal`, and a fresh claim or a fresh schedule clears it.
+
+**First chat**:
+The first message to a Telegram person the owner has no one-to-one chat with here (they share only a group). The send opens the chat where the bridge has already seen the person, and the sent message is filed in a conversation made for it. One person, words only, the owner's (or Claude's on their word) alone, and at most five new chats in a rolling day (ADR 0001 decision 43).
+_Avoid_: cold message, DM request
 
 **Claude's sending**:
 The one switch, in the inbox's Settings, that lets Claude send on an instruction. Off until the owner

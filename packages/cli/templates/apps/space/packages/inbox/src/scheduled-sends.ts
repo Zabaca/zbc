@@ -13,7 +13,15 @@
  */
 
 import type { MailStore } from './store/mail'
-import { heldNote, missedNote, SCHEDULE_LATE_MS, type ScheduledSend, timeWords } from './store/schedule'
+import {
+  heldNote,
+  missedNote,
+  SCHEDULE_LATE_MS,
+  type ScheduledBy,
+  type ScheduledSend,
+  SEND_WATCH_FOR_MS,
+  timeWords,
+} from './store/schedule'
 import type { Result } from './store/store'
 import type { MessageRow, SendRequest } from './types'
 
@@ -54,7 +62,7 @@ export class ScheduledSends {
   constructor(private readonly ports: ScheduledSendsPorts) {}
 
   /**
-   * Make every send whose time has come. Never throws: the alarm that runs it has other work, and a failure here is a held send or a log line, never a failed alarm. One at a time, earliest first: a send goes through the
+   * Make every send whose time has come, then look at the ones made earlier and owed to a bridge (`checkWatches`). Never throws: the alarm that runs it has other work, and a failure here is a held send or a log line, never a failed alarm. One at a time, earliest first: a send goes through the
    * Mailroom's own turn-taking, so none overlaps another.
    */
   async runDue(): Promise<void> {
@@ -70,6 +78,54 @@ export class ScheduledSends {
         await this.makeOne(id, schedule)
       } catch (error) {
         console.error('scheduled sends: one send failed', error)
+      }
+    }
+    // Then the sends made earlier and owed to a bridge, which it may have sent back since.
+    await this.checkWatches()
+  }
+
+  /**
+   * Look at the scheduled sends that were made and are owed to a bridge (Telegram's, the texts'): the claim succeeded, but the bridge may refuse it afterwards or never take it, and either puts the draft back with the reason
+   * on its card. Nobody is watching a send made at a time, so the person who scheduled it is told, as for a held send. Run by the alarm and after each outcome a bridge reports. Never throws.
+   */
+  async checkWatches(): Promise<void> {
+    const store = this.ports.store
+    let watches: ReturnType<MailStore['sendWatches']>
+    try {
+      watches = store.sendWatches()
+    } catch (error) {
+      console.error('scheduled sends: could not read the sends being watched', error)
+      return
+    }
+    for (const { id, watch } of watches) {
+      try {
+        const draft = store.messageById(id)
+        const waited = this.ports.now().getTime() - Date.parse(watch.since)
+        const who = { actor: watch.actor, by: watch.by }
+        if (!draft || (draft.status !== 'draft' && draft.status !== 'sending')) {
+          // Gone, or filed as sent: the bridge took it.
+          store.dropSendWatch(id)
+        } else if (draft.status === 'draft') {
+          // Sent back: the card already says why (the bridge's refusal, or that it was never offered); the person is told the same.
+          store.dropSendWatch(id)
+          await this.tell(
+            id,
+            who,
+            heldNote(watch.at, this.ports.zone, draft.refusal ?? 'The bridge did not send it.'),
+            'held',
+          )
+        } else if (draft.sendingOnTelegram !== true && draft.sendingOnPhone !== true) {
+          // It can no longer land and nothing said whether it did: the owner settles it, and is asked to look.
+          store.dropSendWatch(id)
+          await this.tell(
+            id,
+            who,
+            `The send scheduled for ${timeWords(watch.at, this.ports.zone)} may or may not have gone out. The bridge did not say, so it was not sent again: check the chat.`,
+            'unknown',
+          )
+        } else if (waited > SEND_WATCH_FOR_MS) store.dropSendWatch(id)
+      } catch (error) {
+        console.error('scheduled sends: one watched send failed', error)
       }
     }
   }
@@ -104,10 +160,15 @@ export class ScheduledSends {
       } else await this.askToCheck(id, schedule, 'The space could not finish the send (an error on its side).')
       return
     }
-    if (sent.ok) return
-    // Refused. A draft the send claimed and did not put back (Gmail never said whether it went) is shown as such by its own state, and is not held: the person is asked to look.
-    if (store.messageById(id)?.status !== 'draft') await this.askToCheck(id, schedule, sent.error)
-    else await this.hold(id, schedule, sent.error)
+    if (sent.ok) {
+      // Claimed and owed to a bridge (Telegram, texts): ok only means it was handed on, and the bridge may still refuse it, so it is watched.
+      if (store.messageById(id)?.status === 'sending') store.watchSend(id, schedule)
+      return
+    }
+    const after = store.messageById(id)?.status
+    if (after === 'draft') await this.hold(id, schedule, sent.error)
+    // Not a draft any more and refused 409: somebody else's claim got there first (the owner pressed Send now in the same moment), and their send is theirs to see. Stay quiet.
+    else if (sent.status !== 409) await this.askToCheck(id, schedule, sent.error)
   }
 
   private async hold(id: string, schedule: ScheduledSend, reason: string): Promise<void> {
@@ -126,7 +187,12 @@ export class ScheduledSends {
     )
   }
 
-  private async tell(id: string, schedule: ScheduledSend, note: string, outcome: HeldSend['outcome']): Promise<void> {
+  private async tell(
+    id: string,
+    schedule: { actor: string; by: ScheduledBy },
+    note: string,
+    outcome: HeldSend['outcome'],
+  ): Promise<void> {
     const store = this.ports.store
     const notice = store.heldNotice(id)
     if (notice === null) return

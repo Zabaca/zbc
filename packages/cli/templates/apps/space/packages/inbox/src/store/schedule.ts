@@ -107,3 +107,38 @@ export const heldNote = (at: string, zone: string, reason: string): string =>
 /** The note for a time the space could not make within `SCHEDULE_LATE_MS`. */
 export const missedNote = (at: string, zone: string): string =>
   `Held: the send scheduled for ${timeWords(at, zone)} was not made, because the space was not running then and a send is not made more than an hour late. Nothing was sent. Schedule it again, or send it now.`
+
+/**
+ * `send-watch:<message id>`: a scheduled send that was made and is now OWED TO A BRIDGE (Telegram's or the texts'): the claim succeeded, but the bridge may still refuse it (Telegram says the person blocked the owner, `PEER_FLOOD`, the
+ * bridge does not know them) or never take it (it is not running), and either puts the draft back with the reason on its card. Nobody is watching a send made at a time, so the alarm looks at each watched draft every
+ * `SEND_WATCH_EVERY_MS` and after each outcome the bridge reports (`ScheduledSends.checkWatches`): a draft that came back is told to the person who scheduled it, as a held send is; one that is still going out is left; one that
+ * can no longer land and has no answer is told as a send to check; one that went out is forgotten. No table and no column.
+ */
+export const SEND_WATCH_PREFIX = 'send-watch:'
+
+/** How often the alarm looks at the sends owed to a bridge, while there are any. */
+export const SEND_WATCH_EVERY_MS = 30_000
+
+/** How long a send is watched at most: past the longest a bridge send may still land (about a quarter of an hour), and nobody is waiting on a watch for ever. */
+export const SEND_WATCH_FOR_MS = 30 * 60_000
+
+/** What a `send-watch:` row holds: the schedule it came from, so the person is told in the same words. */
+export interface SendWatch {
+  at: string
+  actor: string
+  by: ScheduledBy
+  since: string
+}
+
+export function parseWatch(value: unknown): SendWatch | null {
+  if (typeof value !== 'string') return null
+  try {
+    const v = JSON.parse(value) as Partial<SendWatch> | null
+    if (v === null || typeof v !== 'object') return null
+    if (typeof v.at !== 'string' || typeof v.actor !== 'string' || typeof v.since !== 'string') return null
+    if (v.by !== 'owner' && v.by !== 'claude' && v.by !== 'person') return null
+    return v as SendWatch
+  } catch {
+    return null
+  }
+}

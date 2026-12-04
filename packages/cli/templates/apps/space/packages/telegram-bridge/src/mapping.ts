@@ -44,14 +44,15 @@ export function usersById(users: Raw[] | undefined): Map<string, Raw> {
 }
 
 /**
- * The access hash of each person in `users` that has one, by user id: what a chat with them is asked about by. Only a real person's description carries one (a user the answer leaves out, an empty or forbidden
- * user, and a deleted account have none, or one that no longer works). A bot is kept like any other user, but a first message is never sent to one (the space refuses it before it gets here). The hash is not a secret of
+ * The access hash of each person in `users` that has one, by user id: what a chat with them is asked about by. Only a real person's full description carries one (a user the answer leaves out, an empty or forbidden
+ * user, a `min` user and a deleted account have none, or one that cannot address them). A bot is kept like any other user, but a first message is never sent to one (the space refuses it before it gets here). The hash is not a secret of
  * the person's and is never sent anywhere: the bridge keeps it in memory, to be able to write first to someone it has seen in a group (`SyncPort.knownUser`).
  */
 export function userHashesOf(users: Iterable<Raw>): Map<string, string> {
   const out = new Map<string, string>()
   for (const u of users) {
-    if (!u || u.className !== 'User' || u.id === undefined || u.deleted === true || !isPresent(u.accessHash)) continue
+    // A `min` user is a partial description (a supergroup's updates send one): its hash is good only for the chat it came with and cannot address the person, so it is never kept.
+    if (!u || u.className !== 'User' || u.id === undefined || u.deleted === true || u.min === true || !isPresent(u.accessHash)) continue
     const hash = idString(u.accessHash)
     if (hash !== '0') out.set(idString(u.id), hash)
   }

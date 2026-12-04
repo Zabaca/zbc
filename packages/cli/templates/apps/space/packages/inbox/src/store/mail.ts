@@ -119,6 +119,7 @@ import {
 import { personKey } from './people'
 import {
   parseSchedule,
+  parseWatch,
   SCHEDULE_ACTOR,
   SCHEDULE_AHEAD_DAYS,
   SCHEDULE_AHEAD_MAX_MS,
@@ -126,6 +127,8 @@ import {
   type ScheduledBy,
   type ScheduledSend,
   SEND_NOTE_PREFIX,
+  SEND_WATCH_PREFIX,
+  type SendWatch,
 } from './schedule'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 import {
@@ -2161,6 +2164,35 @@ export class MailStore extends TextsStore {
       at,
     )
     return taken.rowsWritten > 0
+  }
+
+  /** A scheduled send that was made and is owed to a bridge is watched (`SEND_WATCH_PREFIX`): the alarm tells the person if the bridge sends it back. */
+  watchSend(id: string, schedule: ScheduledSend): void {
+    const watch: SendWatch = { at: schedule.at, actor: schedule.actor, by: schedule.by, since: this.now() }
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      `${SEND_WATCH_PREFIX}${id}`,
+      JSON.stringify(watch),
+      this.now(),
+      SCHEDULE_ACTOR,
+    )
+  }
+
+  /** The sends being watched. */
+  sendWatches(): { id: string; watch: SendWatch }[] {
+    return this.sql
+      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SEND_WATCH_PREFIX}%`)
+      .toArray()
+      .flatMap((r) => {
+        const watch = parseWatch(r.value)
+        return watch === null ? [] : [{ id: text(r.key).slice(SEND_WATCH_PREFIX.length), watch }]
+      })
+  }
+
+  /** A watch that is settled, or whose draft is gone. */
+  dropSendWatch(id: string): void {
+    this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_WATCH_PREFIX}${id}`)
   }
 
   /** A schedule of a draft that is gone or is no longer one (it was sent another way, deleted, marked sent): nothing is left to say. */

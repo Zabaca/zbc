@@ -170,4 +170,19 @@ describe('the sends held for a time', () => {
       expect(Math.abs(asked - expected)).toBeLessThan(2_000)
     }
   })
+
+  test('a schedule that came due while the alarm was busy is not pushed back a minute: it was never read by that run, so it is asked for at its own time, which has passed', async () => {
+    const { object, alarms } = await made()
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    const cameDue = Date.now() + 40
+    // The run reads its sends at once, and takes longer than it takes this one to come due.
+    spyOn(object.scheduled, 'runDue').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    spyOn(object.inbox, 'nextScheduledSendAt').mockImplementation(() => new Date(cameDue).toISOString())
+    alarms.length = 0
+    await object.alarm()
+    expect(alarms).toEqual([cameDue])
+  })
 })

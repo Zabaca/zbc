@@ -11,6 +11,7 @@ import {
   type ClientsForSpace,
   type FormsClientNames,
   type FormsForSpace,
+  type InboxDraft,
   type InboxForSpace,
   type InboxHit,
   type InboxParty,
@@ -79,6 +80,24 @@ export function outcomeOf(part: SpacePart, answer: Reached<unknown>): Outcome {
 /** How one source fared in the Inbox's or Meet's list, or in a search: `mail` is the inbox, `chat` is meet. */
 export const statusOf = (part: 'mail' | 'chat', answer: Reached<unknown>): PartStatus => ({ part, ...outcomeOf(part, answer) })
 
+/** The earliest time a draft on a conversation is scheduled to be sent, by the contact it is to (the Drafts view's rows say when). Drafts on no conversation are listed apart and carry their own time. */
+function scheduledByContact(drafts: readonly InboxDraft[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const d of drafts) {
+    if (d.conversationId === null || d.scheduled === undefined) continue
+    const held = out.get(d.contactId)
+    if (held === undefined || d.scheduled.at < held) out.set(d.contactId, d.scheduled.at)
+  }
+  return out
+}
+
+/** A person's row with the earliest scheduled send among its contacts' drafts, when there is one. */
+function withScheduled<R extends { type: string }>(row: R, scheduled: ReadonlyMap<string, number>): R {
+  if (row.type !== 'person') return row
+  const times = ((row as unknown as { mail: { contactId: string }[] }).mail ?? []).flatMap((m) => scheduled.get(m.contactId) ?? [])
+  return times.length === 0 ? row : { ...row, scheduledAt: Math.min(...times) }
+}
+
 /**
  * The list of a tab. `scope` `mail` is the Inbox: the inbox alone is asked, so there is not a chat row in it and not a word about chat. `chat` is Meet: meet alone is asked (the
  * main view only), so there is not an email row in it. Absent is both merged, as before the split. `reading` is how far down the Inbox's list the page has read (conversations.ts `Reading`): the list then holds everything down to
@@ -108,7 +127,9 @@ export async function conversations(ask: Asking, view: View, scope?: Scope, read
     inbox: people?.ok ? people.value : null,
     meet: chat?.ok ? chat.value : null,
   })
-  return { view, parts, ...merged, looseDrafts: drafts?.ok ? looseDraftsOf(drafts.value) : [] }
+  const scheduled = drafts?.ok ? scheduledByContact(drafts.value) : null
+  const rows = scheduled === null ? merged.rows : merged.rows.map((row) => withScheduled(row, scheduled))
+  return { view, parts, ...merged, rows, looseDrafts: drafts?.ok ? looseDraftsOf(drafts.value) : [] }
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────────────────────────────────────────────────

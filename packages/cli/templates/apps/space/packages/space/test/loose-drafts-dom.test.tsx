@@ -236,13 +236,14 @@ describe('the address of a draft that has a conversation, or is gone', () => {
 })
 
 describe('the Drafts view lists them', () => {
-  async function screenFor(view: 'drafts' | 'all', who: 'all' | 'team' = 'all', selectedDraft: string | null = null) {
+  async function screenFor(view: 'drafts' | 'all', who: 'all' | 'team' = 'all', selectedDraft: string | null = null, scheduled: { draftId: string; at: number }[] = []) {
     const { ConversationsScreen } = await import('../src/client/Conversations')
     const { meOf } = await import('../src/app')
     const { MAIN } = await import('../src/conversations')
     const { fixtureApps } = await import('../src/stand-ins')
     const { conversations } = await import('../src/list')
     const apps = fixtureApps(T0, '1')
+    for (const { draftId, at } of scheduled) await apps.inbox.scheduleSend(OWNER_SIGNED_IN, { draftId, rev: 1, through: null, at })
     const kind = view === 'drafts' ? ({ kind: 'drafts' } as const) : MAIN
     const answer = await conversations({ apps: { inbox: apps.inbox, meet: apps.meet }, install: northfield(), signedIn: OWNER_SIGNED_IN, self: ['tessa@northfield.example'], answerWithinMs: 100 }, kind)
     const me = meOf({ address: 'tessa@northfield.example', name: 'Tessa' }, northfield())
@@ -267,6 +268,24 @@ describe('the Drafts view lists them', () => {
     // The people with a draft on a conversation are rows below them, as before.
     expect(html.indexOf('data-testid="loose-drafts"')).toBeLessThan(html.indexOf('data-testid="rows"'))
     expect(html).toContain('data-testid="drafts-tag"')
+  })
+
+  test('a draft that is scheduled says when it will be sent, in the company’s clock, on its row: a draft on no conversation and a person with one on a conversation', async () => {
+    const at = Date.now() + 3 * 3_600_000
+    const html = await screenFor('drafts', 'all', null, [
+      { draftId: 'd-first-email', at },
+      { draftId: 'd-tg-1', at: at + 3_600_000 },
+      { draftId: 'd-tg-refused', at: at + 7_200_000 },
+    ])
+    const loose = [...html.matchAll(/data-testid="loose-draft" data-draft="([^"]+)".*?<\/a>/gs)].map((m) => [m[1], m[0].match(/data-testid="scheduled-tag">([^<]*)</)?.[1] ?? null])
+    expect(loose).toEqual([
+      ['d-first-email', expect.stringMatching(/^Sends \w{3}, \w{3} \d+, \d+:\d\d [AP]M P[SD]T$/)],
+      ['d-linkedin-1', null],
+    ])
+    const tags = [...html.matchAll(/data-testid="scheduled-tag">([^<]*)</g)].map((m) => m[1])
+    // The first email's, and one for each of the two people whose conversations hold a scheduled draft (each shows its earliest).
+    expect(tags).toHaveLength(3)
+    expect(html).not.toContain('Sends undefined')
   })
 
   test('the one that is open is marked, and a phone gives the screen to its page', async () => {

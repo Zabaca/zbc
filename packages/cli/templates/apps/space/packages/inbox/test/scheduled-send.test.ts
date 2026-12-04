@@ -555,3 +555,143 @@ describe('the other ways a draft goes out', () => {
     expect(note(h, second.id)).toContain('new message arrived')
   })
 })
+
+describe('a scheduled send owed to a bridge is watched past the hand-off', () => {
+  const MINUTES = 60_000
+  type Told = { title: string; body: string }
+
+  async function world() {
+    const h = harness()
+    const device = await newDevice(OWNER_EMAIL)
+    await h.store.call('addDevice', { endpoint: device.endpoint, keys: device.keys }, null, OWNER_EMAIL)
+    const post = async (path: string, body: unknown) => (await h.bridge(BRIDGE, path, body)).json
+    await post('/api/push', push([chat()], [message({ id: 1, text: 'Can we move it?' })]))
+    const conversationId = (
+      h.db.query(`SELECT id FROM conversation WHERE telegram_chat_id = '2001'`).get() as { id: string }
+    ).id
+    const through = (await h.request(AGENT, 'GET', `/api/conversations/${conversationId}`)).json.through as number
+    const draft = unwrap(
+      (await h.store.call('createDraft', { conversationId, body: 'Friday works.' }, OWNER_EMAIL)) as never,
+    ) as MessageRow
+    expect(
+      asHttp(
+        await h.store.call('scheduleSend', draft.id, { rev: draft.rev, through }, OWNER_EMAIL, iso(h.now() + HOUR)),
+      ).status,
+    ).toBe(200)
+    h.tick(HOUR)
+    await h.scheduled.runDue()
+    expect(row(h, draft.id)).toMatchObject({ status: 'sending' })
+    const told = async (): Promise<Told[]> =>
+      await Promise.all(
+        h.pushService.to(device.endpoint).map(async (r) => JSON.parse((await decrypt(device, r.body)).text) as Told),
+      )
+    const watches = () => rows<{ key: string }>(h, `SELECT key FROM setting WHERE key LIKE 'send-watch:%'`)
+    const offered = async () =>
+      ((await post('/api/work', { account })) as { owed: { messageId: string; randomId: string }[] }).owed[0] as {
+        messageId: string
+        randomId: string
+      }
+    const outcome = (o: Record<string, unknown>) => post('/api/outcomes', { account, outcomes: [o] })
+    return { h, draft, told, watches, offered, outcome }
+  }
+
+  test('the hand-off is watched: the claim is ok, but the bridge may still send it back', async () => {
+    const { watches, h, draft } = await world()
+    expect(watches()).toEqual([{ key: `send-watch:${draft.id}` }])
+    expect(await h.inbox.nextScheduledSendAt()).toBeNull()
+  })
+
+  test('the bridge refuses it: the draft is a draft again with the reason on its card, and the owner’s devices are told it was not sent', async () => {
+    const { h, draft, told, watches, offered, outcome } = await world()
+    const o = await offered()
+    await outcome({ kind: 'send', messageId: o.messageId, randomId: o.randomId, ok: false, reason: 'USER_IS_BLOCKED' })
+    expect(row(h, draft.id)).toMatchObject({ status: 'draft' })
+    await h.scheduled.checkWatches()
+    const heard = (await told()).filter((p) => p.title.startsWith('Not sent'))
+    expect(heard).toHaveLength(1)
+    expect(heard[0]?.body).toContain('They have blocked you')
+    expect(watches()).toEqual([])
+    // Once.
+    await h.scheduled.checkWatches()
+    expect((await told()).filter((p) => p.title.startsWith('Not sent'))).toHaveLength(1)
+    expect(note(h, draft.id)).toContain('They have blocked you')
+  })
+
+  test('the bridge never takes it (it is not running): after its five minutes the draft is a draft again, and the owner is told', async () => {
+    const { h, draft, told, watches } = await world()
+    h.tick(6 * MINUTES)
+    await h.scheduled.runDue()
+    expect(row(h, draft.id)).toMatchObject({ status: 'draft' })
+    const heard = (await told()).filter((p) => p.title.startsWith('Not sent'))
+    expect(heard).toHaveLength(1)
+    expect(heard[0]?.body).toContain('not running')
+    expect(watches()).toEqual([])
+  })
+
+  test('the bridge takes it: nothing is said, and the watch is forgotten', async () => {
+    const { h, draft, told, watches, offered, outcome } = await world()
+    const o = await offered()
+    await outcome({
+      kind: 'send',
+      messageId: o.messageId,
+      randomId: o.randomId,
+      ok: true,
+      telegramId: 55,
+      at: iso(h.now()),
+    })
+    await h.scheduled.checkWatches()
+    expect(row(h, draft.id)).toMatchObject({ status: 'sent' })
+    expect((await told()).filter((p) => /^(Not sent|Check)/.test(p.title))).toEqual([])
+    expect(watches()).toEqual([])
+  })
+
+  test('the bridge was offered it and never answered: once it can no longer land the owner is asked to look, and it is not sent again', async () => {
+    const { h, draft, told, watches, offered } = await world()
+    await offered()
+    h.tick(20 * MINUTES)
+    await h.scheduled.checkWatches()
+    expect(row(h, draft.id)).toMatchObject({ status: 'sending' })
+    const heard = (await told()).filter((p) => p.title.startsWith('Check whether it went'))
+    expect(heard).toHaveLength(1)
+    expect(watches()).toEqual([])
+  })
+})
+
+describe('the other edges of a scheduled send', () => {
+  test('the owner pressed Send now in the very moment the time came: the schedule’s own refusal is quiet, and nobody is told it may or may not have gone', async () => {
+    const h = harness()
+    await live(h, dana(h))
+    const draft = await ownerReply(h)
+    unwrap(await ownerSchedules(h, draft, h.now() + HOUR))
+    const told: unknown[] = []
+    const { ScheduledSends } = await import('../src/scheduled-sends')
+    const racing = new ScheduledSends({
+      store: h.inbox,
+      // The owner's press gets in first; the scheduled attempt then finds the draft claimed.
+      send: async (id) => {
+        const through = (await detail(h, 't1')).through
+        await h.store.call('sendDraft', id, { rev: draft.rev, through }, OWNER_EMAIL)
+        return { ok: false, status: 409, error: 'This draft is already being sent.' }
+      },
+      notify: async (n) => void told.push(n),
+      now: () => new Date(h.now()),
+      zone: 'America/Los_Angeles',
+    })
+    h.tick(HOUR)
+    await racing.runDue()
+    expect(told).toEqual([])
+    expect(sent(h)).toHaveLength(1)
+  })
+
+  test('marking a draft sent by hand takes its schedule with it', async () => {
+    const h = harness()
+    await live(h, dana(h))
+    const draft = (await ownerDraft(h, { address: '+15555550123', body: 'On my way' })).json as MessageRow
+    h.db.run(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES ('send-at:${draft.id}', '${JSON.stringify({ at: iso(h.now() + HOUR), actor: OWNER_EMAIL, by: 'owner', rev: draft.rev, through: null, instruction: null, picture: null, scheduledAt: iso(h.now()) })}', '${iso(h.now())}', 'test')`,
+    )
+    expect(scheduleRows(h)).toHaveLength(1)
+    expect(unwrap((await h.store.call('markSent', draft.id, undefined, OWNER_EMAIL)) as never)).toBeDefined()
+    expect(scheduleRows(h)).toHaveLength(0)
+  })
+})
