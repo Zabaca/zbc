@@ -13,7 +13,7 @@ import bigInt from 'big-integer'
 import { Api, TelegramClient, sessions } from 'telegram'
 import { Logger } from 'telegram/extensions/Logger'
 import { Raw } from 'telegram/events'
-import { affectedOf, isPresent, changesOf, channelChangesOf, chatOf, chatsByKey, differenceOf, entitiesOf, mediaOf, messageOf, messagesByTop, offsetOf, sentOf, usersById, watchConnection } from './mapping'
+import { affectedOf, isPresent, changesOf, channelChangesOf, chatOf, chatsByKey, differenceOf, entitiesOf, mediaOf, messageOf, messagesByTop, offsetOf, sentOf, userHashesOf, usersById, watchConnection } from './mapping'
 import { LoginEndedError, type ChannelDifferenceSummary, type ChannelRef, type DifferenceSummary, type Position, type ProbePort } from './port'
 import { rawChatId, sniffPicture, TELEGRAM_COPIED_KINDS, type TelegramCopiedKind, telegramFileMax } from '../../inbox/src/telegram/wire'
 import type { Changes, ChannelChanges, MediaFetch, PortChat, PortMessage, SentMessage, SyncPort, UploadedPicture } from './sync-port'
@@ -177,6 +177,21 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
         ? new Api.InputPeerChat({ chatId: bigInt(rawChatId(chat.id)) })
         : new Api.InputPeerUser({ userId: bigInt(chat.id), accessHash: bigInt(chat.accessHash) })
 
+  /**
+   * The people Telegram has described to this process, by user id, with the access hash that goes with each (what a chat with a person is asked about by). Filled from every answer and update that names users: the dialog
+   * list, a chat's history, the account's difference and the live updates. In memory only, cleared when it grows past what one household's chats could hold, and gone when the process ends: the bridge never looks anyone up,
+   * so a person it has not seen since it started is one it cannot write first to (`knownUser`).
+   */
+  const userHashes = new Map<string, string>()
+  const USER_HASHES_MAX = 50_000
+  const learnUsers = (users: Iterable<any> | undefined): void => {
+    if (!users) return
+    for (const [id, hash] of userHashesOf(users)) {
+      if (!userHashes.has(id) && userHashes.size >= USER_HASHES_MAX) userHashes.clear()
+      userHashes.set(id, hash)
+    }
+  }
+
   /** The library's handle for each picture uploaded in this run, behind the opaque handle the sync holds. */
   const uploads = new WeakMap<UploadedPicture, Api.TypeInputFile>()
 
@@ -266,6 +281,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
             )
             if (r.className === 'messages.DialogsNotModified') break
             const users = usersById(r.users)
+            learnUsers(users.values())
             const peers = usersById(r.chats)
             const groups = chatsByKey(r.chats)
             const messages = messagesByTop(r.messages)
@@ -310,6 +326,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
             new Api.messages.GetHistory({ peer, offsetId, offsetDate: 0, addOffset: 0, limit: HISTORY_PAGE, maxId: 0, minId: o.minId, hash: bigInt(0) }),
           )
           const users = usersById(r.users)
+          learnUsers(users.values())
           const groups = chatsByKey(r.chats)
           const page: any[] = r.messages ?? []
           if (page.length === 0) break
@@ -331,6 +348,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
     changes: (since) =>
       guarded(async (): Promise<Changes> => {
         const r: any = await client.invoke(new Api.updates.GetDifference({ pts: since.pts, qts: since.qts, date: since.date }))
+        learnUsers(r.users)
         const { state, ...mapped } = differenceOf(r, Math.floor(Date.now() / 1000))
         return { ...mapped, ...(state && { next: position(state) }) }
       }),
@@ -345,6 +363,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
             limit: 100,
           }),
         )
+        learnUsers(r.users)
         return channelChangesOf(r, Math.floor(Date.now() / 1000))
       }),
 
@@ -389,6 +408,12 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
         return bytes.length > max ? { ok: false, reason: 'too-large' } : { ok: true, bytes }
       }),
 
+    knownUser: (userId) => {
+      const accessHash = userHashes.get(userId)
+      if (accessHash === undefined) return null
+      return { id: userId, kind: 'user', peer: 'user', accessHash, muted: false, archived: false, readInboxMaxId: 0, topMessageId: 0, topMessageAt: null }
+    },
+
     onChange: (listener) => {
       // GramJS does not fill a hole in the updates itself (its `catchUp` is a TODO in 2.26.x), so a connection that dropped and came back is told to the sync as a gap.
       // A drop is -1 (disconnected) or 0 (broken); the next 1 (connected) is the reconnect. The first connect is before this handler exists.
@@ -397,6 +422,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
         if (connection(update)) return
         // GramJS hands each update of an envelope the envelope's users and chats, keyed by peer id.
         const { users, chats } = entitiesOf([...((update?._entities as Map<unknown, unknown> | undefined)?.values() ?? [])])
+        learnUsers(users.values())
         for (const change of changesOf(update, users, Math.floor(Date.now() / 1000), chats)) listener(change)
       }, new Raw({}))
     },

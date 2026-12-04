@@ -968,7 +968,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
 
   /** Telegram's answers to a send that mean it did NOT go out and no repeat will change that. Anything else is left unreported and offered again with the same random id. */
   const SEND_PERMANENT =
-    /^(PEER_ID_INVALID|CHAT_WRITE_FORBIDDEN|CHAT_RESTRICTED|CHAT_ADMIN_REQUIRED|CHAT_FORBIDDEN|CHAT_ID_INVALID|USER_IS_BLOCKED|YOU_BLOCKED_USER|USER_PRIVACY_RESTRICTED|INPUT_USER_DEACTIVATED|USER_BANNED_IN_CHANNEL|CHANNEL_PRIVATE|CHANNEL_INVALID|MESSAGE_TOO_LONG|MESSAGE_EMPTY|CHAT_SEND_PLAIN_FORBIDDEN|CHAT_SEND_PHOTOS_FORBIDDEN|CHAT_SEND_MEDIA_FORBIDDEN|PHOTO_INVALID_DIMENSIONS|PHOTO_SAVE_FILE_INVALID|PHOTO_EXT_INVALID|IMAGE_PROCESS_FAILED|MEDIA_CAPTION_TOO_LONG|MEDIA_EMPTY|BAD_PICTURE)$/
+    /^(PEER_ID_INVALID|CHAT_WRITE_FORBIDDEN|CHAT_RESTRICTED|CHAT_ADMIN_REQUIRED|CHAT_FORBIDDEN|CHAT_ID_INVALID|USER_IS_BLOCKED|YOU_BLOCKED_USER|USER_PRIVACY_RESTRICTED|INPUT_USER_DEACTIVATED|PEER_FLOOD|USER_RESTRICTED|USER_BANNED_IN_CHANNEL|CHANNEL_PRIVATE|CHANNEL_INVALID|MESSAGE_TOO_LONG|MESSAGE_EMPTY|CHAT_SEND_PLAIN_FORBIDDEN|CHAT_SEND_PHOTOS_FORBIDDEN|CHAT_SEND_MEDIA_FORBIDDEN|PHOTO_INVALID_DIMENSIONS|PHOTO_SAVE_FILE_INVALID|PHOTO_EXT_INVALID|IMAGE_PROCESS_FAILED|MEDIA_CAPTION_TOO_LONG|MEDIA_EMPTY|BAD_PICTURE)$/
   /** An error carrying one of the bridge's own codes, so it is reported by the same path as Telegram's (a picture the bridge will not send). */
   const refusal = (code: string): Error => Object.assign(new Error(code), { errorMessage: code })
   /** Whether the space's offer of a picture is one the bridge will act on at all: a PNG or a JPEG, not empty, within the send limit. */
@@ -1034,8 +1034,17 @@ export async function runSync(o: SyncOptions): Promise<void> {
     }
     // A key the door itself would refuse to hear back is not reported (the outcome could not carry it); it is not sent either, and the space stops offering it after its five minutes.
     if (!/^[1-9][0-9]{0,18}$/.test(item.randomId)) return log('send: the space offered a send with no usable key; not sent')
+    // The first message to a person the space has no chat with: one PERSON (a user id, never a group's or a channel's, which start with `-`), words only (a picture goes into a chat that exists), and only a person
+    // this process has already seen. Nothing is looked up, resolved or imported to find them.
+    if (item.open === true && (!/^[1-9][0-9]{0,18}$/.test(item.chatId) || picture !== undefined)) return failed('NOT_CARRIED')
     try {
-      const chat = await chatFor(item.chatId)
+      let chat = await chatFor(item.chatId)
+      if (!chat && item.open === true) {
+        const seen = tg.knownUser(item.chatId)
+        if (!seen) return failed('USER_NOT_KNOWN')
+        chat = seen
+        log('send: opening a chat with a person seen in a shared chat')
+      }
       if (!chat) return failed('UNKNOWN_CHAT')
       // A channel the owner follows has no reply box; the space never offers a send into one, and the bridge would not make it if it did.
       if (chat.kind === 'channel') return failed('CHAT_WRITE_FORBIDDEN')

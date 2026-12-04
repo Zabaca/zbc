@@ -46,6 +46,7 @@ import { ChannelPanel } from './Channels'
 import { DraftChat } from './DraftChat'
 import { DraftEditor } from './DraftEdit'
 import { MarkSent, NotSentAfterAll, StuckSend } from './HandWork'
+import { ScheduledNote, SendLaterForm } from './SendLater'
 import { AttachFiles, AttachPicture, DeliveryNotes, DraftPicture, MessageFiles } from './Files'
 import { spamControl, spamNotice } from './spam'
 import { postView } from './views'
@@ -294,9 +295,11 @@ function CopyWords({ text, label }: { text: string; label: string }) {
   )
 }
 
-export function DraftCard({ draft, state, onSend, onDismiss, onChanged }: { draft: DraftView; state: Compose | undefined; onSend(): void; onDismiss(): void; onChanged(): void }) {
+export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: { draft: DraftView; state: Compose | undefined; /** The company's time zone, which "Send later" reads its time on. */ zone: string; onSend(): void; onDismiss(): void; onChanged(): void }) {
   const unknown = state?.phase === 'unknown'
   const sending = state?.phase === 'sending'
+  // The "Send later" picker, open or not.
+  const [scheduling, setScheduling] = useState(false)
   // Editing the subject and the words, as the inbox's own card does. A stuck draft (Gmail never said) is not edited: the inbox refuses it too.
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -372,12 +375,19 @@ export function DraftCard({ draft, state, onSend, onDismiss, onChanged }: { draf
           </Notice>
         )}
         {state?.notice && <Notice tone={state.notice.tone} testid="draft-notice">{state.notice.text}</Notice>}
+        {draft.scheduled !== undefined && !scheduling && !editing && <ScheduledNote draft={draft} zone={zone} busy={sending} onChange={() => setScheduling(true)} onChanged={onChanged} />}
+        {scheduling && !editing && draft.sendable && <SendLaterForm draft={draft} zone={zone} onClose={() => setScheduling(false)} onChanged={onChanged} />}
         <DraftChat draft={draft} onChanged={onChanged} />
       </div>
       <div className="card-act">
         {draft.sendable && !unknown && (
           <button type="button" className="btn primary" onClick={onSend} disabled={sending || editing} title={editing ? 'Save or cancel your changes first' : undefined} data-testid="send-draft">
-            {sending ? 'Sending' : 'Send as it stands'}
+            {sending ? 'Sending' : draft.scheduled !== undefined ? 'Send now' : 'Send as it stands'}
+          </button>
+        )}
+        {draft.sendable && !unknown && draft.scheduled === undefined && !scheduling && (
+          <button type="button" className="btn" onClick={() => setScheduling(true)} disabled={sending || editing} title={editing ? 'Save or cancel your changes first' : undefined} data-testid="send-later">
+            Send later
           </button>
         )}
         {unknown && (
@@ -772,7 +782,7 @@ export function ConversationView(p: ViewProps) {
                     {...(p.onOpenCall && { onOpenChat: () => p.onOpenCall?.(item.call.name) })}
                   />
                 ) : (
-                  <DraftCard key={item.draft.id} draft={item.draft} state={p.drafts[item.draft.id]} onSend={() => p.onSendDraft(item.draft)} onDismiss={() => p.onDismissDraft(item.draft.id)} onChanged={p.onDraftChanged} />
+                  <DraftCard key={item.draft.id} draft={item.draft} state={p.drafts[item.draft.id]} zone={p.me.company.timeZone} onSend={() => p.onSendDraft(item.draft)} onDismiss={() => p.onDismissDraft(item.draft.id)} onChanged={p.onDraftChanged} />
                 ),
               )}
             </div>

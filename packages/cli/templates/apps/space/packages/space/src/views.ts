@@ -373,6 +373,8 @@ export type WriteName =
   | 'contact-merge'
   | 'contact-unmerge'
   | 'draft-edit'
+  | 'draft-schedule'
+  | 'draft-unschedule'
   | 'spam'
   | 'resolve-send'
   | 'draft-sent'
@@ -399,6 +401,8 @@ export const WRITE_NAMES: readonly WriteName[] = [
   'contact-merge',
   'contact-unmerge',
   'draft-edit',
+  'draft-schedule',
+  'draft-unschedule',
   'spam',
   'resolve-send',
   'draft-sent',
@@ -520,6 +524,22 @@ export async function writeView(ask: Asking, name: WriteName, body: unknown, use
       if ((body.subject?.length ?? 0) > DRAFT_MAX || (body.text?.length ?? 0) > DRAFT_MAX) return bad('That is longer than a draft can be.')
       const edit = { draftId: body.draftId, rev: body.rev, ...(body.subject !== undefined && { subject: body.subject }), ...(body.text !== undefined && { text: body.text }), ...(body.copyEveryone !== undefined && { copyEveryone: body.copyEveryone }), ...(body.cc !== undefined && { cc: body.cc as string[] }), ...(body.takeOutPicture === true && { takeOutPicture: true }) }
       return write(ask, (i) => i.editDraft(a, edit), isDraftAnswer)
+    }
+    // "Send later": a draft's send held for a time, at the revision shown (`through` as a send names it: null for a draft on no conversation). It sends nothing now, names a revision, and replaces an earlier time, so it takes no key.
+    // `at` is the instant, epoch milliseconds. The inbox plans the send now with every check a send has and refuses in its words; the time it is made at is the inbox's alarm's, and every refusal is judged then.
+    case 'draft-schedule': {
+      if (!isText(body.draftId) || !SHORT.test(body.draftId)) return bad('Name the draft: draftId.')
+      if (!isCount(body.rev)) return bad('Say which revision of the draft you were shown (rev).')
+      if (!(body.through === null || isCount(body.through))) return bad('Say how far into the conversation you read (through), or null for a draft on none.')
+      if (typeof body.at !== 'number' || !Number.isFinite(body.at)) return bad('Say when to send it (at), as epoch milliseconds.')
+      const schedule = { draftId: body.draftId, rev: body.rev, through: body.through as number | null, at: body.at }
+      return write(ask, (i) => i.scheduleSend(a, schedule), isDraftAnswer)
+    }
+    // A schedule taken off: the draft waits for Send again. A repeat finds none (`conflict`).
+    case 'draft-unschedule': {
+      if (!isText(body.draftId) || !SHORT.test(body.draftId)) return bad('Name the draft: draftId.')
+      const draftId = body.draftId
+      return write(ask, (i) => i.cancelSchedule(a, draftId), isDraftAnswer)
     }
     // A conversation called spam, or not: the inbox's own Mark as spam and Move to the Inbox. A boolean is required, so an empty body can never mean either.
     case 'spam': {

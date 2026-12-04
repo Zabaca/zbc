@@ -481,10 +481,42 @@ export interface InboxDraft {
    */
   picture?: { type: string; size: number }
   /**
-   * On a Telegram draft that went back to being a draft because Telegram would not take it (the bridge reported a refusal after the press had been answered `sending`): why, in words for the person, shown
-   * on the card. ABSENT otherwise, and from an inbox that predates it.
+   * On a Telegram draft that went back to being a draft because Telegram would not take it (the bridge reported a refusal after the press had been answered `sending`), or because a send scheduled for a time was held and not
+   * made: why, in words for the person, shown on the card. ABSENT otherwise, and from an inbox that predates it.
    */
   refusal?: string
+  /**
+   * Whether the inbox can send this `telegram` draft, which is on no conversation, by opening a one-to-one chat with the person (they share only a group with the owner, and the Telegram bridge has seen them): the card then
+   * offers Send. ABSENT for everything else, and from an inbox that predates it: a Telegram draft on no conversation is then sent by hand, as before.
+   */
+  canTelegram?: true
+  /**
+   * When the draft is to be sent, if a send is scheduled for it (`scheduleSend`): the time as epoch milliseconds, and whose schedule it is (`owner`, `claude` for a send Claude scheduled on the owner's instruction, or `person` for
+   * a person of the install). The card shows it and offers Change and Cancel. ABSENT for a draft with no schedule, and from an inbox that predates it. A schedule ends when the draft is edited, sent, held (a refusal made at the
+   * time: `refusal` then says why) or cancelled.
+   */
+  scheduled?: InboxScheduled
+}
+
+/** When a draft is to be sent, and whose schedule it is. */
+export interface InboxScheduled {
+  at: number
+  by: 'owner' | 'claude' | 'person'
+}
+
+/**
+ * Hold a draft's send for a time ("Send later"): the draft the inbox holds, at the revision shown, and for a draft on a conversation how far into it the person has read (`InboxThread.through`, as a send names it; null for a
+ * draft on none). `at` is the instant to send at, epoch milliseconds, ahead of now and at most 90 days ahead. The inbox plans the send now with every check a send has, so what a send would refuse is refused here in its words
+ * (`conflict` when the draft or the thread moved, `bad-request` for a time that has passed or is too far ahead, a refusal from the send's own checks as for `send`), and stores nothing then. At the time the space makes the send
+ * ITSELF, as the person who scheduled it, through the same path as Send, with every refusal Send has judged THEN: a message that arrived on the conversation after `through`, the draft's words or recipients changed, the account
+ * not connected. Any refusal means nothing is sent: the draft stays a draft with no schedule and says why (`InboxDraft.refusal`), and the person's devices are told. Scheduling again replaces the time. A write that sets values
+ * and names a revision, so it carries no compose key. The answer is the draft as it stands, with `scheduled`.
+ */
+export interface InboxScheduleRequest {
+  draftId: string
+  rev: number
+  through: number | null
+  at: number
 }
 
 /**
@@ -794,6 +826,10 @@ export interface InboxForSpace {
    * `InboxSent.status: 'sending'` (a success) when Gmail never said.
    */
   send(asker: SignedIn, send: InboxSend): Promise<WriteReply<InboxSent>>
+  /** Hold a draft's send for a time: "Send later". See `InboxScheduleRequest`. Sends nothing now. */
+  scheduleSend(asker: SignedIn, schedule: InboxScheduleRequest): Promise<SpaceReply<InboxDraft>>
+  /** Take a draft's schedule off, so it waits for Send again. `conflict` for a draft with no schedule (cancelled or spent already); `not-found` for no such draft. The answer is the draft as it stands. */
+  cancelSchedule(asker: SignedIn, draftId: string): Promise<SpaceReply<InboxDraft>>
   /** Edit a draft's subject and body at the revision shown (the inbox's own draft edit). See `InboxDraftEdit`. */
   editDraft(asker: SignedIn, edit: InboxDraftEdit): Promise<SpaceReply<InboxDraft>>
   /** Put one picture on a Telegram draft, or replace the one it has, at the revision shown. See `InboxDraftPicture`. A write that names a revision: a repeat is `conflict`, so it carries no compose key. */
@@ -995,6 +1031,8 @@ export const INBOX_FOR_SPACE_METHODS = [
   'drafts',
   'draftAt',
   'send',
+  'scheduleSend',
+  'cancelSchedule',
   'editDraft',
   'putDraftPicture',
   'resolveSend',

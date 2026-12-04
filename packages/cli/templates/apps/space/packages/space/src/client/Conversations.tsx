@@ -737,7 +737,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   // The Inbox: a draft, a new email, or a person's emails. Meet: a call or the Phone is a screen of its own; every other key is a channel or a direct message.
   const detail = mail
     ? draftId !== null
-      ? <DraftPane key={draftId} draftId={draftId} refreshes={refreshes} onChanged={listAgain} go={go} replace={replace} />
+      ? <DraftPane key={draftId} draftId={draftId} refreshes={refreshes} onChanged={listAgain} go={go} replace={replace} zone={me.company.timeZone} />
       : selected === null
         ? undefined
         : selected === NEW_EMAIL

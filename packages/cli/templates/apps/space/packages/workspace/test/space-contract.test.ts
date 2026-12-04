@@ -70,6 +70,7 @@ import {
   type InboxProfileEdit,
   type InboxRename,
   type InboxDraftAt,
+  type InboxScheduleRequest,
   type InboxSendResolution,
   type InboxSplit,
   type InboxCloseMark,
@@ -235,7 +236,7 @@ const INBOX_VIEWS = [
 ]
 const INBOX_CLOSE = ['closeConversations', 'reopenConversations']
 /** Writing without a reply: a draft's words at a revision, and a spam call on a conversation. The new email is `send`'s third shape. */
-const INBOX_COMPOSE = ['editDraft', 'putDraftPicture', 'setSpam']
+const INBOX_COMPOSE = ['editDraft', 'putDraftPicture', 'setSpam', 'scheduleSend', 'cancelSchedule']
 /** Where a draft's link opens (drafts on no conversation): the draft as it stands, or the conversation it was filed on once sent. A read, for the owner alone. */
 const INBOX_DRAFT_AT = ['draftAt']
 /** What only the inbox's own page still did: settle a send Gmail never confirmed, mark a text or a direct message sent by hand and take it back, rename a contact, split an address off one. */
@@ -262,8 +263,12 @@ describe('what each app answers the space', () => {
     has(INBOX_CLOSE)
   })
 
-  test('the inbox’s draft edit and spam call: a draft at the revision shown, a conversation called spam or not', () => {
+  test('the inbox’s draft edit, send later and spam call: a draft at the revision shown, a draft’s send held for a time (and taken off again), a conversation called spam or not', () => {
     has(INBOX_COMPOSE)
+    // Send later names a revision and sets a time, so a repeat replaces it: no compose key, and it sends nothing now.
+    const schedule: InboxScheduleRequest = { draftId: 'd1', rev: 0, through: null, at: 1 }
+    holds<Equal<keyof InboxScheduleRequest, 'draftId' | 'rev' | 'through' | 'at'>>()
+    expect('key' in schedule).toBe(false)
   })
 
   test('where a draft’s link opens: the draft as it stands, or the person and conversation it was filed on; a read, no key', () => {

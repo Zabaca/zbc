@@ -278,6 +278,15 @@ export const TELEGRAM_TEXT_MAX = 4096
  * inbox lets the owner answer for it only after that: a "did not go out" answered earlier could be followed by the send, and a new send of the same words would then be a second one.
  */
 export const SEND_RETRY_FOR_MS = 5 * 60_000
+
+/**
+ * How many one-to-one chats with people the space has never had a chat with the space may OPEN in a rolling 24 hours (`TelegramOwed` `open`). Telegram limits an account that writes first to many strangers (`PEER_FLOOD`), and the
+ * account is the owner's own, so the space spends this little of it. Counted when the draft is claimed; one that never reached Telegram (the bridge did not know the person, or was not running) gives its place back.
+ */
+export const TELEGRAM_NEW_CHATS_PER_DAY = 5
+
+/** The window `TELEGRAM_NEW_CHATS_PER_DAY` is counted over. */
+export const TELEGRAM_NEW_CHAT_WINDOW_MS = 24 * 60 * 60_000
 export const SEND_TIMEOUT_MS = 30_000
 export const BRIDGE_SILENCE_DEFAULT_MS = 300_000
 export const SEND_MARGIN_MS = 60_000
@@ -318,6 +327,12 @@ export type TelegramOwed =
       randomId: string
       picture?: TelegramPictureFacts
       leftMs?: number
+      /**
+       * The first message to a person the owner has no one-to-one chat with in the space (they share only a group): the bridge opens that chat. `chatId` is the person's user id (digits only, never a group's or a channel's),
+       * and the bridge sends only when it already knows their access hash from what it has seen (a message of theirs in a group); it never looks anyone up, and without the hash it reports `USER_NOT_KNOWN`. Absent on every
+       * other send, and from an older space.
+       */
+      open?: true
     }
   | { kind: 'media'; chatId: string; id: number; mediaKind: TelegramCopiedKind }
 

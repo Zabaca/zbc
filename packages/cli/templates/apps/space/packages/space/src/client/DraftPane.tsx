@@ -27,6 +27,8 @@ type State =
 
 export interface PaneViewProps {
   state: State
+  /** The company's time zone, which "Send later" reads its time on. */
+  zone: string
   compose: Compose | undefined
   onSend(draft: LooseDraft): void
   onDismiss(): void
@@ -106,7 +108,7 @@ export function DraftPaneView(p: PaneViewProps) {
           </div>
         </div>
         <div className="timeline">
-          <DraftCard draft={draft} state={p.compose} onSend={() => p.onSend(draft)} onDismiss={p.onDismiss} onChanged={p.onChanged} />
+          <DraftCard draft={draft} state={p.compose} zone={p.zone} onSend={() => p.onSend(draft)} onDismiss={p.onDismiss} onChanged={p.onChanged} />
         </div>
       </div>
     </div>
@@ -127,9 +129,11 @@ export interface PaneProps {
   go(path: string): void
   /** Move to another address without leaving this one in the history. */
   replace(path: string): void
+  /** The company's time zone. */
+  zone: string
 }
 
-export function DraftPane({ draftId, refreshes, onChanged, go, replace }: PaneProps) {
+export function DraftPane({ draftId, refreshes, onChanged, go, replace, zone }: PaneProps) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [compose, setCompose] = useState<Compose | undefined>(undefined)
   const shown = useRef<LooseDraft | null>(null)
@@ -206,6 +210,7 @@ export function DraftPane({ draftId, refreshes, onChanged, go, replace }: PanePr
   return (
     <DraftPaneView
       state={state}
+      zone={zone}
       compose={compose}
       onSend={(d) => void send(d)}
       onDismiss={() => setCompose(undefined)}

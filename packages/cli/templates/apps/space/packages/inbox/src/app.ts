@@ -73,6 +73,7 @@ import {
   type ListedClient,
   type MessageRow,
   type Queue,
+  SCHEDULE_FIELDS,
   SEND_FIELDS,
   SEND_NAMES_NO_TEXT,
   type SearchResult,
@@ -200,6 +201,8 @@ export const STORE_METHODS = [
   'markSent',
   'unmarkSent',
   'importOutbox',
+  'scheduleSend',
+  'cancelScheduledSend',
   'listAudit',
   'mailScope',
   'mailboxPeopleList',
@@ -946,6 +949,46 @@ export function createApp(deps: Deps) {
         who.actor,
       ),
     )
+  })
+
+  /**
+   * Hold a draft's send for a time ("Send later"): the same fields as `send` (`rev`, `through`, `instruction`, `picture`) and `at`, when to send it (a full ISO time with its offset, ahead of now). The send is
+   * planned now with every check a send has, so a draft that could not go out is refused here in the send's own words, and what is stored is what the send will name; the space makes the send itself at the time,
+   * through the same path, and every refusal is judged THEN (a message that arrived after `through` or after the instruction, the draft or its recipients changed after the instruction, Claude's switch off), holding the
+   * draft as a draft with the reason on it. Claude's carries the owner's instruction as a send does, recorded exactly the same way. Scheduling again replaces the time.
+   */
+  app.post('/api/drafts/:id/schedule', async (c) => {
+    const who = c.get('who')
+    const id = c.req.param('id')
+    if (!ID.test(id)) return c.json({ error: 'No such message.' }, 404)
+    const body = await json(c.req.raw)
+    if (!body.ok) return c.json({ error: body.error }, 400)
+    if (Object.keys(body.value).some((field) => !(SCHEDULE_FIELDS as readonly string[]).includes(field))) {
+      return c.json({ error: SEND_NAMES_NO_TEXT }, 422)
+    }
+    const whole = (v: unknown) => (isWhole(v) ? v : null)
+    return answer(
+      c,
+      await store(c).call(
+        'scheduleSend',
+        id,
+        {
+          rev: whole(body.value.rev),
+          through: whole(body.value.through),
+          instruction: body.value.instruction,
+          ...(body.value.picture !== undefined && { picture: body.value.picture }),
+        },
+        who.actor,
+        body.value.at,
+      ),
+    )
+  })
+
+  /** Take a draft's schedule off: it stays a draft, as it was. Needs no instruction: a schedule only ever makes a send less likely. */
+  app.delete('/api/drafts/:id/schedule', async (c) => {
+    const id = c.req.param('id')
+    if (!ID.test(id)) return c.json({ error: 'No such message.' }, 404)
+    return answer(c, await store(c).call('cancelScheduledSend', id, c.get('who').actor))
   })
 
   /**

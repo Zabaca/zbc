@@ -423,3 +423,56 @@ describe('what every new write has to be', () => {
     expect(s.inbox.asked.spam).toEqual([])
   })
 })
+
+describe('Send later, and a Telegram draft to someone with no chat', () => {
+  const draft = (extra: Partial<StandInDraft> = {}): StandInDraft => ({ id: 'd-1', conversationId: 't-dana', contactId: 'c-dana', subject: 'Re: Homepage copy', text: 'Thank you both.', author: 'claude', at: ago(30), ...extra })
+  const when = () => Date.now() + 3 * 3_600_000
+
+  test('a time is set on the draft at the revision shown, with how far into the conversation was read, and the card is given the draft with its time; nothing is sent', async () => {
+    const s = await asOwner({ drafts: [draft()] })
+    const at = when()
+    const got = await s.view<{ id: string; scheduled?: { at: number; by: string } }>('draft-schedule', { draftId: 'd-1', rev: 1, through: 4, at })
+    expect(got).toMatchObject({ result: 'ok', value: { id: 'd-1', scheduled: { at, by: 'owner' } } })
+    expect(s.inbox.schedules).toEqual([{ draftId: 'd-1', rev: 1, through: 4, at }])
+    expect(s.inbox.sent).toEqual([])
+    expect((await s.open('dana@harbor.example')).drafts[0]?.scheduled).toEqual({ at, by: 'owner' })
+  })
+
+  test('a draft on no conversation is scheduled with no position, and a time is taken off again; a second cancel is a conflict in words', async () => {
+    const s = await asOwner({ drafts: [draft({ id: 'd-2', conversationId: null })] })
+    expect(await s.view('draft-schedule', { draftId: 'd-2', rev: 1, through: null, at: when() })).toMatchObject({ result: 'ok' })
+    expect(await s.view<{ scheduled?: unknown }>('draft-unschedule', { draftId: 'd-2' })).toMatchObject({ result: 'ok', value: {} })
+    expect(s.inbox.cancelled).toEqual(['d-2'])
+    expect(await s.view('draft-unschedule', { draftId: 'd-2' })).toMatchObject({ result: 'refused', reason: 'conflict' })
+  })
+
+  test('is refused as the inbox refuses it: a draft that moved on is a conflict, a time that has passed is bad-request, an unknown draft is not-found; and a body that is not the shape is refused before the inbox is asked', async () => {
+    const s = await asOwner({ drafts: [draft({ rev: 3 })] })
+    expect(await s.view('draft-schedule', { draftId: 'd-1', rev: 1, through: 4, at: when() })).toMatchObject({ result: 'refused', reason: 'conflict' })
+    expect(await s.view('draft-schedule', { draftId: 'd-1', rev: 3, through: 4, at: ago(10) })).toMatchObject({ result: 'refused', reason: 'bad-request' })
+    expect(await s.view('draft-schedule', { draftId: 'd-nothing', rev: 1, through: null, at: when() })).toMatchObject({ result: 'refused', reason: 'not-found' })
+    const asked = s.inbox.schedules.length
+    for (const body of [
+      { draftId: 'd-1', rev: 3, through: 4 },
+      { draftId: 'd-1', rev: 3, through: 4, at: 'tomorrow' },
+      { draftId: 'd-1', rev: 3, through: 4, at: Number.NaN },
+      { draftId: 'd-1', rev: 3, through: 'x', at: when() },
+      { draftId: 'd-1', rev: -1, through: 4, at: when() },
+      { rev: 3, through: 4, at: when() },
+    ]) {
+      const res = await s.post('/api/inbox/draft-schedule', body)
+      expect([JSON.stringify(body), res.status]).toEqual([JSON.stringify(body), 400])
+    }
+    expect(s.inbox.schedules.length).toBe(asked)
+  })
+
+  test('a Telegram draft on no conversation is sendable from the card only where the inbox says it can open a chat with the person (canTelegram); a Telegram draft on a conversation is sendable as before', async () => {
+    const { draftViewOf } = await import('../src/drafts')
+    const base = { id: 'd-3', conversationId: null, contactId: 'c-dana', toName: 'Dana Reyes', to: '3001', cc: [], subject: '', text: 'Hi', rev: 1, author: 'owner', stuck: false, at: 1, kind: 'telegram' } as never
+    expect(draftViewOf(base, null).sendable).toBe(false)
+    expect(draftViewOf({ ...(base as object), canTelegram: true } as never, null).sendable).toBe(true)
+    expect(draftViewOf({ ...(base as object), canTelegram: true, stuck: true } as never, null).sendable).toBe(false)
+    expect(draftViewOf({ ...(base as object), conversationId: 't-1' } as never, { through: 3, canReply: true }).sendable).toBe(true)
+    expect(draftViewOf({ ...(base as object), conversationId: 't-1', canTelegram: true } as never, { through: 3, canReply: false }).sendable).toBe(false)
+  })
+})

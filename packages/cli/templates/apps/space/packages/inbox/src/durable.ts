@@ -46,6 +46,7 @@ import { Notifications, pushOverFetch } from './notify/deliver'
 import { parseVapidKey } from './notify/webpush'
 import { inboxOwnerOf, mailboxPeopleOf } from './owner'
 import { Restores } from './restore'
+import { ScheduledSends } from './scheduled-sends'
 import { createSpaceInbox } from './space'
 import { SPACE_READ_METHODS, type SpaceReadMethod, SpaceReads } from './space-reads'
 import { LeadStore } from './store/leads'
@@ -53,6 +54,9 @@ import { migrate } from './store/schema'
 import { assistantKeyFor, googleCredentialsFor, hostedMailboxesFor, spamCheckAiFor } from './switches'
 import { TelegramMediaKeeper } from './telegram/media'
 import { bundledContent, bundledInstall } from './workspace'
+
+/** How soon a schedule that is already due, and still here after an alarm ran, is asked for again: a send that cannot be made must not make the alarm spin. */
+const SCHEDULE_RETRY_MS = 60_000
 
 /** The install's owner, read once from the declaration this Worker was built with. */
 const owner = inboxOwnerOf(bundledInstall)
@@ -121,6 +125,7 @@ const SWEEPS_FILES_AFTER: ReadonlySet<string> = new Set([
 export class InboxDO extends DurableObject<Env> {
   private readonly inbox: LeadStore
   private readonly mailroom: Mailroom
+  private readonly scheduled: ScheduledSends
   private readonly jmapRoom: JmapRoom
   private readonly notifications: Notifications
   private readonly arrivals: Arrivals
@@ -310,8 +315,19 @@ export class InboxDO extends DurableObject<Env> {
       },
       jmap: this.jmapRoom,
     })
+    // The sends held for a time (src/scheduled-sends.ts): made at their time by the alarm, through the Mailroom's own send, so every refusal a send has is made then.
+    this.scheduled = new ScheduledSends({
+      store: this.inbox,
+      send: (id, input, actor) => this.mailroom.sendDraft(id, input, actor),
+      notify: async (held) => {
+        await this.notifications.notifyHeldSend(held)
+      },
+      now: () => new Date(),
+      zone: bundledInstall.company.timeZone,
+    })
     this.catchUpOnCalendarMail(ctx)
     this.catchUpOnMailServer(ctx)
+    this.catchUpOnScheduledSends(ctx)
   }
 
   /**
@@ -320,12 +336,18 @@ export class InboxDO extends DurableObject<Env> {
    */
   private readonly wanted: { gmail: number | null; jmap: number | null } = { gmail: null, jmap: null }
 
-  private armAlarm(): Promise<void> {
+  private armAlarm(afterRun = false): Promise<void> {
     const owed = this.inbox.nextOwedAt()
+    // The next send held for a time is a wish for the alarm as well, so no other side's setting of it can push it later. After an alarm has RUN, a schedule that is already due and still here (the run could not make it, a store
+    // error before it was spent) is asked for again in a minute and not at once: a send that cannot be made must not make the alarm spin. (A time missed by more than an hour is held, not sent, so none waits for ever.)
+    const next = this.inbox.nextScheduledSendAt()
+    const due = next === null ? null : Date.parse(next)
+    const scheduled = due === null ? null : afterRun && due <= Date.now() ? Date.now() + SCHEDULE_RETRY_MS : due
     const times = [
       this.wanted.gmail,
       this.wanted.jmap,
       typeof owed === 'string' ? Date.parse(owed) : typeof owed === 'number' ? owed : null,
+      scheduled,
     ].filter((t): t is number => typeof t === 'number' && !Number.isNaN(t))
     return times.length === 0 ? Promise.resolve() : this.ctx.storage.setAlarm(Math.min(...times))
   }
@@ -342,6 +364,30 @@ export class InboxDO extends DurableObject<Env> {
         await this.armAlarm()
       } catch (error) {
         console.error('inbox: could not ask for the alarm for the mail server mailboxes', error)
+      }
+    })
+  }
+
+  /**
+   * Ask for the alarm at `at` unless one is already set for sooner: the one alarm is shared with the Gmail and mail server sides, so a send held for a time may only ever MOVE IT EARLIER, as the arrivals' wish does (`Arrivals`'
+   * `scheduleAlarm`), never replace an earlier one that someone else set.
+   */
+  private async armNoLater(at: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm()
+    if (current === null || current > at) await this.ctx.storage.setAlarm(at)
+  }
+
+  /**
+   * Asks for the alarm when a send is held for a time: at every start, so a schedule is never left waiting on an alarm that is not there (a restore of the store puts the schedules back, and an alarm is not part of what it
+   * restores). Only ever earlier (`armNoLater`). A failure is logged and never stops the object starting.
+   */
+  private catchUpOnScheduledSends(ctx: DurableObjectState): void {
+    ctx.blockConcurrencyWhile(async () => {
+      try {
+        const next = this.inbox.nextScheduledSendAt()
+        if (next !== null) await this.armNoLater(Math.max(Date.parse(next), Date.now()))
+      } catch (error) {
+        console.error('inbox: could not ask for the alarm for the sends held for a time', error)
       }
     })
   }
@@ -411,6 +457,11 @@ export class InboxDO extends DurableObject<Env> {
       // A live Telegram push may have marked messages owed (src/store/telegram.ts): hand them on as a Cloudflare arrival's are, after the push is stored. NOT awaited: a slow push service must not
       // hold the bridge's reply until it times out and sends the batch again. The object stays up for the delivery (`waitUntil`), a failure is logged and never touches the push, and an owed mark
       // that is left is delivered, or dropped past the hour, by the next delivery run.
+      // A send held for a time asks for the alarm at its time, and only ever earlier than the one that is set.
+      if (method === 'scheduleSend' && (out as { ok?: boolean } | null)?.ok === true) {
+        const next = this.inbox.nextScheduledSendAt()
+        if (next !== null) await this.armNoLater(Date.parse(next))
+      }
       if (method === 'pushTelegram') {
         this.ctx.waitUntil(
           this.notifications
@@ -535,11 +586,13 @@ export class InboxDO extends DurableObject<Env> {
       } catch (error) {
         console.error('the mail server mailboxes failed', error)
       }
+      // Last, the sends held for a time whose time has come (src/scheduled-sends.ts), after what arrived has been filed and synced, so each is judged against what is true now. It never throws.
+      await this.scheduled.runDue()
     } finally {
       // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again.
       mailMoved(this.env)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.
-      await this.armAlarm()
+      await this.armAlarm(true)
     }
     if (gmailFailed) throw gmailFailure
   }

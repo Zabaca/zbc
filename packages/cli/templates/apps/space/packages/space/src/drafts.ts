@@ -40,8 +40,9 @@ export function draftViewOf(d: InboxDraft, thread: Pick<ThreadView, 'through' | 
     refusal: d.refusal ?? null,
     ...(d.picture !== undefined && { picture: { type: d.picture.type, size: d.picture.size } }),
     sending: d.sending === true,
+    ...(d.scheduled !== undefined && { scheduled: { at: d.scheduled.at, by: d.scheduled.by } }),
     // A direct message is never sent from here: the inbox cannot send on that channel, so the card offers Mark sent instead of Send. A Telegram draft is sent through the bridge in a chat the
-    // inbox says can be answered (a one-to-one chat or a group, not a channel), and only from the conversation it answers: one on no conversation has no chat to go to. A text is sent through the texts
+    // inbox says can be answered (a one-to-one chat or a group, not a channel), from the conversation it answers; one on no conversation is sent where the inbox says it can open a chat with the person (`canTelegram`). A text is sent through the texts
     // bridge where the inbox says it can (`canText`: a one-to-one chat with a person, or a number the phone may be asked to open), from the conversation it answers or, on none, to its number.
     sendable:
       !d.stuck &&
@@ -49,7 +50,9 @@ export function draftViewOf(d: InboxDraft, thread: Pick<ThreadView, 'through' | 
       !isHandDraft(d.kind) &&
       cc !== null &&
       (d.kind === 'telegram'
-        ? d.conversationId !== null && thread !== null && thread.canReply
+        ? d.conversationId === null
+          ? d.canTelegram === true
+          : thread !== null && thread.canReply
         : d.kind === 'sms'
           ? d.canText === true && (d.conversationId === null || (thread !== null && thread.canReply))
           : d.conversationId === null || thread !== null),

@@ -308,13 +308,13 @@ describe('a Telegram conversation', () => {
     expect(going).toMatchObject({ sending: true, stuck: false, sendable: false })
     expect(byHand(going)).toBe(false)
     const { DraftCard } = await import('../src/client/Conversation')
-    const card = html(<DraftCard draft={going} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)
+    const card = html(<DraftCard draft={going} state={undefined} zone="UTC" onSend={noop} onDismiss={noop} onChanged={noop} />)
     expect(card).toContain('data-testid="draft-sending"')
     expect(card).toContain('Sending on Telegram.')
     for (const absent of ['send-draft', 'edit-draft', 'stuck-send', 'stuck-out', 'copy-words', 'draft-notice']) expect(card, absent).not.toContain(`data-testid="${absent}"`)
     const unknown = draftViewOf({ ...base, stuck: true }, { through: 3, canReply: true })
     expect(unknown.sending).toBe(false)
-    expect(html(<DraftCard draft={unknown} state={undefined} onSend={noop} onDismiss={noop} onChanged={noop} />)).toContain('data-testid="stuck-send"')
+    expect(html(<DraftCard draft={unknown} state={undefined} zone="UTC" onSend={noop} onDismiss={noop} onChanged={noop} />)).toContain('data-testid="stuck-send"')
   })
 
   test('the box of a Telegram group is headed by the whole title, a person’s by their first name', async () => {

@@ -196,6 +196,38 @@ export function messagePayload(m: {
   }
 }
 
+/**
+ * A scheduled send that was held, not sent (src/scheduled-sends.ts): "Not sent: Ada Quill" over the reason. It is a message's kind to a space device, so a tap opens the person's conversation, where the draft and its note are
+ * (the service worker needs nothing new). Tagged by the draft and the time, so the same hold is never sounded twice and a later hold of the same draft is. Names no one but the person the draft is to, and says nothing of what it
+ * says beyond the reason the send was refused with.
+ */
+export function heldSendPayload(h: {
+  draftId: string
+  name: string
+  person: string
+  conversationId: string | null
+  note: string
+  at: string
+  /** `held`: nothing was sent. `unknown`: the send was made and nobody was told whether it went out, so the person is asked to look. */
+  outcome: 'held' | 'unknown'
+}): NotificationPayload {
+  // The space opens a person by the address in its one spelling, or `mail:<contact id>` for someone who has no email.
+  const person = h.person.startsWith('mail:') ? h.person : (normalizeAddress(h.person) ?? h.person)
+  return {
+    v: PAYLOAD_VERSION,
+    kind: 'message',
+    conversationId: h.conversationId,
+    person,
+    messageId: `${h.outcome === 'held' ? 'held' : 'check'}-${h.draftId}-${Date.parse(h.at)}`,
+    title: cut(
+      `${h.outcome === 'held' ? 'Not sent' : 'Check whether it went'}: ${h.name.trim() || h.person}`,
+      MAX_TITLE,
+    ),
+    body: cut(h.note.replace(/^Held: /, ''), MAX_BODY),
+    at: h.at,
+  }
+}
+
 /** The test notification Settings sends to one device. It names no conversation, so a tap opens the space's Conversations list. */
 export function testPayload(now: Date, company: string): NotificationPayload {
   return {
