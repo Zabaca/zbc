@@ -22,6 +22,22 @@ export const LIVE_NAME = 'live'
 /** The path the page opens its one socket at, on the space's own address; the Worker checks the person on that request as on any other. */
 export const LIVE_SOCKET_PATH = '/api/live'
 
+/**
+ * The machines that hold a socket on the live object beside the pages (the space's ADR 0019, amended): each bridge opens ONE, on its own door, and is nudged on it when the inbox has stored work the bridge is owed.
+ * A machine's socket never hears a page's frame and a page never hears a machine's (`machineFrame`): the object keeps them apart by what each socket is.
+ */
+export const LIVE_MACHINES = ['telegram', 'texts'] as const
+export type LiveMachine = (typeof LIVE_MACHINES)[number]
+
+/** The inbox's own path of a bridge's socket, under the bridge's door (`<door>/api/socket`), as `/api/work` is its heartbeat's. */
+export const MACHINE_SOCKET_PATH = '/api/socket'
+
+/** The frame a machine is sent: nothing in it but that something is owed. The bridge asks for its work as it always did; the frame carries no work, so it cannot be wrong about the store or leak from it. */
+export const machineFrame = (): string => JSON.stringify({ t: 'nudge' })
+
+/** Whether a name is one of the machines that hold a socket (a value from outside the Worker, as the object's `nudge` is an RPC method). */
+export const isLiveMachine = (raw: unknown): raw is LiveMachine => typeof raw === 'string' && (LIVE_MACHINES as readonly string[]).includes(raw)
+
 /** What the socket closes with when the person's sign-in has ended: the page then goes quiet and its reads show the sign-in notice. Meet's code, so the page knows one number. */
 export const LIVE_CLOSE_SIGNED_OUT = 4401
 
@@ -92,7 +108,12 @@ export function parseLiveFrame(raw: unknown): { part: LivePart; conversation?: s
 /** The two calls of a Durable Object namespace that telling uses; `env.LIVE` is passed as it is. */
 interface LiveNamespace {
   idFromName(name: string): unknown
-  get(id: never): { tell(message: LiveMessage): unknown; openPeople(): unknown }
+  get(id: never): {
+    tell(message: LiveMessage): unknown
+    openPeople(): unknown
+    nudge(machine: LiveMachine): unknown
+    fetch(request: Request): Promise<Response>
+  }
 }
 
 /** A way to keep a Worker request alive until the message is out (`ctx.waitUntil`). A Durable Object has none and needs none: it stays alive for a call it has started. */
@@ -143,6 +164,33 @@ export function tellLive(live: LiveBinding, message: LiveMessage, wait?: WaitUnt
   } catch (err) {
     notDelivered(err)
   }
+}
+
+/**
+ * Nudge a bridge: tell the live object that the inbox has stored work the machine is owed, so it sends that machine's socket one frame. Called AFTER the store has the work, never before; it returns at once and
+ * nothing it does can throw into the caller. A nudge that is lost (no object bound, the object down, the bridge's socket not open) costs the bridge a late ask: it asks on its own once a minute, and every 3
+ * seconds while its socket is down.
+ */
+export function nudgeLive(live: LiveBinding, machine: LiveMachine, wait?: WaitUntil): void {
+  if (live === undefined || live === null) return
+  try {
+    const told = Promise.resolve()
+      .then(() => objectOf(live).nudge(machine))
+      .catch((err: unknown) => console.warn('live: a nudge was not delivered:', err instanceof Error ? err.message : String(err)))
+    wait?.(told)
+  } catch (err) {
+    console.warn('live: a nudge was not delivered:', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/**
+ * A bridge's upgrade request, handed to the company's one live object. The caller (the inbox's router for that bridge's door) has checked the bridge's token; the two headers set here are the only things the object trusts
+ * it for: which bridge, and when the token's assertion ends (milliseconds). Nothing a caller sent rides along: the request the object gets is made here, with the upgrade header and these two and nothing else.
+ */
+export function openMachineSocket(live: LiveBinding, machine: LiveMachine, endsAt: number, url: string): Promise<Response> {
+  const ns = live as LiveNamespace
+  const headers = new Headers({ upgrade: 'websocket', 'x-live-machine': machine, 'x-live-ends': String(endsAt) })
+  return ns.get(ns.idFromName(LIVE_NAME) as never).fetch(new Request(url, { headers }))
 }
 
 /** How long a question to the live object is waited for. Longer than that is "unknown". */

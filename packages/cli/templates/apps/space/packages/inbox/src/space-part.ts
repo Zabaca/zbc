@@ -12,6 +12,7 @@ import {
   type ClientsForInbox,
   type InboxForSpace,
   type KnowledgeForInbox,
+  type LiveBinding,
   refused,
   type SpaceReply,
 } from '@space/workspace'
@@ -38,6 +39,8 @@ export interface InboxPartEnv extends InboxEnv {
   TELEGRAM_ACCESS_CLIENT_ID?: string
   /** The Access client id of the texts bridge's service token (a var). Unset, the texts bridge's router admits nobody. */
   TEXTS_ACCESS_CLIENT_ID?: string
+  /** The company's one live object (`LIVE`): each bridge's door hands its socket to it (the space's ADR 0019, amended). Absent, a bridge's socket is a 503 and the bridge asks every few seconds. */
+  LIVE?: LiveBinding
   /**
    * The knowledge app as Claude's `knowledge` and `propose-knowledge` are handed on to it (src/app.ts): in the space, the knowledge store asked in-process (packages/space/src/parts.ts), never a
    * service binding. Absent, those two routes answer that the knowledge app is not reached.
@@ -159,6 +162,7 @@ export function createInboxPartFactory(install: Install = bundledInstall): (env:
         return Promise.resolve(
           textsBridgeRouter().fetch(request, {
             INBOX: env.INBOX,
+            ...(env.LIVE !== undefined && { LIVE: env.LIVE }),
             ...(env.TEXTS_ACCESS_CLIENT_ID !== undefined && { TEXTS_ACCESS_CLIENT_ID: env.TEXTS_ACCESS_CLIENT_ID }),
           } as never),
         )
@@ -171,6 +175,7 @@ export function createInboxPartFactory(install: Install = bundledInstall): (env:
         return Promise.resolve(
           bridgeRouter().fetch(request, {
             INBOX: env.INBOX,
+            ...(env.LIVE !== undefined && { LIVE: env.LIVE }),
             ...(env.TELEGRAM_ACCESS_CLIENT_ID !== undefined && {
               TELEGRAM_ACCESS_CLIENT_ID: env.TELEGRAM_ACCESS_CLIENT_ID,
             }),

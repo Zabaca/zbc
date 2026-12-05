@@ -7,10 +7,11 @@
  * space), is admitted. Claude's token is refused here, and the bridge's token is refused on Claude's door: each machine has its own token on its own path
  * (packages/workspace/docs/adr/0002, amended).
  *
- * It serves seven calls and nothing else (src/telegram/wire.ts): push, events, work, outcomes, status, media, which takes one photo or voice note's bytes for a message the space asked for, and
+ * It serves seven calls and one socket and nothing else (src/telegram/wire.ts): the socket is the bridge's one held connection, handed to the live object (`/api/socket`). The calls are push, events, work, outcomes, status, media, which takes one photo or voice note's bytes for a message the space asked for, and
  * picture, which gives the bridge the one picture of a send it is being offered. No page, no other file out, no read of mail, nothing of Claude's.
  */
 
+import { type LiveBinding, MACHINE_SOCKET_PATH, openMachineSocket } from '@space/workspace'
 import { type Context, Hono } from 'hono'
 import type { ServiceIdentity, StoreApi } from '../app'
 import type { Result } from '../store/store'
@@ -28,6 +29,8 @@ import {
 } from './wire'
 
 export interface TelegramEnv {
+  /** The company's live object (the space's `LIVE`): the bridge's socket is handed to it (`/api/socket`). Absent, the socket is a 503 and the bridge asks every few seconds as it always did. */
+  LIVE?: LiveBinding
   /** The Access client id of the bridge's service token (a var; an id is not a credential). Unset, the router admits nobody. */
   TELEGRAM_ACCESS_CLIENT_ID?: string
 }
@@ -77,6 +80,8 @@ export function createTelegramApp(deps: TelegramDeps) {
   // Nothing of ours may be framed and no answer may be kept: on every response, the refusals included.
   app.use('*', async (c, next) => {
     await next()
+    // An accepted socket upgrade is handed back as the runtime made it: copying it would drop the socket it carries.
+    if (c.res.status === 101) return
     const res = new Response(c.res.body, c.res)
     res.headers.set('Content-Security-Policy', "frame-ancestors 'none'")
     res.headers.set('X-Frame-Options', 'DENY')
@@ -93,15 +98,17 @@ export function createTelegramApp(deps: TelegramDeps) {
       console.warn('telegram door: named but not the bridge')
       return c.json(refuseBody('This account has no access to the Telegram door.'), 403)
     }
-    // The seven calls and nothing else; the bridge sends nothing but POST.
+    // The seven calls and the one socket, and nothing else; the calls are POST and the socket is the one GET (a WebSocket upgrade).
     const path = new URL(c.req.url).pathname
+    const socket = path === MACHINE_SOCKET_PATH
     if (
+      !socket &&
       !['/api/push', '/api/events', '/api/work', '/api/outcomes', '/api/status', '/api/media', '/api/picture'].includes(
         path,
       )
     )
       return c.json(refuseBody('Not found.'), 404)
-    if (c.req.method !== 'POST') return c.json(refuseBody('Not found.'), 404)
+    if (c.req.method !== (socket ? 'GET' : 'POST')) return c.json(refuseBody('Not found.'), 404)
     const origin = c.req.header('origin')
     if (c.req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(c.req.url).origin)) {
       return c.json(refuseBody('Cross-site write refused.'), 403)
@@ -200,6 +207,17 @@ export function createTelegramApp(deps: TelegramDeps) {
     return new Response(got.value.bytes as unknown as BodyInit, {
       headers: { 'content-type': got.value.type, 'content-length': String(got.value.bytes.length) },
     })
+  })
+
+  // The bridge's one held connection (the space's ADR 0019, amended): handed to the company's live object as the Telegram bridge's, which then nudges it when work is owed. It carries no data and no call: the bridge asks
+  // for its work as it always did. Only the token the checks above admitted reaches here, and only for as long as its assertion lasts.
+  app.get(MACHINE_SOCKET_PATH, (c) => {
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
+      return c.json(refuseBody('A socket upgrade is needed.'), 426)
+    const identity = deps.named(c.req.raw)
+    if (identity === null) return c.json(refuseBody('Present the service token.'), 401)
+    if (!c.env.LIVE) return c.json(refuseBody('Live updates are not connected to the space.'), 503)
+    return openMachineSocket(c.env.LIVE, 'telegram', identity.exp * 1000, c.req.url)
   })
 
   app.all('*', (c) => c.json(refuseBody('Not found.'), 404))
