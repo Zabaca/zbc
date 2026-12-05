@@ -112,19 +112,36 @@ const objectOf = (live: LiveBinding) => {
   return ns.get(ns.idFromName(LIVE_NAME) as never)
 }
 
+/** Why a message was not delivered, logged (the reason only, never the message). */
+const notDelivered = (err: unknown): void => console.warn('live: a message was not delivered:', err instanceof Error ? err.message : String(err))
+
+/**
+ * Send the live object a message and say whether it took it: true once the object has answered, false (the reason logged, never the message) when it refused, was down or is not a namespace. Where no live object is
+ * bound (a local run, a test) there is nothing to tell and it is true. It never rejects. `tellLive` is this with the answer thrown away; the one caller that needs the answer is the inbox's start, which keeps a
+ * restore's key only once the tell was delivered.
+ */
+export async function sendLive(live: LiveBinding, message: LiveMessage): Promise<boolean> {
+  if (live === undefined || live === null) return true
+  try {
+    await Promise.resolve().then(() => objectOf(live).tell(message))
+    return true
+  } catch (err) {
+    notDelivered(err)
+    return false
+  }
+}
+
 /**
  * Tell the live object a change has been stored. Call it AFTER the store has the change, never before. Returns at once; nothing it does can throw into the caller, and a message that cannot be
- * delivered is logged (the reason only, never the message) and dropped. Where no live object is bound (`live` undefined: a local run, a test) it does nothing.
+ * delivered is logged (the reason only, never the message) and dropped, so a caller that must know whether it arrived asks `sendLive`. Where no live object is bound (`live` undefined: a local run, a test) it does nothing.
  */
 export function tellLive(live: LiveBinding, message: LiveMessage, wait?: WaitUntil): void {
   if (live === undefined || live === null) return
   try {
-    const told = Promise.resolve()
-      .then(() => objectOf(live).tell(message))
-      .catch((err: unknown) => console.warn('live: a message was not delivered:', err instanceof Error ? err.message : String(err)))
-    wait?.(told)
+    const sent = sendLive(live, message)
+    wait?.(sent)
   } catch (err) {
-    console.warn('live: a message was not delivered:', err instanceof Error ? err.message : String(err))
+    notDelivered(err)
   }
 }
 

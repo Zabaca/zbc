@@ -696,7 +696,8 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   useLive(mail ? ['documents', 'calls'] : [], (e) => {
     // A reconnect (no part) is read by the list's own handler above, which reads the open conversation with it: not twice.
     if (e.part !== null && readsOpen(e, openRef.current)) setRefreshes((n) => n + 1)
-  })
+    // `readsOnShow`: on being shown the page's own read (`useKeepFresh` above) reads the open conversation and counts a refresh (`load`, `again && quiet`), so what came while hidden is not counted a second time.
+  }, { readsOnShow: true })
   const live: LiveStatus = useLiveStatus()
 
 

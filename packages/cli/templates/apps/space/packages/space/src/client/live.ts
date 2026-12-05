@@ -240,9 +240,8 @@ export class LiveHub {
     for (const s of this.subscribers) {
       if (s.pending === null) continue
       if (s.readsOnShow) {
-        s.pending = null
-        if (s.timer !== null) this.timers.clearTimer(s.timer)
-        s.timer = null
+        // Only what is HELD (told while the tab was out of sight, no wait running) is let go: `shown` also runs when the network comes back on a tab that is on view, and an event waiting out its 300 ms there is still to be read.
+        if (s.timer === null) s.pending = null
       } else this.wait(s)
     }
   }

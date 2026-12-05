@@ -1,6 +1,6 @@
 // The words the live object and the stores that tell it share: what a message may say, what a page is sent, and that telling can never fail or wait on the change that caused it.
 import { describe, expect, test } from 'bun:test'
-import { EVERYONE, LIVE_NAME, type LiveMessage, isFor, liveFrame, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, teamOf, tellLive } from '../src'
+import { EVERYONE, LIVE_NAME, type LiveMessage, isFor, liveFrame, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
 import { northfield } from './helpers'
 
 /** A namespace that records the messages it is told and the names it was asked for. */
@@ -51,6 +51,36 @@ describe('a message', () => {
 
   test('a page reads a frame as a frame only when it is one it knows', () => {
     for (const other of ['pong', 'not json', '{"t":"changed","part":"weather"}', '{"t":"hello"}', '{"t":"changed","part":"mail","conversation":""}', 'null', '7']) expect([other, parseLiveFrame(other)]).toEqual([other, null])
+  })
+})
+
+describe('sending, which says whether the live object took the message', () => {
+  test('true once the object has answered, and not before', async () => {
+    let answer: () => void = () => {}
+    const r = recorder({ tell: () => new Promise<void>((resolve) => void (answer = resolve)) })
+    let result: boolean | null = null
+    const sent = sendLive(r.ns, { part: 'mail', people: EVERYONE }).then((ok) => void (result = ok))
+    await settle()
+    expect(result).toBeNull()
+    answer()
+    await sent
+    expect(result as boolean | null).toBe(true)
+  })
+
+  test('false, with the reason logged and never the message, when the object refuses or is not a namespace; true where none is bound (nothing to tell)', async () => {
+    const quiet = console.warn
+    const said: string[] = []
+    console.warn = (...a: unknown[]) => void said.push(a.join(' '))
+    try {
+      expect(await sendLive(recorder({ tell: () => Promise.reject(new Error('refused')) }).ns, { part: 'mail', people: ['a@northfield.example'] })).toBe(false)
+      expect(await sendLive({}, { part: 'mail', people: EVERYONE })).toBe(false)
+    } finally {
+      console.warn = quiet
+    }
+    expect(said.join('\n')).toContain('refused')
+    expect(said.join('\n')).not.toContain('northfield.example')
+    expect(await sendLive(undefined, { part: 'mail', people: EVERYONE })).toBe(true)
+    expect(await sendLive(null, { part: 'mail', people: EVERYONE })).toBe(true)
   })
 })
 

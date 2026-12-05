@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, tellLive } from '@space/workspace'
+import { liveOf, sendLive, tellLive } from '@space/workspace'
 import {
   ARRIVAL_METHODS,
   type ArrivalMethod,
@@ -76,8 +76,11 @@ function declaredJmap(env: Env): DeclaredJmap[] {
  * Called only after something was stored (a call or an alarm that wrote a row, `RowsRead.writtenSince`) or a restore took effect (`Restores.announce`): a page told for nothing reads the menu, the list and the open conversation again.
  */
 function mailMoved(env: Env): void {
-  tellLive(liveOf(env), { part: 'mail', people: inboxPeople(bundledInstall) })
+  tellLive(liveOf(env), mailMessage())
 }
+
+/** What the live object is told when mail moved: the part and the people, never what changed. */
+const mailMessage = (): { part: 'mail'; people: string[] } => ({ part: 'mail', people: inboxPeople(bundledInstall) })
 
 /**
  * The calls after which an object in the bucket may be left to delete: events that deleted a message for everyone, a file kept for a message deleted meanwhile, and every way a draft that carried a picture goes away or
@@ -261,7 +264,7 @@ export class InboxDO extends DurableObject<Env> {
     })
     // A new session of this object is where a restore of its history takes effect (src/restore.ts: armed, then the object restarts), and the open pages are told then and at no other start (`Restores.announce` says why).
     // Not waited for: the answer is one list of the bucket, and a start must not wait on it.
-    void this.restores.announce(() => mailMoved(this.env))
+    void this.restores.announce(() => sendLive(liveOf(this.env), mailMessage()))
     // The mailboxes on the install's own mail server (src/jmap/room.ts): its own chain and its own wish for the alarm, so the owner's Gmail never waits on the mail server.
     const jmapDeclared = declaredJmap(env)
     const push = pushSettings(env)

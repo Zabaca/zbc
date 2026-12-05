@@ -383,6 +383,19 @@ describe('which screens a frame is for', () => {
     expect(onlyHub).toHaveLength(1)
   })
 
+  test('shown on a visible tab (the network came back) loses nothing: an event inside its wait is still read, whoever reads for itself', () => {
+    const { hub, settle } = hubRig()
+    const own: LiveEvent[] = []
+    const onlyHub: LiveEvent[] = []
+    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
+    hub.subscribe(['mail'], (e) => void onlyHub.push(e))
+    hub.told({ part: 'mail' })
+    hub.shown()
+    settle()
+    expect(own).toHaveLength(1)
+    expect(onlyHub).toHaveLength(1)
+  })
+
   test('a screen that reads itself on being shown is called as ever for what it is told while visible', () => {
     const { hub, settle } = hubRig()
     const own: LiveEvent[] = []

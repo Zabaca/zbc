@@ -425,10 +425,11 @@ export class Restores {
   /**
    * Run at every start of the object, where a restore takes effect: calls `tell` (the open pages read mail again) after a restore and after nothing else, since a wake, a deploy and a restart for any other reason change
    * nothing the pages show. The newest restore's key is kept in the key-value storage once told; a restore rolls that storage back with the rest, so the next start finds the newest record in the bucket (which a restore does
-   * not touch) is not the one kept, and tells. The key is kept AFTER the tell, so a tell that could not be sent is made again at the next start; a tell that was sent and then lost to a restart is told twice, which costs a read.
-   * A bucket that cannot be read tells, and keeps nothing: a page read for nothing costs one read, a restore never told is a screen that stays wrong. Never throws.
+   * not touch) is not the one kept, and tells. `tell` answers whether the live object took the message (`sendLive`, the one telling that says so; `tellLive` never reports a failure), and the key is kept only when it did, so a
+   * tell the object did not take is made again at the next start. A tell taken and then lost to a restart is told twice, which costs a read. A bucket that cannot be read tells, and keeps nothing: a page read for nothing
+   * costs one read, a restore never told is a screen that stays wrong. Never throws.
    */
-  async announce(tell: () => void): Promise<void> {
+  async announce(tell: () => Promise<boolean>): Promise<void> {
     const bucket = this.ports.bucket
     if (!bucket) return
     let newest: string | null
@@ -441,10 +442,10 @@ export class Restores {
       const told = ((await this.ports.storage.get(TOLD_KEY)) as string | undefined) ?? null
       if (newest === told) return
     } catch {
-      this.sendTell(tell)
+      await this.delivered(tell)
       return
     }
-    if (!this.sendTell(tell)) return
+    if (!(await this.delivered(tell))) return
     try {
       if (newest === null) await this.ports.storage.delete(TOLD_KEY)
       else await this.ports.storage.put(TOLD_KEY, newest)
@@ -453,11 +454,10 @@ export class Restores {
     }
   }
 
-  /** Make the tell; false when it threw. */
-  private sendTell(tell: () => void): boolean {
+  /** Make the tell and say whether it was taken; a tell that throws was not. */
+  private async delivered(tell: () => Promise<boolean>): Promise<boolean> {
     try {
-      tell()
-      return true
+      return await tell()
     } catch {
       return false
     }
