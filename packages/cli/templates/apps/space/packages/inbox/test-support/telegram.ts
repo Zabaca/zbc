@@ -68,11 +68,16 @@ export function channel(over: { id?: string; title?: string; muted?: boolean; ar
 }
 
 /** A person who writes in a group. */
-export const member = (id: string, name: string, over: { bot?: boolean; phone?: string } = {}): TelegramPerson => ({
+export const member = (
+  id: string,
+  name: string,
+  over: { bot?: boolean; phone?: string; accessHash?: string } = {},
+): TelegramPerson & { accessHash?: string } => ({
   id,
   name,
   bot: over.bot === true,
   ...(over.phone !== undefined && { phone: over.phone }),
+  ...(over.accessHash !== undefined && { accessHash: over.accessHash }),
 })
 
 /** A message in a group by a member (or Tessa's own, with `out`). */

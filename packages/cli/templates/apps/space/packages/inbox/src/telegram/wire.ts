@@ -56,7 +56,18 @@ export interface TelegramPerson {
  * Who wrote a message in a group. As a person, except that the bridge may know only the id (the update named a user it did not describe): `bot` is then absent, and the inbox leaves what it
  * already holds of that person (bot or not, username) exactly as it is, so a message with no description can never turn a bot into a person or back.
  */
-export type TelegramSender = Omit<TelegramPerson, 'bot'> & { bot?: boolean }
+export type TelegramSender = Omit<TelegramPerson, 'bot'> & {
+  bot?: boolean
+  /**
+   * Telegram's access hash for this person, as the account that signed in sees them: what a chat with them is addressed by when they share only a group with the owner. An identifier and no part of any message, but private to
+   * the owner: it is kept on the person's Telegram address (`telegram_person.access_hash`), handed back only in the offer of the first message to them (`TelegramOwed` `open`), and never logged or shown. A signed 64-bit number
+   * in decimal, never `0`, and never a `min` user's partial one (the bridge keeps only a full description's). Absent when the bridge has not been given one.
+   */
+  accessHash?: string
+}
+
+/** An access hash as the wire spells it: a signed 64-bit whole number in decimal, never `0` (Telegram's "none"). */
+export const isAccessHash = (v: unknown): v is string => typeof v === 'string' && /^-?[1-9][0-9]{0,18}$/.test(v)
 
 export interface TelegramChat {
   /** A person's user id, or a group's or channel's marked id (a `-` first). */
@@ -333,6 +344,11 @@ export type TelegramOwed =
        * other send, and from an older space.
        */
       open?: true
+      /**
+       * Only on an `open` send, and only when the space holds one: the person's access hash, kept from the push of a message of theirs in a group (`TelegramSender.accessHash`), so a bridge that has restarted since it saw them
+       * can still address them. The bridge uses a hash it learned in its own run before this one. A hash Telegram no longer accepts is answered `PEER_ID_INVALID`. Private to the owner: never logged.
+       */
+      accessHash?: string
     }
   | { kind: 'media'; chatId: string; id: number; mediaKind: TelegramCopiedKind }
 
@@ -541,6 +557,9 @@ function person(v: unknown, where: string, botMayBeUnknown = false): Parsed<Tele
     return bad(`${where}.username: text`)
   if (v.phone !== undefined && (typeof v.phone !== 'string' || !/^[0-9]{5,15}$/.test(v.phone)))
     return bad(`${where}.phone: digits only`)
+  // Only a group's sender carries the access hash (the only person a first message is written to); on any other person it is not read.
+  if (botMayBeUnknown && v.accessHash !== undefined && !isAccessHash(v.accessHash))
+    return bad(`${where}.accessHash: a signed 64-bit number in decimal`)
   return {
     ok: true,
     value: {
@@ -549,6 +568,7 @@ function person(v: unknown, where: string, botMayBeUnknown = false): Parsed<Tele
       ...(typeof v.bot === 'boolean' && { bot: v.bot }),
       ...(typeof v.username === 'string' && v.username !== '' && { username: v.username }),
       ...(typeof v.phone === 'string' && { phone: v.phone }),
+      ...(botMayBeUnknown && typeof v.accessHash === 'string' && { accessHash: v.accessHash }),
     },
   }
 }

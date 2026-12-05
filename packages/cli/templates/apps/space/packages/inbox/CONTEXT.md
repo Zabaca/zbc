@@ -294,7 +294,7 @@ _Avoid_: failed send, bounced send
 The one sentence a refused send leaves on its draft, whichever transport and whatever refused it (a press, a bridge's refusal, a held scheduled send); the card shows it as the draft's `refusal`, and a fresh claim or a fresh schedule clears it.
 
 **First chat**:
-The first message to a Telegram person the owner has no one-to-one chat with here (they share only a group). The send opens the chat where the bridge has already seen the person, and the sent message is filed in a conversation made for it. One person, words only, the owner's (or Claude's on their word) alone, and at most five new chats in a rolling day (ADR 0001 decision 43).
+The first message to a Telegram person the owner has no one-to-one chat with here (they share only a group). The send opens the chat where the space holds the person's access hash from a message of theirs in a group (it survives the bridge restarting), and the sent message is filed in a conversation made for it. One person, words only, the owner's (or Claude's on their word) alone, and at most five new chats in a rolling day (ADR 0001 decision 43).
 _Avoid_: cold message, DM request
 
 **Claude's sending**:

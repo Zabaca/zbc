@@ -13,7 +13,7 @@ import bigInt from 'big-integer'
 import { Api, TelegramClient, sessions } from 'telegram'
 import { Logger } from 'telegram/extensions/Logger'
 import { Raw } from 'telegram/events'
-import { affectedOf, isPresent, changesOf, channelChangesOf, chatOf, chatsByKey, differenceOf, entitiesOf, mediaOf, messageOf, messagesByTop, offsetOf, sentOf, userHashesOf, usersById, watchConnection } from './mapping'
+import { affectedOf, isPresent, changesOf, channelChangesOf, chatOf, chatsByKey, differenceOf, entitiesOf, mediaOf, messageOf, messagesByTop, offsetOf, personChat, sentOf, userHashesOf, usersById, watchConnection } from './mapping'
 import { LoginEndedError, type ChannelDifferenceSummary, type ChannelRef, type DifferenceSummary, type Position, type ProbePort } from './port'
 import { rawChatId, sniffPicture, TELEGRAM_COPIED_KINDS, type TelegramCopiedKind, telegramFileMax } from '../../inbox/src/telegram/wire'
 import type { Changes, ChannelChanges, MediaFetch, PortChat, PortMessage, SentMessage, SyncPort, UploadedPicture } from './sync-port'
@@ -179,8 +179,8 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
 
   /**
    * The people Telegram has described to this process, by user id, with the access hash that goes with each (what a chat with a person is asked about by). Filled from every answer and update that names users: the dialog
-   * list, a chat's history, the account's difference and the live updates. In memory only, cleared when it grows past what one household's chats could hold, and gone when the process ends: the bridge never looks anyone up,
-   * so a person it has not seen since it started is one it cannot write first to (`knownUser`).
+   * list, a chat's history, the account's difference and the live updates. In memory only, cleared when it grows past what one household's chats could hold, and gone when the process ends: the bridge keeps no state of its own. The space keeps each
+   * group sender's hash (it is pushed with their messages) and offers it back with a first message, so a person seen before a restart can still be written to. The bridge never looks anyone up (`knownUser`).
    */
   const userHashes = new Map<string, string>()
   const USER_HASHES_MAX = 50_000
@@ -411,7 +411,7 @@ export function gramjsPort(cred: Credentials): ProbePort & SyncPort {
     knownUser: (userId) => {
       const accessHash = userHashes.get(userId)
       if (accessHash === undefined) return null
-      return { id: userId, kind: 'user', peer: 'user', accessHash, muted: false, archived: false, readInboxMaxId: 0, topMessageId: 0, topMessageAt: null }
+      return personChat(userId, accessHash)
     },
 
     onChange: (listener) => {

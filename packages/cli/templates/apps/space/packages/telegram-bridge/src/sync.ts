@@ -50,6 +50,7 @@ import type {
 } from '../../inbox/src/telegram/wire'
 import {
   hasOwnPosition,
+  isAccessHash,
   isChatGroupId,
   LIMITS,
   SEND_FETCH_TIMEOUT_MS,
@@ -65,6 +66,7 @@ import {
   telegramFileMax,
 } from '../../inbox/src/telegram/wire'
 import type { Clock } from './bridge'
+import { personChat } from './mapping'
 import type { Position } from './port'
 import { LoginEndedError } from './port'
 import { Permanent, Retryable, type SpacePort } from './space'
@@ -219,6 +221,16 @@ export async function runSync(o: SyncOptions): Promise<void> {
     return { id: m.chatId, kind: person.bot ? 'bot' : 'user', person, muted: chat?.muted ?? false, ...state }
   }
 
+  /**
+   * A group's sender with the access hash this run has for them, so the space keeps it: a first message to them can then be addressed after the bridge restarts, with nothing kept here. Only a person Telegram described in full
+   * has one (`knownUser`: a `min` description never does), and a bot never needs one. The hash is private to the owner: it rides in the push and nowhere else (never in a log).
+   */
+  function withAccessHash(sender: TelegramSender): TelegramSender {
+    if (sender.bot === true) return sender
+    const known = tg.knownUser(sender.id)
+    return known ? { ...sender, accessHash: known.accessHash } : sender
+  }
+
   /** A message as the wire carries it: a group's keeps who wrote it and whether it is to the owner; a channel's and a one-to-one chat's carry neither. */
   function wireMessage(m: PortMessage, chat: TelegramChat): TelegramMessage {
     const group = chat.kind === 'group'
@@ -229,7 +241,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
       out: m.out,
       text: m.text,
       ...(m.editedAt && { editedAt: m.editedAt }),
-      ...(group && m.sender && !m.out && { sender: m.sender.name === '' && m.sender.bot === undefined ? (people.get(m.sender.id) ?? m.sender) : m.sender }),
+      ...(group && m.sender && !m.out && { sender: withAccessHash(m.sender.name === '' && m.sender.bot === undefined ? (people.get(m.sender.id) ?? m.sender) : m.sender) }),
       ...(group && !m.out && m.mentionsMe && { mentionsMe: true }),
       ...(group && !m.out && m.replyTo !== undefined && { replyTo: m.replyTo }),
       // The file's facts, from the message alone: the bytes are fetched later, only if the space asks.
@@ -1040,7 +1052,9 @@ export async function runSync(o: SyncOptions): Promise<void> {
     try {
       let chat = await chatFor(item.chatId)
       if (!chat && item.open === true) {
-        const seen = tg.knownUser(item.chatId)
+        // The hash this run learned is the newest; failing that, the one the space kept from an earlier run (it is offered with the send). Nothing is looked up to find anyone.
+        const offered = isAccessHash(item.accessHash) ? personChat(item.chatId, item.accessHash) : null
+        const seen = tg.knownUser(item.chatId) ?? offered
         if (!seen) return failed('USER_NOT_KNOWN')
         chat = seen
         log('send: opening a chat with a person seen in a shared chat')

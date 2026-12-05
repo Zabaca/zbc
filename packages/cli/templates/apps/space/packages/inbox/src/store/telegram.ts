@@ -75,6 +75,7 @@ import type {
 import {
   CHANNEL_ID_PREFIX,
   hasOwnPosition,
+  isAccessHash,
   LIMITS,
   SEND_FETCH_TIMEOUT_MS,
   SEND_IN_FLIGHT_MS,
@@ -319,7 +320,7 @@ const SEND_REFUSALS: Record<string, string> = {
   UNKNOWN_CHAT: 'The bridge does not know this chat.',
   // A first message to someone with no chat yet. The bridge opens that chat only for a person it has already seen (a message of theirs in a group) and never looks anyone up.
   USER_NOT_KNOWN:
-    'The Telegram bridge has not seen this person since it last started, so it cannot start a chat with them. Wait until they write in a group you share, or send it yourself in Telegram and press Mark sent.',
+    'The Telegram bridge cannot address this person yet: it learns how from a message of theirs in a group you share. Wait until they write there, or send it yourself in Telegram and press Mark sent.',
   PEER_FLOOD:
     'Telegram is limiting new chats from your account, as it does when an account writes first to many people. Nothing was sent. Wait a day, and send it yourself in Telegram if it cannot wait.',
   USER_RESTRICTED: 'Telegram has restricted this account from writing to people first. Nothing was sent.',
@@ -473,6 +474,30 @@ export class TelegramStore extends ArrivalStore {
       person.username ?? null,
     )
     return { ...identity, name: this.contactName(identity.contactId) }
+  }
+
+  /**
+   * Keep the access hash the bridge pushed with a person (an identifier, private to the owner: never logged, audited or put in a view). The newest push wins: Telegram's own answer is the truth, and a bridge that
+   * saw them again describes them with it. A write only when it differs, so a person who writes all day costs no write per message.
+   */
+  private keepAccessHash(identityId: string, accessHash: string): void {
+    this.sql.exec(
+      `UPDATE telegram_person SET access_hash = ?2 WHERE identity_id = ?1 AND (access_hash IS NULL OR access_hash != ?2)`,
+      identityId,
+      accessHash,
+    )
+  }
+
+  /** The access hash held for the person a Telegram draft is addressed to (their user id), or null when none was ever pushed. Read only to build the offer of a first message. */
+  private heldAccessHash(userId: string): string | null {
+    const r = this.sql
+      .exec(
+        `SELECT tp.access_hash AS hash FROM identity i JOIN telegram_person tp ON tp.identity_id = i.id
+          WHERE i.kind = 'telegram' AND i.address = ?1`,
+        userId,
+      )
+      .toArray()[0]
+    return textOrNull(r?.hash)
   }
 
   private contactName(contactId: string): string {
@@ -659,6 +684,7 @@ export class TelegramStore extends ArrivalStore {
         f.senders.set(m.sender.id, sender)
       }
       identityId = sender.id
+      if (m.sender.accessHash !== undefined) this.keepAccessHash(sender.id, m.sender.accessHash)
       // A sender the update named by id alone is headed by the name the inbox holds of them, never by the number.
       from = collapse(m.sender.name) || m.sender.username || sender.name
     }
@@ -1651,6 +1677,8 @@ export class TelegramStore extends ArrivalStore {
           JSON.stringify({ ...owed, offeredAt } satisfies OwedSend),
         )
       }
+      const held = owed.open === true ? this.heldAccessHash(owed.chatId) : null
+      const offeredHash = held !== null && isAccessHash(held) ? held : null
       out.push({
         kind: 'send',
         messageId,
@@ -1662,6 +1690,8 @@ export class TelegramStore extends ArrivalStore {
         randomId: owed.randomId,
         ...(owed.picture !== undefined && { picture: { type: owed.picture.type, size: owed.picture.size } }),
         ...(owed.open === true && { open: true as const }),
+        // What the bridge needs to address a person it may not have seen since it started: read now, so it is the newest the push gave and nothing of a person is copied into the claim.
+        ...(offeredHash !== null && { accessHash: offeredHash }),
       })
     }
     return out
