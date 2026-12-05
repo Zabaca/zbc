@@ -553,8 +553,7 @@ export class MailStore extends TextsStore {
   }
 
   private statusOf(row: MailboxRow): MailboxStatus {
-    const count = (table: string) =>
-      Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, row.id).one().n)
+    const held = this.mailboxHolds(row.id)
     // Open and unread-open by the SAME rules as the queue (store.ts foldConversation), over
     // this mailbox's conversations, bulk included, as Gmail's own Inbox count includes it:
     // these are the numbers to compare with Gmail's, and with the queue's.
@@ -584,8 +583,8 @@ export class MailStore extends TextsStore {
       connectedAt: row.connectedAt,
       lastErrorAt: row.lastErrorAt,
       lastResyncAt: row.lastResyncAt,
-      messages: count('message'),
-      conversations: count('conversation'),
+      messages: held.messages,
+      conversations: held.conversations,
       open: open.length,
       unreadOpen: open.filter((f) => f.unread).length,
       health: healthOf(stamps, this.ports.now()),

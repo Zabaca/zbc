@@ -2154,8 +2154,7 @@ export class TelegramStore extends ArrivalStore {
 
   private telegramStatusOf(r: Record<string, unknown>): TelegramMailboxStatus {
     const id = text(r.id)
-    const count = (table: string) =>
-      Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, id).one().n)
+    const held = this.mailboxHolds(id)
     const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
     const owedRow = this.sql
       .exec(
@@ -2205,8 +2204,8 @@ export class TelegramStore extends ArrivalStore {
       oldestReadMarkOwed: owedMarks.oldest,
       sendsOwed: sendRows.length - unknownSends,
       unknownSends,
-      messages: count('message'),
-      conversations: count('conversation'),
+      messages: held.messages,
+      conversations: held.conversations,
       open: open.length,
       unreadOpen: open.filter((f) => f.unread).length,
       health: { amber: reasons.length > 0, reasons },

@@ -1,11 +1,14 @@
 import type { InboxSql, SqlCursor } from './store/schema'
 
 /**
- * How many rows the inbox's object reads, call by call, so that what is expensive is named and not guessed.
+ * How many rows the inbox's object reads and writes, call by call: what is expensive is named and not guessed, and a call that stored nothing tells nobody.
  *
  * Cloudflare bills a Durable Object's SQLite by the rows its statements read, and a cursor says how many it has read (`rowsRead`) once it has been read through. `meteredSql` hands the store its SQL with each
  * cursor watched, and keeps one running total; a call or an alarm notes the total before and after (`RowsRead.mark` and `since`), and `logIfHeavy` writes one line for a run that read more than
  * `HEAVY_ROWS`: its name and the count, never an argument, a statement or a row.
+ *
+ * The rows WRITTEN are summed the same way (`markWritten` and `writtenSince`): the object tells the open pages that mail moved only after a call or an alarm that wrote a row (durable.ts), and a refusal, an empty push
+ * or a status that did not change writes none. A statement that changed nothing (an UPDATE whose WHERE found nothing, an INSERT that was ignored) says so in its own count, so it is not a write.
  *
  * The total is the object's, not a call's: calls that overlap (one waiting on the network while another runs) each see the rows the other read in between, so a line can name a cheap call that ran beside an
  * expensive one. The store answers one thing at a time, and the long waits are the Gmail and mail-server calls, so a line for a store call that is alone is exact.
@@ -16,6 +19,7 @@ export const HEAVY_ROWS = 5_000
 
 export class RowsRead {
   private total = 0
+  private wrote = 0
 
   /** Where the total stands now. */
   mark(): number {
@@ -29,6 +33,20 @@ export class RowsRead {
 
   add(rows: number): void {
     this.total += rows
+  }
+
+  /** Where the total of rows written stands now. */
+  markWritten(): number {
+    return this.wrote
+  }
+
+  /** The rows written since `markWritten`. Calls that overlap each see the other's writes, so this can say yes for a call that wrote nothing; it never says no for one that wrote. */
+  writtenSince(mark: number): number {
+    return this.wrote - mark
+  }
+
+  addWritten(rows: number): void {
+    this.wrote += rows
   }
 }
 
@@ -44,11 +62,17 @@ export function meteredSql(sql: InboxSql, rows: RowsRead): InboxSql {
 function watched(cursor: SqlCursor, rows: RowsRead): SqlCursor {
   // What this cursor has added so far: its count only grows, and it is read after the statement ran (a write has read what it will), after `toArray` and after `one` (a read is read through).
   let counted = 0
+  let countedWritten = 0
   const settle = (): void => {
     const read = Number(cursor.rowsRead ?? 0)
     if (Number.isFinite(read) && read > counted) {
       rows.add(read - counted)
       counted = read
+    }
+    const wrote = Number(cursor.rowsWritten ?? 0)
+    if (Number.isFinite(wrote) && wrote > countedWritten) {
+      rows.addWritten(wrote - countedWritten)
+      countedWritten = wrote
     }
   }
   settle()

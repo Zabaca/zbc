@@ -43,7 +43,8 @@ async function mount(screen: (react: typeof import('react')) => import('react').
   const { createRoot } = await import('react-dom/client')
   const { LiveContext } = await import('../src/client/liveHub')
   const { LiveHub } = await import('../src/client/live')
-  const hub = new LiveHub({ setTimer: (fn) => setTimeout(fn, 0), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>) })
+  let hidden = false
+  const hub = new LiveHub({ setTimer: (fn) => setTimeout(fn, 0), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>), hidden: () => hidden })
   document.body.innerHTML = '<div id="root"></div>'
   const root = createRoot(document.getElementById('root') as HTMLElement)
   unmount = () => act(async () => root.unmount())
@@ -70,7 +71,15 @@ async function mount(screen: (react: typeof import('react')) => import('react').
       await sleep(40)
     })
   }
-  return { reads, count, told, everything, shown }
+  /** The tab goes out of sight, or comes back and the shell (`LiveProvider`) tells the hub so. */
+  const hide = (out: boolean) => async () => {
+    hidden = out
+    await act(async () => {
+      if (!out) hub.shown()
+      await sleep(40)
+    })
+  }
+  return { reads, count, told, everything, shown, goHidden: hide(true), comeBack: hide(false) }
 }
 
 /** What every screen does: reads again for the parts it draws, for nothing else, when the connection comes back and when the page is shown again. */
@@ -92,6 +101,27 @@ async function behaves(path: string, draws: LivePart[], screen: Parameters<typeo
   await s.shown()
   expect([path, 'shown again', s.count(path)]).toEqual([path, 'shown again', expected + 2])
 }
+
+describe('a tab out of sight is not read for what it is told, and is read once when it is shown', () => {
+  test('Today: three parts move and the connection comes back while hidden, and the one read comes when it is shown', async () => {
+    const s = await mount(({ createElement }) => {
+      const { Today } = require('../src/client/Today') as typeof import('../src/client/Today')
+      return createElement(Today, { me: ME, pathname: '/today', search: '', go: () => undefined })
+    })
+    const first = s.count('/api/today')
+    await s.goHidden()
+    await s.told('mail')
+    await s.told('chat')
+    await s.told('documents')
+    await s.everything()
+    expect(s.count('/api/today')).toBe(first)
+    await s.comeBack()
+    expect(s.count('/api/today')).toBe(first + 1)
+    // Told again once it is on view: read at once, as before.
+    await s.told('mail')
+    expect(s.count('/api/today')).toBe(first + 2)
+  })
+})
 
 describe('the screens that draw live data read again for the parts they draw', () => {
   test('Today: mail, chat, calls and documents', async () => {

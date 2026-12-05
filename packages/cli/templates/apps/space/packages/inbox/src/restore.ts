@@ -54,6 +54,12 @@ const RECENT = 10
 
 const PENDING_KEY = 'restore:pending'
 
+/** The newest restore the pages have been told of, in the key-value storage: a restore rolls it back with everything else, which is how the next start knows one took effect. */
+const TOLD_KEY = 'restore:told'
+
+/** A record of a restore (not of a preparation): `<at>-restored-<id>.json` under `RESTORE_PREFIX`. */
+const RESTORED_RECORD = /-restored-[^/]*\.json$/
+
 const NO_BUCKET = 'This Worker has no raw-mail bucket bound, so a restore could not be recorded and none is made.'
 
 /** A bookmark is an opaque string Cloudflare gives out; this refuses what cannot be one before it is sent anywhere. */
@@ -416,20 +422,51 @@ export class Restores {
     return key
   }
 
+  /**
+   * Whether a restore has taken effect since the pages were last told of one: called at every start of the object, where a restore takes effect, so that the open pages read mail again after a restore and after
+   * nothing else (a wake, a deploy and a restart for any other reason change nothing the pages show). The newest restore's key is kept in the key-value storage once told; a restore rolls that storage back with the
+   * rest, so the next start finds the newest record in the bucket (which a restore does not touch) is not the one kept, and says yes. A bucket that cannot be read says yes as well: a page read for nothing costs one
+   * read, a restore never told is a screen that stays wrong.
+   */
+  async tookEffect(): Promise<boolean> {
+    const bucket = this.ports.bucket
+    if (!bucket) return false
+    try {
+      const newest =
+        (await this.recordKeys(bucket))
+          .filter((k) => RESTORED_RECORD.test(k))
+          .sort()
+          .pop() ?? null
+      const told = ((await this.ports.storage.get(TOLD_KEY)) as string | undefined) ?? null
+      if (newest === told) return false
+      if (newest === null) await this.ports.storage.delete(TOLD_KEY)
+      else await this.ports.storage.put(TOLD_KEY, newest)
+      return true
+    } catch {
+      return true
+    }
+  }
+
+  /** The key of every record in the bucket. */
+  private async recordKeys(bucket: RestoreBucket): Promise<string[]> {
+    const keys: string[] = []
+    let cursor: string | undefined
+    // Bounded: a record is a few hundred bytes and there will be a handful, so twenty pages is a loop, not a bucket.
+    for (let page = 0; page < 20; page += 1) {
+      const listed = await bucket.list({ prefix: RESTORE_PREFIX, ...(cursor ? { cursor } : {}) })
+      keys.push(...listed.objects.map((o) => o.key))
+      if (!listed.truncated || !listed.cursor) break
+      cursor = listed.cursor
+    }
+    return keys
+  }
+
   /** The latest records, newest first. A bucket that will not list leaves the bookmarks answerable and says why. */
   private async recent(): Promise<{ restores: RestoreRecord[]; restoresError: string | null }> {
     const bucket = this.ports.bucket
     if (!bucket) return { restores: [], restoresError: NO_BUCKET }
     try {
-      const keys: string[] = []
-      let cursor: string | undefined
-      // Bounded: a record is a few hundred bytes and there will be a handful, so twenty pages is a loop, not a bucket.
-      for (let page = 0; page < 20; page += 1) {
-        const listed = await bucket.list({ prefix: RESTORE_PREFIX, ...(cursor ? { cursor } : {}) })
-        keys.push(...listed.objects.map((o) => o.key))
-        if (!listed.truncated || !listed.cursor) break
-        cursor = listed.cursor
-      }
+      const keys = await this.recordKeys(bucket)
       const latest = keys.sort().slice(-RECENT).reverse()
       const restores: RestoreRecord[] = []
       for (const key of latest) {

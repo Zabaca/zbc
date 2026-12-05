@@ -182,7 +182,18 @@ export class LiveHub {
   private current: LiveStatus = 'off'
   private readonly listeners = new Set<() => void>()
 
-  constructor(private readonly timers: { setTimer(fn: () => void, ms: number): unknown; clearTimer(t: unknown): void }) {}
+  /**
+   * `hidden` says whether the tab is out of sight (`document.visibilityState` is not visible); without it the tab is always read, as a screen drawn alone in a test is. A hidden tab is not read for what it is told:
+   * the hub keeps what was said (the parts and the conversations named) and the screens are called once, by `shown`, when the tab is on view again. Nothing is lost by it: every screen also reads when the page is shown
+   * (`useKeepFresh`), and the ten-minute net is unchanged.
+   */
+  constructor(
+    private readonly timers: {
+      setTimer(fn: () => void, ms: number): unknown
+      clearTimer(t: unknown): void
+      hidden?: () => boolean
+    },
+  ) {}
 
   /** The screens that draw `parts` are called when one of them moves. Returns the way to stop. */
   subscribe(parts: readonly LivePart[], fn: (event: LiveEvent) => void): () => void {
@@ -213,9 +224,21 @@ export class LiveHub {
     else pending.everything = true
     if (conversation === undefined) pending.none = true
     else pending.named.add(conversation)
-    if (s.timer !== null) return
+    this.wait(s)
+  }
+
+  /** The tab is on view again: every screen that was told something while it was out of sight is called, once, as a burst. */
+  shown(): void {
+    for (const s of this.subscribers) if (s.pending !== null) this.wait(s)
+  }
+
+  /** Call the screen after the burst's wait, unless the tab is out of sight, when what it was told stays held for `shown`. */
+  private wait(s: Subscriber): void {
+    if (s.timer !== null || this.timers.hidden?.() === true) return
     s.timer = this.timers.setTimer(() => {
       s.timer = null
+      // Gone out of sight inside the wait: what was said stays held.
+      if (this.timers.hidden?.() === true) return
       const p = s.pending
       s.pending = null
       if (!p || !this.subscribers.has(s)) return

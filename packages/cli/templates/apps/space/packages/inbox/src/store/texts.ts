@@ -1808,8 +1808,7 @@ export class TextsStore extends TelegramStore {
 
   private textsStatusOf(r: Record<string, unknown>): TextsMailboxStatus {
     const id = text(r.id)
-    const count = (table: string) =>
-      Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, id).one().n)
+    const held = this.mailboxHolds(id)
     const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
     const checkedInAt = textOrNull(r.checked_in_at)
     const reportedState = textOrNull(r.bridge_state) as TextsState | null
@@ -1847,8 +1846,8 @@ export class TextsStore extends TelegramStore {
           .exec(`SELECT count(*) AS n FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(FILL_PREFIX))
           .one().n,
       ),
-      messages: count('message'),
-      conversations: count('conversation'),
+      messages: held.messages,
+      conversations: held.conversations,
       open: open.length,
       unreadOpen: open.filter((f) => f.unread).length,
       health: { amber: reasons.length > 0, reasons },

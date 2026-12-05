@@ -220,8 +220,7 @@ export class ArrivalStore extends Inbox {
 
   private cloudflareStatus(id: string): CloudflareMailboxStatus {
     const row = this.cloudflareRowById(id) as CloudflareMailboxRow
-    const count = (table: string) =>
-      Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, id).one().n)
+    const held = this.mailboxHolds(id)
     // The mailbox's own view: open and not Bulk, so these are the numbers its menu entry shows (Gmail's, by contrast, count
     // Bulk because Gmail's Inbox does; there is no Gmail here to compare with).
     const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
@@ -232,9 +231,7 @@ export class ArrivalStore extends Inbox {
         id,
       )
       .one()
-    const judged = Number(
-      this.sql.exec(`SELECT count(*) AS n FROM message WHERE mailbox_id = ?1 AND clef_junk IS NOT NULL`, id).one().n,
-    )
+    const judged = held.judged
     const owed = Number(unfiled.owed)
     const gaveUp = Number(unfiled.gave_up)
     const plural = (n: number) => (n === 1 ? 'message is' : 'messages are')
@@ -255,8 +252,8 @@ export class ArrivalStore extends Inbox {
         changedBy: row.assistantSetBy,
         judged,
       },
-      messages: count('message'),
-      conversations: count('conversation'),
+      messages: held.messages,
+      conversations: held.conversations,
       open: open.length,
       unreadOpen: open.filter((f) => f.unread).length,
       health: {

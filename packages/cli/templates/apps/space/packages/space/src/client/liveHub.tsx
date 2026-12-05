@@ -13,11 +13,22 @@ import { SAFETY_NET_MS, useKeepFresh } from './notify'
 export const LiveContext = createContext<LiveHub | null>(null)
 
 export function LiveProvider({ children }: { children: ReactNode }) {
-  const hub = useMemo(() => new LiveHub({ setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>) }), [])
+  const hub = useMemo(
+    () =>
+      new LiveHub({
+        setTimer: (fn, ms) => setTimeout(fn, ms),
+        clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+        // A tab out of sight is not read for what it is told; it reads once, when it is shown again (live.ts `LiveHub`).
+        hidden: () => document.visibilityState !== 'visible',
+      }),
+    [],
+  )
   useEffect(() => {
     const link = browserLink({ told: (frame) => hub.told(frame), reconnected: () => hub.everything(), status: (s) => hub.setStatus(s) })
     const wake = () => {
-      if (document.visibilityState === 'visible') link.wake()
+      if (document.visibilityState !== 'visible') return
+      hub.shown()
+      link.wake()
     }
     link.start()
     document.addEventListener('visibilitychange', wake)

@@ -19,9 +19,12 @@ import {
   TEXTS_METHODS,
 } from '../src/app'
 import { CHANGING_CALLS, changesMail, inboxPeople, UNFOLLOWED_CALLS } from '../src/live'
+import { RESTORE_PREFIX } from '../src/restore'
 import { SPACE_READ_METHODS } from '../src/space-reads'
 import { deferredStart } from '../test-support/deferred-start'
+import { FakeBucket } from '../test-support/fake-bucket'
 import { sqlOver } from '../test-support/sql-over-sqlite'
+import * as texts from '../test-support/texts'
 
 mock.module('cloudflare:workers', () => ({
   DurableObject: class {
@@ -41,17 +44,24 @@ beforeAll(async () => {
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
-/** The object, in a real SQLite, whose environment binds a live object that runs `tell` for each message. */
-async function made(tell: (m: unknown, db: Database) => void) {
+/** The object, in a real SQLite, whose environment binds a live object that runs `tell` for each message. `bucket` is the raw-mail bucket, where a restore's record is kept; `kv` the object's key-value storage, as a restore rolls it back. */
+async function made(
+  tell: (m: unknown, db: Database) => void,
+  over: { bucket?: FakeBucket; kv?: Map<string, unknown> } = {},
+) {
   const start = deferredStart()
   const db = new Database(':memory:')
   db.run('PRAGMA foreign_keys = ON')
+  const kv = over.kv ?? new Map<string, unknown>()
   const ctx = {
     storage: {
       sql: sqlOver(db),
       transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
       getAlarm: async () => null,
       setAlarm: async () => {},
+      get: async (key: string) => kv.get(key),
+      put: async (key: string, value: unknown) => void kv.set(key, value),
+      delete: async (key: string) => kv.delete(key),
     },
     blockConcurrencyWhile: start.blockConcurrencyWhile,
   }
@@ -59,7 +69,7 @@ async function made(tell: (m: unknown, db: Database) => void) {
     idFromName: (n: string) => n,
     get: () => ({ tell: (m: unknown) => tell(m, db), openPeople: () => [] }),
   }
-  const object = new InboxDO(ctx, { LIVE: live }) as Obj
+  const object = new InboxDO(ctx, { LIVE: live, ...(over.bucket ? { RAW: over.bucket } : {}) }) as Obj
   await start.started()
   return object
 }
@@ -118,25 +128,104 @@ describe('which calls tell', () => {
 })
 
 describe('the object', () => {
+  const MAIL_MOVED = [{ part: 'mail', people: ['tessa@northfield.example'] }]
+
   test('tells the owner’s pages that mail moved once a change has been stored, and a read tells nobody', async () => {
     const told: unknown[] = []
     const object = await made((m) => void told.push(m))
-    await settle() // its own start tells once: a new session is where a restore takes effect
+    await settle()
     told.length = 0
     await object.call('listDrafts', [])
     await object.call('listContacts', [])
     await settle()
     expect(told).toEqual([])
-    await object.call('renameContact', ['no-such-contact', 'New Name', 'tessa@northfield.example']).catch(() => {})
+    // A push of a chat and a message: stored, so the pages read.
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
     await settle()
-    expect(told).toEqual([{ part: 'mail', people: ['tessa@northfield.example'] }])
+    expect(told).toEqual(MAIL_MOVED)
   })
 
-  test('a start of the object tells, because a restore takes effect at a new session', async () => {
+  test('a call on the list that stored nothing tells nobody: a refusal, a push of Gmail with no account connected, a sync asked for with none to sync', async () => {
     const told: unknown[] = []
+    const object = await made((m) => void told.push(m))
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
+    await settle()
+    told.length = 0
+    // Refused: no such contact.
+    await object.call('renameContact', ['no-such-contact', 'New Name', 'tessa@northfield.example']).catch(() => {})
+    // Gmail's push for an address that has no account here, and a sync asked for when Gmail is not connected (a 409).
+    await object.call('receivePush', [null])
+    await object.call('requestSync', [])
+    await settle()
+    expect(told).toEqual([])
+  })
+
+  test('a push that holds nothing new still stamps the mailbox’s last push, which Settings shows, so it tells', async () => {
+    const told: unknown[] = []
+    const object = await made((m) => void told.push(m))
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
+    await settle()
+    told.length = 0
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
+    await settle()
+    expect(told).toEqual(MAIL_MOVED)
+  })
+
+  test('a push with a new message tells once', async () => {
+    const told: unknown[] = []
+    const object = await made((m) => void told.push(m))
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
+    await settle()
+    told.length = 0
+    await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm2' })])])
+    await settle()
+    expect(told).toEqual(MAIL_MOVED)
+  })
+
+  test('a start of the object tells nobody: a wake, a deploy and a restart for any reason that is not a restore', async () => {
+    const told: unknown[] = []
+    await made((m) => void told.push(m), { bucket: new FakeBucket() })
     await made((m) => void told.push(m))
     await settle()
-    expect(told).toEqual([{ part: 'mail', people: ['tessa@northfield.example'] }])
+    expect(told).toEqual([])
+  })
+
+  /** A restore's record as src/restore.ts keeps it in the bucket. */
+  const restored = (bucket: FakeBucket, at: string) =>
+    void bucket.objects.set(`${RESTORE_PREFIX}${at}-restored-abc123.json`, {
+      bytes: new TextEncoder().encode('{}').buffer as ArrayBuffer,
+      metadata: {},
+    })
+
+  test('a start tells once after a restore took effect, and not at the starts that follow', async () => {
+    const told: unknown[] = []
+    const bucket = new FakeBucket()
+    const kv = new Map<string, unknown>()
+    restored(bucket, '2026-12-05T10:00:00.000Z')
+    await made((m) => void told.push(m), { bucket, kv })
+    await settle()
+    expect(told).toEqual(MAIL_MOVED)
+    told.length = 0
+    // The next sessions find the restore already told.
+    await made((m) => void told.push(m), { bucket, kv })
+    await made((m) => void told.push(m), { bucket, kv })
+    await settle()
+    expect(told).toEqual([])
+    // A second restore rolls the key-value storage back to what it held before the first was told: told again.
+    kv.clear()
+    restored(bucket, '2026-12-06T10:00:00.000Z')
+    await made((m) => void told.push(m), { bucket, kv })
+    await settle()
+    expect(told).toEqual(MAIL_MOVED)
+  })
+
+  test('a bucket that will not list leaves the pages told, as before: nothing is missed for want of an answer', async () => {
+    const told: unknown[] = []
+    const bucket = new FakeBucket()
+    bucket.failList = true
+    await made((m) => void told.push(m), { bucket })
+    await settle()
+    expect(told).toEqual(MAIL_MOVED)
   })
 
   test('a live object that is down never fails or slows the call that caused the message', async () => {

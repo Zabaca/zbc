@@ -352,6 +352,18 @@ export function isoOrNull(value: unknown): string | null {
 /** How long the fold of every conversation is kept even when no change was counted (`Inbox.everyQueueFact`): a bound on how stale a list can be if a write ever went uncounted. */
 const FOLD_KEPT_MS = 15_000
 
+/** How long what each mailbox holds is kept even when no change was counted (`Inbox.mailboxHolds`): the same bound as the fold's. */
+const HOLDS_KEPT_MS = FOLD_KEPT_MS
+
+/** What a mailbox holds, as its status says it: its messages, its conversations, and the messages Clef has judged (a Cloudflare mailbox's `assistant.judged`). */
+export interface MailboxHolds {
+  messages: number
+  conversations: number
+  judged: number
+}
+
+const NOTHING_HELD: MailboxHolds = { messages: 0, conversations: 0, judged: 0 }
+
 /** The columns the read and open rules need of a message, as `FOLD_SELECT` reads them. */
 const FOLD_SELECT = `
   SELECT m.conversation_id, m.identity_id, m.gmail_id, m.jmap_id, m.status, m.direction, m.labels, m.list_unsubscribe, m.clef_junk,
@@ -1824,6 +1836,43 @@ export class Inbox {
     } catch {
       return null
     }
+  }
+
+  private held: { stamp: string; at: number; byMailbox: Map<string, MailboxHolds> } | null = null
+
+  /**
+   * WHAT A MAILBOX HOLDS, FROM ONE READ OF EACH TABLE FOR ALL OF THEM. Every mailbox's status (Gmail, a business mailbox, Telegram, texts, the mail server's) says how many messages and conversations it holds, and the menu
+   * reads all of them. No index starts with the mailbox alone (every one that does is partial), so a count for one mailbox reads the whole table: with the menu's five status reads that was every mailbox's own
+   * read of the message table and of the conversation table. A grouped count reads each table once whatever the number of mailboxes, and is kept for the same state of the store as the fold above (a change to either of its two counts, or
+   * FOLD_KEPT_MS). Answers the same numbers: a message or a conversation that belongs to no mailbox is in no count, as it was in none. A mailbox with nothing holds zero.
+   */
+  protected mailboxHolds(id: string): MailboxHolds {
+    const stamp = this.changeStamp()
+    const at = this.ports.now().getTime()
+    const kept = this.held
+    if (stamp !== null && kept !== null && kept.stamp === stamp && at - kept.at < HOLDS_KEPT_MS && at >= kept.at)
+      return kept.byMailbox.get(id) ?? NOTHING_HELD
+    const byMailbox = new Map<string, MailboxHolds>()
+    const of = (mailboxId: string): MailboxHolds => {
+      const held = byMailbox.get(mailboxId) ?? { messages: 0, conversations: 0, judged: 0 }
+      byMailbox.set(mailboxId, held)
+      return held
+    }
+    for (const r of this.sql
+      .exec(
+        `SELECT mailbox_id, count(*) AS n, count(clef_junk) AS judged FROM message WHERE mailbox_id IS NOT NULL GROUP BY mailbox_id`,
+      )
+      .toArray()) {
+      const held = of(text(r.mailbox_id))
+      held.messages = Number(r.n)
+      held.judged = Number(r.judged)
+    }
+    for (const r of this.sql
+      .exec(`SELECT mailbox_id, count(*) AS n FROM conversation WHERE mailbox_id IS NOT NULL GROUP BY mailbox_id`)
+      .toArray())
+      of(text(r.mailbox_id)).conversations = Number(r.n)
+    this.held = stamp === null ? null : { stamp, at, byMailbox }
+    return byMailbox.get(id) ?? NOTHING_HELD
   }
 
   protected everyQueueFact(): { mailboxId: string | null; fact: QueueFact }[] {

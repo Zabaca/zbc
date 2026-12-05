@@ -21,7 +21,11 @@ interface Alarmed {
   jmapRoom: { runAlarm: () => Promise<unknown> }
   wanted: { gmail: number | null; jmap: number | null }
   scheduled: { runDue: () => Promise<unknown> }
-  inbox: { scheduleSend: (...a: unknown[]) => unknown; nextScheduledSendAt: () => string | null }
+  inbox: {
+    scheduleSend: (...a: unknown[]) => unknown
+    nextScheduledSendAt: () => string | null
+    sql: { exec: (query: string, ...bindings: unknown[]) => unknown }
+  }
   call(method: string, args: unknown[]): Promise<unknown>
 }
 let InboxDO: new (ctx: unknown, env: unknown) => Alarmed
@@ -57,13 +61,42 @@ async function made(standing: number | null = null) {
 }
 
 describe('the alarm', () => {
-  test('runs Gmail first and then the mail server’s mailboxes, once each, and tells the space that mail may have moved', async () => {
-    const { object, order, told } = await made()
+  test('runs Gmail first and then the mail server’s mailboxes, once each', async () => {
+    const { object, order } = await made()
     spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => void order.push('gmail'))
     spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => void order.push('jmap'))
     await object.alarm()
     expect(order).toEqual(['gmail', 'jmap'])
-    expect(told.length).toBeGreaterThan(0)
+  })
+
+  test('tells the space that mail may have moved only when the alarm stored something: an alarm that found nothing owed tells nobody', async () => {
+    const { object, told } = await made()
+    // Gmail's side stores a row, as a sync does.
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {
+      object.inbox.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES ('probe', 'x', '2026-12-05T00:00:00.000Z', 'test')`,
+      )
+    })
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    await object.alarm()
+    expect(told.length).toBe(1)
+    // The next alarm finds nothing: it tells nobody.
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+    await object.alarm()
+    expect(told.length).toBe(1)
+  })
+
+  test('an alarm that failed after storing something still tells', async () => {
+    const { object, told } = await made()
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {
+      object.inbox.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES ('probe', 'x', '2026-12-05T00:00:00.000Z', 'test')`,
+      )
+      throw new Error('gmail went away after the sync stored its rows')
+    })
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    await expect(object.alarm()).rejects.toThrow('gmail went away')
+    expect(told.length).toBe(1)
   })
 
   test('Gmail failing still fails the alarm, as it always did, but only AFTER the mail server’s pass has run, ', async () => {

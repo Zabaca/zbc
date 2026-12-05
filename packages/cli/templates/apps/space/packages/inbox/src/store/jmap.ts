@@ -208,12 +208,11 @@ export class JmapStore extends MailStore {
 
   /** How many messages, conversations, open and unread-open conversations a mailbox holds, by the queue's own rules (the same as a Gmail account's header). */
   jmapCounts(id: string): { messages: number; conversations: number; open: number; unreadOpen: number } {
-    const count = (table: string) =>
-      Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, id).one().n)
+    const held = this.mailboxHolds(id)
     const open = this.queueFacts(id).filter((f) => f.open)
     return {
-      messages: count('message'),
-      conversations: count('conversation'),
+      messages: held.messages,
+      conversations: held.conversations,
       open: open.length,
       unreadOpen: open.filter((f) => f.unread).length,
     }
