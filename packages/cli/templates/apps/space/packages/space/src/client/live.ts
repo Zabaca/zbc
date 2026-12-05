@@ -172,6 +172,8 @@ export const DEBOUNCE_MS = 300
 interface Subscriber {
   parts: ReadonlySet<LivePart>
   fn(event: LiveEvent): void
+  /** The screen reads for itself when the tab is shown (`useKeepFresh`, the menu's and the title count's own listeners), so what it was told while hidden need not be read for again. */
+  readsOnShow: boolean
   /** What has been said since this subscriber was last called, held until the timer fires. */
   pending: { parts: Set<LivePart>; named: Set<string>; none: boolean; everything: boolean } | null
   timer: unknown
@@ -195,9 +197,12 @@ export class LiveHub {
     },
   ) {}
 
-  /** The screens that draw `parts` are called when one of them moves. Returns the way to stop. */
-  subscribe(parts: readonly LivePart[], fn: (event: LiveEvent) => void): () => void {
-    const s: Subscriber = { parts: new Set(parts), fn, pending: null, timer: null }
+  /**
+   * The screens that draw `parts` are called when one of them moves. Returns the way to stop. `readsOnShow` says the screen reads for itself when the tab is shown, so what it was told while hidden is let go at `shown`
+   * and not read a second time 300 ms later; a screen that reads only through the hub leaves it false and is called once.
+   */
+  subscribe(parts: readonly LivePart[], fn: (event: LiveEvent) => void, options: { readsOnShow?: boolean } = {}): () => void {
+    const s: Subscriber = { parts: new Set(parts), fn, readsOnShow: options.readsOnShow === true, pending: null, timer: null }
     this.subscribers.add(s)
     return () => {
       this.subscribers.delete(s)
@@ -227,9 +232,18 @@ export class LiveHub {
     this.wait(s)
   }
 
-  /** The tab is on view again: every screen that was told something while it was out of sight is called, once, as a burst. */
+  /**
+   * The tab is on view again: every screen that was told something while it was out of sight is called, once, as a burst, except the screens that read for themselves on being shown (`readsOnShow`), whose held
+   * events are let go because that read is the one.
+   */
   shown(): void {
-    for (const s of this.subscribers) if (s.pending !== null) this.wait(s)
+    for (const s of this.subscribers) {
+      if (s.pending === null) continue
+      if (s.readsOnShow) {
+        // Only what is HELD (told while the tab was out of sight, no wait running) is let go: `shown` also runs when the network comes back on a tab that is on view, and an event waiting out its 300 ms there is still to be read.
+        if (s.timer === null) s.pending = null
+      } else this.wait(s)
+    }
   }
 
   /** Call the screen after the burst's wait, unless the tab is out of sight, when what it was told stays held for `shown`. */

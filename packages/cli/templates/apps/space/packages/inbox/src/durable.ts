@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, tellLive } from '@space/workspace'
+import { liveOf, sendLive, tellLive } from '@space/workspace'
 import {
   ARRIVAL_METHODS,
   type ArrivalMethod,
@@ -73,11 +73,14 @@ function declaredJmap(env: Env): DeclaredJmap[] {
 
 /**
  * Mail moved: tell the live object, for the owner's open pages. Returns at once and cannot throw into the change (packages/workspace/src/live.ts). Not a method of the class: the runtime exposes every method over RPC.
- * Called only after something was stored (a call or an alarm that wrote a row, `RowsRead.writtenSince`) or a restore took effect (`Restores.tookEffect`): a page told for nothing reads the menu, the list and the open conversation again.
+ * Called only after something was stored (a call or an alarm that wrote a row, `RowsRead.writtenSince`) or a restore took effect (`Restores.announce`): a page told for nothing reads the menu, the list and the open conversation again.
  */
 function mailMoved(env: Env): void {
-  tellLive(liveOf(env), { part: 'mail', people: inboxPeople(bundledInstall) })
+  tellLive(liveOf(env), mailMessage())
 }
+
+/** What the live object is told when mail moved: the part and the people, never what changed. */
+const mailMessage = (): { part: 'mail'; people: string[] } => ({ part: 'mail', people: inboxPeople(bundledInstall) })
 
 /**
  * The calls after which an object in the bucket may be left to delete: events that deleted a message for everyone, a file kept for a message deleted meanwhile, and every way a draft that carried a picture goes away or
@@ -259,12 +262,9 @@ export class InboxDO extends DurableObject<Env> {
         Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
       owner,
     })
-    // A new session of this object is where a restore of its history takes effect (src/restore.ts: armed, then the object restarts): tell the live object then, so open pages read mail again, and at no other start
-    // (waking after a quiet spell, a deploy, a restart for any reason): those change nothing a page shows, and a page told for nothing reads everything again. Not waited for: the answer is one list of the bucket, and
-    // a start must not wait on it. A restore that could not be told of is told, and so is any start whose answer cannot be read (`Restores.tookEffect`).
-    void this.restores.tookEffect().then((took) => {
-      if (took) mailMoved(this.env)
-    })
+    // A new session of this object is where a restore of its history takes effect (src/restore.ts: armed, then the object restarts), and the open pages are told then and at no other start (`Restores.announce` says why).
+    // Not waited for: the answer is one list of the bucket, and a start must not wait on it.
+    void this.restores.announce(() => sendLive(liveOf(this.env), mailMessage()))
     // The mailboxes on the install's own mail server (src/jmap/room.ts): its own chain and its own wish for the alarm, so the owner's Gmail never waits on the mail server.
     const jmapDeclared = declaredJmap(env)
     const push = pushSettings(env)
@@ -468,11 +468,16 @@ export class InboxDO extends DurableObject<Env> {
     ]
     const target = surfaces.find(([names]) => names.includes(method))?.[1]
     if (!target) throw new Error(`No such method: ${method}`)
+    // The rows this call's own method read, taken the moment the method returns and before any await: calls started together (the menu's nine in one `Promise.all`) all run their methods before any of them
+    // continues, so a count taken after the await would hold every call started after this one. A method that returns a promise has work after its first await that cannot be told from another call's, and is counted to its end.
+    let own: number | null = null
     try {
-      const out = await ((target as unknown as Record<string, unknown>)[method] as (...a: unknown[]) => unknown).apply(
+      const done = ((target as unknown as Record<string, unknown>)[method] as (...a: unknown[]) => unknown).apply(
         target,
         args,
       )
+      if (!(done instanceof Promise)) own = this.rowsRead.since(readBefore)
+      const out = await done
       // A live Telegram push may have marked messages owed (src/store/telegram.ts): hand them on as a Cloudflare arrival's are, after the push is stored. NOT awaited: a slow push service must not
       // hold the bridge's reply until it times out and sends the batch again. The object stays up for the delivery (`waitUntil`), a failure is logged and never touches the push, and an owed mark
       // that is left is delivered, or dropped past the hour, by the next delivery run.
@@ -510,7 +515,7 @@ export class InboxDO extends DurableObject<Env> {
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
       if (changesMail(method) && this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
-      logIfHeavy(`call ${method}`, this.rowsRead.since(readBefore))
+      logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
       if (method === 'runDaily') this.logTableCounts()
     }
   }

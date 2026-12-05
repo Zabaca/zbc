@@ -200,6 +200,22 @@ describe('the object names what is heavy', () => {
     expect(Number(/read (\d+) rows/.exec(lines[0] as string)?.[1])).toBeGreaterThan(5_000)
   })
 
+  test('calls started together are each named for their own rows: the same lines as when they run one after another', async () => {
+    const names = ['listDrafts', 'textsMailboxes', 'jmapMailboxes', 'cloudflareMailboxes', 'telegramMailboxes'] as const
+    const lines = async (together: boolean) => {
+      const object = await made(3_000)
+      const log = logged()
+      if (together) await Promise.all(names.map((n) => object.call(n, [])))
+      else for (const n of names) await object.call(n, [])
+      const said = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: call '))
+      log.mockRestore()
+      return said.sort()
+    }
+    const alone = await lines(false)
+    expect(alone.length).toBeGreaterThan(0)
+    expect(await lines(true)).toEqual(alone)
+  })
+
   test('a call that reads little is not named', async () => {
     const object = await made(1)
     const log = logged()

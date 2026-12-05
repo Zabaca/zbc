@@ -71,12 +71,18 @@ async function mount(screen: (react: typeof import('react')) => import('react').
       await sleep(40)
     })
   }
-  /** The tab goes out of sight, or comes back and the shell (`LiveProvider`) tells the hub so. */
+  /**
+   * The tab goes out of sight, or comes back as the shell (`LiveProvider`) sees it: the hub is told it is shown AND the page's `visibilitychange` fires, which is what every screen's own read on being shown listens to.
+   * (happy-dom's `document.visibilityState` stays `visible`; what is hidden here is the hub's own question.)
+   */
   const hide = (out: boolean) => async () => {
     hidden = out
     await act(async () => {
-      if (!out) hub.shown()
-      await sleep(40)
+      if (!out) {
+        hub.shown()
+        document.dispatchEvent(new window.Event('visibilitychange'))
+      }
+      await sleep(400)
     })
   }
   return { reads, count, told, everything, shown, goHidden: hide(true), comeBack: hide(false) }
@@ -116,6 +122,7 @@ describe('a tab out of sight is not read for what it is told, and is read once w
     await s.everything()
     expect(s.count('/api/today')).toBe(first)
     await s.comeBack()
+    // One read for the return, not the screen's own read on being shown and the held event after it.
     expect(s.count('/api/today')).toBe(first + 1)
     // Told again once it is on view: read at once, as before.
     await s.told('mail')
