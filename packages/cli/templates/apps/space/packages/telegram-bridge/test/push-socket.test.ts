@@ -25,7 +25,7 @@ describe('the real socket', () => {
           secret: req.headers.get('cf-access-client-secret'),
           path: new URL(req.url).pathname,
         })
-        if (srv.upgrade(req)) return undefined
+        if (srv.upgrade(req, { data: {} })) return undefined
         return new Response('no', { status: 404 })
       },
       websocket: {

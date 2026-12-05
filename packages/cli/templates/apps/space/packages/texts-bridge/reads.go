@@ -162,6 +162,7 @@ func (b *bridge) notePhoneReads(chats []Chat) {
 	if !b.cfg.Reads {
 		return
 	}
+	told := false
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range chats {
@@ -170,6 +171,10 @@ func (b *bridge) notePhoneReads(chats []Chat) {
 			continue
 		}
 		b.phoneReads[c.ID] = last
+		told = true
+	}
+	if told {
+		b.reportSoon()
 	}
 }
 
@@ -179,6 +184,8 @@ func (b *bridge) flushPhoneReads(ctx context.Context) {
 	if !b.cfg.Reads {
 		return
 	}
+	b.flushMu.Lock()
+	defer b.flushMu.Unlock()
 	b.mu.Lock()
 	var reads []wireRead
 	sent := map[string]time.Time{}

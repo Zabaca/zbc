@@ -3,7 +3,7 @@ import type { Clock } from '../src/bridge'
 import { type AskReason, type SocketLike, socketUrl, startPush } from '../src/push'
 
 /**
- * THE HELD CONNECTION TO THE SPACE (slice (c) of the inbox-reads problem's option 01). The bridge holds one WebSocket to its door; the space sends it one frame, "ask now", when it has stored work for it, and the bridge then
+ * THE HELD CONNECTION TO THE SPACE. The bridge holds one WebSocket to its door; the space sends it one frame, "ask now", when it has stored work for it, and the bridge then
  * makes its ordinary work request. This file holds what the connection decides without a network: when the bridge asks (on a nudge, at once on every connection, once a minute while the socket is up, every few seconds while it
  * is down, a pause after an answer that held work), that a nudge is never lost to a bridge that was busy, the reconnect backoff (1 to 60 seconds), that a dead line is noticed by its ping, and that the socket is closed when the
  * bridge stops. The socket and the clock are fakes; the real socket through the space's door is the hand test.

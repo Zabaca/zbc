@@ -6,7 +6,7 @@ import { chat, fakeSpace, fakeTelegram, POS, until } from './fakes'
 import { start } from './run'
 
 /**
- * THE HEARTBEAT WITH A HELD CONNECTION (slice (c) of the inbox-reads problem's option 01): the bridge asks the space for work when its connection says to (a nudge, a connection made, the minute's net) and the work it does is
+ * THE HEARTBEAT WITH A HELD CONNECTION: the bridge asks the space for work when its connection says to (a nudge, a connection made, the minute's net) and the work it does is
  * the work it always did. Here the connection is a fake whose answers a test gives, so what is held is what the heartbeat does with them: that it asks once per answer, tells the connection whether the last answer held
  * work (so a drain goes on at the old pace), keeps asking after the space fails, counts its asks by reason in the log, and, with no connection configured, behaves exactly as before.
  */

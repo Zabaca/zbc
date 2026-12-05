@@ -1,4 +1,4 @@
-// The Durable Object's part of pushing the bridges (slice (c) of the inbox-reads problem's option 01), through the real class over a real SQLite: a call or an alarm that stored work for a bridge nudges that bridge's socket
+// The Durable Object's part of pushing the bridges, through the real class over a real SQLite: a call or an alarm that stored work for a bridge nudges that bridge's socket
 // once, after the work is stored; nothing nudges for a call that stored none, and the bridge's own work request never nudges itself; the bridges' timers (a send never offered, a file owed for a week, a read mark owed
 // two minutes) are run by the alarm with no ask, and the alarm is set to the earliest of them at every start, after every call that started one, and after every alarm.
 import { Database } from 'bun:sqlite'

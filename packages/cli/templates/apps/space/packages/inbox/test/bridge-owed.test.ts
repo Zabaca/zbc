@@ -7,7 +7,7 @@ import * as tg from '../test-support/telegram'
 import * as tx from '../test-support/texts'
 
 /**
- * WHAT OWES A BRIDGE SOMETHING, AND THE TIMERS THAT NO LONGER WAIT FOR ITS ASK (slice (c) of the inbox-reads problem's option 01). A bridge held on a socket is told "ask now" when the space has written work for it, so the
+ * WHAT OWES A BRIDGE SOMETHING, AND THE TIMERS THAT NO LONGER WAIT FOR ITS ASK. A bridge held on a socket is told "ask now" when the space has written work for it, so the
  * store notes which bridge a write owed (`takeBridgesOwed`, read by the Durable Object after the call that wrote), and the three timers that ran on every ask (a send never offered, a file owed for a week, a texts read
  * mark owed for two minutes) are also run by the object's one alarm (`expireBridgeTimers`, due at `nextBridgeTimerAt`), so a bridge that asks once a minute, or not at all, leaves none of them late or undone.
  *
