@@ -10,8 +10,9 @@ import type { InboxSql, SqlCursor } from './store/schema'
  * The rows WRITTEN are summed the same way (`markWritten` and `writtenSince`): the object tells the open pages that mail moved only after a call or an alarm that wrote a row (durable.ts), and a refusal, an empty push
  * or a status that did not change writes none. A statement that changed nothing (an UPDATE whose WHERE found nothing, an INSERT that was ignored) says so in its own count, so it is not a write.
  *
- * The total is the object's, not a call's: calls that overlap (one waiting on the network while another runs) each see the rows the other read in between, so a line can name a cheap call that ran beside an
- * expensive one. The store answers one thing at a time, and the long waits are the Gmail and mail-server calls, so a line for a store call that is alone is exact.
+ * The total is the object's, not a call's. A call whose method returns at once (every store read) is counted for its own rows, taken the moment the method returns, so calls started together (the menu's nine in one
+ * `Promise.all`) are each named for what they read. A call whose method returns a promise is counted to its end, and calls that overlap there (one waiting on the network while another runs) each see the rows the
+ * other read in between, so a line can name a cheap call that ran beside an expensive one. An alarm is counted to its end.
  */
 
 /** A call or an alarm that reads more rows than this is named in the logs. */

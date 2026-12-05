@@ -359,6 +359,39 @@ describe('which screens a frame is for', () => {
     expect(list.got).toEqual([{ part: 'mail', named: null }])
   })
 
+  test('a screen that reads itself when the tab is shown is not called for what it was told while hidden; one that reads only through the hub still is', () => {
+    const { hub, settle, hide } = hubRig()
+    const own: LiveEvent[] = []
+    const onlyHub: LiveEvent[] = []
+    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
+    hub.subscribe(['mail'], (e) => void onlyHub.push(e))
+    hide(true)
+    hub.told({ part: 'mail' })
+    hub.everything()
+    settle()
+    hide(false)
+    hub.shown()
+    settle()
+    expect(own).toEqual([])
+    expect(onlyHub).toHaveLength(1)
+    // What it was told while hidden is forgotten, not kept for the next show.
+    hide(true)
+    hide(false)
+    hub.shown()
+    settle()
+    expect(own).toEqual([])
+    expect(onlyHub).toHaveLength(1)
+  })
+
+  test('a screen that reads itself on being shown is called as ever for what it is told while visible', () => {
+    const { hub, settle } = hubRig()
+    const own: LiveEvent[] = []
+    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
+    hub.told({ part: 'mail' })
+    settle()
+    expect(own).toHaveLength(1)
+  })
+
   test('a visible tab is read as it always was', () => {
     const { hub, calls, settle } = hubRig()
     const list = calls(['mail'])

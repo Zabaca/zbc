@@ -692,7 +692,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   const openKey = draftId !== null ? `draft:${draftId}` : conversationKey(pathname, scope)
   const openRef = useRef(openKey)
   openRef.current = openKey
-  useLive(mail ? ['mail', 'clients'] : ['chat', 'calls'], (e) => load(true, readsOpen(e, openRef.current), true))
+  useLive(mail ? ['mail', 'clients'] : ['chat', 'calls'], (e) => load(true, readsOpen(e, openRef.current), true), { readsOnShow: true })
   useLive(mail ? ['documents', 'calls'] : [], (e) => {
     // A reconnect (no part) is read by the list's own handler above, which reads the open conversation with it: not twice.
     if (e.part !== null && readsOpen(e, openRef.current)) setRefreshes((n) => n + 1)

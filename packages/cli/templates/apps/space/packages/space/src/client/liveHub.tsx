@@ -45,15 +45,21 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
 /**
  * Be called when a part this screen draws moves, or the connection comes back after a gap. `onEvent` says what to read again: the screen reads what it is showing for the part, and its open conversation only if
- * `readsOpen(event, openKey)` (live.ts) is true. Every screen that draws a part says so here; none opens a socket of its own.
+ * `readsOpen(event, openKey)` (live.ts) is true. Every screen that draws a part says so here; none opens a socket of its own. A screen that also reads for itself when the page is shown (`useKeepFresh`, or a listener of its own)
+ * passes `readsOnShow`: what it was told while the tab was hidden is then not read for a second time when the tab is shown.
  */
-export function useLive(parts: readonly LivePart[], onEvent: (event: LiveEvent) => void): void {
+export function useLive(
+  parts: readonly LivePart[],
+  onEvent: (event: LiveEvent) => void,
+  options: { readsOnShow?: boolean } = {},
+): void {
   const hub = useContext(LiveContext)
   const latest = useRef(onEvent)
   latest.current = onEvent
   const key = parts.join(',')
+  const readsOnShow = options.readsOnShow === true
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the parts, by value.
-  useEffect(() => (hub ? hub.subscribe(parts, (e) => latest.current(e)) : undefined), [hub, key])
+  useEffect(() => (hub ? hub.subscribe(parts, (e) => latest.current(e), { readsOnShow }) : undefined), [hub, key, readsOnShow])
 }
 
 /**
@@ -62,7 +68,7 @@ export function useLive(parts: readonly LivePart[], onEvent: (event: LiveEvent) 
  * `useLive` and `useKeepFresh` itself.
  */
 export function useFresh(parts: readonly LivePart[], reload: () => void): void {
-  useLive(parts, () => reload())
+  useLive(parts, () => reload(), { readsOnShow: true })
   useKeepFresh(() => reload(), SAFETY_NET_MS)
 }
 

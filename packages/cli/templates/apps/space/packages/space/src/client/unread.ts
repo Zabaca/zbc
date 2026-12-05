@@ -17,7 +17,7 @@ export function useChatUnread(): number {
   const [unread, setUnread] = useState(0)
   // The count is read again when chat moves; `read` is the effect's, so it is held here for the live connection to call.
   const again = useRef<() => void>(() => {})
-  useLive(['chat'], () => again.current())
+  useLive(['chat'], () => again.current(), { readsOnShow: true })
   useEffect(() => {
     let live = true
     let ctl: AbortController | null = null

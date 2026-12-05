@@ -40,7 +40,7 @@ export function useNavData(): Loaded<InboxNav> {
   const { state, reload, follow } = useView<InboxNav>('navigation')
   // The menu counts mail (its views, mailboxes and Clients) and the Gmail lines: it is read again when mail moves. A change made here is read at once (`reload`); everything else waits for a read
   // under way (`follow`, views.ts), so a burst of mail is not a stack of reads on the inbox's store.
-  useLive(['mail', 'clients'], follow)
+  useLive(['mail', 'clients'], follow, { readsOnShow: true })
   useEffect(() => {
     const again = () => {
       if (document.visibilityState === 'visible') follow()
