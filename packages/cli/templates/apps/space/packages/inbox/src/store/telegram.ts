@@ -101,6 +101,7 @@ import {
 } from '../types'
 import { classifyAddress } from './address'
 import { ArrivalStore } from './arrival'
+import { prefixRange } from './prefix-range'
 import { SEND_NOTE_PREFIX } from './schedule'
 import { CHANGED_SINCE_SHOWN, fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
 
@@ -1042,7 +1043,7 @@ export class TelegramStore extends ArrivalStore {
       const mediaRead = request.media === true ? this.chatsToReadForFiles(mailboxId, text(mailbox.value.address)) : []
       const backRead = request.newest
         ? this.sql
-            .exec(`SELECT key FROM setting WHERE key LIKE ?1`, `${BACK_READ_PREFIX}%`)
+            .exec(`SELECT key FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(BACK_READ_PREFIX))
             .toArray()
             .map((r) => text(r.key).slice(BACK_READ_PREFIX.length))
         : undefined
@@ -1114,7 +1115,9 @@ export class TelegramStore extends ArrivalStore {
    * service chat or the account's own chat (nothing of either is held). A chat with nothing to give still gets its marker from the bridge's push, so it is asked once.
    */
   private chatsToReadForFiles(mailboxId: string, account: string): string[] {
-    return this.sql
+    const asked = `telegram:${mailboxId}:${account}`
+    if (this.nothingToReadAgain(asked)) return []
+    const chats = this.sql
       .exec(
         `SELECT c.telegram_chat_id AS chat FROM conversation c
           WHERE c.mailbox_id = ?1 AND c.telegram_chat_id IS NOT NULL AND c.telegram_chat_id NOT IN (?2, ?3)
@@ -1128,6 +1131,37 @@ export class TelegramStore extends ArrivalStore {
       )
       .toArray()
       .map((r) => text(r.chat))
+    this.noteChatsToReadAgain(asked, chats.length)
+    return chats
+  }
+
+  /**
+   * "Which chats are to be read again for their files" is asked by every work request, every few seconds, and is answered by every conversation of the mailbox and a lookup of each one's marker: nothing at all, once
+   * every chat has its marker. A chat's marker is written once and never taken away, and a chat is a conversation made once with its chat id, so an empty answer stays true until a conversation is added. The empty
+   * answer is kept in memory under what asked it, with the newest conversation's rowid at the time; the rowid is read again before each ask (one row), and the answer is worked out afresh when it has moved. A
+   * restart of the object forgets it and asks once more. A conversation that is deleted frees its rowid for the next one made (`forgetChatsToReadAgain`).
+   */
+  private readonly readAgainAnswered = new Map<string, number>()
+
+  /** True when the answer under `asked` was empty, and no conversation was added since. */
+  protected nothingToReadAgain(asked: string): boolean {
+    const answeredAt = this.readAgainAnswered.get(asked)
+    return answeredAt !== undefined && answeredAt === this.newestConversationRowid()
+  }
+
+  /** Keeps an empty answer (and forgets a non-empty one: the bridge is about to be told, and asked again after). */
+  protected noteChatsToReadAgain(asked: string, found: number): void {
+    if (found > 0) this.readAgainAnswered.delete(asked)
+    else this.readAgainAnswered.set(asked, this.newestConversationRowid())
+  }
+
+  /** Forgets every kept empty answer: a conversation was deleted, so the next one made may take its rowid. */
+  protected forgetChatsToReadAgain(): void {
+    this.readAgainAnswered.clear()
+  }
+
+  private newestConversationRowid(): number {
+    return Number(this.sql.exec(`SELECT coalesce(max(rowid), 0) AS n FROM conversation`).one().n)
   }
 
   /**
@@ -1160,8 +1194,8 @@ export class TelegramStore extends ArrivalStore {
   private owedMedia(takesBigVideos: boolean): TelegramOwed[] {
     return this.sql
       .exec(
-        `SELECT value FROM setting WHERE key LIKE ?1 AND (?3 = 1 OR value NOT LIKE '%"big":true%') ORDER BY updated_at DESC, key LIMIT ?2`,
-        `${MEDIA_OWED_PREFIX}%`,
+        `SELECT value FROM setting WHERE key >= ?1 AND key < ?2 AND (?4 = 1 OR value NOT LIKE '%"big":true%') ORDER BY updated_at DESC, key LIMIT ?3`,
+        ...prefixRange(MEDIA_OWED_PREFIX),
         LIMITS.mediaPerWork,
         takesBigVideos ? 1 : 0,
       )
@@ -1176,7 +1210,11 @@ export class TelegramStore extends ArrivalStore {
   private expireOwedMedia(now: Date): void {
     const before = new Date(now.getTime() - MEDIA_OWED_FOR_MS).toISOString()
     for (const r of this.sql
-      .exec(`SELECT key FROM setting WHERE key LIKE ?1 AND updated_at < ?2 LIMIT 50`, `${MEDIA_OWED_PREFIX}%`, before)
+      .exec(
+        `SELECT key FROM setting WHERE key >= ?1 AND key < ?2 AND updated_at < ?3 LIMIT 50`,
+        ...prefixRange(MEDIA_OWED_PREFIX),
+        before,
+      )
       .toArray()) {
       this.settleMediaRow(text(r.key).slice(MEDIA_OWED_PREFIX.length), { copy: 'left', why: 'failed' })
     }
@@ -1295,7 +1333,10 @@ export class TelegramStore extends ArrivalStore {
   /** The objects to delete from the bucket (a few at a time): files of messages deleted for everyone. */
   telegramMediaToDrop(): string[] {
     const keys = this.sql
-      .exec(`SELECT key FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key LIMIT 50`, `${MEDIA_DROP_PREFIX}%`)
+      .exec(
+        `SELECT key FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key LIMIT 50`,
+        ...prefixRange(MEDIA_DROP_PREFIX),
+      )
       .toArray()
       .map((r) => text(r.key).slice(MEDIA_DROP_PREFIX.length))
     // An object some message names again (a picture the copy in the stream took over from its draft) is not to be deleted: its row is forgotten and the object stays.
@@ -1366,8 +1407,8 @@ export class TelegramStore extends ArrivalStore {
     const sends = this.owedSends(account, takesPictures)
     const reads = this.sql
       .exec(
-        `SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key LIMIT ?2`,
-        `${READ_OWED_PREFIX}%`,
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key LIMIT ?3`,
+        ...prefixRange(READ_OWED_PREFIX),
         LIMITS.owedPerWork - sends.length,
       )
       .toArray()
@@ -1459,8 +1500,8 @@ export class TelegramStore extends ArrivalStore {
     const since = new Date(this.ports.now().getTime() - TELEGRAM_NEW_CHAT_WINDOW_MS).toISOString()
     const r = this.sql
       .exec(
-        `SELECT count(*) AS n, min(value) AS oldest FROM setting WHERE key LIKE ?1 AND value > ?2`,
-        `${OPEN_CHAT_PREFIX}%`,
+        `SELECT count(*) AS n, min(value) AS oldest FROM setting WHERE key >= ?1 AND key < ?2 AND value > ?3`,
+        ...prefixRange(OPEN_CHAT_PREFIX),
         since,
       )
       .one()
@@ -1631,7 +1672,11 @@ export class TelegramStore extends ArrivalStore {
     if (opening) {
       // One place in the day's new chats, taken with the claim (and given back if nothing reaches Telegram). Rows past the window are pruned here, so the table never grows.
       const since = new Date(this.ports.now().getTime() - TELEGRAM_NEW_CHAT_WINDOW_MS).toISOString()
-      this.sql.exec(`DELETE FROM setting WHERE key LIKE ?1 AND value <= ?2`, `${OPEN_CHAT_PREFIX}%`, since)
+      this.sql.exec(
+        `DELETE FROM setting WHERE key >= ?1 AND key < ?2 AND value <= ?3`,
+        ...prefixRange(OPEN_CHAT_PREFIX),
+        since,
+      )
       this.sql.exec(
         `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
@@ -1655,7 +1700,10 @@ export class TelegramStore extends ArrivalStore {
   private owedSends(account: string, takesPictures: boolean): TelegramOwed[] {
     const out: TelegramOwed[] = []
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${SEND_OWED_PREFIX}%`)
+      .exec(
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+        ...prefixRange(SEND_OWED_PREFIX),
+      )
       .toArray()) {
       if (out.length >= LIMITS.owedPerWork) break
       const messageId = text(r.key).slice(SEND_OWED_PREFIX.length)
@@ -1941,7 +1989,7 @@ export class TelegramStore extends ArrivalStore {
   protected expireUnofferedSends(): void {
     const now = this.ports.now().getTime()
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SEND_OWED_PREFIX}%`)
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SEND_OWED_PREFIX))
       .toArray()) {
       const owed = parseOwedSend(r.value)
       if (!owed || owed.offeredAt !== null || now - Date.parse(owed.claimedAt) <= SEND_RETRY_FOR_MS) continue
@@ -2110,11 +2158,14 @@ export class TelegramStore extends ArrivalStore {
       Number(this.sql.exec(`SELECT count(*) AS n FROM ${table} WHERE mailbox_id = ?1`, id).one().n)
     const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
     const owedRow = this.sql
-      .exec(`SELECT count(*) AS n, min(updated_at) AS oldest FROM setting WHERE key LIKE ?1`, `${READ_OWED_PREFIX}%`)
+      .exec(
+        `SELECT count(*) AS n, min(updated_at) AS oldest FROM setting WHERE key >= ?1 AND key < ?2`,
+        ...prefixRange(READ_OWED_PREFIX),
+      )
       .one()
     const owedMarks = { n: Number(owedRow.n), oldest: textOrNull(owedRow.oldest) }
     const sendRows = this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SEND_OWED_PREFIX}%`)
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SEND_OWED_PREFIX))
       .toArray()
       .flatMap((row) => {
         const owed = parseOwedSend(row.value)

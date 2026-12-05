@@ -70,6 +70,7 @@ import {
   type TextsLeftOut,
   type TextsMailboxStatus,
 } from '../types'
+import { prefixRange } from './prefix-range'
 import { fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
 import {
   CHECK_IN_EVERY_MS,
@@ -331,7 +332,10 @@ export class TextsStore extends TelegramStore {
   /** Every chat id on the list, oldest first. */
   private leftOutIds(): string[] {
     return this.sql
-      .exec(`SELECT key FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${LEFT_OUT_PREFIX}%`)
+      .exec(
+        `SELECT key FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+        ...prefixRange(LEFT_OUT_PREFIX),
+      )
       .toArray()
       .map((r) => text(r.key).slice(LEFT_OUT_PREFIX.length))
   }
@@ -340,12 +344,15 @@ export class TextsStore extends TelegramStore {
   textsLeftOutList(): TextsLeftOut[] {
     const owed = new Set(
       this.sql
-        .exec(`SELECT key FROM setting WHERE key LIKE ?1`, `${FILL_PREFIX}%`)
+        .exec(`SELECT key FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(FILL_PREFIX))
         .toArray()
         .map((r) => text(r.key).slice(FILL_PREFIX.length)),
     )
     const left = this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at DESC, key`, `${LEFT_OUT_PREFIX}%`)
+      .exec(
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at DESC, key`,
+        ...prefixRange(LEFT_OUT_PREFIX),
+      )
       .toArray()
       .flatMap((r) => {
         const row = leftOutOf(r.value)
@@ -501,6 +508,7 @@ export class TextsStore extends TelegramStore {
     for (const key of keys) this.releasePicture(key)
     this.sql.exec(`DELETE FROM participant WHERE conversation_id = ?1`, conversationId)
     this.sql.exec(`DELETE FROM conversation WHERE id = ?1`, conversationId)
+    this.forgetChatsToReadAgain()
   }
 
   /**
@@ -932,7 +940,10 @@ export class TextsStore extends TelegramStore {
       }
       // A read the phone refused is offered again after a pause, and given up after a few tries (the card says so).
       const owed: TextsOwed[] = this.sql
-        .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${FILL_PREFIX}%`)
+        .exec(
+          `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+          ...prefixRange(FILL_PREFIX),
+        )
         .toArray()
         .filter((r) => {
           const failed = leftOutOf(r.value)?.failed
@@ -1036,7 +1047,10 @@ export class TextsStore extends TelegramStore {
     const live: Array<{ chatId: string; upTo: string }> = []
     const leftOut = new Set(this.leftOutIds())
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_READ_OWED_PREFIX}%`)
+      .exec(
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+        ...prefixRange(TEXTS_READ_OWED_PREFIX),
+      )
       .toArray()) {
       const chatId = text(r.key).slice(TEXTS_READ_OWED_PREFIX.length)
       const owed = parseOwedTextsRead(r.value)
@@ -1078,8 +1092,8 @@ export class TextsStore extends TelegramStore {
   private owedTextsMedia(): TextsOwed[] {
     return this.sql
       .exec(
-        `SELECT value FROM setting WHERE key LIKE ?1 ORDER BY updated_at DESC, key LIMIT ?2`,
-        `${TEXTS_MEDIA_OWED_PREFIX}%`,
+        `SELECT value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at DESC, key LIMIT ?3`,
+        ...prefixRange(TEXTS_MEDIA_OWED_PREFIX),
         LIMITS.mediaPerWork,
       )
       .toArray()
@@ -1094,8 +1108,8 @@ export class TextsStore extends TelegramStore {
     const before = new Date(now.getTime() - MEDIA_OWED_FOR_MS).toISOString()
     for (const r of this.sql
       .exec(
-        `SELECT key FROM setting WHERE key LIKE ?1 AND updated_at < ?2 LIMIT 50`,
-        `${TEXTS_MEDIA_OWED_PREFIX}%`,
+        `SELECT key FROM setting WHERE key >= ?1 AND key < ?2 AND updated_at < ?3 LIMIT 50`,
+        ...prefixRange(TEXTS_MEDIA_OWED_PREFIX),
         before,
       )
       .toArray()) {
@@ -1108,7 +1122,9 @@ export class TextsStore extends TelegramStore {
    * its marker from the bridge's push, so it is asked once. A chat that was left out has no conversation and is never asked for.
    */
   private textsChatsToReadForFiles(mailboxId: string): string[] {
-    return this.sql
+    const asked = `texts:${mailboxId}`
+    if (this.nothingToReadAgain(asked)) return []
+    const chats = this.sql
       .exec(
         `SELECT c.text_chat_id AS chat FROM conversation c
           WHERE c.mailbox_id = ?1 AND c.text_chat_id IS NOT NULL
@@ -1120,6 +1136,8 @@ export class TextsStore extends TelegramStore {
       )
       .toArray()
       .map((r) => text(r.chat))
+    this.noteChatsToReadAgain(asked, chats.length)
+    return chats
   }
 
   /** The message a bridge call names, when the space is still waiting on its file's bytes; null when it is not (never asked, or already settled). */
@@ -1455,7 +1473,10 @@ export class TextsStore extends TelegramStore {
   private textsSendsToOffer(takesPictures: boolean): TextsOwed[] {
     const out: TextsOwed[] = []
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .exec(
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+        ...prefixRange(TEXTS_SEND_OWED_PREFIX),
+      )
       .toArray()) {
       if (out.length >= TEXTS_SENDS_PER_WORK) break
       const messageId = text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)
@@ -1515,7 +1536,7 @@ export class TextsStore extends TelegramStore {
     super.expireUnofferedSends()
     const now = this.ports.now().getTime()
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(TEXTS_SEND_OWED_PREFIX))
       .toArray()) {
       const owed = parseOwedTextSend(r.value)
       if (!owed || owed.offeredAt !== null || now - Date.parse(owed.claimedAt) <= TEXTS_SEND_NOT_OFFERED_MS) continue
@@ -1664,7 +1685,10 @@ export class TextsStore extends TelegramStore {
    */
   private adoptTextsSendCopy(mailboxId: string, chat: TextsChat, m: TextsMessage): void {
     for (const r of this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1 ORDER BY updated_at, key`, `${TEXTS_SEND_OWED_PREFIX}%`)
+      .exec(
+        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+        ...prefixRange(TEXTS_SEND_OWED_PREFIX),
+      )
       .toArray()) {
       const owed = parseOwedTextSend(r.value)
       const draft = owed ? this.message(text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length)) : null
@@ -1819,7 +1843,9 @@ export class TextsStore extends TelegramStore {
       lastErrorAt: textOrNull(r.last_error_at),
       leftOut: this.leftOutIds().length,
       fillsOwed: Number(
-        this.sql.exec(`SELECT count(*) AS n FROM setting WHERE key LIKE ?1`, `${FILL_PREFIX}%`).one().n,
+        this.sql
+          .exec(`SELECT count(*) AS n FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(FILL_PREFIX))
+          .one().n,
       ),
       messages: count('message'),
       conversations: count('conversation'),

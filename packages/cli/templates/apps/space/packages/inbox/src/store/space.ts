@@ -40,6 +40,7 @@ import { AssistStore } from './assist'
 import { chatKindSql } from './kinds'
 import { cut, type Place, type Reach } from './paging'
 import { isInside, type Placed, type PlacementCandidate, placeConversation } from './placement'
+import { prefixRange } from './prefix-range'
 import { type RowCounts, rowCounts } from './row-counts'
 import { scopeWhere } from './scope'
 import { type ContactProfile, fail, messageRow, ok, PENDING, type Result, text, textOrNull } from './store'
@@ -271,8 +272,8 @@ export class SpaceStore extends AssistStore {
       const held = this.composeRecord(key)
       if (held === null) {
         this.sql.exec(
-          `DELETE FROM setting WHERE key LIKE ?1 AND updated_at < ?2`,
-          `${COMPOSE_PREFIX}%`,
+          `DELETE FROM setting WHERE key >= ?1 AND key < ?2 AND updated_at < ?3`,
+          ...prefixRange(COMPOSE_PREFIX),
           new Date(now - COMPOSE_KEPT_DAYS * 24 * 60 * 60 * 1000).toISOString(),
         )
         this.writeCompose(key, {
