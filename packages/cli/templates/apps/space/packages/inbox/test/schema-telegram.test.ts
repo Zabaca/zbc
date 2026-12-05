@@ -152,7 +152,9 @@ describe('migration 17: groups and channels', () => {
         text_kind: null,
       })),
     )
-    expect(db.query(`SELECT * FROM telegram_person`).all()).toEqual(before.person.map((r) => ({ ...r, chat: null })))
+    expect(db.query(`SELECT * FROM telegram_person`).all()).toEqual(
+      before.person.map((r) => ({ ...r, chat: null, access_hash: null })),
+    )
     expect(db.query(`SELECT * FROM message`).all()).toEqual(
       // `calendar` is migration 20's, which this store goes on to.
       before.message.map((r) => ({ ...r, telegram_to_me: null, jmap_id: null, calendar: null })),

@@ -59,6 +59,14 @@ export function userHashesOf(users: Iterable<Raw>): Map<string, string> {
   return out
 }
 
+/**
+ * A one-to-one chat with a person addressed by an access hash alone (no dialog describes it): all the bridge needs to write to them. Used for a person Telegram described in this run (`SyncPort.knownUser`) and for one the space
+ * offers the hash of (`TelegramOwed` `open`). The hash is private to the owner and goes nowhere but into the one request that addresses the person.
+ */
+export function personChat(userId: string, accessHash: string): PortChat {
+  return { id: userId, kind: 'user', peer: 'user', accessHash, muted: false, archived: false, readInboxMaxId: 0, topMessageId: 0, topMessageAt: null }
+}
+
 /** The groups and channels of an answer, by what they are and their id (`G9`, `C9000`), so a basic group and a channel with one number are not mixed. */
 export function chatsByKey(chats: Raw[] | undefined): Map<string, Raw> {
   const out = new Map<string, Raw>()

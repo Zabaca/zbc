@@ -103,6 +103,8 @@ export function fakeTelegram() {
     chatsFailures: [] as Error[],
     /** Every message the bridge asked Telegram to send, in order, including a repeat (Telegram, like the real one, stores a repeat under one random id once). */
     sent: [] as { chatId: string; text: string; randomId: string; peer: PortChat['peer'] }[],
+    /** The access hash each send was addressed with, in order (what the library is asked about the chat by; a hash is the owner's private and no test fixture here is a real one). */
+    sentTo: [] as { chatId: string; accessHash: string }[],
     /** Errors for the next sends, each consumed by one call (a Telegram error carries `errorMessage`; a plain Error is a lost answer). A `lost` one is thrown AFTER Telegram stored the message. */
     sendFailures: [] as (Error & { lost?: boolean })[],
     /** The position a send takes, as Telegram answers it (null: the answer carries none). A channel's names its `box`. */
@@ -173,6 +175,7 @@ export function fakeTelegram() {
       const failure = state.sendFailures.shift()
       if (failure && !failure.lost) throw failure
       state.sent.push({ chatId: c.id, text, randomId, peer: c.peer })
+      state.sentTo.push({ chatId: c.id, accessHash: c.accessHash })
       let id = state.sentIds.get(randomId)
       if (id === undefined) {
         id = state.nextSentId++

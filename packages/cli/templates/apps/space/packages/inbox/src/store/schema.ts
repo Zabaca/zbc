@@ -1158,6 +1158,18 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   CREATE UNIQUE INDEX "conversation_text_idx" ON "conversation" ("mailbox_id", "text_chat_id")
     WHERE "text_chat_id" IS NOT NULL;
   `,
+
+  // 23 ── the access hash of a person seen in a group, kept on their Telegram address.
+  // `telegram_person.access_hash` is what Telegram addresses a person by when the owner has no chat with them (they share only a group): the bridge pushes it with the person's messages in a group, and the inbox hands it back in the
+  // offer of the first message to them (`TelegramOwed` `open`), so a bridge that restarted since it saw them can still write. An identifier and no part of a message, but private to the owner: nothing selects it into a view, a
+  // log or an audit row (`test/telegram-access-hash.test.ts` pins that). NULL for every person made before this column, and for one the bridge never described with a hash.
+  //
+  // ── ONE-WAY, AND THE SMALLEST IT CAN BE ─────────────────────────────────
+  // One nullable column; no index, no backfill, no row rewritten. A build before this one refuses a store at version 24 (`migrate`, below), so never redeploy an older commit as it was: keep every migration in the list, undo by a build of
+  // the old code that still carries this one (an undo build keeps migrations 12 to 23), and take a bookmark (scripts/inbox.ts bookmark) before applying. test/telegram-access-hash.test.ts runs it over a store with today's schema.
+  `
+  ALTER TABLE "telegram_person" ADD COLUMN "access_hash" TEXT;
+  `,
 ]
 
 /** The version a fully migrated inbox reports. */

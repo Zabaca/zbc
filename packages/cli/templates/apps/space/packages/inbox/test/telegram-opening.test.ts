@@ -393,7 +393,7 @@ describe('the account is the owner’s own, so the space opens few chats', () =>
     // Only the flood answer still holds a place.
     expect(rows(h, `SELECT 1 FROM setting WHERE key LIKE 'telegram-open:%'`)).toHaveLength(1)
     // Each says why in words and what the owner can do.
-    expect(results.USER_NOT_KNOWN).toContain('has not seen this person')
+    expect(results.USER_NOT_KNOWN).toContain('cannot address this person')
     expect(results.USER_NOT_KNOWN).toContain('Mark sent')
     expect(results.PEER_FLOOD).toContain('limiting new chats')
   })
