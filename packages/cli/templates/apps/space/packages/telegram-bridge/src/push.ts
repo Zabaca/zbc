@@ -9,7 +9,7 @@
  * - the moment a connection is made, at once (`reconnect`), for whatever was stored while it was down;
  * - once a minute while the socket is up (`net`), so a nudge that never arrived is found within a minute;
  * - every `pollMs` (three seconds) while the socket is down, which is what the bridge always did and what an older space with no socket path (it answers the upgrade with a refusal) still gets: deploy order does not matter;
- * - `pollMs` after an answer that held work (`more`), the old pace for a drain that goes a few chats at a time.
+ * - `pollMs` after an answer that gave the bridge something NEW to do (`more`: a read mark or send it began, a file or chat it did not already hold), and once after the space took something of the bridge's (`again`), the old pace for a drain that goes a few chats at a time. An answer that only offers again what the bridge holds is followed by the minute.
  *
  * ── THE LINE ─────────────────────────────────────────────────────────────
  * A reconnect waits 1 second, doubling after each attempt that did not hold (a connection up for `steadyMs` starts the count again) to a minute. A ping every 30 seconds is answered by the space's object without waking it
@@ -44,7 +44,7 @@ export interface PushOptions {
   signal: AbortSignal
   /** How often the bridge asks on its own while the socket is up. A minute. */
   netMs: number
-  /** How often it asks while the socket is down, and after an answer that held work. Three seconds. */
+  /** How often it asks while the socket is down, and after an answer that gave new work. Three seconds. */
   pollMs: number
   pingMs?: number
   pongWithinMs?: number
@@ -59,8 +59,13 @@ export interface PushOptions {
 export interface Push {
   /** Whether the socket is open now. */
   up(): boolean
-  /** Wait until the bridge should ask the space; the answer says why. `more` says the last answer held work. 'stop' when the bridge is stopping. */
+  /** Wait until the bridge should ask the space; the answer says why. `more` says the last answer gave the bridge new work to do. 'stop' when the bridge is stopping. */
   next(more: boolean): Promise<AskReason | 'stop'>
+  /**
+   * The space took something of the bridge's (a file copied, a chat read for its files): what it offers next may be waiting, so the next ask comes at the old pace once, as if the last answer had given new
+   * work. It is how a drain that goes a few at a time keeps its pace without the bridge asking every few seconds all night.
+   */
+  again(): void
 }
 
 /** The bridge's door `https://host/agent/telegram` as its socket address. The door is an https address (config.ts refuses any other). */
@@ -95,6 +100,7 @@ export function startPush(o: PushOptions): Push {
   let isUp = false
   let nudged = false
   let reconnected = false
+  let settled = false
   let wake: (() => void) | null = null
   const poke = () => {
     const w = wake
@@ -207,20 +213,27 @@ export function startPush(o: PushOptions): Push {
 
   return {
     up: () => isUp,
+    again() {
+      settled = true
+      poke()
+    },
     async next(more) {
       for (;;) {
         if (signal.aborted) return 'stop'
         if (nudged) {
           nudged = false
           reconnected = false
+          settled = false
           return 'nudge'
         }
         if (reconnected) {
           reconnected = false
+          settled = false
           return 'reconnect'
         }
-        const reason: AskReason = more ? 'more' : isUp ? 'net' : 'poll'
-        const ms = more ? o.pollMs : isUp ? o.netMs : o.pollMs
+        const fast = more || settled
+        const reason: AskReason = fast ? 'more' : isUp ? 'net' : 'poll'
+        const ms = fast ? o.pollMs : isUp ? o.netMs : o.pollMs
         const waiting = new AbortController()
         const stop = () => waiting.abort()
         signal.addEventListener('abort', stop)
@@ -239,7 +252,10 @@ export function startPush(o: PushOptions): Push {
         waiting.abort()
         signal.removeEventListener('abort', stop)
         if (signal.aborted) return 'stop'
-        if (timedOut) return reason
+        if (timedOut) {
+          settled = false
+          return reason
+        }
         // Woken by a nudge, a connection made or one lost: the loop reads which, and a lost one shortens the wait to the few seconds of a bridge with none.
       }
     },

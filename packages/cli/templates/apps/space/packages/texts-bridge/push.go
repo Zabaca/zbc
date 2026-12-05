@@ -19,7 +19,8 @@ import (
 //   - the moment a connection is made, at once (askReconnect), for whatever was stored while it was down;
 //   - once a minute while the socket is up (askNet), so a nudge that never arrived is found within a minute;
 //   - every few seconds while the socket is down (askPoll), which is what the bridge always did, and what an older space with no socket path (it refuses the upgrade) still gets: deploy order does not matter;
-//   - the same few seconds after an answer that held work (askMore), so a drain that goes a few chats at a time goes at the pace it always did.
+//   - the same few seconds after an answer that gave the bridge new work to do, and once after the space took an outcome of the bridge's (askMore; again), so a drain that goes a few chats at a time goes at the pace it always did.
+//     An answer that only offers again what the bridge already holds is NOT followed by one: a file owed while the phone is silent would otherwise keep the old pace all night.
 //
 // THE LINE: a reconnect waits BackoffMin, doubling after each attempt that did not hold (a connection that held for Steady starts the count again) up to BackoffMax. A ping every Ping is answered by the
 // space's object without waking it; a line that has said nothing for PongWithin after a ping is closed and made again, which is how a half-open connection is found. The space ends the socket itself when the
@@ -48,7 +49,7 @@ type pushDialer func(ctx context.Context) (pushConn, error)
 
 type pushConfig struct {
 	Net        time.Duration // how often the bridge asks on its own while the socket is up
-	Poll       time.Duration // how often it asks while the socket is down, and after an answer that held work
+	Poll       time.Duration // how often it asks while the socket is down, and after an answer that gave new work
 	Ping       time.Duration
 	PongWithin time.Duration
 	Connect    time.Duration // how long an attempt may take before it is given up on
@@ -80,6 +81,7 @@ type pusher struct {
 	isConnected bool
 	nudged      bool
 	reconnected bool
+	settled     bool // the space took an outcome since the last ask: it may have more to offer now
 	wake        chan struct{}
 }
 
@@ -99,6 +101,15 @@ func (p *pusher) poke() {
 	case p.wake <- struct{}{}:
 	default:
 	}
+}
+
+// again says the space took an outcome of the bridge's (work finished and told): what it offered next may be waiting, so the next ask comes at the old pace, as if the last answer had given new work. It is how a
+// drain that goes a few chats at a time keeps its pace without the bridge asking every few seconds all night.
+func (p *pusher) again() {
+	p.mu.Lock()
+	p.settled = true
+	p.mu.Unlock()
+	p.poke()
 }
 
 // isNudge says whether a frame is the space's "ask now": a JSON object whose `t` is "nudge". Anything else (the pong, a frame of a later kind, text that is not JSON) is ignored.
@@ -214,7 +225,7 @@ func (p *pusher) hold(ctx context.Context) time.Duration {
 	}
 }
 
-// next waits until the bridge should ask the space and says why. `more` says the last answer held work. It answers false when ctx ends first.
+// next waits until the bridge should ask the space and says why. `more` says the last answer gave the bridge new work to do. It answers false when ctx ends first.
 func (p *pusher) next(ctx context.Context, more bool) (askReason, bool) {
 	for {
 		if ctx.Err() != nil {
@@ -223,17 +234,17 @@ func (p *pusher) next(ctx context.Context, more bool) (askReason, bool) {
 		p.mu.Lock()
 		switch {
 		case p.nudged:
-			p.nudged, p.reconnected = false, false
+			p.nudged, p.reconnected, p.settled = false, false, false
 			p.mu.Unlock()
 			return askNudge, true
 		case p.reconnected:
-			p.reconnected = false
+			p.reconnected, p.settled = false, false
 			p.mu.Unlock()
 			return askReconnect, true
 		}
 		reason, wait := askPoll, p.cfg.Poll
 		switch {
-		case more:
+		case more || p.settled:
 			reason = askMore
 		case p.isConnected:
 			reason, wait = askNet, p.cfg.Net
@@ -242,6 +253,9 @@ func (p *pusher) next(ctx context.Context, more bool) (askReason, bool) {
 		t := time.NewTimer(wait)
 		select {
 		case <-t.C:
+			p.mu.Lock()
+			p.settled = false
+			p.mu.Unlock()
 			return reason, true
 		case <-p.wake:
 			// a nudge, a connection made or one lost: the flags are read again, and a lost one shortens the wait to the few seconds of a bridge with none

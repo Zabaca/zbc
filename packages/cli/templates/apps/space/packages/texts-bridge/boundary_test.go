@@ -255,7 +255,7 @@ func TestTheWritesAreReachedOnlyWhereTheyAreMeant(t *testing.T) {
 	if strings.Count(reads, ".phone.MarkChatRead(") != 1 || !strings.Contains(functionsOf(reads)["func (b *bridge) doRead(ctx context.Context, o wireOwed)"], "b.phone.MarkChatRead(") {
 		t.Error("the bridge must ask the phone to mark a chat read from one place, doRead")
 	}
-	if !strings.Contains(functionsOf(comments.ReplaceAllString(source(t, "bridge.go"), ""))["func (b *bridge) queueOwed(owed []wireOwed)"], "b.cfg.Reads") {
+	if !strings.Contains(functionsOf(comments.ReplaceAllString(source(t, "bridge.go"), ""))["func (b *bridge) queueOwed(owed []wireOwed) (acted bool)"], "b.cfg.Reads") {
 		t.Error("a read mark is queued only for a bridge whose read marks are on (Config.Reads)")
 	}
 	for _, f := range goSources(t) {

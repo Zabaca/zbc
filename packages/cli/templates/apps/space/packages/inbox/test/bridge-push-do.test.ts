@@ -100,6 +100,30 @@ describe('a call that stored work for a bridge', () => {
     expect(nudges).toEqual(['texts'])
   })
 
+  test('a work request skips only its own bridge: what another call in flight wrote for the OTHER bridge is still nudged', async () => {
+    // The owed set is shared by every call in flight. A call that wrote for Telegram and then waited (an email send awaiting Gmail) leaves its flag in the set while the texts bridge's work request runs and
+    // empties it; that request must not swallow the Telegram bridge's nudge.
+    const { object, nudges } = await made()
+    spyOn(object.inbox, 'textsWork').mockImplementation(() => {
+      object.inbox.oweBridge('telegram')
+      object.inbox.oweBridge('texts')
+      return { ok: true, value: { leftOut: [], owed: [] } }
+    })
+    await object.call('textsWork', [{ account }])
+    await settle()
+    expect(nudges).toEqual(['telegram'])
+    nudges.length = 0
+    const inbox = object.inbox as unknown as { telegramWork: (...a: unknown[]) => unknown }
+    spyOn(inbox, 'telegramWork').mockImplementation(() => {
+      object.inbox.oweBridge('texts')
+      object.inbox.oweBridge('telegram')
+      return { ok: true, value: { owed: [] } }
+    })
+    await object.call('telegramWork', [{}])
+    await settle()
+    expect(nudges).toEqual(['texts'])
+  })
+
   test('a read never nudges', async () => {
     const { object, nudges } = await made()
     await object.call('textsMailboxes', [])

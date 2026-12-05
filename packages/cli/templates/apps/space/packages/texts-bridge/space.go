@@ -55,10 +55,11 @@ const (
 	pictureStepTimeout = 60 * time.Second // TEXTS_PICTURE_STEP_TIMEOUT_MS: the most the fetch of a send's picture, and its upload to Google, are each given
 	sendTimeout        = 60 * time.Second // TEXTS_SEND_TIMEOUT_MS: the most one send is given before the bridge stops waiting for it
 	sendMaxWait        = 4 * time.Minute  // TEXTS_SEND_BEGIN_WITHIN_MS: a send not begun this long after the bridge received it is refused as too late
-	// readMaxWait is how long after the bridge FIRST received a read mark's offer it may still begin to make it; with the mark's own bound (ReadTimeout, 30 s) and the heartbeat that first
-	// brought it (3 s) a mark is never made later than about 93 s after the owner opened the chat, inside the space's 120 s (wire.ts, TEXTS_READ_OFFER_MS), after which the space has dropped
-	// and audited it and a mark made would be late.
-	readMaxWait = 60 * time.Second
+	// readMaxWait is how long after the bridge FIRST received a read mark's offer it may still begin to make it. The offer is first received at once when the space's nudge arrives, and up to a minute
+	// (the bridge's own ask, BRIDGE_NET_MS) after the owner opened the chat when it did not (a nudge lost, the socket down and the next ask not yet due); with this wait and the mark's own bound
+	// (ReadTimeout, 30 s) a mark is never made later than about 60 + 25 + 30 = 115 s after the owner opened the chat, inside the space's 120 s (wire.ts, TEXTS_READ_OFFER_MS), after which the space has
+	// dropped and audited it and a mark made would be late. With the nudge it is about 56 s.
+	readMaxWait = 25 * time.Second
 	fillDays    = 30 // TEXTS_FILL_DAYS
 )
 

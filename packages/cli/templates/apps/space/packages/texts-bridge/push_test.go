@@ -492,3 +492,18 @@ func TestTheLogSaysWhenTheConnectionIsMadeAndLostAndNeverTheAddressOrTheToken(t 
 		t.Errorf("the log does not say what happened:\n%s", log)
 	}
 }
+
+func TestAnOutcomeTheSpaceTookAsksAgainAtTheOldPaceOnceAndThenTheMinuteResumes(t *testing.T) {
+	p, _, _, _ := held(t, alwaysOpens, nil)
+	ctx := context.Background()
+	within(t, asking(p, ctx, false), time.Second, "connect")
+	up(t, p)
+	ch := asking(p, ctx, false)
+	silent(t, ch, 60*time.Millisecond, "nothing is owed and nothing was told")
+	p.again() // an outcome was taken: what the space offers next may be waiting
+	a := within(t, ch, time.Second, "the ask after a taken outcome")
+	if a.reason != askMore {
+		t.Fatalf("asked because of %q", a.reason)
+	}
+	silent(t, asking(p, ctx, false), 120*time.Millisecond, "one taken outcome is one ask, not a pace")
+}

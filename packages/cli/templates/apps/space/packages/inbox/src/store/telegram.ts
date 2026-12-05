@@ -2045,16 +2045,12 @@ export class TelegramStore extends ArrivalStore {
       if (this.message(text(r.key).slice(SEND_OWED_PREFIX.length))?.status !== 'sending') continue
       out.push(Date.parse(owed.claimedAt) + SEND_RETRY_FOR_MS + 1)
     }
-    if (this.anyOwed(MEDIA_OWED_PREFIX)) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
+    const filesOwed =
+      this.sql
+        .exec(`SELECT 1 AS n FROM setting WHERE key >= ?1 AND key < ?2 LIMIT 1`, ...prefixRange(MEDIA_OWED_PREFIX))
+        .toArray().length > 0
+    if (filesOwed) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
     return out
-  }
-
-  /** Whether any row has this prefix: one row read. */
-  protected anyOwed(prefix: string): boolean {
-    return (
-      this.sql.exec(`SELECT 1 AS n FROM setting WHERE key >= ?1 AND key < ?2 LIMIT 1`, ...prefixRange(prefix)).toArray()
-        .length > 0
-    )
   }
 
   /** The claim undone: a draft again with no instruction on it, the owed row gone, `note` kept on the draft for the person to read, and the audit saying why. */

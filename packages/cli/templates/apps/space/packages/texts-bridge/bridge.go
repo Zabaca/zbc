@@ -566,7 +566,7 @@ func (b *bridge) workRequest(wantNewest bool) wireWorkRequest {
 
 // workLoop is the heartbeat: it asks the space for work, which is also how the space knows the bridge is there. WHEN it asks is the held connection's to say (push.go): on the space's nudge, at once on every
 // connection, once a minute while the connection is up, and every few seconds (Push.Poll, or WorkEvery with no held connection) while it is down or when there is none (TEXTS_PUSH=off, or a space with no socket path), which is the old heartbeat unchanged. An
-// answer that held work is followed by another ask at that pace, so a drain that goes a few chats at a time goes at the pace it always did, and so is a space that did not answer. Every ask is counted by
+// answer that gave the bridge NEW work to do (an offer it queued, not one it already held, had answered or was waiting to retry) is followed by another ask at that pace, and so is an outcome the space took (pusher.again), so a drain that goes a few chats at a time goes at the pace it always did, and so is a space that did not answer; an answer that only offers again what the bridge holds (a file waiting for a silent phone) is followed by the minute's net. Every ask is counted by
 // reason, said in the log every ten minutes and when the bridge stops: numbers, never a word of a message.
 func (b *bridge) workLoop(ctx context.Context) {
 	var tick *time.Ticker
@@ -625,9 +625,11 @@ func (b *bridge) workLoop(ctx context.Context) {
 		}
 		b.spaceUp()
 		b.setLeftOut(w.LeftOut)
-		b.queueOwed(w.Owed)
-		b.queueMediaRead(w.MediaRead)
-		more = len(w.Owed) > 0 || len(w.MediaRead) > 0
+		// the next ask comes at the old pace only if this answer gave the bridge something NEW to do; an answer that offers again what it already holds (a file waiting for the phone, a send in flight) is followed by
+		// the minute's net, and what the bridge finishes is told, and a settled outcome asks again at once (pusher.again)
+		acted := b.queueOwed(w.Owed)
+		acted = b.queueMediaRead(w.MediaRead) || acted
+		more = acted
 		b.flushOutcomes(ctx)
 		b.flushPhoneReads(ctx)
 	}
@@ -664,50 +666,55 @@ func (b *bridge) reportLoop(ctx context.Context) {
 
 // queueOwed takes the work the space offers: the fills (it offers each until an outcome settles it) and the texts to send (it offers
 // each once).
-func (b *bridge) queueOwed(owed []wireOwed) {
+func (b *bridge) queueOwed(owed []wireOwed) (acted bool) {
 	for _, o := range owed {
 		switch o.Kind {
 		case "fill":
-			b.queueFill(o)
+			acted = b.queueFill(o) || acted
 		case "send":
-			b.queueSend(o)
+			acted = b.queueSend(o) || acted
 		case "media":
 			if b.cfg.Media {
-				b.queueMedia(o)
+				acted = b.queueMedia(o) || acted
 			}
 		case "read":
 			// a read mark is made only by a bridge that says it makes them: with the switch off an offer is ignored and never reported
 			if b.cfg.Reads {
-				b.queueRead(o)
+				acted = b.queueRead(o) || acted
 			}
 		default:
 			// a kind this bridge does not know: ignored and never reported
 		}
 	}
+	return acted
 }
 
-func (b *bridge) queueFill(o wireOwed) {
+// queueFill, queueSend, queueMedia and queueRead each say whether they TOOK the offer as new work for a worker: an offer already held, already answered, waiting for its retry or that did not fit is not, and an
+// ask that took nothing new is not followed by another at the old pace (workLoop).
+func (b *bridge) queueFill(o wireOwed) bool {
 	b.mu.Lock()
 	_, have := b.fills[o.ChatID]
 	b.mu.Unlock()
 	if have {
-		return
+		return false
 	}
 	select {
 	case b.fillQ <- o.ChatID:
 		b.mu.Lock()
 		b.fills[o.ChatID] = &fillJob{}
 		b.mu.Unlock()
+		return true
 	default:
+		return false
 	}
 }
 
 // queueSend takes a text to send. It is taken once: the offer of a draft already taken (or one the bridge cannot even read) is not
 // made again, and a send that does not fit the queue is not made at all (the space then says "check your phone": a send the bridge was
 // offered and did not make is never repeated, and one made twice could be delivered twice).
-func (b *bridge) queueSend(o wireOwed) {
+func (b *bridge) queueSend(o wireOwed) bool {
 	if o.MessageID == "" || !sendKeyRe.MatchString(o.Key) {
-		return
+		return false
 	}
 	b.mu.Lock()
 	seen := b.sendsSeen[o.Key]
@@ -715,12 +722,14 @@ func (b *bridge) queueSend(o wireOwed) {
 	b.mu.Unlock()
 	if seen {
 		b.count("sends offered again (not repeated)", 1)
-		return
+		return false
 	}
 	select {
 	case b.sendQ <- queuedSend{o: o, at: b.now()}:
+		return true
 	default:
 		b.out.Errorf("a text to send did not fit the queue; it is not made\n")
+		return false
 	}
 }
 
@@ -791,6 +800,9 @@ func (b *bridge) flushOutcomes(ctx context.Context) {
 		default:
 			told["f:"+o.ChatID] = true
 		}
+	}
+	if b.push != nil {
+		b.push.again()
 	}
 	b.mu.Lock()
 	for _, id := range fillIDs {

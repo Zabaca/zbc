@@ -132,6 +132,48 @@ func TestASpaceThatDoesNotAnswerIsAskedAgainAtTheOldPaceAndTheBridgeKeepsGoing(t
 	eventually(t, "the outcome once the space answers", h.readOutcomesCount(1))
 }
 
+func TestAFileOwedWhileThePhoneIsSilentDoesNotKeepTheBridgeAskingAtTheOldPace(t *testing.T) {
+	var pic recordedCase
+	h, d := heldBridge(t, func(h *harness) {
+		h.cfg.SyncRetry = 200 * time.Millisecond
+		h.cfg.Window = 3000 * 24 * time.Hour
+		pic = caseNamed(t, h.cases, "picture")
+		h.phone.putFile(fileMessage(t, pic).File.Ref.MediaID, pngBytes)
+		h.space.setNewest(pic.Chat.ID, pic.newest(), "x") // the handle must be found by reading the chat, which the phone does not answer
+		h.phone.mu.Lock()
+		h.phone.silentReads[pic.Chat.ID] = 1000
+		h.phone.mu.Unlock()
+	})
+	defer h.stop()
+	m := fileMessage(t, pic)
+	before := h.works()
+	h.space.offerMedia(pic.Chat.ID, m.ID, "photo")
+	d.conn(0).says(`{"t":"nudge"}`)
+	time.Sleep(900 * time.Millisecond) // thirty of the old paces
+	if _, done := h.space.outcomeOf("media", pic.Chat.ID, m.ID); done || h.space.mediaCallCount() != 0 {
+		t.Fatal("the file was copied or reported: the phone was not silent for it, so this shows nothing")
+	}
+	if got := h.works() - before; got > 6 {
+		t.Errorf("%d asks in 900 ms with one file owed and the phone silent: that is the old pace all night, not the minute's net", got)
+	}
+}
+
+func TestAnAnswerThatOffersAgainWhatTheBridgeAlreadyHoldsIsFollowedByTheNetAndNotByAnotherAsk(t *testing.T) {
+	h, d := heldBridge(t, func(h *harness) {
+		h.cfg.ReadRetry = 5 * time.Second // a mark the phone did not answer waits, so the space's offer of it again is not new work
+		h.phone.markFn = func(Chat, string) (bool, error) { return false, errPhoneSilent }
+	})
+	defer h.stop()
+	person := caseNamed(t, h.cases, "rcs-one-to-one")
+	before := h.works()
+	h.space.offer(wireOwed{Kind: "read", ChatID: person.Chat.ID, UpTo: "49509"})
+	d.conn(0).says(`{"t":"nudge"}`)
+	time.Sleep(600 * time.Millisecond)
+	if got := h.works() - before; got > 4 {
+		t.Errorf("%d asks in 600 ms for one mark that is waiting for the phone", got)
+	}
+}
+
 func TestWhatThePhoneShowsReadIsToldRightAfterAndNotAtTheNextAsk(t *testing.T) {
 	h, _ := heldBridge(t, func(h *harness) { h.cfg.Window = 3000 * 24 * time.Hour })
 	defer h.stop()

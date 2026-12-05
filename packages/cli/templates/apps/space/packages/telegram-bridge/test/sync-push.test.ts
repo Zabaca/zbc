@@ -14,9 +14,11 @@ import { start } from './run'
 /** A connection a test drives: `release` is the connection saying "ask now" for the reason it names; `mores` is what the heartbeat said about the answer before. */
 function fakePush() {
   const mores: boolean[] = []
+  let agains = 0
   const waiting: ((r: AskReason | 'stop') => void)[] = []
   const push: Push = {
     up: () => true,
+    again: () => void agains++,
     next: (more) => {
       mores.push(more)
       return new Promise((resolve) => waiting.push(resolve))
@@ -25,6 +27,7 @@ function fakePush() {
   return {
     push,
     mores,
+    agains: () => agains,
     release: (reason: AskReason | 'stop') => waiting.shift()?.(reason),
     /** The connection ending the waits, as the real one does when the bridge stops. */
     stopAll: () => {
@@ -91,6 +94,24 @@ describe('a bridge with a held connection', () => {
     p.release('nudge')
     await until(() => p.mores.length === 2)
     expect(p.mores[1]).toBe(true)
+    await stop()
+  })
+
+  test('an answer that offers again a file the bridge is already fetching is not new work: the next ask is the minute\'s net, and the finished file asks once more', async () => {
+    const { s, t, p, asked, stop } = await going()
+    let finish: () => void = () => {}
+    t.tg.fetchMedia = () => new Promise((resolve) => (finish = () => resolve({ ok: false, reason: 'gone' })))
+    s.store.owed = [{ kind: 'media', chatId: '2001', id: 5, mediaKind: 'photo' }]
+    p.release('nudge')
+    await until(() => p.mores.length === 2)
+    expect(p.mores[1]).toBe(true) // a file the bridge did not hold: new work
+    p.release('more')
+    await until(() => asked() === 2)
+    await until(() => p.mores.length === 3)
+    expect(p.mores[2]).toBe(false) // the same file, still being fetched: nothing new
+    expect(p.agains()).toBe(0)
+    finish()
+    await until(() => p.agains() === 1, 'the finished file asking again')
     await stop()
   })
 

@@ -21,9 +21,9 @@ import (
 
 // queueRead takes a read mark the space offered. The space offers each every heartbeat until it hears what became of it, so one queued or being made, one whose outcome is waiting to
 // be told, and one the phone did not answer a moment ago are not queued again.
-func (b *bridge) queueRead(o wireOwed) {
+func (b *bridge) queueRead(o wireOwed) bool {
 	if o.ChatID == "" || o.UpTo == "" {
-		return
+		return false
 	}
 	key := o.ChatID + ":" + o.UpTo
 	b.mu.Lock()
@@ -44,16 +44,18 @@ func (b *bridge) queueRead(o wireOwed) {
 	}
 	if b.readBusy[key] || answered || waiting {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	b.readBusy[key] = true
 	b.mu.Unlock()
 	select {
 	case b.readQ <- o:
+		return true
 	default:
 		b.mu.Lock()
 		delete(b.readBusy, key)
 		b.mu.Unlock()
+		return false
 	}
 }
 

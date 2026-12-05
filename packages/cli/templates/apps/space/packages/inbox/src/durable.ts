@@ -437,15 +437,15 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * After a call or an alarm that may have written work for a bridge: each bridge the store says it wrote for is nudged on its socket (src/live.ts in the workspace), and the alarm is asked for at the earliest timer the new
-   * work started, only ever earlier. Not for the bridge's own work request (`telegramWork`, `textsWork`), which is the ask itself: what it wrote is in the answer it gives, and a nudge would make the bridge ask again for
+   * work started, only ever earlier. Not for the bridge's own work request (`telegramWork` for the Telegram bridge, `textsWork` for the texts bridge; the other bridge IS nudged for what the call took from the shared set), which is the ask itself: what it wrote is in the answer it gives, and a nudge would make the bridge ask again for
    * what it holds. The owed list is always emptied, so a bridge is never nudged later for what an earlier call wrote. Never throws: a nudge lost costs the bridge a late ask, and a failed alarm request is logged.
    */
   private async bridgesWrittenFor(method: string | null): Promise<void> {
     const owed = this.inbox.takeBridgesOwed()
     if (owed.length === 0) return
-    if (method !== 'telegramWork' && method !== 'textsWork') {
-      for (const machine of owed) nudgeLive(liveOf(this.env), machine)
-    }
+    // Only the caller's OWN bridge is skipped: the set is shared by every call in flight, so a work call that takes it may hold what another call wrote for the other bridge.
+    const own = method === 'telegramWork' ? 'telegram' : method === 'textsWork' ? 'texts' : null
+    for (const machine of owed) if (machine !== own) nudgeLive(liveOf(this.env), machine)
     try {
       const next = this.inbox.nextBridgeTimerAt()
       if (next !== null) await this.armNoLater(Math.max(next, Date.now()))

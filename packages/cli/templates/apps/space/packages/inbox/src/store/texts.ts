@@ -1581,7 +1581,14 @@ export class TextsStore extends TelegramStore {
       const owed = parseOwedTextsRead(r.value)
       out.push(owed ? Date.parse(owed.at) + TEXTS_READ_OFFER_MS : this.ports.now().getTime())
     }
-    if (this.anyOwed(TEXTS_MEDIA_OWED_PREFIX)) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
+    const filesOwed =
+      this.sql
+        .exec(
+          `SELECT 1 AS n FROM setting WHERE key >= ?1 AND key < ?2 LIMIT 1`,
+          ...prefixRange(TEXTS_MEDIA_OWED_PREFIX),
+        )
+        .toArray().length > 0
+    if (filesOwed) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
     return out
   }
 

@@ -17,7 +17,7 @@ import (
 )
 
 // doorSpace is the Space over the inbox's texts door: a POST of one JSON object to
-// <door url>/api/<call>, with the door's service token in the two Access headers. It is the one
+// <door url>/api/<call> (and, apart, the held socket at <door url>/api/socket: dialPush), with the door's service token in the two Access headers. It is the one
 // file that talks to the space. It follows no redirect (a token that is wrong is sent to a
 // sign-in page, and the token must never go anywhere else), reads at most a megabyte of an answer,
 // and puts no body in an error: the door's own words about a shape it refused are a field name and
@@ -63,7 +63,7 @@ func newDoorSpace(url, id, secret string) *doorSpace {
 // context bounds a send's picture more tightly, pictureStepTimeout).
 const doorTimeoutFile = 5 * time.Minute
 
-// do is the ONE place a request is made: a POST to <door url>/api/<call> (with a query when the call has one), the service token in the two Access
+// do is the ONE place a call's request is made (the socket's upgrade is dialPush, below): a POST to <door url>/api/<call> (with a query when the call has one), the service token in the two Access
 // headers, and the body as given. It follows no redirect and reads at most `limit` bytes of the answer. A status other than 200 is a *SpaceError that
 // carries the door's own words about a shape it refused (a field and what it wants), never a body of ours.
 func (d *doorSpace) do(ctx context.Context, name string, query url.Values, contentType string, body []byte, limit int64, client *http.Client) (answer []byte, header http.Header, err error) {

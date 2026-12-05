@@ -218,6 +218,25 @@ describe('when the bridge asks the space', () => {
     h.abort.abort()
   })
 
+  test('a taken outcome asks again at the old pace once, and then the minute resumes', async () => {
+    const h = held()
+    await tick()
+    h.last().opens()
+    await tick()
+    await asking(h.push).done
+    const waiting = asking(h.push)
+    await h.clock.advance(2000)
+    expect(waiting.answer()).toBeUndefined()
+    h.push.again()
+    await tick()
+    await h.clock.advance(3000)
+    expect(waiting.answer()).toBe('more')
+    const after = asking(h.push)
+    await h.clock.advance(10_000)
+    expect(after.answer()).toBeUndefined()
+    h.abort.abort()
+  })
+
   test('frames that are not a nudge are ignored: the pong, text that is not JSON, and a frame of another kind', async () => {
     const h = held()
     await tick()
