@@ -291,6 +291,8 @@ export function inboxEnvOf(env: PartsEnv, install: Install): InboxPartEnv {
     ...(env.INBOX_ACCESS_CLIENT_ID !== undefined && { INBOX_ACCESS_CLIENT_ID: env.INBOX_ACCESS_CLIENT_ID }),
     ...(env.TELEGRAM_ACCESS_CLIENT_ID !== undefined && { TELEGRAM_ACCESS_CLIENT_ID: env.TELEGRAM_ACCESS_CLIENT_ID }),
     ...(env.TEXTS_ACCESS_CLIENT_ID !== undefined && { TEXTS_ACCESS_CLIENT_ID: env.TEXTS_ACCESS_CLIENT_ID }),
+    // The bridges' sockets are handed to the live object by the inbox's routers (the space's ADR 0019, amended).
+    ...(env.LIVE !== undefined && { LIVE: env.LIVE }),
     ...(knowledge && { knowledge }),
   }
 }

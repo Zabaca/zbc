@@ -759,6 +759,8 @@ func testConfig(cases []recordedCase) bridgeConfig {
 	cfg.RetryMin = 5 * time.Millisecond
 	cfg.RetryMax = 20 * time.Millisecond
 	cfg.SignedOutTry = 300 * time.Millisecond
+	cfg.ReportRetry = 50 * time.Millisecond
+	cfg.Push = testPushConfig()
 	cfg.Now = func() time.Time { return base.Add(time.Since(start)) }
 	return cfg
 }
@@ -774,6 +776,8 @@ type harness struct {
 	gw     *fakePhoneGateway
 	cancel context.CancelFunc
 	code   chan int
+	// dial is the held connection the bridge is given (nil: none, and the bridge asks every few seconds as it always did).
+	dial pushDialer
 }
 
 func newHarness(t *testing.T) *harness {
@@ -798,7 +802,7 @@ func (h *harness) startWith(store stateStore) {
 	h.code = make(chan int, 1)
 	h.phone.send(PhoneEvent{Kind: EvActive})
 	go func() {
-		h.code <- runBridge(ctx, bridgeDeps{Out: h.out.Out, Gateway: h.gw, Space: h.space, Store: store, Seed: fakeSessionJSON(), Cfg: h.cfg})
+		h.code <- runBridge(ctx, bridgeDeps{Out: h.out.Out, Gateway: h.gw, Space: h.space, Store: store, Seed: fakeSessionJSON(), Cfg: h.cfg, Push: h.dial})
 	}()
 }
 

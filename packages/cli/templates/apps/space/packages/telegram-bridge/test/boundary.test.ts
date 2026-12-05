@@ -212,3 +212,29 @@ describe('login ended', () => {
     expect(loginEndedReason(new Error('timeout'))).toBeUndefined()
   })
 })
+
+describe('the held connection to the space carries no work', () => {
+  // The file's code without its comments, which name what the code must not touch.
+  const push = read('push.ts')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  test('it imports nothing of Telegram, the sync or the space client: only the clock’s type', () => {
+    expect([...push.matchAll(/^import .* from '(.*)'$/gm)].map((m) => m[1])).toEqual(['./bridge'])
+    expect(push).not.toMatch(/\bApi\b|gramjs|telegram\/|sync-port|SpacePort/)
+  })
+
+  test('it is the only file that opens a WebSocket, and it opens one in one place, to the address it is given', () => {
+    for (const file of sources().filter((f) => f !== 'push.ts')) expect(read(file)).not.toMatch(/\bWebSocket\b/)
+    expect(push.match(/new WebSocket\(/g)).toHaveLength(1)
+    expect(push).not.toMatch(/\bfetch\(/)
+  })
+
+  test('a frame can only make the bridge ask: the frame is read for one word and nothing else of it is kept, logged or acted on', () => {
+    expect(push.match(/\.t === 'nudge'/g)).toHaveLength(1)
+    // What the socket's text is never reaches a log line, and the token's headers are only handed to the socket.
+    expect(push).not.toMatch(/log\([^)]*(event\.data|headers|secret)/)
+    // The sync takes a reason from it and nothing else.
+    expect(read('sync.ts')).not.toMatch(/JSON\.parse\([^)]*frame|onmessage/)
+  })
+})

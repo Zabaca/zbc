@@ -1,11 +1,12 @@
 // The words the live object and the stores that tell it share: what a message may say, what a page is sent, and that telling can never fail or wait on the change that caused it.
 import { describe, expect, test } from 'bun:test'
-import { EVERYONE, LIVE_NAME, type LiveMessage, isFor, liveFrame, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
+import { EVERYONE, isLiveMachine, LIVE_MACHINES, LIVE_NAME, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
 import { northfield } from './helpers'
 
 /** A namespace that records the messages it is told and the names it was asked for. */
-function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unknown } = {}) {
+function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unknown; nudge?: (m: LiveMachine) => unknown } = {}) {
   const told: LiveMessage[] = []
+  const nudged: LiveMachine[] = []
   const names: string[] = []
   const ns = {
     idFromName: (name: string) => {
@@ -18,9 +19,13 @@ function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unkno
         return opts.tell?.(m)
       },
       openPeople: () => opts.open?.() ?? [],
+      nudge: (m: LiveMachine) => {
+        nudged.push(m)
+        return opts.nudge?.(m)
+      },
     }),
   }
-  return { ns, told, names }
+  return { ns, told, names, nudged }
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -160,4 +165,49 @@ test('the owners and the whole team are read from the install', () => {
   expect(ownersOf(install).length).toBeGreaterThan(0)
   expect(ownersOf(install).every((a) => install.people.some((p) => p.address === a && install.isOwner(p)))).toBe(true)
   expect(teamOf(install)).toEqual(install.people.map((p) => p.address))
+})
+
+describe('a nudge to a bridge', () => {
+  test('is a frame with nothing in it, and only the two bridges are machines', () => {
+    expect(JSON.parse(machineFrame())).toEqual({ t: 'nudge' })
+    // A page reads it as nothing: a machine's frame can never move a screen.
+    expect(parseLiveFrame(machineFrame())).toBeNull()
+    expect([...LIVE_MACHINES]).toEqual(['telegram', 'texts'])
+    expect(isLiveMachine('texts')).toBe(true)
+    for (const other of ['mail', '', 7, null, undefined, {}]) expect([other, isLiveMachine(other)]).toEqual([other, false])
+  })
+
+  test('goes to the company’s one object by its fixed name naming the bridge, and returns before the object has answered', async () => {
+    const r = recorder({ nudge: () => new Promise(() => {}) })
+    nudgeLive(r.ns, 'telegram')
+    await settle()
+    expect(r.names).toEqual([LIVE_NAME])
+    expect(r.nudged).toEqual(['telegram'])
+    // It never reaches the pages' side.
+    expect(r.told).toEqual([])
+  })
+
+  test('is never an error: nothing bound, an object that refuses, or a namespace that is not one', async () => {
+    const quiet = console.warn
+    console.warn = () => {}
+    try {
+      expect(() => nudgeLive(undefined, 'texts')).not.toThrow()
+      expect(() => nudgeLive(null, 'texts')).not.toThrow()
+      expect(() => nudgeLive({}, 'texts')).not.toThrow()
+      const kept: Promise<unknown>[] = []
+      nudgeLive(recorder({ nudge: () => Promise.reject(new Error('refused')) }).ns, 'texts', (p) => void kept.push(p))
+      await expect(kept[0]).resolves.toBeUndefined()
+    } finally {
+      console.warn = quiet
+    }
+  })
+
+  test('a Worker request is kept alive until the nudge is out', async () => {
+    const r = recorder()
+    const kept: Promise<unknown>[] = []
+    nudgeLive(r.ns, 'texts', (p) => void kept.push(p))
+    expect(kept).toHaveLength(1)
+    await kept[0]
+    expect(r.nudged).toEqual(['texts'])
+  })
 })

@@ -1,0 +1,139 @@
+import { describe, expect, test } from 'bun:test'
+import { LIVE_NAME } from '@space/workspace'
+import { AGENT, BRIDGE, harness, TEXTS_BRIDGE } from '../test-support/harness'
+
+/**
+ * A bridge's socket (the space's ADR 0019, amended): each bridge opens ONE WebSocket on its own door at `/api/socket`, behind the same Access application and the same token as its calls. The space checked the token
+ * once; the inbox's router admits the bridge's token by its id as for every call, and hands the upgrade to the company's live object with the bridge's name and the end of the token's assertion, which is all
+ * the object trusts it for. Driven through the real routers; the live object is a recorder (a real socket pair exists only in the Workers runtime, and that a bridge's real socket gets through the real gate is the hand test).
+ */
+
+/** A live namespace that records what the router hands it, and answers as the runtime answers a socket it has accepted would, with a plain 200 (a Response cannot be made with status 101 outside the runtime). */
+function liveRecorder() {
+  const names: string[] = []
+  const handed: { url: string; headers: Record<string, string> }[] = []
+  const ns = {
+    idFromName: (name: string) => {
+      names.push(name)
+      return name
+    },
+    get: () => ({
+      fetch: async (request: Request) => {
+        handed.push({ url: request.url, headers: Object.fromEntries(request.headers) })
+        return new Response('accepted', { status: 200 })
+      },
+    }),
+  }
+  return { ns, names, handed }
+}
+
+const UPGRADE = { upgrade: 'websocket' }
+const DOORS = [
+  { name: 'telegram', token: BRIDGE, call: (h: ReturnType<typeof harness>) => h.bridge.bind(h) },
+  { name: 'texts', token: TEXTS_BRIDGE, call: (h: ReturnType<typeof harness>) => h.texts.bind(h) },
+] as const
+
+for (const door of DOORS) {
+  describe(`the ${door.name} bridge's socket`, () => {
+    test('the bridge’s token, asking for an upgrade, is handed to the one live object as that bridge until its token’s assertion ends', async () => {
+      const h = harness()
+      const live = liveRecorder()
+      h.env.LIVE = live.ns
+      const before = Date.now()
+      const res = await door.call(h)(door.token, '/api/socket', undefined, {
+        method: 'GET',
+        headers: UPGRADE,
+        expiresIn: 3600,
+      })
+      expect(res.status).toBe(200)
+      expect(live.names).toEqual([LIVE_NAME])
+      expect(live.handed).toHaveLength(1)
+      const handed = live.handed[0] as { url: string; headers: Record<string, string> }
+      expect(handed.headers['x-live-machine']).toBe(door.name)
+      expect(handed.headers.upgrade).toBe('websocket')
+      // The end of the sign-in is the assertion's own expiry, in milliseconds: an hour from now, give or take the clock's second.
+      const ends = Number(handed.headers['x-live-ends'])
+      expect(ends).toBeGreaterThan(before + 3_590_000)
+      expect(ends).toBeLessThan(Date.now() + 3_601_000)
+    })
+
+    test('what a caller sends cannot name the bridge or the end: the headers are the door’s alone, and a page’s header is not carried', async () => {
+      const h = harness()
+      const live = liveRecorder()
+      h.env.LIVE = live.ns
+      await door.call(h)(door.token, '/api/socket', undefined, {
+        method: 'GET',
+        headers: {
+          ...UPGRADE,
+          'x-live-machine': door.name === 'telegram' ? 'texts' : 'telegram',
+          'x-live-ends': '99999999999999',
+          'x-live-person': 'tessa@northfield.example',
+          cookie: 'a=b',
+        },
+      })
+      const handed = live.handed[0] as { headers: Record<string, string> }
+      expect(handed.headers['x-live-machine']).toBe(door.name)
+      expect(handed.headers['x-live-person']).toBeUndefined()
+      expect(Number(handed.headers['x-live-ends'])).toBeLessThan(Date.now() + 3_601_000)
+      expect(handed.headers.cookie).toBeUndefined()
+    })
+
+    test('a request that is not an upgrade is a 426 and a write to the path is not served', async () => {
+      const h = harness()
+      const live = liveRecorder()
+      h.env.LIVE = live.ns
+      expect((await door.call(h)(door.token, '/api/socket', undefined, { method: 'GET' })).status).toBe(426)
+      for (const method of ['POST', 'PUT', 'DELETE'])
+        expect((await door.call(h)(door.token, '/api/socket', {}, { method, headers: UPGRADE })).status, method).toBe(
+          404,
+        )
+      expect(live.handed).toEqual([])
+    })
+
+    test('with no live object bound the socket is a 503, and the bridge falls back to asking', async () => {
+      const h = harness()
+      h.env.LIVE = undefined
+      expect(
+        (await door.call(h)(door.token, '/api/socket', undefined, { method: 'GET', headers: UPGRADE })).status,
+      ).toBe(503)
+    })
+
+    test('the other bridge’s token, Claude’s, a person and no token are refused, and nothing reaches the object', async () => {
+      const h = harness()
+      const live = liveRecorder()
+      h.env.LIVE = live.ns
+      const other = door.name === 'telegram' ? TEXTS_BRIDGE : BRIDGE
+      expect((await door.call(h)(AGENT, '/api/socket', undefined, { method: 'GET', headers: UPGRADE })).status).toBe(
+        403,
+      )
+      expect((await door.call(h)(other, '/api/socket', undefined, { method: 'GET', headers: UPGRADE })).status).toBe(
+        403,
+      )
+      expect(
+        (
+          await door.call(h)({ email: 'tessa@northfield.example' }, '/api/socket', undefined, {
+            method: 'GET',
+            headers: UPGRADE,
+          })
+        ).status,
+      ).toBe(403)
+      expect((await door.call(h)(null, '/api/socket', undefined, { method: 'GET', headers: UPGRADE })).status).toBe(401)
+      expect(live.handed).toEqual([])
+    })
+
+    test('a socket path is nothing else: the same checks as every call, no cross-site request, and the seven calls are unchanged', async () => {
+      const h = harness()
+      const live = liveRecorder()
+      h.env.LIVE = live.ns
+      const cross = await door.call(h)(door.token, '/api/socket', undefined, {
+        method: 'GET',
+        headers: { ...UPGRADE, origin: 'https://evil.example' },
+      })
+      expect(cross.status).toBe(403)
+      expect(
+        (await door.call(h)(door.token, '/api/sockets', undefined, { method: 'GET', headers: UPGRADE })).status,
+      ).toBe(404)
+      expect(live.handed).toEqual([])
+    })
+  })
+}

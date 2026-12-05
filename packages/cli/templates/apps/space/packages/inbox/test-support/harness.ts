@@ -594,10 +594,16 @@ export function harness(
       audience?: string
       raw?: string
       bytes?: Uint8Array
+      /** How long the minted assertion lasts, in seconds (an hour unless a test says). */
+      expiresIn?: number
     } = {},
   ) {
     const h: Record<string, string> = { ...options.headers }
-    if (who) h['cf-access-jwt-assertion'] = await mint(who, { audience: options.audience ?? TELEGRAM_AUD })
+    if (who)
+      h['cf-access-jwt-assertion'] = await mint(who, {
+        audience: options.audience ?? TELEGRAM_AUD,
+        ...(options.expiresIn !== undefined && { expiresIn: options.expiresIn }),
+      })
     const payload =
       (options.bytes as unknown as BodyInit | undefined) ??
       options.raw ??
@@ -635,10 +641,16 @@ export function harness(
       raw?: string
       /** A file's bytes as the body (the `media` call), with the length a real request carries. */
       bytes?: Uint8Array
+      /** How long the minted assertion lasts, in seconds (an hour unless a test says). */
+      expiresIn?: number
     } = {},
   ) {
     const h: Record<string, string> = { ...options.headers }
-    if (who) h['cf-access-jwt-assertion'] = await mint(who, { audience: options.audience ?? TEXTS_AUD })
+    if (who)
+      h['cf-access-jwt-assertion'] = await mint(who, {
+        audience: options.audience ?? TEXTS_AUD,
+        ...(options.expiresIn !== undefined && { expiresIn: options.expiresIn }),
+      })
     const payload =
       (options.bytes as unknown as BodyInit | undefined) ??
       options.raw ??

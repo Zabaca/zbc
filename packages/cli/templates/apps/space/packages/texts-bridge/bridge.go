@@ -83,7 +83,9 @@ type bridgeConfig struct {
 	SendTimeout   time.Duration
 	SendMaxWait   time.Duration
 	Window        time.Duration // how far back a first fill and a Bring back read: 30 days
-	WorkEvery     time.Duration // the heartbeat: how often the space is asked for work
+	WorkEvery     time.Duration // the heartbeat: how often the space is asked for work (with no held connection; with one, Push.Poll is that pace)
+	ReportRetry   time.Duration // how often what the bridge has not yet been able to tell the space (outcomes, the phone's read marks) is told again
+	Push          pushConfig    // the held connection to the space (push.go); its Poll is the pace while the connection is down, set from WorkEvery by the command
 	ProbeEvery    time.Duration // how often one cheap read proves the connection answers
 	Silence       time.Duration // exit when nothing at all was heard from Google or the phone for this long
 	SaveEvery     time.Duration // how often the session is compared with what is stored
@@ -113,6 +115,8 @@ func defaultBridgeConfig(account string) bridgeConfig {
 		SendMaxWait:   sendMaxWait,
 		Window:        fillDays * 24 * time.Hour,
 		WorkEvery:     3 * time.Second,
+		ReportRetry:   10 * time.Second,
+		Push:          defaultPushConfig(3 * time.Second),
 		ProbeEvery:    time.Minute,
 		Silence:       5 * time.Minute,
 		SaveEvery:     2 * time.Minute,
@@ -135,6 +139,8 @@ type bridgeDeps struct {
 	Store   stateStore
 	Seed    []byte
 	Cfg     bridgeConfig
+	// Push opens the held connection the space nudges the bridge on (push.go). Nil: none (TEXTS_PUSH=off), and the bridge asks every WorkEvery as it always did.
+	Push pushDialer
 }
 
 type fillJob struct {
@@ -182,6 +188,12 @@ type bridge struct {
 	lastTakeBack  time.Time
 	spaceDown     bool
 
+	// The held connection (push.go), when there is one; reportCh asks the report loop to tell the space what it has not yet been told now, and flushMu keeps the heartbeat's, the workers' and the
+	// report loop's tellings one at a time.
+	push     *pusher
+	reportCh chan struct{}
+	flushMu  sync.Mutex
+
 	marksMu    sync.Mutex // one write of the marks at a time, in the order they were made
 	marksSaved []byte     // what the volume holds of them
 
@@ -228,10 +240,16 @@ func newBridge(d bridgeDeps) *bridge {
 	if d.Cfg.Now == nil {
 		d.Cfg.Now = time.Now
 	}
+	var push *pusher
+	if d.Push != nil {
+		push = newPusher(d.Cfg.Push, d.Push, d.Out)
+	}
 	return &bridge{
 		d:        d,
 		out:      d.Out,
 		cfg:      d.Cfg,
+		push:     push,
+		reportCh: make(chan struct{}, 1),
 		leftOut:  map[string]bool{},
 		chats:    map[string]Chat{},
 		counts:   map[string]int{},
@@ -402,6 +420,10 @@ func runBridge(ctx context.Context, d bridgeDeps) int {
 	}
 	run(func() { b.syncLoop(rctx, newest) })
 	run(func() { b.workLoop(rctx) })
+	run(func() { b.reportLoop(rctx) })
+	if b.push != nil {
+		run(func() { b.push.run(rctx) })
+	}
 	run(func() { b.fillWorker(rctx) })
 	run(func() { b.sendWorker(rctx) })
 	run(func() { b.mediaWorker(rctx) })
@@ -542,28 +564,99 @@ func (b *bridge) workRequest(wantNewest bool) wireWorkRequest {
 	return wireWorkRequest{Account: wireAccount{ID: b.cfg.Account}, Newest: wantNewest, Sends: b.cfg.Sends, Media: b.cfg.Media, Pictures: b.cfg.Pictures, Reads: b.cfg.Reads}
 }
 
-// workLoop is the heartbeat: it asks the space for work every few seconds, which is also how the
-// space knows the bridge is there.
+// workLoop is the heartbeat: it asks the space for work, which is also how the space knows the bridge is there. WHEN it asks is the held connection's to say (push.go): on the space's nudge, at once on every
+// connection, once a minute while the connection is up, and every few seconds (Push.Poll, or WorkEvery with no held connection) while it is down or when there is none (TEXTS_PUSH=off, or a space with no socket path), which is the old heartbeat unchanged. An
+// answer that held work is followed by another ask at that pace, so a drain that goes a few chats at a time goes at the pace it always did, and so is a space that did not answer. Every ask is counted by
+// reason, said in the log every ten minutes and when the bridge stops: numbers, never a word of a message.
 func (b *bridge) workLoop(ctx context.Context) {
-	t := time.NewTicker(b.cfg.WorkEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
+	var tick *time.Ticker
+	if b.push == nil {
+		tick = time.NewTicker(b.cfg.WorkEvery)
+		defer tick.Stop()
+	}
+	asks := map[askReason]int{}
+	from := b.now()
+	say := func() {
+		if len(asks) == 0 {
 			return
-		case <-t.C:
+		}
+		names := make([]string, 0, len(asks))
+		for r := range asks {
+			names = append(names, string(r))
+		}
+		sort.Strings(names)
+		line := ""
+		for _, n := range names {
+			line += fmt.Sprintf(" %s=%d", n, asks[askReason(n)])
+		}
+		b.out.Printf("asks of the space since %s:%s\n", from.UTC().Format("15:04:05"), line)
+		asks = map[askReason]int{}
+		from = b.now()
+	}
+	defer say()
+	more := false
+	for {
+		reason := askPoll
+		if b.push != nil {
+			r, ok := b.push.next(ctx, more)
+			if !ok {
+				return
+			}
+			reason = r
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+		asks[reason]++
+		if b.now().Sub(from) >= asksLoggedEvery {
+			say()
 		}
 		w, err := b.d.Space.Work(ctx, b.workRequest(false))
 		if err != nil {
 			if ctx.Err() == nil {
 				b.spaceFailed(err)
 			}
+			// the space did not answer: asked again at the old pace, not after a minute of waiting for a nudge it may not have been able to send
+			more = true
 			continue
 		}
 		b.spaceUp()
 		b.setLeftOut(w.LeftOut)
 		b.queueOwed(w.Owed)
 		b.queueMediaRead(w.MediaRead)
+		more = len(w.Owed) > 0 || len(w.MediaRead) > 0
+		b.flushOutcomes(ctx)
+		b.flushPhoneReads(ctx)
+	}
+}
+
+// asksLoggedEvery is how often the bridge says how many times it asked the space, and why.
+const asksLoggedEvery = 10 * time.Minute
+
+// reportSoon asks the report loop to tell the space what it has not been told yet, now: a change the bridge made that the space has not heard (the phone's read marks). It never blocks.
+func (b *bridge) reportSoon() {
+	select {
+	case b.reportCh <- struct{}{}:
+	default:
+	}
+}
+
+// reportLoop tells the space what became of the bridge's work and what the phone shows read, right after it is known (reportSoon; the workers tell their outcomes themselves as soon as they have them) and
+// again every ReportRetry while there is anything the space has not taken, so none of it waits for the next ask, which with a held connection may be a minute away. A telling that finds nothing owed
+// makes no call.
+func (b *bridge) reportLoop(ctx context.Context) {
+	t := time.NewTicker(b.cfg.ReportRetry)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-b.reportCh:
+		}
 		b.flushOutcomes(ctx)
 		b.flushPhoneReads(ctx)
 	}
@@ -632,6 +725,8 @@ func (b *bridge) queueSend(o wireOwed) {
 }
 
 func (b *bridge) flushOutcomes(ctx context.Context) {
+	b.flushMu.Lock()
+	defer b.flushMu.Unlock()
 	b.mu.Lock()
 	var batch []wireOutcome
 	var fillIDs, sendIDs, mediaIDs, readIDs []string

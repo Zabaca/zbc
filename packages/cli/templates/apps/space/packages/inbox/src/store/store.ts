@@ -38,7 +38,13 @@
  * message marked sent by hand, and the reverse.
  */
 
-import { INBOX_MOST_RECIPIENTS, type InboxFrom, parseCalendarSummary, safeSummaryLine } from '@space/workspace'
+import {
+  INBOX_MOST_RECIPIENTS,
+  type InboxFrom,
+  type LiveMachine,
+  parseCalendarSummary,
+  safeSummaryLine,
+} from '@space/workspace'
 import { judgeSender } from '../automated'
 import { repairMojibake } from '../charset'
 import type { SuggestionContact } from '../clients'
@@ -733,6 +739,24 @@ export class Inbox {
   protected messageSelect(): string {
     if (this.selected === undefined) this.selected = messageSelect(this.ports.owner.email)
     return this.selected
+  }
+
+  /**
+   * The bridges this store has written work for since the object last told them (`takeBridgesOwed`): what a bridge's socket is nudged about. Held in memory only, on purpose: a nudge is a shortcut over the bridge's own
+   * asking (once a minute at the slowest, every few seconds when its socket is down), so one lost to a restart is found at the next ask and nothing is lost with it.
+   */
+  private readonly bridgesOwed = new Set<LiveMachine>()
+
+  /** Note that a bridge is now owed something it has not been asked for: a send, a read mark, a file, a chat to read, a fill. Called by the write that makes the row, never by a read. */
+  protected oweBridge(bridge: LiveMachine): void {
+    this.bridgesOwed.add(bridge)
+  }
+
+  /** The bridges written for since the last call, each once, and forgotten: the Durable Object nudges each after the call or alarm that wrote it. */
+  takeBridgesOwed(): LiveMachine[] {
+    const out = [...this.bridgesOwed]
+    this.bridgesOwed.clear()
+    return out
   }
 
   /** Statements this store ran that changed a row (anything but a SELECT, and not one that wrote nothing): one half of what says the kept fold is still the store's state (`everyQueueFact`). */

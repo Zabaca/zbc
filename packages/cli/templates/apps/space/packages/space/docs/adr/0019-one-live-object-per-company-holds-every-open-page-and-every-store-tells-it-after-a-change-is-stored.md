@@ -42,6 +42,10 @@ Status: accepted. The reason for it: the page should stop polling.
 
 A new class: `LiveDO` is listed under `exports` in `wrangler.jsonc` (with no `state`, which creates it) and bound as `LIVE`; no transfer, no `migrations`. A plain apply of `space` is right. Undoing it is a forward change (stop telling and stop opening the socket, keep `LiveDO` declared): an older build whose wrangler file lacks the class could be read by Cloudflare as deleting it (unverified; the object holds nothing a person owns, so the cost would be every page reconnecting).
 
+## Addendum: the bridges' sockets
+
+The object also holds one socket for each of the two machines that push to the inbox, the Telegram bridge and the texts bridge (`LIVE_MACHINES`). A machine socket is opened by the inbox's door for the machine (`/api/socket` on its door, which hands the upgrade to the object with the end of the token's assertion), is tagged in its attachment, hibernates like a page's, and has the ping auto-answered. One machine has one socket: a new one closes the older. The object's one outward frame to a machine is `{"t":"nudge"}`, sent by `nudge(machine)` to the sockets of that machine only (a page's frames and a machine's never cross), and a nudge to a machine with none is a no-op. The inbox calls it after the store write that owed the machine something (`nudgeLive`, never throwing: a nudge that fails is a late ask). The socket only says "ask now"; what the machine is owed is still read by its own work call.
+
 ## Reading an older note
 
 Where an older note says the page opens meet's socket with a ticket from `/api/live`, or that mail is read again once a minute, read this ADR.
