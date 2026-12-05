@@ -201,7 +201,9 @@ describe('the connection', () => {
 describe('which screens a frame is for', () => {
   function hubRig() {
     const timers: { fn: () => void; ms: number; live: boolean }[] = []
+    let hidden = false
     const hub = new LiveHub({
+      hidden: () => hidden,
       setTimer: (fn, ms) => {
         const t = { fn, ms, live: true }
         timers.push(t)
@@ -222,7 +224,7 @@ describe('which screens a frame is for', () => {
         t.fn()
       }
     }
-    return { hub, calls, settle, timers }
+    return { hub, calls, settle, timers, hide: (h: boolean) => void (hidden = h) }
   }
 
   test('only the screens that draw the part are called, and the ones that do not are not read at all', () => {
@@ -293,6 +295,76 @@ describe('which screens a frame is for', () => {
     settle()
     expect(list.got).toEqual([{ part: null, named: null }])
     expect(knowledge.got).toEqual([{ part: null, named: null }])
+  })
+
+  test('a hidden tab holds what it is told and is not called: no read for a tab nobody is looking at', () => {
+    const { hub, calls, settle, timers, hide } = hubRig()
+    const list = calls(['mail'])
+    const knowledge = calls(['knowledge'])
+    hide(true)
+    hub.told({ part: 'mail' })
+    hub.told({ part: 'mail', conversation: 'c1' })
+    hub.everything()
+    settle()
+    expect(timers).toHaveLength(0)
+    expect(list.got).toEqual([])
+    expect(knowledge.got).toEqual([])
+  })
+
+  test('shown again, it reads once for everything it was told while hidden, with what was named, and not before', () => {
+    const { hub, calls, settle, hide } = hubRig()
+    const list = calls(['mail'])
+    const knowledge = calls(['knowledge'])
+    hide(true)
+    hub.told({ part: 'mail', conversation: 'c1' })
+    hub.told({ part: 'mail', conversation: 'c2' })
+    hub.told({ part: 'mail', conversation: 'c3' })
+    settle()
+    hide(false)
+    hub.shown()
+    settle()
+    expect(list.got).toHaveLength(1)
+    expect(list.got[0]!.named).toEqual(new Set(['c1', 'c2', 'c3']))
+    // The screen that draws what did not move has nothing to read.
+    expect(knowledge.got).toEqual([])
+    // And it is done: showing again with nothing told reads nothing.
+    hub.shown()
+    settle()
+    expect(list.got).toHaveLength(1)
+  })
+
+  test('a tab that was told while hidden and a message that names none: it reads its open conversation again too', () => {
+    const { hub, calls, settle, hide } = hubRig()
+    const chat = calls(['chat'])
+    hide(true)
+    hub.told({ part: 'chat', conversation: 'chat:channel:3' })
+    hub.told({ part: 'chat' })
+    hide(false)
+    hub.shown()
+    settle()
+    expect(chat.got).toHaveLength(1)
+    expect(chat.got[0]!.named).toBeNull()
+  })
+
+  test('a tab that goes hidden inside the wait is not called when the wait ends, and is when it is shown', () => {
+    const { hub, calls, settle, hide } = hubRig()
+    const list = calls(['mail'])
+    hub.told({ part: 'mail' })
+    hide(true)
+    settle()
+    expect(list.got).toEqual([])
+    hide(false)
+    hub.shown()
+    settle()
+    expect(list.got).toEqual([{ part: 'mail', named: null }])
+  })
+
+  test('a visible tab is read as it always was', () => {
+    const { hub, calls, settle } = hubRig()
+    const list = calls(['mail'])
+    hub.told({ part: 'mail' })
+    settle()
+    expect(list.got).toHaveLength(1)
   })
 
   test('a screen that has gone is not called, even by a message already waiting', () => {

@@ -71,7 +71,10 @@ function declaredJmap(env: Env): DeclaredJmap[] {
   return []
 }
 
-/** Mail moved: tell the live object, for the owner's open pages. Returns at once and cannot throw into the change (packages/workspace/src/live.ts). Not a method of the class: the runtime exposes every method over RPC. */
+/**
+ * Mail moved: tell the live object, for the owner's open pages. Returns at once and cannot throw into the change (packages/workspace/src/live.ts). Not a method of the class: the runtime exposes every method over RPC.
+ * Called only after something was stored (a call or an alarm that wrote a row, `RowsRead.writtenSince`) or a restore took effect (`Restores.tookEffect`): a page told for nothing reads the menu, the list and the open conversation again.
+ */
 function mailMoved(env: Env): void {
   tellLive(liveOf(env), { part: 'mail', people: inboxPeople(bundledInstall) })
 }
@@ -153,9 +156,6 @@ export class InboxDO extends DurableObject<Env> {
       } catch (error) {
         console.error('inbox: the mailbox people could not be settled', error)
       }
-      // A new session of this object is where a restore of its history takes effect (src/restore.ts: armed, then the object restarts), and the store is what it is by now: tell the live object, so open pages read
-      // mail again. A start for any other reason (waking after a quiet spell, a deploy) tells too, which costs the open pages one read.
-      mailMoved(this.env)
     })
     // The line the move's check reads in `wrangler tail space`: a moved object keeps running its old Worker's code until it restarts, so the first start under the space's code is
     // the proof it has (the space's runbook for the move, "The restart of the moved object").
@@ -258,6 +258,12 @@ export class InboxDO extends DurableObject<Env> {
       newToken: () =>
         Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
       owner,
+    })
+    // A new session of this object is where a restore of its history takes effect (src/restore.ts: armed, then the object restarts): tell the live object then, so open pages read mail again, and at no other start
+    // (waking after a quiet spell, a deploy, a restart for any reason): those change nothing a page shows, and a page told for nothing reads everything again. Not waited for: the answer is one list of the bucket, and
+    // a start must not wait on it. A restore that could not be told of is told, and so is any start whose answer cannot be read (`Restores.tookEffect`).
+    void this.restores.tookEffect().then((took) => {
+      if (took) mailMoved(this.env)
     })
     // The mailboxes on the install's own mail server (src/jmap/room.ts): its own chain and its own wish for the alarm, so the owner's Gmail never waits on the mail server.
     const jmapDeclared = declaredJmap(env)
@@ -441,6 +447,7 @@ export class InboxDO extends DurableObject<Env> {
     args: unknown[],
   ): Promise<unknown> {
     const readBefore = this.rowsRead.mark()
+    const wroteBefore = this.rowsRead.markWritten()
     // Once a restore is armed nothing may write: the store is about to be replaced, so the object restarts instead (src/restore.ts).
     // First, and before the method is looked up, so a method added later is covered.
     this.restores.restartIfArmed()
@@ -499,8 +506,10 @@ export class InboxDO extends DurableObject<Env> {
       }
       return out
     } finally {
-      // Told AFTER the call, whatever it came to: a send that failed has still stored its failure, and a refusal tells the pages one read they did not need. Never before the store has the change (src/live.ts).
-      if (changesMail(method)) mailMoved(this.env)
+      // Told AFTER the call, and only when it stored something: a send that failed has stored its failure and tells, a refusal, a push that holds nothing new and a status that changed nothing store nothing and
+      // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
+      // may tell for rows another stored; one that stored something is never left untold.
+      if (changesMail(method) && this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
       logIfHeavy(`call ${method}`, this.rowsRead.since(readBefore))
       if (method === 'runDaily') this.logTableCounts()
     }
@@ -593,6 +602,7 @@ export class InboxDO extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     this.restores.restartIfArmed()
     const readBefore = this.rowsRead.mark()
+    const wroteBefore = this.rowsRead.markWritten()
     try {
       await this.arrivals.runOwed()
     } catch (error) {
@@ -627,8 +637,8 @@ export class InboxDO extends DurableObject<Env> {
       ranFrom = Date.now()
       await this.scheduled.runDue()
     } finally {
-      // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again.
-      mailMoved(this.env)
+      // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again, if it stored anything (an alarm that found nothing owed tells nobody).
+      if (this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.
       try {
         await this.armAlarm(ranFrom)

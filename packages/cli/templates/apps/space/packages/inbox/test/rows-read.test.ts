@@ -70,6 +70,59 @@ describe('the rows read are summed from the cursors', () => {
   })
 })
 
+describe('the rows written are summed from the cursors too, for the call that tells the pages only when it stored something', () => {
+  test('a write counts at once, a write that changed nothing counts nothing, a select counts nothing, and a returning write counts as it is read', () => {
+    const rows = new RowsRead()
+    const metered = meteredSql(sqlOver(new Database(':memory:')), rows)
+    metered.exec('CREATE TABLE t (n INTEGER PRIMARY KEY, v TEXT)')
+    const mark = rows.markWritten()
+    metered.exec('SELECT n FROM t').toArray()
+    expect(rows.writtenSince(mark)).toBe(0)
+    metered.exec(`INSERT INTO t (n, v) VALUES (1, 'a'), (2, 'b')`)
+    expect(rows.writtenSince(mark)).toBe(2)
+    metered.exec(`UPDATE t SET v = 'z' WHERE n = 99`)
+    metered.exec(`INSERT OR IGNORE INTO t (n, v) VALUES (1, 'again')`)
+    expect(rows.writtenSince(mark)).toBe(2)
+    metered.exec(`UPDATE t SET v = 'y' WHERE n = 1`).toArray()
+    expect(rows.writtenSince(mark)).toBe(3)
+  })
+
+  test('a cursor whose count grows as it is read (a returning write) is counted once for each row, and a cursor read twice counts once', () => {
+    const rows = new RowsRead()
+    let written = 0
+    const sql: InboxSql = {
+      exec: () => ({
+        toArray: () => {
+          written = 4
+          return []
+        },
+        one: () => ({}),
+        get rowsWritten() {
+          return written
+        },
+      }),
+    }
+    const metered = meteredSql(sql, rows)
+    const mark = rows.markWritten()
+    const cursor = metered.exec('UPDATE t SET x = 1 RETURNING x')
+    expect(rows.writtenSince(mark)).toBe(0)
+    cursor.toArray()
+    cursor.toArray()
+    expect(rows.writtenSince(mark)).toBe(4)
+  })
+
+  test('a call sees only what was written since its own mark', () => {
+    const rows = new RowsRead()
+    const metered = meteredSql(sqlOver(new Database(':memory:')), rows)
+    metered.exec('CREATE TABLE t (n INTEGER)')
+    metered.exec('INSERT INTO t VALUES (1)')
+    const mark = rows.markWritten()
+    expect(rows.writtenSince(mark)).toBe(0)
+    metered.exec('INSERT INTO t VALUES (2)')
+    expect(rows.writtenSince(mark)).toBe(1)
+  })
+})
+
 describe('a run over the threshold is one line, with a name and a count', () => {
   test('at the threshold nothing is said; over it, one line says which and how many, and nothing else', () => {
     const said: string[] = []
