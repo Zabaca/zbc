@@ -1,6 +1,6 @@
 // The words the live object and the stores that tell it share: what a message may say, what a page is sent, and that telling can never fail or wait on the change that caused it.
 import { describe, expect, test } from 'bun:test'
-import { EVERYONE, isLiveMachine, LIVE_MACHINES, LIVE_NAME, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
+import { EVERYONE, isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, LIVE_MACHINES, LIVE_NAME, MACHINE_SOCKET_LIFE_MS, openMachineSocket, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
 import { northfield } from './helpers'
 
 /** A namespace that records the messages it is told and the names it was asked for. */
@@ -209,5 +209,18 @@ describe('a nudge to a bridge', () => {
     expect(kept).toHaveLength(1)
     await kept[0]
     expect(r.nudged).toEqual(['texts'])
+  })
+})
+
+describe('a bridge’s socket', () => {
+  test('is handed to the object with the bridge’s name and no end: its hour is the object’s own, and "present the token again" is not a page’s "sign in again"', async () => {
+    const seen: Headers[] = []
+    const ns = { idFromName: (n: string) => n, get: () => ({ fetch: async (r: Request) => (seen.push(r.headers), new Response('ok')) }) }
+    await openMachineSocket(ns as never, 'texts', 'https://space.northfield.example/agent/texts/api/socket')
+    expect(seen[0]?.get('x-live-machine')).toBe('texts')
+    expect(seen[0]?.get('upgrade')).toBe('websocket')
+    expect(seen[0]?.get('x-live-ends')).toBeNull()
+    expect(MACHINE_SOCKET_LIFE_MS).toBe(3_600_000)
+    expect(LIVE_CLOSE_PROVE_AGAIN).not.toBe(LIVE_CLOSE_SIGNED_OUT)
   })
 })

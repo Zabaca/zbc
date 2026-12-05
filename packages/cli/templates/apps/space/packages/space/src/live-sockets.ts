@@ -5,7 +5,7 @@
 // bridge's one connection, nudged when the inbox has stored work that bridge is owed). A page's attachment names a person, a bridge's names the bridge; a socket from before bridges had one has only the page's
 // fields and is a page.
 
-import { isLiveMachine, type LiveMachine, type LiveMessage, isFor } from '@space/workspace'
+import { isLiveMachine, type LiveMachine, type LiveMessage, isFor, MACHINE_SOCKET_LIFE_MS } from '@space/workspace'
 
 /** Kept on a page's socket itself (serializeAttachment), so it survives the object hibernating. */
 export interface LiveAttachment {
@@ -15,7 +15,7 @@ export interface LiveAttachment {
   endsAt: number
 }
 
-/** Kept on a bridge's socket: which bridge it is, and when the service token's assertion the Worker verified ends. */
+/** Kept on a bridge's socket: which bridge it is, and when its hour ends (`MACHINE_SOCKET_LIFE_MS` after it opened; the object sets it, not the token's assertion). */
 export interface MachineAttachment {
   machine: LiveMachine
   endsAt: number
@@ -29,7 +29,7 @@ export const signInEnded = (a: { endsAt: number }, now: number): boolean => a.en
 
 /**
  * The earliest moment a sign-in that has NOT yet ended will end, for the object's alarm; null when there is none. A socket whose sign-in has ended is the alarm's to close, not to wait for again: counting it would
- * set the alarm for the past and make it re-arm every second until the runtime had finished closing it. A bridge's token ends the same way a person's does.
+ * set the alarm for the past and make it re-arm every second until the runtime had finished closing it. A bridge's socket ends at its own hour.
  */
 export function nextExpiry(all: readonly Attached[], now: number): number | null {
   const open = all.filter((a) => !signInEnded(a, now))
@@ -64,10 +64,9 @@ export function attachmentOf(headers: { get(name: string): string | null }): Liv
   return { person, endsAt }
 }
 
-/** The upgrade request's two headers for a BRIDGE, as the inbox's door sets them after its check: which bridge and the end of the token's assertion. Null when either is missing or wrong. */
-export function machineAttachmentOf(headers: { get(name: string): string | null }): MachineAttachment | null {
+/** The upgrade request's header for a BRIDGE, as the inbox's door sets it after its check: which bridge. The socket ends `MACHINE_SOCKET_LIFE_MS` after `now`, whatever the token's assertion says (a service token's is minted per request and ends seconds later). Null when the bridge is missing or unknown. */
+export function machineAttachmentOf(headers: { get(name: string): string | null }, now: number): MachineAttachment | null {
   const machine = (headers.get('x-live-machine') ?? '').trim()
-  const endsAt = endsOf(headers)
-  if (!isLiveMachine(machine) || endsAt === null) return null
-  return { machine, endsAt }
+  if (!isLiveMachine(machine)) return null
+  return { machine, endsAt: now + MACHINE_SOCKET_LIFE_MS }
 }

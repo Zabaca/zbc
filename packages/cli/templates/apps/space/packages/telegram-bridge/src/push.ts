@@ -13,8 +13,8 @@
  *
  * ── THE LINE ─────────────────────────────────────────────────────────────
  * A reconnect waits 1 second, doubling after each attempt that did not hold (a connection up for `steadyMs` starts the count again) to a minute. A ping every 30 seconds is answered by the space's object without waking it
- * (`pong`); a line that has said nothing for `pongWithinMs` after a ping is closed and made again, which is how a half-open connection is found. The space ends the socket itself when the token's sign-in assertion ends,
- * and the bridge makes it again like any other drop. The bridge never stops for a socket: every failure here is logged and retried, and none reaches the sync.
+ * (`pong`); a line that has said nothing for `pongWithinMs` after a ping is closed and made again, which is how a half-open connection is found. The space ends the socket itself an hour after it opened (close code 4402),
+ * and the bridge makes it again like any other drop, a second later. The bridge never stops for a socket: every failure here is logged and retried, and none reaches the sync.
  *
  * Tested with a fake socket and a clock a test moves (test/push.test.ts); the real socket through the space's door is the hand test.
  */
