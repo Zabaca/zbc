@@ -1,0 +1,185 @@
+// What the object reads, named: the rows each call and alarm read are summed from the cursors, a run over HEAVY_ROWS is one log line (its name and the count), and the daily pass logs the tables' counts.
+import { Database } from 'bun:sqlite'
+import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
+import { HEAVY_ROWS, logIfHeavy, meteredSql, RowsRead } from '../src/rows-read'
+import type { InboxSql, SqlCursor } from '../src/store/schema'
+import { deferredStart } from '../test-support/deferred-start'
+import { sqlOver } from '../test-support/sql-over-sqlite'
+
+mock.module('cloudflare:workers', () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}))
+
+/** SQL whose cursors count as Cloudflare's do: what a write read is known at once, what a select read only once it is read through. */
+function counting(perSelect: number, perWrite = 0): InboxSql {
+  return {
+    exec(query: string): SqlCursor {
+      const select = /^\s*select\b/i.test(query)
+      let read = select ? 0 : perWrite
+      const through = () => {
+        read = select ? perSelect : perWrite
+      }
+      return {
+        toArray: () => {
+          through()
+          return []
+        },
+        one: () => {
+          through()
+          return { n: 0 }
+        },
+        rowsWritten: 0,
+        get rowsRead() {
+          return read
+        },
+      }
+    },
+  }
+}
+
+describe('the rows read are summed from the cursors', () => {
+  test('a select counts once it is read through, a write at once, and a cursor read twice counts once', () => {
+    const rows = new RowsRead()
+    const sql = meteredSql(counting(40, 7), rows)
+    const mark = rows.mark()
+    const cursor = sql.exec('SELECT 1')
+    expect(rows.since(mark)).toBe(0)
+    cursor.toArray()
+    cursor.toArray()
+    expect(rows.since(mark)).toBe(40)
+    sql.exec('UPDATE t SET x = 1')
+    expect(rows.since(mark)).toBe(47)
+    sql.exec('SELECT 2').one()
+    expect(rows.since(mark)).toBe(87)
+  })
+
+  test('a cursor with no count (the test SQL) adds nothing, and what the cursor answers is untouched', () => {
+    const rows = new RowsRead()
+    const metered = meteredSql(sqlOver(new Database(':memory:')), rows)
+    metered.exec('CREATE TABLE t (n INTEGER)')
+    const wrote = metered.exec('INSERT INTO t VALUES (1), (2)')
+    expect(wrote.rowsWritten).toBe(2)
+    expect(metered.exec('SELECT n FROM t ORDER BY n').toArray()).toEqual([{ n: 1 }, { n: 2 }])
+    expect(metered.exec('SELECT count(*) AS n FROM t').one()).toEqual({ n: 2 })
+    expect(rows.since(0)).toBe(0)
+  })
+})
+
+describe('a run over the threshold is one line, with a name and a count', () => {
+  test('at the threshold nothing is said; over it, one line says which and how many, and nothing else', () => {
+    const said: string[] = []
+    logIfHeavy('call listQueueFacts', HEAVY_ROWS, (l) => said.push(l))
+    expect(said).toEqual([])
+    logIfHeavy('call listQueueFacts', HEAVY_ROWS + 1, (l) => said.push(l))
+    expect(said).toEqual(['inbox: call listQueueFacts read 5001 rows'])
+  })
+
+  test('the threshold is 5,000 rows', () => {
+    expect(HEAVY_ROWS).toBe(5_000)
+  })
+})
+
+interface Called {
+  alarm(): Promise<void>
+  call(method: string, args: unknown[]): Promise<unknown>
+}
+let InboxDO: new (ctx: unknown, env: unknown) => Called
+
+beforeAll(async () => {
+  InboxDO = ((await import('../src/durable')) as unknown as { InboxDO: typeof InboxDO }).InboxDO
+})
+
+/** The real object over a real SQLite, whose cursors report `perSelect` rows read for each select. */
+async function made(perSelect: number) {
+  const start = deferredStart()
+  const db = new Database(':memory:')
+  db.run('PRAGMA foreign_keys = ON')
+  const base = sqlOver(db)
+  const sql: InboxSql = {
+    exec(query: string, ...bindings: unknown[]): SqlCursor {
+      const cursor = base.exec(query, ...bindings)
+      return {
+        toArray: () => cursor.toArray(),
+        one: () => cursor.one(),
+        rowsWritten: cursor.rowsWritten,
+        rowsRead: /^\s*select\b/i.test(query) ? perSelect : 0,
+      }
+    },
+  }
+  const ctx = {
+    storage: {
+      sql,
+      transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
+      getAlarm: async () => null,
+      setAlarm: async () => {},
+    },
+    blockConcurrencyWhile: start.blockConcurrencyWhile,
+    waitUntil: () => {},
+  }
+  const live = { idFromName: (n: string) => n, get: () => ({ tell: () => {}, openPeople: () => [] }) }
+  const object = new InboxDO(ctx, { LIVE: live })
+  await start.started()
+  return object
+}
+
+describe('the object names what is heavy', () => {
+  let spy: { mockRestore: () => void } | null = null
+  const logged = () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    spy = log
+    return log
+  }
+  afterEach(() => spy?.mockRestore())
+
+  test('a call that reads over the threshold is named, with its method and the rows, and nothing it was given', async () => {
+    const object = await made(3_000)
+    const log = logged()
+    // Several selects, 3,000 rows each as reported.
+    await object.call('telegramMailboxes', [])
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('read'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^inbox: call telegramMailboxes read \d+ rows$/)
+    expect(Number(/read (\d+) rows/.exec(lines[0] as string)?.[1])).toBeGreaterThan(5_000)
+  })
+
+  test('a call that reads little is not named', async () => {
+    const object = await made(1)
+    const log = logged()
+    await object.call('telegramMailboxes', [])
+    expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('read'))).toEqual([])
+  })
+
+  test('an alarm that reads over the threshold is named', async () => {
+    const object = await made(3_000)
+    const log = logged()
+    await object.alarm()
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: alarm read'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^inbox: alarm read \d+ rows$/)
+  })
+
+  test('the daily pass logs how many rows each table holds: numbers under names', async () => {
+    const object = await made(1)
+    const log = logged()
+    await object.call('runDaily', [])
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: table counts '))
+    expect(lines).toHaveLength(1)
+    const counts = JSON.parse((lines[0] as string).slice('inbox: table counts '.length)) as Record<string, unknown>
+    for (const table of ['setting', 'message', 'conversation', 'participant', 'identity'])
+      expect(typeof counts[table]).toBe('number')
+    expect(Object.values(counts).every((n) => typeof n === 'number')).toBe(true)
+  })
+
+  test('only the daily pass logs them', async () => {
+    const object = await made(1)
+    const log = logged()
+    await object.call('telegramMailboxes', [])
+    await object.alarm()
+    expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: table counts'))).toEqual([])
+  })
+})

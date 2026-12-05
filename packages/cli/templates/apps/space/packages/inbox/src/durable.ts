@@ -46,6 +46,7 @@ import { Notifications, pushOverFetch } from './notify/deliver'
 import { parseVapidKey } from './notify/webpush'
 import { inboxOwnerOf, mailboxPeopleOf } from './owner'
 import { Restores } from './restore'
+import { logIfHeavy, meteredSql, RowsRead } from './rows-read'
 import { ScheduledSends } from './scheduled-sends'
 import { createSpaceInbox } from './space'
 import { SPACE_READ_METHODS, type SpaceReadMethod, SpaceReads } from './space-reads'
@@ -134,13 +135,16 @@ export class InboxDO extends DurableObject<Env> {
   private readonly assistant: Assistant
   private readonly restores: Restores
   private readonly spaceReads: SpaceReads
+  /** The rows this object's statements have read, call by call (src/rows-read.ts): a call or an alarm that reads a lot is named in the logs. */
+  private readonly rowsRead = new RowsRead()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    const sql = meteredSql(ctx.storage.sql, this.rowsRead)
     // Before a single request is served, and on every wake from hibernation. THE CALLBACK RUNS AFTER THE CONSTRUCTOR RETURNS (workerd runs it once the constructor is done, which is why `this.inbox` below exists when it does),
     // so everything that needs the schema is IN it, in order: the migrations first, then the people of every mailbox. Anything that read the store in the constructor body would run before the migration and find no table.
     ctx.blockConcurrencyWhile(async () => {
-      migrate(ctx.storage.sql)
+      migrate(sql)
       // Every mailbox's people agree with the declaration this Worker was built with (and none is left with nobody on it), before a single request is served (the inbox's ADR 0004;
       // src/store/people.ts). Writes nothing once settled. A failure is logged and does not stop the start: the lists the migration filled stand.
       try {
@@ -157,7 +161,7 @@ export class InboxDO extends DurableObject<Env> {
     // the proof it has (the space's runbook for the move, "The restart of the moved object").
     console.log('inbox: the store object started')
     this.inbox = new LeadStore({
-      sql: ctx.storage.sql,
+      sql,
       transaction: (fn) => ctx.storage.transactionSync(fn),
       now: () => new Date(),
       newId: () => crypto.randomUUID(),
@@ -436,6 +440,7 @@ export class InboxDO extends DurableObject<Env> {
       | SpaceReadMethod,
     args: unknown[],
   ): Promise<unknown> {
+    const readBefore = this.rowsRead.mark()
     // Once a restore is armed nothing may write: the store is about to be replaced, so the object restarts instead (src/restore.ts).
     // First, and before the method is looked up, so a method added later is covered.
     this.restores.restartIfArmed()
@@ -496,6 +501,20 @@ export class InboxDO extends DurableObject<Env> {
     } finally {
       // Told AFTER the call, whatever it came to: a send that failed has still stored its failure, and a refusal tells the pages one read they did not need. Never before the store has the change (src/live.ts).
       if (changesMail(method)) mailMoved(this.env)
+      logIfHeavy(`call ${method}`, this.rowsRead.since(readBefore))
+      if (method === 'runDaily') this.logTableCounts()
+    }
+  }
+
+  /**
+   * Once a day, in the daily pass: how many rows each table holds (src/counts.ts), as one line of numbers under names, so the sizes behind every estimate of what the object reads are read and not assumed. Read through
+   * the object's own SQL and not the metered one, so the pass is not named for reading its own tables. A failure is logged and never fails the pass.
+   */
+  private logTableCounts(): void {
+    try {
+      console.log(`inbox: table counts ${JSON.stringify(countInbox(this.ctx.storage.sql))}`)
+    } catch (error) {
+      console.error('inbox: the table counts could not be read', error)
     }
   }
 
@@ -573,6 +592,7 @@ export class InboxDO extends DurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     this.restores.restartIfArmed()
+    const readBefore = this.rowsRead.mark()
     try {
       await this.arrivals.runOwed()
     } catch (error) {
@@ -610,7 +630,11 @@ export class InboxDO extends DurableObject<Env> {
       // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again.
       mailMoved(this.env)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.
-      await this.armAlarm(ranFrom)
+      try {
+        await this.armAlarm(ranFrom)
+      } finally {
+        logIfHeavy('alarm', this.rowsRead.since(readBefore))
+      }
     }
     if (gmailFailed) throw gmailFailure
   }

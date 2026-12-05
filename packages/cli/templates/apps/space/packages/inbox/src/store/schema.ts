@@ -1188,6 +1188,8 @@ export type SqlCursor = {
   toArray: () => Record<string, unknown>[]
   one: () => Record<string, unknown>
   readonly rowsWritten: number
+  /** The rows the statement has read so far (Cloudflare's cursor has it; the test SQL does not): final once the cursor has been read through. */
+  readonly rowsRead?: number
 }
 
 /**

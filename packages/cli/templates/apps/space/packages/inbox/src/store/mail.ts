@@ -117,6 +117,7 @@ import {
   whereHeldWords,
 } from './kinds'
 import { personKey } from './people'
+import { prefixRange } from './prefix-range'
 import {
   parseSchedule,
   parseWatch,
@@ -2132,7 +2133,7 @@ export class MailStore extends TextsStore {
   /** The schedules whose time has come, earliest first. A row that cannot be read is not one. */
   dueScheduledSends(): { id: string; schedule: ScheduledSend }[] {
     return this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SCHEDULE_PREFIX}%`)
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SCHEDULE_PREFIX))
       .toArray()
       .flatMap((r) => {
         const schedule = parseSchedule(r.value)
@@ -2146,7 +2147,9 @@ export class MailStore extends TextsStore {
   /** When the next scheduled send is due (ISO), or null when none waits: what the alarm is set for. */
   nextScheduledSendAt(): string | null {
     let next: string | null = null
-    for (const r of this.sql.exec(`SELECT value FROM setting WHERE key LIKE ?1`, `${SCHEDULE_PREFIX}%`).toArray()) {
+    for (const r of this.sql
+      .exec(`SELECT value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SCHEDULE_PREFIX))
+      .toArray()) {
       const schedule = parseSchedule(r.value)
       if (schedule !== null && (next === null || schedule.at < next)) next = schedule.at
     }
@@ -2182,7 +2185,7 @@ export class MailStore extends TextsStore {
   /** The sends being watched. */
   sendWatches(): { id: string; watch: SendWatch }[] {
     return this.sql
-      .exec(`SELECT key, value FROM setting WHERE key LIKE ?1`, `${SEND_WATCH_PREFIX}%`)
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SEND_WATCH_PREFIX))
       .toArray()
       .flatMap((r) => {
         const watch = parseWatch(r.value)

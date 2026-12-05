@@ -723,16 +723,22 @@ export class Inbox {
     return this.selected
   }
 
-  /** Statements this store ran that were not a plain read (anything but SELECT): one half of what says the kept fold is still the store's state (`everyQueueFact`). */
+  /** Statements this store ran that changed a row (anything but a SELECT, and not one that wrote nothing): one half of what says the kept fold is still the store's state (`everyQueueFact`). */
   private written = 0
   private counted: InboxSql | undefined
 
-  /** The store's SQL, through which every part's statement goes (the Mailroom, arrivals and the rest write through the store's methods); each statement that is not a SELECT is counted. */
+  /**
+   * The store's SQL, through which every part's statement goes (the Mailroom, arrivals and the rest write through the store's methods); each statement that is not a SELECT is counted, EXCEPT one that says it wrote
+   * no row (`rowsWritten` is 0): the bridges' check-ins run an UPDATE every few seconds that changes a row once a minute, and counting the runs made the kept fold stale every few seconds. A statement that
+   * does not say (a cursor with no count, or a RETURNING, whose rows are written as they are read) is counted, as before; and SQLite's own count of changed rows is the other half of the fold's stamp.
+   */
   protected get sql(): InboxSql {
     this.counted ??= {
       exec: (query: string, ...bindings: unknown[]) => {
-        if (!/^\s*select\b/i.test(query)) this.written += 1
-        return this.ports.sql.exec(query, ...bindings)
+        const cursor = this.ports.sql.exec(query, ...bindings)
+        if (!/^\s*select\b/i.test(query) && !(cursor.rowsWritten === 0 && !/\breturning\b/i.test(query)))
+          this.written += 1
+        return cursor
       },
     }
     return this.counted
