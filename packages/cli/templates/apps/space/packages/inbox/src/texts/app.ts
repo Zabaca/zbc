@@ -213,14 +213,14 @@ export function createTextsApp(deps: TextsDeps) {
   })
 
   // The bridge's one held connection (the space's ADR 0019, amended): handed to the company's live object as the texts bridge's, which then nudges it when work is owed. It carries no data and no call: the bridge asks
-  // for its work as it always did. Only the token the checks above admitted reaches here, and only for as long as its assertion lasts.
+  // for its work as it always did. Only the token the checks above admitted reaches here, and for a fixed hour (the live object closes it and the bridge connects again with its token), not for as long as the token's assertion lasts: a service token's assertion ends seconds after the request.
   app.get(MACHINE_SOCKET_PATH, (c) => {
     if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
       return c.json(refuseBody('A socket upgrade is needed.'), 426)
     const identity = deps.named(c.req.raw)
     if (identity === null) return c.json(refuseBody('Present the service token.'), 401)
     if (!c.env.LIVE) return c.json(refuseBody('Live updates are not connected to the space.'), 503)
-    return openMachineSocket(c.env.LIVE, 'texts', identity.exp * 1000, c.req.url)
+    return openMachineSocket(c.env.LIVE, 'texts', c.req.url)
   })
 
   app.all('*', (c) => c.json(refuseBody('Not found.'), 404))

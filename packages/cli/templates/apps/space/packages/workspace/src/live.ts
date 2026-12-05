@@ -29,6 +29,19 @@ export const LIVE_SOCKET_PATH = '/api/live'
 export const LIVE_MACHINES = ['telegram', 'texts'] as const
 export type LiveMachine = (typeof LIVE_MACHINES)[number]
 
+/**
+ * What a bridge's socket closes with when its hour is up: "present the token again". The bridge reconnects at once, presenting its service token to the door, which checks it afresh, so a token that has been revoked loses its
+ * socket within the hour. It is not the page's `LIVE_CLOSE_SIGNED_OUT` (a person whose sign-in ended must sign in); a bridge treats any close the same way and connects again.
+ */
+export const LIVE_CLOSE_PROVE_AGAIN = 4402
+
+/**
+ * How long a bridge's socket stays open: a fixed hour from when it opened, whatever the token's assertion says. A service token's Access assertion is minted per request and ends seconds later, unlike a person's sign-in,
+ * so it cannot say how long the socket may live; the socket carries only nudges (every work call is checked on its own), so the cost of an hour is a nudge to a bridge whose token was revoked in that hour, which asks for
+ * nothing it may have.
+ */
+export const MACHINE_SOCKET_LIFE_MS = 60 * 60_000
+
 /** The inbox's own path of a bridge's socket, under the bridge's door (`<door>/api/socket`), as `/api/work` is its heartbeat's. */
 export const MACHINE_SOCKET_PATH = '/api/socket'
 
@@ -184,12 +197,13 @@ export function nudgeLive(live: LiveBinding, machine: LiveMachine, wait?: WaitUn
 }
 
 /**
- * A bridge's upgrade request, handed to the company's one live object. The caller (the inbox's router for that bridge's door) has checked the bridge's token; the two headers set here are the only things the object trusts
- * it for: which bridge, and when the token's assertion ends (milliseconds). Nothing a caller sent rides along: the request the object gets is made here, with the upgrade header and these two and nothing else.
+ * A bridge's upgrade request, handed to the company's one live object. The caller (the inbox's router for that bridge's door) has checked the bridge's token; the one header set here is the only thing the object trusts
+ * it for: which bridge. WHEN the socket ends is the object's own (`MACHINE_SOCKET_LIFE_MS` from when it opens), not the token's assertion's. Nothing a caller sent rides along: the request the object gets is made here,
+ * with the upgrade header and that one and nothing else.
  */
-export function openMachineSocket(live: LiveBinding, machine: LiveMachine, endsAt: number, url: string): Promise<Response> {
+export function openMachineSocket(live: LiveBinding, machine: LiveMachine, url: string): Promise<Response> {
   const ns = live as LiveNamespace
-  const headers = new Headers({ upgrade: 'websocket', 'x-live-machine': machine, 'x-live-ends': String(endsAt) })
+  const headers = new Headers({ upgrade: 'websocket', 'x-live-machine': machine })
   return ns.get(ns.idFromName(LIVE_NAME) as never).fetch(new Request(url, { headers }))
 }
 

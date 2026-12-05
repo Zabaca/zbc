@@ -23,8 +23,8 @@ import (
 //     An answer that only offers again what the bridge already holds is NOT followed by one: a file owed while the phone is silent would otherwise keep the old pace all night.
 //
 // THE LINE: a reconnect waits BackoffMin, doubling after each attempt that did not hold (a connection that held for Steady starts the count again) up to BackoffMax. A ping every Ping is answered by the
-// space's object without waking it; a line that has said nothing for PongWithin after a ping is closed and made again, which is how a half-open connection is found. The space ends the socket itself when the
-// token's sign-in assertion ends, and the bridge makes it again like any other drop. Every failure here is logged and retried; none reaches the rest of the bridge.
+// space's object without waking it; a line that has said nothing for PongWithin after a ping is closed and made again, which is how a half-open connection is found. The space ends the socket itself an hour after it
+// opened (close code 4402), and the bridge makes it again like any other drop, a second later. Every failure here is logged and retried; none reaches the rest of the bridge.
 
 // askReason says why the bridge asks the space now. The log counts asks by it.
 type askReason string

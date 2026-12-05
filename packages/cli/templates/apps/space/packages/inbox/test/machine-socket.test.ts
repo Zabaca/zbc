@@ -4,8 +4,8 @@ import { AGENT, BRIDGE, harness, TEXTS_BRIDGE } from '../test-support/harness'
 
 /**
  * A bridge's socket (the space's ADR 0019, amended): each bridge opens ONE WebSocket on its own door at `/api/socket`, behind the same Access application and the same token as its calls. The space checked the token
- * once; the inbox's router admits the bridge's token by its id as for every call, and hands the upgrade to the company's live object with the bridge's name and the end of the token's assertion, which is all
- * the object trusts it for. Driven through the real routers; the live object is a recorder (a real socket pair exists only in the Workers runtime, and that a bridge's real socket gets through the real gate is the hand test).
+ * once; the inbox's router admits the bridge's token by its id as for every call, and hands the upgrade to the company's live object with the bridge's name, which is all the object trusts it for (when the socket ends
+ * is the object's own: a fixed hour, not the token's assertion, which for a service token is minted per request and ends seconds later). Driven through the real routers; the live object is a recorder (a real socket pair exists only in the Workers runtime, and that a bridge's real socket gets through the real gate is the hand test).
  */
 
 /** A live namespace that records what the router hands it, and answers as the runtime answers a socket it has accepted would, with a plain 200 (a Response cannot be made with status 101 outside the runtime). */
@@ -35,29 +35,28 @@ const DOORS = [
 
 for (const door of DOORS) {
   describe(`the ${door.name} bridge's socket`, () => {
-    test('the bridge’s token, asking for an upgrade, is handed to the one live object as that bridge until its token’s assertion ends', async () => {
-      const h = harness()
-      const live = liveRecorder()
-      h.env.LIVE = live.ns
-      const before = Date.now()
-      const res = await door.call(h)(door.token, '/api/socket', undefined, {
-        method: 'GET',
-        headers: UPGRADE,
-        expiresIn: 3600,
-      })
-      expect(res.status).toBe(200)
-      expect(live.names).toEqual([LIVE_NAME])
-      expect(live.handed).toHaveLength(1)
-      const handed = live.handed[0] as { url: string; headers: Record<string, string> }
-      expect(handed.headers['x-live-machine']).toBe(door.name)
-      expect(handed.headers.upgrade).toBe('websocket')
-      // The end of the sign-in is the assertion's own expiry, in milliseconds: an hour from now, give or take the clock's second.
-      const ends = Number(handed.headers['x-live-ends'])
-      expect(ends).toBeGreaterThan(before + 3_590_000)
-      expect(ends).toBeLessThan(Date.now() + 3_601_000)
+    test('the bridge’s token, asking for an upgrade, is handed to the one live object as that bridge, whether its assertion ends in an hour or in 5 seconds, and no end is handed with it', async () => {
+      for (const expiresIn of [3600, 5]) {
+        const h = harness()
+        const live = liveRecorder()
+        h.env.LIVE = live.ns
+        const res = await door.call(h)(door.token, '/api/socket', undefined, {
+          method: 'GET',
+          headers: UPGRADE,
+          expiresIn,
+        })
+        expect(res.status, `exp in ${expiresIn} s`).toBe(200)
+        expect(live.names).toEqual([LIVE_NAME])
+        expect(live.handed).toHaveLength(1)
+        const handed = live.handed[0] as { url: string; headers: Record<string, string> }
+        expect(handed.headers['x-live-machine']).toBe(door.name)
+        expect(handed.headers.upgrade).toBe('websocket')
+        // When the socket ends is the object's to say (a fixed hour from opening), never the token's assertion's: nothing about an end is sent.
+        expect(handed.headers['x-live-ends']).toBeUndefined()
+      }
     })
 
-    test('what a caller sends cannot name the bridge or the end: the headers are the door’s alone, and a page’s header is not carried', async () => {
+    test('what a caller sends cannot name the bridge or an end: the headers are the door’s alone, and a page’s header is not carried', async () => {
       const h = harness()
       const live = liveRecorder()
       h.env.LIVE = live.ns
@@ -74,7 +73,7 @@ for (const door of DOORS) {
       const handed = live.handed[0] as { headers: Record<string, string> }
       expect(handed.headers['x-live-machine']).toBe(door.name)
       expect(handed.headers['x-live-person']).toBeUndefined()
-      expect(Number(handed.headers['x-live-ends'])).toBeLessThan(Date.now() + 3_601_000)
+      expect(handed.headers['x-live-ends']).toBeUndefined()
       expect(handed.headers.cookie).toBeUndefined()
     })
 
