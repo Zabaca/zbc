@@ -73,6 +73,7 @@ import {
 import { prefixRange } from './prefix-range'
 import { fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
 import {
+  BRIDGE_FILES_LOOKED_AT_MS,
   CHECK_IN_EVERY_MS,
   NOT_CHECKED_IN_AFTER_MS,
   type PictureFacts,
@@ -429,6 +430,8 @@ export class TextsStore extends TelegramStore {
       )
       this.deleteTextConversation(conversationId)
       for (const identityId of identities) this.dropIdentityMadeForText(identityId, by)
+      // The bridge's list of chats to leave out changed: it is told now and not at its next ask.
+      this.oweBridge('texts')
       return ok({ chatId, removed })
     })
   }
@@ -459,6 +462,7 @@ export class TextsStore extends TelegramStore {
       )
       this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${LEFT_OUT_PREFIX}${chatId}`)
       this.audit(by, 'texts.brought-back', `chat:${chatId}`, null, { days: TEXTS_FILL_DAYS })
+      this.oweBridge('texts')
       return ok({ chatId })
     })
   }
@@ -737,6 +741,8 @@ export class TextsStore extends TelegramStore {
         chat.id,
         chat.kind,
       )
+      // A chat with no conversation yet is a chat to read for its files: the bridge is asked for it (`textsChatsToReadForFiles`).
+      this.oweBridge('texts')
     }
     this.sql.exec(
       `INSERT OR IGNORE INTO participant (conversation_id, identity_id, role) VALUES (?1, ?2, 'from')`,
@@ -1019,6 +1025,7 @@ export class TextsStore extends TelegramStore {
       this.now(),
       actor,
     )
+    this.oweBridge('texts')
   }
 
   /** What became of a read mark: it settles only the mark that still holds that very message (a newer one replaced it otherwise and is still offered). A refusal is put on record with the short reason. */
@@ -1079,13 +1086,14 @@ export class TextsStore extends TelegramStore {
    * the bridge names the file by.
    */
   private oweTextsMedia(messageId: string, chatId: string, id: string, kind: TelegramFile['kind'], at: string): void {
-    this.sql.exec(
+    const row = this.sql.exec(
       `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING`,
       `${TEXTS_MEDIA_OWED_PREFIX}${messageId}`,
       JSON.stringify({ chatId, id, kind }),
       at,
       TEXTS_ACTOR,
     )
+    if (row.rowsWritten > 0) this.oweBridge('texts')
   }
 
   /** The files the bridge is asked for now, newest first, a few at a time. Offered by every work request until the upload (or an outcome) settles each. */
@@ -1464,6 +1472,7 @@ export class TextsStore extends TelegramStore {
       by,
     )
     this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_FAILED_PREFIX}${messageId}`)
+    this.oweBridge('texts')
   }
 
   /**
@@ -1544,6 +1553,43 @@ export class TextsStore extends TelegramStore {
       if (draft?.status !== 'sending') continue
       this.returnTextSendToDraft(draft, owed, TEXTS_SEND_NOT_OFFERED_NOTE, 'the texts bridge was not running')
     }
+  }
+
+  /** The texts side's timers beside Telegram's (`expireBridgeTimers`): the files given up on after a week, and the read marks dropped after `TEXTS_READ_OFFER_MS`. The unoffered sends are `expireUnofferedSends`', above. */
+  protected override runBridgeTimers(now: Date): void {
+    super.runBridgeTimers(now)
+    this.expireOwedTextsMedia(now)
+    // A mark with no texts mailbox is not a state the store makes; it is still dropped, so such a row could never keep the alarm coming back.
+    const mailbox = this.sql.exec(`SELECT id FROM mailbox WHERE kind = 'texts' ORDER BY rowid LIMIT 1`).toArray()[0]
+    this.owedTextsReads(mailbox ? text(mailbox.id) : '', now)
+  }
+
+  protected override bridgeTimerTimes(): number[] {
+    const out = super.bridgeTimerTimes()
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(TEXTS_SEND_OWED_PREFIX))
+      .toArray()) {
+      const owed = parseOwedTextSend(r.value)
+      if (!owed || owed.offeredAt !== null) continue
+      if (this.message(text(r.key).slice(TEXTS_SEND_OWED_PREFIX.length))?.status !== 'sending') continue
+      out.push(Date.parse(owed.claimedAt) + TEXTS_SEND_NOT_OFFERED_MS + 1)
+    }
+    // A read mark is dropped when `TEXTS_READ_OFFER_MS` has passed since it was owed; a row that is no mark at all is dropped at the next run.
+    for (const r of this.sql
+      .exec(`SELECT value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(TEXTS_READ_OWED_PREFIX))
+      .toArray()) {
+      const owed = parseOwedTextsRead(r.value)
+      out.push(owed ? Date.parse(owed.at) + TEXTS_READ_OFFER_MS : this.ports.now().getTime())
+    }
+    const filesOwed =
+      this.sql
+        .exec(
+          `SELECT 1 AS n FROM setting WHERE key >= ?1 AND key < ?2 LIMIT 1`,
+          ...prefixRange(TEXTS_MEDIA_OWED_PREFIX),
+        )
+        .toArray().length > 0
+    if (filesOwed) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
+    return out
   }
 
   /** The claim undone: a draft again with no instruction on it, the owed row gone, `note` kept on the draft for the person to read, and the audit saying why. */

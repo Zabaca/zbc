@@ -109,9 +109,10 @@ type fakePhone struct {
 	sendMu sync.Mutex
 
 	// files the phone holds, by media id: downloads are read from it; downloadErr is what a download of that media id answers instead.
-	files       map[string][]byte
-	downloadErr map[string]error
-	downloaded  []string // every media id the bridge asked for, in order
+	files        map[string][]byte
+	downloadErr  map[string]error
+	downloaded   []string      // every media id the bridge asked for, in order
+	downloadGate chan struct{} // when set, a download waits until it is closed
 
 	// read marks: every chat the bridge asked the phone to mark read, in order, and what the phone answers (nil is a phone that took it).
 	marked []markCall
@@ -209,7 +210,17 @@ func (p *fakePhone) marks() []markCall {
 	return append([]markCall(nil), p.marked...)
 }
 
-func (p *fakePhone) Download(_ context.Context, ref FileRef, max int64) ([]byte, error) {
+func (p *fakePhone) Download(ctx context.Context, ref FileRef, max int64) ([]byte, error) {
+	p.mu.Lock()
+	gate := p.downloadGate
+	p.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.downloaded = append(p.downloaded, ref.MediaID)
@@ -759,6 +770,8 @@ func testConfig(cases []recordedCase) bridgeConfig {
 	cfg.RetryMin = 5 * time.Millisecond
 	cfg.RetryMax = 20 * time.Millisecond
 	cfg.SignedOutTry = 300 * time.Millisecond
+	cfg.ReportRetry = 50 * time.Millisecond
+	cfg.Push = testPushConfig()
 	cfg.Now = func() time.Time { return base.Add(time.Since(start)) }
 	return cfg
 }
@@ -774,6 +787,8 @@ type harness struct {
 	gw     *fakePhoneGateway
 	cancel context.CancelFunc
 	code   chan int
+	// dial is the held connection the bridge is given (nil: none, and the bridge asks every few seconds as it always did).
+	dial pushDialer
 }
 
 func newHarness(t *testing.T) *harness {
@@ -798,7 +813,7 @@ func (h *harness) startWith(store stateStore) {
 	h.code = make(chan int, 1)
 	h.phone.send(PhoneEvent{Kind: EvActive})
 	go func() {
-		h.code <- runBridge(ctx, bridgeDeps{Out: h.out.Out, Gateway: h.gw, Space: h.space, Store: store, Seed: fakeSessionJSON(), Cfg: h.cfg})
+		h.code <- runBridge(ctx, bridgeDeps{Out: h.out.Out, Gateway: h.gw, Space: h.space, Store: store, Seed: fakeSessionJSON(), Cfg: h.cfg, Push: h.dial})
 	}()
 }
 

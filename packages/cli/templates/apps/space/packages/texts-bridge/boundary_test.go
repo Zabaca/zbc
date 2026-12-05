@@ -255,7 +255,7 @@ func TestTheWritesAreReachedOnlyWhereTheyAreMeant(t *testing.T) {
 	if strings.Count(reads, ".phone.MarkChatRead(") != 1 || !strings.Contains(functionsOf(reads)["func (b *bridge) doRead(ctx context.Context, o wireOwed)"], "b.phone.MarkChatRead(") {
 		t.Error("the bridge must ask the phone to mark a chat read from one place, doRead")
 	}
-	if !strings.Contains(functionsOf(comments.ReplaceAllString(source(t, "bridge.go"), ""))["func (b *bridge) queueOwed(owed []wireOwed)"], "b.cfg.Reads") {
+	if !strings.Contains(functionsOf(comments.ReplaceAllString(source(t, "bridge.go"), ""))["func (b *bridge) queueOwed(owed []wireOwed) (acted bool)"], "b.cfg.Reads") {
 		t.Error("a read mark is queued only for a bridge whose read marks are on (Config.Reads)")
 	}
 	for _, f := range goSources(t) {
@@ -286,6 +286,56 @@ func TestTheDoorSendsOnlyToItsOwnAddressAndFollowsNoRedirect(t *testing.T) {
 	}
 	if !strings.Contains(src, "http.ErrUseLastResponse") {
 		t.Error("door.go must not follow a redirect: the service token must go nowhere else")
+	}
+}
+
+// The held connection: door.go makes it, to the door's own address, with no redirect followed and nothing but the token's two headers; push.go imports no network package and nothing of the phone, and
+// reads a frame for one word.
+func TestTheHeldConnectionIsMadeOnlyByTheDoorToItsOwnAddressWithNothingButTheToken(t *testing.T) {
+	src := source(t, "door.go")
+	code := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAllString(src, "")
+	if strings.Count(code, ".DialContext(") != 1 || !strings.Contains(code, `"/api/socket"`) {
+		t.Error("door.go must make its one socket to <door url>/api/socket")
+	}
+	if strings.Count(code, "header.Set(") != 2 || !strings.Contains(code, `"CF-Access-Client-Id"`) || !strings.Contains(code, `"CF-Access-Client-Secret"`) {
+		t.Error("door.go must send the socket's upgrade only the service token's two headers")
+	}
+	for _, other := range goSources(t) {
+		if other != "door.go" && strings.Contains(source(t, other), `"/api/socket"`) {
+			t.Errorf("%s names the space's socket; only door.go may make it", other)
+		}
+	}
+	if !strings.Contains(code, "CheckRedirect") && !strings.Contains(code, "resp.StatusCode") {
+		t.Error("door.go must not follow a redirect to make the socket")
+	}
+}
+
+func TestThePushFileImportsNoNetworkPackageAndNothingOfThePhone(t *testing.T) {
+	src := source(t, "push.go")
+	imports := regexp.MustCompile(`(?s)import \((.*?)\)`).FindStringSubmatch(src)
+	if imports == nil {
+		t.Fatal("push.go has no import block")
+	}
+	for _, line := range strings.Split(imports[1], "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		switch line {
+		case `"context"`, `"encoding/json"`, `"sync"`, `"sync/atomic"`, `"time"`:
+		default:
+			t.Errorf("push.go imports %s; it is given a way to dial and imports nothing that reaches a network or the phone", line)
+		}
+	}
+	code := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAllString(src, "")
+	for _, word := range []string{"Phone", "gmproto", "http", "websocket"} {
+		if strings.Contains(code, word) {
+			t.Errorf("push.go mentions %s", word)
+		}
+	}
+	// a frame is read for its one word, `t`
+	if strings.Count(code, "json.Unmarshal(") != 1 || !strings.Contains(code, `json:"t"`) {
+		t.Error("push.go must read a frame for one word")
 	}
 }
 

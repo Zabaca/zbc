@@ -71,32 +71,34 @@ func (b *bridge) rememberFile(chatID, id string, f *FileInfo) {
 }
 
 // queueMedia takes a file the space asked for. The space offers each until it is kept, so one already queued or being copied is not queued again.
-func (b *bridge) queueMedia(o wireOwed) {
+func (b *bridge) queueMedia(o wireOwed) bool {
 	if o.ChatID == "" || o.ID == "" || !copiedKind(o.MediaKind) {
-		return // an offer the bridge cannot read is ignored and never reported
+		return false // an offer the bridge cannot read is ignored and never reported
 	}
 	key := fileKey(o.ChatID, o.ID)
 	b.mu.Lock()
 	if b.mediaBusy[key] || b.now().Before(b.mediaRetry[key]) {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	b.mediaBusy[key] = true
 	b.mu.Unlock()
 	select {
 	case b.mediaQ <- o:
+		return true
 	default:
 		// a queue that is full: the next heartbeat offers it again
 		b.mu.Lock()
 		delete(b.mediaBusy, key)
 		b.mu.Unlock()
+		return false
 	}
 }
 
 // queueMediaRead takes the chats the space asked to be read again for their files.
-func (b *bridge) queueMediaRead(ids []string) {
+func (b *bridge) queueMediaRead(ids []string) (acted bool) {
 	if !b.cfg.Media {
-		return
+		return false
 	}
 	for _, id := range ids {
 		if !idOK(id) {
@@ -113,12 +115,14 @@ func (b *bridge) queueMediaRead(ids []string) {
 		}
 		select {
 		case b.mediaReadQ <- id:
+			acted = true
 		default:
 			b.mu.Lock()
 			delete(b.mediaReading, id)
 			b.mu.Unlock()
 		}
 	}
+	return acted
 }
 
 // mediaWorker copies the files the space asked for and reads the chats it named, one thing at a time, so at most one file is in memory.
@@ -133,11 +137,13 @@ func (b *bridge) mediaWorker(ctx context.Context) {
 			delete(b.mediaBusy, fileKey(o.ChatID, o.ID))
 			b.mu.Unlock()
 			b.flushOutcomes(ctx)
+			b.pushAgain() // a file copied (nothing to report: the space stops offering it) is the space's cue that more may be waiting
 		case id := <-b.mediaReadQ:
 			b.readForFiles(ctx, id)
 			b.mu.Lock()
 			delete(b.mediaReading, id)
 			b.mu.Unlock()
+			b.pushAgain()
 		}
 	}
 }
@@ -174,8 +180,14 @@ func (b *bridge) doMedia(ctx context.Context, o wireOwed) {
 	file, err := b.fileHandle(ctx, o.ChatID, o.ID)
 	switch {
 	case err == nil:
-	case ctx.Err() != nil, errors.Is(err, errPhoneSilent):
-		return // the phone did not answer: it is asked again
+	case ctx.Err() != nil:
+		return
+	case errors.Is(err, errPhoneSilent):
+		// the phone did not answer: it is asked again, but not at once and not at every ask (no try is used up): a phone that is off all night is not asked for this file more than once in SyncRetry
+		b.mu.Lock()
+		b.mediaRetry[fileKey(o.ChatID, o.ID)] = b.now().Add(b.cfg.SyncRetry)
+		b.mu.Unlock()
+		return
 	case errors.Is(err, errFileGone):
 		b.refuseMedia(o, "gone")
 		return

@@ -5,6 +5,7 @@
 import { EXIT, exitCodeFor, realClock, runBridge } from './bridge'
 import { readConfig } from './config'
 import { gramjsPort } from './gramjs'
+import { socketUrl, startPush } from './push'
 import { spaceClient } from './space'
 import { runSync } from './sync'
 
@@ -40,7 +41,21 @@ const result = await runBridge({
   ...(space && {
     sync: (ctx: { account: string; signal: AbortSignal }) => {
       account = ctx.account
-      return runSync({ tg, state: () => tg.state(), space, account: ctx.account, clock: realClock, log, signal: ctx.signal, workEveryMs: config.workEveryMs })
+      // The held connection the space nudges the bridge on (src/push.ts); without it, or where the space has no socket path yet, the bridge asks every few seconds as it always did.
+      const push =
+        config.door && config.push
+          ? startPush({
+              url: socketUrl(config.door.base),
+              headers: { 'cf-access-client-id': config.door.clientId, 'cf-access-client-secret': config.door.clientSecret },
+              clock: realClock,
+              log,
+              signal: ctx.signal,
+              netMs: config.netMs,
+              pollMs: config.workEveryMs,
+            })
+          : undefined
+      if (!push) log('the held connection is off (TELEGRAM_PUSH=off): asking the space every few seconds')
+      return runSync({ tg, state: () => tg.state(), space, account: ctx.account, clock: realClock, log, signal: ctx.signal, workEveryMs: config.workEveryMs, ...(push && { push }) })
     },
   }),
 }).then(

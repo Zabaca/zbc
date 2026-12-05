@@ -21,9 +21,9 @@ import (
 
 // queueRead takes a read mark the space offered. The space offers each every heartbeat until it hears what became of it, so one queued or being made, one whose outcome is waiting to
 // be told, and one the phone did not answer a moment ago are not queued again.
-func (b *bridge) queueRead(o wireOwed) {
+func (b *bridge) queueRead(o wireOwed) bool {
 	if o.ChatID == "" || o.UpTo == "" {
-		return
+		return false
 	}
 	key := o.ChatID + ":" + o.UpTo
 	b.mu.Lock()
@@ -44,16 +44,18 @@ func (b *bridge) queueRead(o wireOwed) {
 	}
 	if b.readBusy[key] || answered || waiting {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	b.readBusy[key] = true
 	b.mu.Unlock()
 	select {
 	case b.readQ <- o:
+		return true
 	default:
 		b.mu.Lock()
 		delete(b.readBusy, key)
 		b.mu.Unlock()
+		return false
 	}
 }
 
@@ -105,6 +107,15 @@ func (b *bridge) doRead(ctx context.Context, o wireOwed) {
 		b.mu.Unlock()
 		b.count("read marks not answered (tried again while offered)", 1)
 		b.out.Errorf("a read mark was not answered (%s)\n", b.out.Say(err))
+		// The retry is due after ReadRetry, and the space's offer of the mark is what brings it back: with a held connection the next ask may be a minute away, past ReadMaxWait, so the bridge asks when the retry
+		// comes due (and with none the heartbeat's own pace does).
+		if b.push != nil {
+			go func() {
+				if sleepCtx(ctx, b.cfg.ReadRetry) {
+					b.push.again()
+				}
+			}()
+		}
 	}
 	// The space drops a mark two minutes after the owner opened the chat: one that waited here longer than ReadMaxWait (the phone was not answering, or other marks were ahead of it) is
 	// refused, so nothing is marked after the space has written that it expired. Nothing was marked.
@@ -162,6 +173,7 @@ func (b *bridge) notePhoneReads(chats []Chat) {
 	if !b.cfg.Reads {
 		return
 	}
+	told := false
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range chats {
@@ -170,6 +182,10 @@ func (b *bridge) notePhoneReads(chats []Chat) {
 			continue
 		}
 		b.phoneReads[c.ID] = last
+		told = true
+	}
+	if told {
+		b.reportSoon()
 	}
 }
 
@@ -179,6 +195,8 @@ func (b *bridge) flushPhoneReads(ctx context.Context) {
 	if !b.cfg.Reads {
 		return
 	}
+	b.flushMu.Lock()
+	defer b.flushMu.Unlock()
 	b.mu.Lock()
 	var reads []wireRead
 	sent := map[string]time.Time{}

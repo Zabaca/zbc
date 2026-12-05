@@ -11,11 +11,16 @@
 // Worker reaches it (it is not bound to any other). The socket CLOSES WHEN THE SIGN-IN ENDS: the alarm cuts off every socket whose assertion's expiry has passed (`LIVE_CLOSE_SIGNED_OUT`), and a frame from a page whose
 // sign-in has ended is answered the same way.
 //
+// BRIDGES' SOCKETS sit here too, and never hear a page's frame (nor a page a bridge's): the Telegram bridge and the texts bridge each hold ONE, opened on their own door and handed here by the inbox's router with the
+// bridge's name and the end of the service token's assertion (the space's ADR 0019, amended). When the inbox has stored work a bridge is owed it calls `nudge(machine)` after the write, and the bridge's socket is sent one
+// frame with nothing in it; the bridge then asks for its work exactly as it always did. A quiet bridge costs nothing: it hibernates like a page, and its keep-alive ping is answered by the runtime. A new socket of a
+// bridge closes that bridge's older ones (a bridge runs in one place).
+//
 // Channel guests are not here: they keep their own connection on meet's workspace object, unchanged.
 
 import { DurableObject } from 'cloudflare:workers'
-import { LIVE_CLOSE_SIGNED_OUT, liveFrame, parseLiveMessage } from '@space/workspace'
-import { type LiveAttachment, attachmentOf, audience, nextExpiry, peopleOpen, signInEnded } from './live-sockets'
+import { isLiveMachine, LIVE_CLOSE_SIGNED_OUT, liveFrame, machineFrame, parseLiveMessage } from '@space/workspace'
+import { type Attached, attachmentOf, audience, isMachine, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded } from './live-sockets'
 
 export class LiveDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
@@ -24,16 +29,21 @@ export class LiveDO extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
   }
 
-  /** The Worker's upgrade request for a page whose sign-in it has checked (src/app.ts, `LIVE_SOCKET_PATH`). */
+  /**
+   * The Worker's upgrade request for a page whose sign-in it has checked (src/app.ts, `LIVE_SOCKET_PATH`), or for a bridge whose token the space's door has checked (the inbox's router, `MACHINE_SOCKET_PATH` under the
+   * bridge's door). A request that names both a person and a bridge is a page's: the headers a bridge's request carries are the door's alone, set after its check, and a page's request carries the person's.
+   */
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('A socket upgrade is needed.', { status: 426 })
-    const who = attachmentOf(request.headers)
+    const who: Attached | null = attachmentOf(request.headers) ?? machineAttachmentOf(request.headers)
     if (!who) return new Response('Bad request.', { status: 400 })
     // A sign-in that has already ended opens nothing: the alarm only waits for sign-ins that have not.
     if (signInEnded(who, Date.now())) return new Response('Your sign-in ended.', { status: 401 })
+    // A bridge runs in one place: its earlier sockets (one that died without saying so) are let go for the new one.
+    if (isMachine(who)) for (const old of machinesOf(this.sockets(), who.machine, Date.now())) this.cut(old.socket, 1000, 'Replaced by a newer connection.')
     const { 0: client, 1: server } = new WebSocketPair()
     this.ctx.acceptWebSocket(server)
-    server.serializeAttachment(who satisfies LiveAttachment)
+    server.serializeAttachment(who)
     await this.scheduleExpiry()
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -58,6 +68,25 @@ export class LiveDO extends DurableObject {
     return told
   }
 
+  /**
+   * The inbox has stored work a bridge is owed (an RPC method, like `tell`): the bridge's socket is sent one frame with nothing in it, and the answer is how many sockets were sent it. The name is read as untrusted.
+   * It never throws: the inbox does not wait on it, and a nudge nobody hears costs the bridge a late ask (it asks on its own every minute, and every few seconds while its socket is down).
+   */
+  nudge(raw: unknown): number {
+    if (!isLiveMachine(raw)) return 0
+    const frame = machineFrame()
+    let told = 0
+    for (const ws of machinesOf(this.sockets(), raw, Date.now())) {
+      try {
+        ws.socket.send(frame)
+        told++
+      } catch {
+        // Closing or closed: the bridge asks again when it reconnects.
+      }
+    }
+    return told
+  }
+
   /** The people with the space open right now, by sign-in address: what meet's nudge rule asks, so a direct message does not become an email while its reader is on any tab. */
   openPeople(): string[] {
     return peopleOpen(this.sockets(), Date.now())
@@ -65,7 +94,7 @@ export class LiveDO extends DurableObject {
 
   // A page sends only its ping, which the runtime answers by itself. Anything that does reach here is a page that may have outlived its sign-in: that is all this checks.
   webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): void {
-    if (signInEnded(ws.deserializeAttachment() as LiveAttachment, Date.now())) this.cut(ws)
+    if (signInEnded(ws.deserializeAttachment() as Attached, Date.now())) this.cut(ws)
   }
 
   webSocketClose(ws: WebSocket, code: number, reason: string): void {
@@ -87,20 +116,20 @@ export class LiveDO extends DurableObject {
   /** The alarm: cut off the sockets whose sign-in has ended, and set it again for the next one. */
   async alarm(): Promise<void> {
     const now = Date.now()
-    for (const { socket, ...a } of this.sockets()) if (signInEnded(a, now)) this.cut(socket)
+    for (const { socket, ...a } of this.sockets()) if (signInEnded(a as Attached, now)) this.cut(socket)
     await this.scheduleExpiry()
   }
 
-  private cut(ws: WebSocket): void {
+  private cut(ws: WebSocket, code: number = LIVE_CLOSE_SIGNED_OUT, reason = 'Your sign-in ended.'): void {
     try {
-      ws.close(LIVE_CLOSE_SIGNED_OUT, 'Your sign-in ended.')
+      ws.close(code, reason)
     } catch {
       // Already closing.
     }
   }
 
-  private sockets(): (LiveAttachment & { socket: WebSocket })[] {
-    return this.ctx.getWebSockets().map((socket) => ({ ...(socket.deserializeAttachment() as LiveAttachment), socket }))
+  private sockets(): (Attached & { socket: WebSocket })[] {
+    return this.ctx.getWebSockets().map((socket) => ({ ...(socket.deserializeAttachment() as Attached), socket }))
   }
 
   private async scheduleExpiry(): Promise<void> {

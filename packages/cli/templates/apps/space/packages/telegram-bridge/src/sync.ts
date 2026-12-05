@@ -69,10 +69,14 @@ import type { Clock } from './bridge'
 import { personChat } from './mapping'
 import type { Position } from './port'
 import { LoginEndedError } from './port'
+import type { AskReason, Push } from './push'
 import { Permanent, Retryable, type SpacePort } from './space'
 import type { Change, PortChat, PortMessage, PortRead, SentMessage, SyncPort, UploadedPicture } from './sync-port'
 
 export const FILL_DAYS = 30
+
+/** How often the bridge says how many times it asked the space, and why. */
+const ASKS_LOGGED_EVERY_MS = 10 * 60_000
 
 export interface SyncOptions {
   tg: SyncPort
@@ -84,8 +88,10 @@ export interface SyncOptions {
   clock: Clock
   log: (line: string) => void
   signal: AbortSignal
-  /** How often the space is asked for work, which is the heartbeat. Three seconds is the planner's pick. */
+  /** How often the space is asked for work, which is the heartbeat. Three seconds is the planner's pick. With a held connection (`push`) this is only the pace while the connection is down and after an answer that held work. */
   workEveryMs?: number
+  /** The bridge's held connection to the space (src/push.ts): when it is there, the space says when to ask, and the bridge asks on its own once a minute. Absent (the switch is off), the bridge asks every `workEveryMs`. */
+  push?: Push
   /** Backoff while the space does not answer. */
   retryMinMs?: number
   retryMaxMs?: number
@@ -665,31 +671,65 @@ export async function runSync(o: SyncOptions): Promise<void> {
   }
 
   /**
-   * The heartbeat: the space is asked for work every few seconds, and does what it owes Telegram: read marks (the owner opened the chat in the space and saw up to message N)
-   * and sends. The outcomes are reported afterwards, and a space that does not take them only means the work is offered again (a read mark twice is a read mark once).
+   * The heartbeat: the space is asked for work, and does what it owes Telegram: read marks (the owner opened the chat in the space and saw up to message N), sends, files and chats to read for them. The outcomes are
+   * reported afterwards, and a space that does not take them only means the work is offered again (a read mark twice is a read mark once).
+   *
+   * WHEN it asks is the held connection's to say (src/push.ts): on the space's nudge, at once on every connection, once a minute while the connection is up, and every `workEveryMs` while it is down or when there is none
+   * (an older space, or the switch off), which is the old heartbeat unchanged. An answer that gave the bridge new work to do (a read mark or a send it began, a file or a chat to read that it did not hold) is followed by another ask at the old pace, and so is a taken outcome (`push.again`), so a drain that goes a few chats at a time goes at the pace it always did, while an answer that only offers again what the bridge holds (a file being downloaded) is followed by the minute;
+   * a space that did not answer is asked again at that pace too. Every ask is counted by reason, and the counts are logged every ten minutes and when the bridge stops: numbers, never what a message said.
    */
   async function heartbeat(): Promise<void> {
-    while (!signal.aborted) {
-      await clock.sleep(workEveryMs, signal)
-      if (signal.aborted) return
-      try {
-        const asked = clock.now()
-        const work = await space.work(o.account)
-        noteMedia(work.owed ?? [])
-        noteReread(work.mediaRead ?? [])
-        const outcomes: TelegramOutcome[] = []
-        try {
-          await doOwed(work.owed ?? [], outcomes, asked)
-        } catch (e) {
-          // A send that was not answered ends the process; what was done before it is still told to the space (best effort: a repeat is harmless).
-          if (e instanceof SendUnanswered && outcomes.length > 0) await space.outcomes(o.account, outcomes).catch(() => undefined)
-          throw e
+    const asks: Partial<Record<AskReason, number>> = {}
+    let countedFrom = clock.now()
+    const sayAsks = () => {
+      const counts = Object.entries(asks)
+        .map(([reason, n]) => `${reason}=${n}`)
+        .join(' ')
+      if (counts !== '') log(`asks of the space since ${new Date(countedFrom).toISOString().slice(11, 19)}: ${counts}`)
+      for (const k of Object.keys(asks)) delete asks[k as AskReason]
+      countedFrom = clock.now()
+    }
+    let more = false
+    try {
+      while (!signal.aborted) {
+        let reason: AskReason
+        if (o.push) {
+          const next = await o.push.next(more)
+          if (next === 'stop') return
+          reason = next
+        } else {
+          await clock.sleep(workEveryMs, signal)
+          if (signal.aborted) return
+          reason = 'poll'
         }
-        if (outcomes.length > 0) await space.outcomes(o.account, outcomes)
-      } catch (e) {
-        if (!(e instanceof Retryable)) throw e
-        log(`${e.message}`)
+        asks[reason] = (asks[reason] ?? 0) + 1
+        if (clock.now() - countedFrom >= ASKS_LOGGED_EVERY_MS) sayAsks()
+        try {
+          const asked = clock.now()
+          const work = await space.work(o.account)
+          // The next ask comes at the old pace only if this answer gave the bridge something to DO: a file or a chat to read that it did not already hold, or a read mark or a send it began. An answer that offers again what it
+          // holds (a file being downloaded, a chat being read) is followed by the minute's net; what the bridge finishes asks again once (`push.again`).
+          const newFiles = noteMedia(work.owed ?? [])
+          const newReads = noteReread(work.mediaRead ?? [])
+          const outcomes: TelegramOutcome[] = []
+          try {
+            const attempted = await doOwed(work.owed ?? [], outcomes, asked)
+            more = newFiles || newReads || attempted > 0
+          } catch (e) {
+            // A send that was not answered ends the process; what was done before it is still told to the space (best effort: a repeat is harmless).
+            if (e instanceof SendUnanswered && outcomes.length > 0) await space.outcomes(o.account, outcomes).catch(() => undefined)
+            throw e
+          }
+          if (outcomes.length > 0) await space.outcomes(o.account, outcomes)
+        } catch (e) {
+          if (!(e instanceof Retryable)) throw e
+          // The space did not answer: asked again at the old pace, not after a minute of waiting for a nudge it may not have been able to send.
+          more = true
+          log(`${e.message}`)
+        }
       }
+    } finally {
+      sayAsks()
     }
   }
 
@@ -720,7 +760,8 @@ export async function runSync(o: SyncOptions): Promise<void> {
    * minutes and then no more): the bridge never decides for itself to send again, and it never reports an outcome it does not know. An answer Telegram will not change is reported as a failure and
    * the draft goes back to the owner; anything else is left unreported.
    */
-  async function doOwed(owed: readonly TelegramOwed[], outcomes: TelegramOutcome[], asked: number): Promise<void> {
+  async function doOwed(owed: readonly TelegramOwed[], outcomes: TelegramOutcome[], asked: number): Promise<number> {
+    let attempted = 0
     const keyOf = (i: { chatId: string; upTo: number }): string => `${i.chatId}:${i.upTo}`
     // A try is counted for a mark as long as the space still owes that very mark; one it replaced with a newer mark, or settled, is forgotten.
     const owedNow = new Set(owed.flatMap((i) => (i.kind === 'read' ? [keyOf(i)] : [])))
@@ -757,6 +798,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
           log('send: its offer ran out while the sends ahead of it were done; not sent')
           continue
         }
+        attempted++
         await doSend(item, outcomes, chatFor, queuePosition)
         continue
       }
@@ -765,6 +807,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
         markTries.delete(key)
         outcomes.push({ kind: 'read', chatId: item.chatId, upTo: item.upTo, ok: false, reason })
       }
+      attempted++
       if (!carried(item.chatId)) {
         failed('NOT_CARRIED')
         continue
@@ -792,6 +835,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
         }
       }
     }
+    return attempted
   }
 
 
@@ -813,18 +857,21 @@ export async function runSync(o: SyncOptions): Promise<void> {
   let wakeMedia: (() => void) | null = null
 
   /** Note what the space offers for download: queue what is new, and forget the tries and the done marks of what it no longer offers. */
-  function noteMedia(owed: readonly TelegramOwed[]): void {
+  function noteMedia(owed: readonly TelegramOwed[]): boolean {
     const items = owed.filter((i): i is MediaItem => i.kind === 'media')
     const offered = new Set(items.map(mediaKey))
     for (const key of [...mediaTries.keys()]) if (!offered.has(key)) mediaTries.delete(key)
     for (const [key, at] of [...mediaDone]) if (clock.now() - at > MEDIA_DONE_REMEMBERED_MS) mediaDone.delete(key)
+    let queued = false
     for (const item of items) {
       const key = mediaKey(item)
       if (mediaKnown.has(key) || mediaDone.has(key)) continue
       mediaKnown.add(key)
       mediaQueue.push(item)
+      queued = true
     }
     if (mediaQueue.length > 0) wakeMedia?.()
+    return queued
   }
 
   // ─── the files of messages the space stored before it knew they had any ─────
@@ -846,13 +893,16 @@ export async function runSync(o: SyncOptions): Promise<void> {
   const REREAD_ATTEMPTS = 5
   const REREAD_TIMEOUT_MS = 120_000
 
-  function noteReread(chatIds: readonly string[]): void {
+  function noteReread(chatIds: readonly string[]): boolean {
+    let queued = false
     for (const id of chatIds) {
       if (rereadKnown.has(id) || rereadSettled.has(id)) continue
       rereadKnown.add(id)
       rereadQueue.push(id)
+      queued = true
     }
     if (rereadQueue.length > 0) wakeMedia?.()
+    return queued
   }
 
   async function doReread(chatId: string): Promise<void> {
@@ -954,6 +1004,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
         } finally {
           rereadKnown.delete(reread)
         }
+        o.push?.again()
         continue
       }
       const item = mediaQueue.shift()
@@ -975,6 +1026,7 @@ export async function runSync(o: SyncOptions): Promise<void> {
       } finally {
         mediaKnown.delete(mediaKey(item))
       }
+      o.push?.again()
     }
   }
 

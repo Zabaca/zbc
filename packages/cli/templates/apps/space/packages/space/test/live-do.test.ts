@@ -2,8 +2,8 @@
 // space open, and that the socket closes when the person's sign-in ends. `cloudflare:workers` and the socket pair exist only in the Workers runtime, so they are stood in for (as worker-exports.test.ts does).
 // That a real page's real socket reaches this object through the Worker is a live check after a deploy.
 import { beforeAll, describe, expect, mock, test } from 'bun:test'
-import { EVERYONE, LIVE_CLOSE_SIGNED_OUT } from '@space/workspace'
-import { type LiveAttachment, attachmentOf, audience, nextExpiry, peopleOpen, signInEnded } from '../src/live-sockets'
+import { EVERYONE, LIVE_CLOSE_SIGNED_OUT, machineFrame } from '@space/workspace'
+import { type Attached, type LiveAttachment, type MachineAttachment, attachmentOf, audience, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded } from '../src/live-sockets'
 
 mock.module('cloudflare:workers', () => ({
   DurableObject: class {
@@ -29,7 +29,7 @@ const ANA = 'ana@northfield.example'
 class FakeSocket {
   sent: string[] = []
   closed: { code: number; reason: string } | null = null
-  constructor(private attachment: LiveAttachment) {}
+  constructor(private attachment: Attached) {}
   deserializeAttachment() {
     return this.attachment
   }
@@ -45,6 +45,7 @@ class FakeSocket {
 type LiveObject = {
   fetch(request: Request): Promise<Response>
   tell(raw: unknown): number
+  nudge(raw: unknown): number
   openPeople(): string[]
   webSocketMessage(ws: unknown, message: string): void
   alarm(): Promise<void>
@@ -163,6 +164,88 @@ describe('the object', () => {
     expect((await object.fetch(noHeaders)).status).toBe(400)
     // A sign-in that has already ended opens nothing (the alarm only waits for ones that have not).
     const ended = new Request('https://space.northfield.example/api/live', { headers: { upgrade: 'websocket', 'x-live-person': TESSA, 'x-live-ends': String(Date.now() - 1000) } })
+    expect((await object.fetch(ended)).status).toBe(401)
+  })
+})
+
+describe('a bridge’s socket', () => {
+  const m = (machine: 'telegram' | 'texts', endsAt: number): MachineAttachment => ({ machine, endsAt })
+
+  test('the Worker’s two headers make a bridge’s attachment; a page’s headers make a page’s, and a request with both or neither makes none', () => {
+    const h = (o: Record<string, string>) => new Headers(o)
+    expect(machineAttachmentOf(h({ 'x-live-machine': 'telegram', 'x-live-ends': String(NOW) }))).toEqual({ machine: 'telegram', endsAt: NOW })
+    for (const bad of [{} as Record<string, string>, { 'x-live-machine': 'telegram' }, { 'x-live-machine': 'mail', 'x-live-ends': String(NOW) }, { 'x-live-machine': 'texts', 'x-live-ends': 'soon' }, { 'x-live-machine': 'texts', 'x-live-ends': '0' }]) {
+      expect([bad, machineAttachmentOf(h(bad))]).toEqual([bad, null])
+    }
+    // A header a page could send cannot make a page into a bridge, nor a bridge's request into a page.
+    expect(attachmentOf(h({ 'x-live-machine': 'telegram', 'x-live-ends': String(NOW) }))).toBeNull()
+    expect(machineAttachmentOf(h({ 'x-live-person': TESSA, 'x-live-ends': String(NOW) }))).toBeNull()
+  })
+
+  test('a page’s message never reaches a bridge, and the people open are pages only', () => {
+    const open: Attached[] = [{ person: TESSA, endsAt: NOW + HOUR }, m('telegram', NOW + HOUR), m('texts', NOW + HOUR)]
+    expect(audience(open, { part: 'mail', people: [TESSA] }, NOW)).toEqual([{ person: TESSA, endsAt: NOW + HOUR }])
+    expect(audience(open, { part: 'calls', people: EVERYONE }, NOW)).toHaveLength(1)
+    expect(peopleOpen(open, NOW)).toEqual([TESSA])
+  })
+
+  test('a nudge reaches the sockets of that bridge only, and not one whose sign-in has ended', () => {
+    const open: Attached[] = [{ person: TESSA, endsAt: NOW + HOUR }, m('telegram', NOW + HOUR), m('texts', NOW + HOUR), m('telegram', NOW - 1)]
+    expect(machinesOf(open, 'telegram', NOW)).toEqual([m('telegram', NOW + HOUR)])
+    expect(machinesOf(open, 'texts', NOW)).toEqual([m('texts', NOW + HOUR)])
+  })
+
+  test('a bridge’s sign-in is waited for by the same alarm as a page’s', () => {
+    expect(nextExpiry([{ person: TESSA, endsAt: NOW + 2 * HOUR }, m('texts', NOW + HOUR)], NOW)).toBe(NOW + HOUR)
+    expect(signInEnded(m('texts', NOW), NOW)).toBe(true)
+  })
+
+  test('a nudge sends the named bridge one frame with nothing in it, and a page nothing', () => {
+    const page = new FakeSocket({ person: TESSA, endsAt: Date.now() + HOUR })
+    const telegram = new FakeSocket(m('telegram', Date.now() + HOUR))
+    const texts = new FakeSocket(m('texts', Date.now() + HOUR))
+    const { object } = made([page, telegram, texts])
+    expect(object.nudge('telegram')).toBe(1)
+    expect(telegram.sent).toEqual([machineFrame()])
+    expect(texts.sent).toEqual([])
+    expect(page.sent).toEqual([])
+    expect(object.nudge('texts')).toBe(1)
+    expect(texts.sent).toEqual([machineFrame()])
+  })
+
+  test('a page’s message does not reach a bridge’s socket through tell either', () => {
+    const page = new FakeSocket({ person: TESSA, endsAt: Date.now() + HOUR })
+    const telegram = new FakeSocket(m('telegram', Date.now() + HOUR))
+    const { object } = made([page, telegram])
+    expect(object.tell({ part: 'mail', people: EVERYONE })).toBe(1)
+    expect(telegram.sent).toEqual([])
+  })
+
+  test('a nudge that is not a bridge’s name tells no one and never throws; a closing socket does not stop the other', () => {
+    const telegram = new FakeSocket(m('telegram', Date.now() + HOUR))
+    const { object } = made([telegram])
+    for (const bad of [null, 'mail', 7, {}, 'Telegram']) expect(object.nudge(bad)).toBe(0)
+    expect(telegram.sent).toEqual([])
+    const closing = new FakeSocket(m('telegram', Date.now() + HOUR))
+    closing.closed = { code: 1000, reason: 'bye' }
+    const open = new FakeSocket(m('telegram', Date.now() + HOUR))
+    expect(made([closing, open]).object.nudge('telegram')).toBe(1)
+  })
+
+  test('a bridge’s socket closes when its sign-in ends, as a page’s does, and the others stay', async () => {
+    const ended = new FakeSocket(m('telegram', Date.now() - 1))
+    const live = new FakeSocket(m('texts', Date.now() + HOUR))
+    await made([ended, live]).object.alarm()
+    expect(ended.closed).toEqual({ code: LIVE_CLOSE_SIGNED_OUT, reason: 'Your sign-in ended.' })
+    expect(live.closed).toBeNull()
+  })
+
+  test('a request for a bridge’s socket that is not an upgrade, has no headers, or whose sign-in has ended is refused', async () => {
+    const { object } = made([])
+    const url = 'https://space.northfield.example/agent/telegram/api/socket'
+    expect((await object.fetch(new Request(url))).status).toBe(426)
+    expect((await object.fetch(new Request(url, { headers: { upgrade: 'websocket' } }))).status).toBe(400)
+    const ended = new Request(url, { headers: { upgrade: 'websocket', 'x-live-machine': 'telegram', 'x-live-ends': String(Date.now() - 1000) } })
     expect((await object.fetch(ended)).status).toBe(401)
   })
 })

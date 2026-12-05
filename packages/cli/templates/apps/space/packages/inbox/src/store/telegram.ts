@@ -108,6 +108,9 @@ import { CHANGED_SINCE_SHOWN, fail, jsonArray, ok, PENDING, type Result, text, t
 /** How often the bridge's work requests may write the "checked in" stamp: at most once a minute. */
 export const CHECK_IN_EVERY_MS = 60_000
 
+/** How often the alarm looks at the files a bridge is still owed, to give up on the ones asked for a week ago (`nextBridgeTimerAt`). */
+export const BRIDGE_FILES_LOOKED_AT_MS = 6 * 60 * 60_000
+
 /** The `setting` rows that say a basic group has been read back 30 days (`TelegramPush.backRead`): no table and no column, so no migration. */
 export const BACK_READ_PREFIX = 'telegram-back-read:'
 
@@ -804,6 +807,8 @@ export class TelegramStore extends ArrivalStore {
         chat.id,
         chat.kind,
       )
+      // A chat with no conversation yet is a chat to read for its files: the bridge is asked for it (`chatsToReadForFiles`).
+      this.oweBridge('telegram')
     }
     this.sql.exec(
       `INSERT OR IGNORE INTO participant (conversation_id, identity_id, role) VALUES (?1, ?2, 'from')`,
@@ -1177,7 +1182,7 @@ export class TelegramStore extends ArrivalStore {
     at: string,
   ): void {
     const big = kind === 'video' && size !== undefined && size > TELEGRAM_SMALL_FILE_MAX_BYTES
-    this.sql.exec(
+    const row = this.sql.exec(
       `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
        ON CONFLICT(key) DO NOTHING`,
       `${MEDIA_OWED_PREFIX}${messageId}`,
@@ -1185,6 +1190,7 @@ export class TelegramStore extends ArrivalStore {
       at,
       TELEGRAM_ACTOR,
     )
+    if (row.rowsWritten > 0) this.oweBridge('telegram')
   }
 
   /**
@@ -1395,6 +1401,7 @@ export class TelegramStore extends ArrivalStore {
       this.now(),
       actor,
     )
+    this.oweBridge('telegram')
   }
 
   /** What the space owes Telegram now: sends first (the person is waiting on them), then read marks, each oldest first. A work request offers it until an outcome settles it. */
@@ -1694,6 +1701,7 @@ export class TelegramStore extends ArrivalStore {
       by,
     )
     this.sql.exec(`DELETE FROM setting WHERE key = ?1`, `${SEND_FAILED_PREFIX}${messageId}`)
+    this.oweBridge('telegram')
   }
 
   /** The sends to offer now. The first offer is stamped, which starts the time a repeat is safe for; one past that time is no longer offered (its outcome is unknown). */
@@ -1997,6 +2005,52 @@ export class TelegramStore extends ArrivalStore {
       if (draft?.status !== 'sending') continue
       this.returnSendToDraft(draft, owed, SEND_NOT_OFFERED_NOTE, 'the bridge was not running', false)
     }
+  }
+
+  // ─── the timers that no longer ride on the bridge's asking ──────────────
+
+  /**
+   * What the bridges' work requests used to do on every ask, now also done by the object's one alarm (`expireBridgeTimers`), at the time each comes due: the sends the bridge was never offered go back to drafts after
+   * five minutes, and the files asked for and not got in a week are given up on (texts add the read marks dropped after two minutes). Pushed bridges ask once a minute, so a timer that waited for an ask would be late by a
+   * minute and never run at all for a bridge that is down. Run in one transaction; the asks still run each of them too, so an older or socketless bridge sees what it always saw.
+   */
+  expireBridgeTimers(): void {
+    this.ports.transaction(() => this.runBridgeTimers(this.ports.now()))
+  }
+
+  /** The timers of Telegram's side; the texts side adds its own. */
+  protected runBridgeTimers(now: Date): void {
+    this.expireUnofferedSends()
+    this.expireOwedMedia(now)
+  }
+
+  /**
+   * When the earliest of the timers above next comes due (milliseconds since the epoch), or null when none is running, for the alarm to be set to no later than it (`armAlarm`, and `armNoLater` after a call that owed
+   * the bridge something). It mirrors what `runBridgeTimers` would do, so an alarm that fires for it always finds it due: a row whose draft is not waiting on a send is never counted (the run leaves it be, and it
+   * must not keep the alarm coming back), and one already past its time is counted at its time, which has passed. The files owed are counted at most every `BRIDGE_FILES_LOOKED_AT_MS` and not at their week's end: the
+   * oldest of many rows is not found without reading them all, and a file given up on a few hours late is the same to the person.
+   */
+  nextBridgeTimerAt(): number | null {
+    const times = this.bridgeTimerTimes()
+    return times.length === 0 ? null : Math.min(...times)
+  }
+
+  protected bridgeTimerTimes(): number[] {
+    const out: number[] = []
+    for (const r of this.sql
+      .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SEND_OWED_PREFIX))
+      .toArray()) {
+      const owed = parseOwedSend(r.value)
+      if (!owed || owed.offeredAt !== null) continue
+      if (this.message(text(r.key).slice(SEND_OWED_PREFIX.length))?.status !== 'sending') continue
+      out.push(Date.parse(owed.claimedAt) + SEND_RETRY_FOR_MS + 1)
+    }
+    const filesOwed =
+      this.sql
+        .exec(`SELECT 1 AS n FROM setting WHERE key >= ?1 AND key < ?2 LIMIT 1`, ...prefixRange(MEDIA_OWED_PREFIX))
+        .toArray().length > 0
+    if (filesOwed) out.push(this.ports.now().getTime() + BRIDGE_FILES_LOOKED_AT_MS)
+    return out
   }
 
   /** The claim undone: a draft again with no instruction on it, the owed row gone, `note` kept on the draft for the person to read, and the audit saying why. */

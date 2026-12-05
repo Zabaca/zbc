@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, sendLive, tellLive } from '@space/workspace'
+import { liveOf, nudgeLive, sendLive, tellLive } from '@space/workspace'
 import {
   ARRIVAL_METHODS,
   type ArrivalMethod,
@@ -339,6 +339,7 @@ export class InboxDO extends DurableObject<Env> {
     this.catchUpOnCalendarMail(ctx)
     this.catchUpOnMailServer(ctx)
     this.catchUpOnScheduledSends(ctx)
+    this.catchUpOnBridgeTimers(ctx)
   }
 
   /**
@@ -358,12 +359,22 @@ export class InboxDO extends DurableObject<Env> {
       due === null ? null : ranFrom !== undefined && due <= ranFrom ? Date.now() + SCHEDULE_RETRY_MS : due
     // A scheduled send owed to a bridge is looked at every half minute while there is one, to tell the person if the bridge sends it back.
     const watching = this.inbox.sendWatches().length > 0 ? Date.now() + SEND_WATCH_EVERY_MS : null
+    // The bridges' timers (a send never offered, a file owed for a week, a read mark owed for two minutes) wait for no ask: they are run by this alarm, at their time. One that was already due when the alarm ran and is
+    // still there (a run that could not finish it) is asked for again in a minute and not at once, as a schedule is, so it cannot make the alarm spin.
+    const bridgeDue = this.inbox.nextBridgeTimerAt()
+    const bridges =
+      bridgeDue === null
+        ? null
+        : ranFrom !== undefined && bridgeDue <= ranFrom
+          ? Date.now() + SCHEDULE_RETRY_MS
+          : bridgeDue
     const times = [
       this.wanted.gmail,
       this.wanted.jmap,
       typeof owed === 'string' ? Date.parse(owed) : typeof owed === 'number' ? owed : null,
       scheduled,
       watching,
+      bridges,
     ].filter((t): t is number => typeof t === 'number' && !Number.isNaN(t))
     return times.length === 0 ? Promise.resolve() : this.ctx.storage.setAlarm(Math.min(...times))
   }
@@ -407,6 +418,40 @@ export class InboxDO extends DurableObject<Env> {
         console.error('inbox: could not ask for the alarm for the sends held for a time', error)
       }
     })
+  }
+
+  /**
+   * Asks for the alarm when a bridge has a timer running (`Inbox.nextBridgeTimerAt`): at every start, so a send never offered, a file owed for a week or a read mark owed for two minutes is never left waiting on an alarm
+   * that is not there (the alarm is not part of what a restore puts back, and a deploy or an eviction may have taken it). Only ever earlier (`armNoLater`). A failure is logged and never stops the object starting.
+   */
+  private catchUpOnBridgeTimers(ctx: DurableObjectState): void {
+    ctx.blockConcurrencyWhile(async () => {
+      try {
+        const next = this.inbox.nextBridgeTimerAt()
+        if (next !== null) await this.armNoLater(Math.max(next, Date.now()))
+      } catch (error) {
+        console.error('inbox: could not ask for the alarm for the bridges’ timers', error)
+      }
+    })
+  }
+
+  /**
+   * After a call or an alarm that may have written work for a bridge: each bridge the store says it wrote for is nudged on its socket (src/live.ts in the workspace), and the alarm is asked for at the earliest timer the new
+   * work started, only ever earlier. Not for the bridge's own work request (`telegramWork` for the Telegram bridge, `textsWork` for the texts bridge; the other bridge IS nudged for what the call took from the shared set), which is the ask itself: what it wrote is in the answer it gives, and a nudge would make the bridge ask again for
+   * what it holds. The owed list is always emptied, so a bridge is never nudged later for what an earlier call wrote. Never throws: a nudge lost costs the bridge a late ask, and a failed alarm request is logged.
+   */
+  private async bridgesWrittenFor(method: string | null): Promise<void> {
+    const owed = this.inbox.takeBridgesOwed()
+    if (owed.length === 0) return
+    // Only the caller's OWN bridge is skipped: the set is shared by every call in flight, so a work call that takes it may hold what another call wrote for the other bridge.
+    const own = method === 'telegramWork' ? 'telegram' : method === 'textsWork' ? 'texts' : null
+    for (const machine of owed) if (machine !== own) nudgeLive(liveOf(this.env), machine)
+    try {
+      const next = this.inbox.nextBridgeTimerAt()
+      if (next !== null) await this.armNoLater(Math.max(next, Date.now()))
+    } catch (error) {
+      console.error('inbox: could not ask for the alarm for the bridges’ timers', error)
+    }
   }
 
   /**
@@ -515,6 +560,8 @@ export class InboxDO extends DurableObject<Env> {
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
       if (changesMail(method) && this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
+      await this.bridgesWrittenFor(method)
       logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
       if (method === 'runDaily') this.logTableCounts()
     }
@@ -613,6 +660,13 @@ export class InboxDO extends DurableObject<Env> {
     } catch (error) {
       console.error('filing kept messages failed', error)
     }
+    // The bridges' timers (a send never offered goes back to a draft, a file owed for a week is given up, a read mark owed past its window is dropped), which the bridges' asks also run: a bridge that asks once a minute, or
+    // is down, leaves none of them undone. A failure is its own and stops nothing else.
+    try {
+      this.inbox.expireBridgeTimers()
+    } catch (error) {
+      console.error('the bridges’ timers failed', error)
+    }
     // When the sends held for a time were read (see `armAlarm`).
     let ranFrom: number | undefined
     // Gmail first: the owner's own mail never waits on a model, or on the mail server.
@@ -644,6 +698,8 @@ export class InboxDO extends DurableObject<Env> {
     } finally {
       // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again, if it stored anything (an alarm that found nothing owed tells nobody).
       if (this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      // A send held for a time that was made now is owed to a bridge, which is nudged to take it (the alarm is re-set just below, so only the nudge is done here).
+      for (const machine of this.inbox.takeBridgesOwed()) nudgeLive(liveOf(this.env), machine)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.
       try {
         await this.armAlarm(ranFrom)
