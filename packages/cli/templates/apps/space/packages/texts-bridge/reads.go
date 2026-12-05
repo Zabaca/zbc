@@ -107,6 +107,15 @@ func (b *bridge) doRead(ctx context.Context, o wireOwed) {
 		b.mu.Unlock()
 		b.count("read marks not answered (tried again while offered)", 1)
 		b.out.Errorf("a read mark was not answered (%s)\n", b.out.Say(err))
+		// The retry is due after ReadRetry, and the space's offer of the mark is what brings it back: with a held connection the next ask may be a minute away, past ReadMaxWait, so the bridge asks when the retry
+		// comes due (and with none the heartbeat's own pace does).
+		if b.push != nil {
+			go func() {
+				if sleepCtx(ctx, b.cfg.ReadRetry) {
+					b.push.again()
+				}
+			}()
+		}
 	}
 	// The space drops a mark two minutes after the owner opened the chat: one that waited here longer than ReadMaxWait (the phone was not answering, or other marks were ahead of it) is
 	// refused, so nothing is marked after the space has written that it expired. Nothing was marked.

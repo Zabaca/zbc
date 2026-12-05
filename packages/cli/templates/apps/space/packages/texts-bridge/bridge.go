@@ -638,6 +638,13 @@ func (b *bridge) workLoop(ctx context.Context) {
 // asksLoggedEvery is how often the bridge says how many times it asked the space, and why.
 const asksLoggedEvery = 10 * time.Minute
 
+// pushAgain says to the held connection that something the bridge did was taken or finished, so the next ask comes at the old pace once (pusher.again). With no held connection the heartbeat is already that pace.
+func (b *bridge) pushAgain() {
+	if b.push != nil {
+		b.push.again()
+	}
+}
+
 // reportSoon asks the report loop to tell the space what it has not been told yet, now: a change the bridge made that the space has not heard (the phone's read marks). It never blocks.
 func (b *bridge) reportSoon() {
 	select {
@@ -801,9 +808,7 @@ func (b *bridge) flushOutcomes(ctx context.Context) {
 			told["f:"+o.ChatID] = true
 		}
 	}
-	if b.push != nil {
-		b.push.again()
-	}
+	b.pushAgain()
 	b.mu.Lock()
 	for _, id := range fillIDs {
 		if told["f:"+id] {

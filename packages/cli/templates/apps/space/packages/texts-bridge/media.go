@@ -137,11 +137,13 @@ func (b *bridge) mediaWorker(ctx context.Context) {
 			delete(b.mediaBusy, fileKey(o.ChatID, o.ID))
 			b.mu.Unlock()
 			b.flushOutcomes(ctx)
+			b.pushAgain() // a file copied (nothing to report: the space stops offering it) is the space's cue that more may be waiting
 		case id := <-b.mediaReadQ:
 			b.readForFiles(ctx, id)
 			b.mu.Lock()
 			delete(b.mediaReading, id)
 			b.mu.Unlock()
+			b.pushAgain()
 		}
 	}
 }

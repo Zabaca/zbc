@@ -109,9 +109,10 @@ type fakePhone struct {
 	sendMu sync.Mutex
 
 	// files the phone holds, by media id: downloads are read from it; downloadErr is what a download of that media id answers instead.
-	files       map[string][]byte
-	downloadErr map[string]error
-	downloaded  []string // every media id the bridge asked for, in order
+	files        map[string][]byte
+	downloadErr  map[string]error
+	downloaded   []string      // every media id the bridge asked for, in order
+	downloadGate chan struct{} // when set, a download waits until it is closed
 
 	// read marks: every chat the bridge asked the phone to mark read, in order, and what the phone answers (nil is a phone that took it).
 	marked []markCall
@@ -209,7 +210,17 @@ func (p *fakePhone) marks() []markCall {
 	return append([]markCall(nil), p.marked...)
 }
 
-func (p *fakePhone) Download(_ context.Context, ref FileRef, max int64) ([]byte, error) {
+func (p *fakePhone) Download(ctx context.Context, ref FileRef, max int64) ([]byte, error) {
+	p.mu.Lock()
+	gate := p.downloadGate
+	p.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.downloaded = append(p.downloaded, ref.MediaID)

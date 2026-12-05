@@ -158,6 +158,60 @@ func TestAFileOwedWhileThePhoneIsSilentDoesNotKeepTheBridgeAskingAtTheOldPace(t 
 	}
 }
 
+func TestAReadMarkThePhoneDidNotAnswerIsTriedAgainWhenItsRetryComesDueWithNoNudge(t *testing.T) {
+	var calls atomic.Int32
+	h, d := heldBridge(t, func(h *harness) {
+		h.cfg.Push.Poll = 50 * time.Millisecond // the minute (Net) stays long: only the bridge's own cue can bring the retry
+		h.cfg.ReadRetry = 100 * time.Millisecond
+		h.phone.markFn = func(Chat, string) (bool, error) {
+			if calls.Add(1) == 1 {
+				return false, errPhoneSilent
+			}
+			return true, nil
+		}
+	})
+	defer h.stop()
+	person := caseNamed(t, h.cases, "rcs-one-to-one")
+	h.space.offer(wireOwed{Kind: "read", ChatID: person.Chat.ID, UpTo: "49509"})
+	d.conn(0).says(`{"t":"nudge"}`) // the one nudge there will be
+	eventually(t, "the mark made on the retry, which no nudge and no minute brought", h.readOutcomesCount(1))
+	if n := len(h.phone.marks()); n != 2 {
+		t.Errorf("the phone was asked %d times, want 2", n)
+	}
+}
+
+func TestAFileTheBridgeFinishedCopyingAsksAgainOnceWithNoNudge(t *testing.T) {
+	var pic recordedCase
+	gate := make(chan struct{})
+	h, d := heldBridge(t, func(h *harness) {
+		h.cfg.Push.Poll = 50 * time.Millisecond
+		h.cfg.Window = 3000 * 24 * time.Hour
+		pic = caseNamed(t, h.cases, "picture")
+		h.phone.putFile(fileMessage(t, pic).File.Ref.MediaID, pngBytes)
+		h.space.setNewest(pic.Chat.ID, pic.newest(), "x")
+		h.phone.mu.Lock()
+		h.phone.downloadGate = gate
+		h.phone.mu.Unlock()
+	})
+	defer h.stop()
+	m := fileMessage(t, pic)
+	h.space.offerMedia(pic.Chat.ID, m.ID, "photo")
+	d.conn(0).says(`{"t":"nudge"}`)
+	time.Sleep(400 * time.Millisecond) // the file is queued and its download waits; the asks that find it held are over
+	held := h.works()
+	time.Sleep(200 * time.Millisecond)
+	if got := h.works(); got != held {
+		t.Fatalf("%d asks while a file was only being held", got-held)
+	}
+	close(gate)
+	eventually(t, "the file kept", func() bool { _, ok := h.space.keptFile(pic.Chat.ID, m.ID); return ok })
+	eventually(t, "the ask after the copy", func() bool { return h.works() > held })
+	time.Sleep(300 * time.Millisecond)
+	if got := h.works() - held; got != 1 {
+		t.Errorf("%d asks after the copy, want 1", got)
+	}
+}
+
 func TestAnAnswerThatOffersAgainWhatTheBridgeAlreadyHoldsIsFollowedByTheNetAndNotByAnotherAsk(t *testing.T) {
 	h, d := heldBridge(t, func(h *harness) {
 		h.cfg.ReadRetry = 5 * time.Second // a mark the phone did not answer waits, so the space's offer of it again is not new work
