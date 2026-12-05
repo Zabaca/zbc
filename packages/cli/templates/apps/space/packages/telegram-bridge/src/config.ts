@@ -15,8 +15,12 @@ export interface BridgeConfig {
   requestTimeoutMs: number
   silenceMs: number
   offlineEveryMs: number
-  /** How often the space is asked for work, which is the heartbeat. */
+  /** How often the space is asked for work, which is the heartbeat, while there is no held connection (the switch is off, the line is down or the space is older). */
   workEveryMs: number
+  /** Whether the bridge holds a connection the space nudges it on (`TELEGRAM_PUSH`, on unless it says off). Only with a door. */
+  push: boolean
+  /** How often the bridge asks the space on its own while the held connection is up, so a nudge that never arrived is found within this long. */
+  netMs: number
   door?: DoorConfig
 }
 
@@ -54,6 +58,14 @@ function readDoor(env: Record<string, string | undefined>): DoorConfig | undefin
   return { base, clientId: need(env, 'TELEGRAM_DOOR_CLIENT_ID'), clientSecret: need(env, 'TELEGRAM_DOOR_CLIENT_SECRET') }
 }
 
+/** An on or off switch, on when it is not set. Anything else is refused by name: a typo must not leave a thing on that someone meant to turn off. */
+const readSwitch = (env: Record<string, string | undefined>, key: string): boolean => {
+  const raw = (env[key] ?? '').trim().toLowerCase()
+  if (raw === '' || raw === 'on') return true
+  if (raw === 'off') return false
+  throw new Error(`${key} must be on or off`)
+}
+
 export function readConfig(env: Record<string, string | undefined>): BridgeConfig {
   const apiId = need(env, 'TELEGRAM_API_ID')
   if (!/^\d+$/.test(apiId)) throw new Error('TELEGRAM_API_ID must be a whole number')
@@ -61,6 +73,8 @@ export function readConfig(env: Record<string, string | undefined>): BridgeConfi
   return {
     ...(door && { door }),
     workEveryMs: ms(env, 'BRIDGE_WORK_MS', 3000),
+    push: readSwitch(env, 'TELEGRAM_PUSH'),
+    netMs: ms(env, 'BRIDGE_NET_MS', 60_000),
     apiId: Number(apiId),
     apiHash: need(env, 'TELEGRAM_API_HASH'),
     session: need(env, 'TELEGRAM_SESSION'),
