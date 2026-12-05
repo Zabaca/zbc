@@ -203,7 +203,7 @@ describe('the chats to be read again for their files are asked only when a chat 
       h.db.query(`SELECT id FROM conversation WHERE text_chat_id = 'c-2001'`).get() as { id: string }
     ).id
     await h.store.call('leaveOutTextChat', conversation, 'owner@northfield.example')
-    expect((await txWork(h, { media: true })).mediaRead).toBeUndefined()
+    // No work request here: one would ask the question afresh and hide whether the delete forgot the kept answer.
     await txPush(
       h,
       texts.push(
