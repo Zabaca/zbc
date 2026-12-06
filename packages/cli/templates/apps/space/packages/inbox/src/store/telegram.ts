@@ -102,8 +102,9 @@ import {
 import { classifyAddress } from './address'
 import { ArrivalStore } from './arrival'
 import { prefixRange } from './prefix-range'
+import { jsonArray, text, textOrNull } from './rows'
 import { SEND_NOTE_PREFIX } from './schedule'
-import { CHANGED_SINCE_SHOWN, fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
+import { CHANGED_SINCE_SHOWN, fail, ok, PENDING, type Result } from './store'
 
 /** How often the bridge's work requests may write the "checked in" stamp: at most once a minute. */
 export const CHECK_IN_EVERY_MS = 60_000

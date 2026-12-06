@@ -39,7 +39,8 @@ import {
 } from '../types'
 import { classifyAddress } from './address'
 import { belongsToMailbox } from './kinds'
-import { Inbox, spamCallOf, text, textOrNull } from './store'
+import { text, textOrNull } from './rows'
+import { Inbox, spamCallOf } from './store'
 
 /** A Cloudflare mailbox row. Nothing in it is secret. */
 export interface CloudflareMailboxRow {

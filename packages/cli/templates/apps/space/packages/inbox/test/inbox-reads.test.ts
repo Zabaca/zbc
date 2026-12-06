@@ -28,9 +28,9 @@ function tap(h: H): Ran[] {
 }
 
 const squash = (query: string) => query.replace(/\s+/g, ' ').trim()
-/** The fold of every conversation reads every message once, in this order and no other statement does. */
+/** The kept fold of every conversation is made from every conversation's kept summary, read once, in this order and no other statement does. */
 const folds = (ran: Ran[]) =>
-  ran.filter((r) => squash(r.query).includes('WHERE m.conversation_id IS NOT NULL ORDER BY m.rowid')).length
+  ran.filter((r) => squash(r.query) === 'SELECT * FROM conversation_summary ORDER BY last_activity_at DESC, seq DESC').length
 
 const tgWork = async (h: H, over: Record<string, unknown> = {}) =>
   (await h.bridge(BRIDGE, '/api/work', { account: telegram.account, ...over })).json

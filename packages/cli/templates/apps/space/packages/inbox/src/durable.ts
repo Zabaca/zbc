@@ -559,11 +559,39 @@ export class InboxDO extends DurableObject<Env> {
       // Told AFTER the call, and only when it stored something: a send that failed has stored its failure and tells, a refusal, a push that holds nothing new and a status that changed nothing store nothing and
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
-      if (changesMail(method) && this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      const wrote = this.rowsRead.writtenSince(wroteBefore) > 0
+      // The kept summary of every conversation is brought up to date by the call that wrote, so a page that is told and reads again (and every read after) finds it settled and writes nothing (src/store/summary.ts). A failure
+      // is logged and never fails the call: the next read settles it first, as every read does.
+      if (wrote) this.settleSummary()
+      if (changesMail(method) && wrote) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
       logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
-      if (method === 'runDaily') this.logTableCounts()
+      if (method === 'runDaily') {
+        this.logTableCounts()
+        this.checkSummary()
+      }
+    }
+  }
+
+  /** Settle the conversations a write marked (`SummaryKeeper.settle`). Never throws. */
+  private settleSummary(): void {
+    try {
+      this.inbox.settleSummary()
+    } catch (error) {
+      console.error('inbox: the summary could not be settled after a write', error)
+    }
+  }
+
+  /**
+   * Once a day, in the daily pass: the kept summary of every conversation compared with what the messages say, and put right where it differs, with the counts logged under names (a store that is right says zeros).
+   * Reads every message once. A failure is logged and never fails the pass.
+   */
+  private checkSummary(): void {
+    try {
+      console.log(`inbox: summary check ${JSON.stringify(this.inbox.checkSummary())}`)
+    } catch (error) {
+      console.error('inbox: the summary could not be checked', error)
     }
   }
 

@@ -1,4 +1,4 @@
-import { text } from '../src/store/store'
+import { text } from '../src/store/rows'
 import { isWhole, SEND_FIELDS, SEND_NAMES_NO_TEXT } from '../src/types'
 import { AGENT, asHttp, type harness, ownerDraft } from './harness'
 import { OWNER_EMAIL } from './owner'

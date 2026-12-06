@@ -37,7 +37,7 @@
  * cost, and the knowledge base's shape. The draft chat and the knowledge base's page added migration 10: the
  * chat's turns and a proposed change's target. The spam check added migration 11: what the spam classifier said
  * of a message. Several Gmail accounts added migration 14: when a grant lapsed, and the label of the account that already exists. The Telegram bridge
- * added migration 16: the mailbox table made again for a third kind, and what a Telegram chat, person and message need. Its groups and channels added migration 17: a chat's kind, a supergroup's or channel's own position, the identity that stands for a group, and whether a group message is addressed to the owner. A mailbox on the install's own mail server added migration 18: the mailbox table made again for a fourth kind (read and written over JMAP) and the server's own message and thread ids. Mailbox people added migration 19: the people of every mailbox. The calendar summary added migration 20: what an email's calendar part says, on the message. The company's leads added migration 21. The texts bridge added migration 22: the mailbox table made again for a fifth kind, and what a text conversation needs.
+ * added migration 16: the mailbox table made again for a third kind, and what a Telegram chat, person and message need. Its groups and channels added migration 17: a chat's kind, a supergroup's or channel's own position, the identity that stands for a group, and whether a group message is addressed to the owner. A mailbox on the install's own mail server added migration 18: the mailbox table made again for a fourth kind (read and written over JMAP) and the server's own message and thread ids. Mailbox people added migration 19: the people of every mailbox. The calendar summary added migration 20: what an email's calendar part says, on the message. The company's leads added migration 21. The texts bridge added migration 22: the mailbox table made again for a fifth kind, and what a text conversation needs. The kept summary of every conversation added migration 24: its tables, the triggers that mark a changed conversation, and the indexes a count by mailbox reads.
  * There is NO approval column anywhere: Claude's send is
  * authorised by the owner's instruction, recorded with each send, in place of an approval step.
  * `message.status` already names every status that is used, because SQLite
@@ -1169,6 +1169,122 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   // the old code that still carries this one (an undo build keeps migrations 12 to 23), and take a bookmark (scripts/inbox.ts bookmark) before applying. test/telegram-access-hash.test.ts runs it over a store with today's schema.
   `
   ALTER TABLE "telegram_person" ADD COLUMN "access_hash" TEXT;
+  `,
+
+  // 24 ── a kept summary of every conversation, and the two indexes a count by mailbox reads (ADR 0001 decision 46).
+  //
+  // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
+  // `conversation_summary`, a row per conversation holding what the lists and the counts need of its messages (src/store/summary.ts says which), so they read a screen's rows and not every message of the store;
+  // `conversation_party`, the newest time each identity wrote on a conversation and was touched on it (the placement's input, which used to be a grouped read of every message); `summary_dirty`, the conversations
+  // changed and not yet settled; and `summary_clock`, the number of the last change to a summary (a later read of "what changed since" is made on it). Nothing stored is changed or deleted.
+  //
+  // ── HOW IT STAYS EQUAL TO THE MESSAGES ───────────────────────────────────
+  // Six triggers write a conversation's id into `summary_dirty` in the very statement that inserts, deletes or changes a `message` or a `conversation` row (an update only when it names a column the summary reads: the two
+  // lists in src/store/summary.ts, held equal to the columns below by test/summary.test.ts). `SummaryKeeper.settle` settles whatever is marked and every read of the summary settles first, so no write path, now or added later,
+  // can leave a summary behind: it needs no call from the code that writes.
+  //
+  // ── FILLED ONCE, BY THE SAME PATH ────────────────────────────────────────
+  // Every conversation is marked dirty here, so the first read after the migration settles them all from the stored messages (one read of each message, as one fold of the store used to be) and nothing is special-cased.
+  //
+  // ── THE INDEXES ──────────────────────────────────────────────────────────
+  // `message(mailbox_id, clef_junk)` and `conversation(mailbox_id)`: every mailbox's status counts its messages (and those the spam check judged) and its conversations in one grouped read, which without an index sorts
+  // every row (Cloudflare counted it twice: a read of the table and a read of the sorted rows) and with one reads the index once, whole (a covering index: no row of the table is read for it).
+  //
+  // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
+  // A build before this one refuses a store at version 25 (`migrate`, below), so never redeploy an older commit as it was: keep every migration in the list, undo by a build of the new code that reads the old way, and take a
+  // bookmark (scripts/inbox.ts bookmark) before applying. The tables and triggers are derived: dropping them loses nothing, and `SummaryKeeper.check` rebuilds them from the messages.
+  `
+  CREATE TABLE "conversation_summary" (
+    "conversation_id" TEXT PRIMARY KEY,
+    "seq" INTEGER NOT NULL,
+    "mailbox_id" TEXT,
+    "last_activity_at" TEXT NOT NULL,
+    "chat_kind" TEXT,
+    "sort" TEXT,
+    "sort_by" TEXT,
+    "open" INTEGER NOT NULL,
+    "unread" INTEGER NOT NULL,
+    "read_by" TEXT,
+    "read_at" TEXT,
+    "closed_by" TEXT,
+    "closed_at" TEXT,
+    "drafts" INTEGER NOT NULL,
+    "newest_id" TEXT,
+    "draft_id" TEXT,
+    "latest_direction" TEXT,
+    "latest_at" TEXT,
+    "latest_from" TEXT,
+    "through" INTEGER NOT NULL,
+    "needs_reply" INTEGER,
+    "inbound_id" TEXT,
+    "inbound_identity_id" TEXT,
+    "inbound_at" TEXT,
+    "inbound_labels" TEXT NOT NULL,
+    "inbound_unsubscribe" INTEGER NOT NULL,
+    "inbound_junk" REAL,
+    "changed_no" INTEGER NOT NULL
+  );
+  CREATE INDEX "summary_activity_idx" ON "conversation_summary" ("last_activity_at", "seq");
+  CREATE INDEX "summary_open_idx" ON "conversation_summary" ("open", "last_activity_at", "seq");
+
+  CREATE TABLE "conversation_party" (
+    "conversation_id" TEXT NOT NULL,
+    "identity_id" TEXT NOT NULL,
+    "wrote_at" TEXT,
+    "touched_at" TEXT,
+    PRIMARY KEY ("conversation_id", "identity_id")
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "summary_dirty" (
+    "conversation_id" TEXT PRIMARY KEY
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "summary_clock" (
+    "id" TEXT PRIMARY KEY CHECK ("id" = 'n'),
+    "n" INTEGER NOT NULL
+  );
+  INSERT INTO "summary_clock" ("id", "n") VALUES ('n', 0);
+
+  CREATE TRIGGER "message_summary_insert" AFTER INSERT ON "message" WHEN NEW."conversation_id" IS NOT NULL
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (NEW."conversation_id");
+  END;
+
+  CREATE TRIGGER "message_summary_delete" AFTER DELETE ON "message" WHEN OLD."conversation_id" IS NOT NULL
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (OLD."conversation_id");
+  END;
+
+  CREATE TRIGGER "message_summary_update" AFTER UPDATE OF
+    "conversation_id", "identity_id", "gmail_id", "jmap_id", "status", "direction", "labels", "list_unsubscribe", "clef_junk",
+    "read_at", "read_by", "closed_at", "closed_by", "sent_at", "created_at", "from_header", "telegram_to_me", "deleted_at"
+  ON "message"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT NEW."conversation_id" WHERE NEW."conversation_id" IS NOT NULL;
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT OLD."conversation_id" WHERE OLD."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "conversation_summary_insert" AFTER INSERT ON "conversation"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (NEW."id");
+  END;
+
+  CREATE TRIGGER "conversation_summary_delete" AFTER DELETE ON "conversation"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (OLD."id");
+  END;
+
+  CREATE TRIGGER "conversation_summary_update" AFTER UPDATE OF
+    "mailbox_id", "last_activity_at", "sort", "sort_by", "telegram_kind", "text_kind"
+  ON "conversation"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (NEW."id");
+  END;
+
+  INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT "id" FROM "conversation";
+
+  CREATE INDEX "message_mailbox_idx" ON "message" ("mailbox_id", "clef_junk");
+  CREATE INDEX "conversation_mailbox_idx" ON "conversation" ("mailbox_id");
   `,
 ]
 

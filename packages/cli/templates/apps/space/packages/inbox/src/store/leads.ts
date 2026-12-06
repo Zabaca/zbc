@@ -13,9 +13,10 @@
 import { type InboxLead, LEADS_READ_MAX } from '@space/workspace'
 import { ALL_MAIL, canSee, type MailScope } from '../queue'
 import { type Classified, classifyAddress } from './address'
+import { text } from './rows'
 import { scopeWhere } from './scope'
 import { SpaceStore } from './space'
-import { fail, ok, type Result, text } from './store'
+import { fail, ok, type Result } from './store'
 
 /** What the part hands in of the install's leads with every call that needs them. */
 export interface LeadRules {

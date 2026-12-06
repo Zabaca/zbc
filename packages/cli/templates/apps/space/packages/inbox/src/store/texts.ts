@@ -71,7 +71,8 @@ import {
   type TextsMailboxStatus,
 } from '../types'
 import { prefixRange } from './prefix-range'
-import { fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
+import { jsonArray, text, textOrNull } from './rows'
+import { fail, ok, PENDING, type Result } from './store'
 import {
   BRIDGE_FILES_LOOKED_AT_MS,
   CHECK_IN_EVERY_MS,

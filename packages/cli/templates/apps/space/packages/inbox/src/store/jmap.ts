@@ -23,7 +23,7 @@ import { DESTROYED_LABELS } from '../jmap/mapping'
 import type { JmapCursor } from '../jmap/types'
 import { JMAP_ACTOR } from '../types'
 import { MailStore, type StoredMessage } from './mail'
-import { text, textOrNull } from './store'
+import { text, textOrNull } from './rows'
 
 /** Work too long for one Worker invocation, kept in the mailbox row so the next alarm picks it up: a fill and a resync are the same walk (list a window of mail, store it), and a resync then reads the open conversations again. */
 export interface JmapJob {

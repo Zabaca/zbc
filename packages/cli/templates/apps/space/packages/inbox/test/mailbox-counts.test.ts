@@ -157,7 +157,7 @@ describe('the menu reads each table once for all of them', () => {
     expect(grouped(ran, 'conversation')).toHaveLength(1)
   })
 
-  test('each grouped read scans its table once, and searches no index once for each mailbox', async () => {
+  test('each grouped read goes over its table once, in the order of a covering index, and searches no index once for each mailbox', async () => {
     const h = await everyKind()
     h.tick(20_000)
     const ran = tap(h)
@@ -169,10 +169,10 @@ describe('the menu reads each table once for all of them', () => {
           detail: string
         }[]
       ).map((p) => p.detail)
-      expect(
-        plan.filter((line) => /\bSCAN\b/.test(line)),
-        `${table}: ${plan.join(' | ')}`,
-      ).toHaveLength(1)
+      // One line: the table is gone over once (a SEARCH of the range "has a mailbox" over a covering index is one pass over the index, not a lookup for each mailbox), the index already holds the groups in order so
+      // nothing is sorted (a sort reads every row twice), and no row of the table itself is read for it (migration 24's `message_mailbox_idx` and `conversation_mailbox_idx` cover these reads).
+      expect(plan, `${table}: ${plan.join(' | ')}`).toHaveLength(1)
+      expect(plan[0], table).toMatch(/\b(SCAN|SEARCH) (message|conversation|m|c) USING COVERING INDEX \w+_mailbox_idx(?: \(mailbox_id>\?\))?$/)
     }
   })
 

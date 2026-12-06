@@ -118,6 +118,7 @@ import {
 } from './kinds'
 import { personKey } from './people'
 import { prefixRange } from './prefix-range'
+import { jsonArray, text, textOrNull } from './rows'
 import {
   parseSchedule,
   parseWatch,
@@ -138,13 +139,10 @@ import {
   EM_DASH,
   fail,
   isoOrNull,
-  jsonArray,
   messageRow,
   ok,
   PENDING,
   type Result,
-  text,
-  textOrNull,
 } from './store'
 import type { PictureFacts, SendPicture, TelegramChatFacts } from './telegram'
 import { type OwedTextSend, TextsStore, type TextsTarget } from './texts'

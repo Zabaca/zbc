@@ -95,9 +95,25 @@ function countStatements(query: string): number {
   return statements
 }
 
+/**
+ * Every database `memoryDatabase` made since the last `takeOpened`: the preload (test-support/summary-oracle.ts) reads them after each test, to hold the kept summary of every conversation equal to what its
+ * messages say over every write path the suite exercises.
+ */
+const opened = new Set<Database>()
+export const takeOpened = (): Database[] => {
+  const all = [...opened]
+  opened.clear()
+  return all
+}
+/** A test that breaks the store on purpose (a summary it corrupts, to see the check find it) says so here, and the oracle leaves its database be. */
+export const leaveOutOfOracle = (db: Database): void => {
+  opened.delete(db)
+}
+
 /** A fresh in-memory database with foreign keys ON, as a Durable Object's is. */
 export function memoryDatabase(): { db: Database; sql: InboxSql; transaction: <T>(fn: () => T) => T } {
   const db = new Database(':memory:')
+  opened.add(db)
   // bun:sqlite ships foreign keys OFF and a Durable Object's SQLite does not, so
   // without this a REFERENCES clause would be inert and a broken one would pass.
   db.run('PRAGMA foreign_keys = ON')
