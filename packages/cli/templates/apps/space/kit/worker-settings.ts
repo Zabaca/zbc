@@ -106,7 +106,13 @@ export function spaceWorkerSettings(install: Install, file: InstallFile): Worker
     limits: { cpu_ms: 30000 },
     // WORKERS LOGS, kept by Cloudflare in the install's own account for its retention (days), every invocation (the stores' included): what `wrangler tail` shows only while someone watches. Turned on
     // after the inbox's store stalled and restarted with nothing kept from before the restart to say why. What is logged is the code's own lines and each request's path (a search's words are in its query), never a body.
-    observability: { enabled: true, head_sampling_rate: 1 },
+    //
+    // WORKERS TRACES, only where the install file turns them on (`tracing`, kit/install-file.ts), and kept by Cloudflare in the install's own account for seven days, with no export: a trace for each request, with a span for
+    // each Durable Object call and for each SQL statement the objects run, and on a statement's span the rows it read and wrote (the objects' row cost, which the logs name only above 5,000 rows a call). `observability.enabled`
+    // alone does not turn traces on while they are in beta, so they are asked for under `traces`, with a rate of their own. UNLIKE THE LOGS, A STATEMENT'S SPAN CARRIES ITS TEXT AND ITS BINDINGS (what the statement was given: a search's words, an address, a
+    // message's text), and Cloudflare's documentation names no way to leave them out, so an install that turns traces on keeps, for those seven days, what its objects' statements were given. Traces are billed with the logs from the shared allowance
+    // (Cloudflare Observability pricing), so a sampling rate below 1 is how an install keeps the volume down.
+    observability: { enabled: true, head_sampling_rate: 1, ...(file.tracing?.enabled ? { traces: { enabled: true, head_sampling_rate: file.tracing.samplingRate } } : {}) },
     // A flood of guesses or uploads on forms' public API is refused before it costs a database read, and the guests' emailed-code sign-in is limited per caller before it costs the workspace object a request: 120 and
     // 10 a minute. A namespace id belongs to the account and is kept unique in it.
     ratelimits: [

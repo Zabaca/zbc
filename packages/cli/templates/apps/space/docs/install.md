@@ -97,6 +97,16 @@ Each part is a change to the declaration and, where it needs a store or a secret
 | The assistant | A persona per mailbox in the content file, and a model key in the secrets file |
 | The phone line | `vendor/space/packages/meet/README.md` |
 
+## Watching what the Worker does: traces
+
+The Worker's logs are always on. Traces are an option of the install file, off until it says so, and an apply that turns them on changes nothing but that one setting of the Worker:
+
+```json
+"tracing": { "enabled": true, "samplingRate": 1 }
+```
+
+`samplingRate` is the share of requests traced, above 0 and at most 1, and is 1 where left out; `"enabled": false` (or no `tracing` at all) is off. Cloudflare keeps the traces in the install's own account for seven days and nothing leaves it. A trace is one request, with a span for each call to a Durable Object and for each SQL statement the objects run, and a statement's span says how many rows it read and wrote, which is where the objects' cost is found. Two things to weigh before turning it on: a statement's span carries the statement and what it was given (a search's words, an address, a message's text), so the install keeps those for the seven days; and Cloudflare bills traces with the logs from one shared allowance of ingestion and storage, so a lower rate keeps the volume and the bill down. Read them in the account's dashboard, under the Worker's Observability.
+
 ## Taking a newer version
 
 ```sh
