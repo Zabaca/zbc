@@ -33,9 +33,13 @@ const RETRY_AFTER_MS = 15_000
 /** The socket's keep-alive: a ping this often, answered by the runtime without waking the live object; nothing heard for this long is a dead connection. */
 const PING_EVERY_MS = 30_000
 const DEAD_AFTER_MS = 100_000
-/** The wait before the socket is opened again, growing from the first to the last. */
+/**
+ * The wait before the socket is opened again, growing from the first to the last. It starts again from the first only after a socket has stayed up for `STABLE_AFTER_MS`: a socket that opens and is closed at
+ * once (the object closes the oldest of a crowd of watchers when one more comes) must not count as a success, or a crowd reconnects in a ring about once a second for good.
+ */
 const RECONNECT_FROM_MS = 1_000
 const RECONNECT_TO_MS = 60_000
+export const STABLE_AFTER_MS = 60_000
 
 /** The socket as the watch uses it: the browser's WebSocket, which Bun's is. */
 export interface WatchSocket {
@@ -54,7 +58,10 @@ export interface WatchIo extends Pick<CliIo, 'env' | 'sopsKey' | 'fetch'> {
   readState(path: string): string | null
   /** Writes the state file whole (a temporary file renamed over it, so a crash never leaves half of one). */
   writeState(path: string, data: string): void
-  /** One line to stdout. */
+  /**
+   * One line to stdout, written before this returns (handed to the operating system, not queued): the number is kept after the lines it covers, and a line still buffered when the process is stopped would be lost with
+   * its number already saved. Throws when the line cannot be written (the reader has gone), which ends the watch.
+   */
   out(line: string): void
   /** One line to stderr. */
   err(line: string): void
@@ -151,6 +158,10 @@ class Watcher {
   private stopped = false
   private wake: (() => void) | null = null
   private failingSince: number | null = null
+  /** The token's two headers, read once for the life of the process: reading them is a run of `sops` each time, which would block the stream on every read and reconnect. */
+  private token: Record<string, string> | null = null
+  /** Settles when the watch is stopped. */
+  private readonly stoppedSignal: Promise<void>
 
   constructor(
     private readonly options: Options,
@@ -158,10 +169,32 @@ class Watcher {
     private readonly io: WatchIo,
   ) {
     this.number = this.readNumber()
-    io.signal?.addEventListener('abort', () => {
-      this.stopped = true
-      this.wake?.()
+    this.stoppedSignal = new Promise((resolve) => {
+      if (io.signal?.aborted) {
+        this.stopped = true
+        resolve()
+      }
+      io.signal?.addEventListener('abort', () => {
+        this.stopped = true
+        this.wake?.()
+        resolve()
+      })
     })
+  }
+
+  /** The token's headers: read on the first need and kept. A failure to read them is not kept, and is a read that failed like any other (a stream tries again; a poll ends with it). */
+  private headers(): Record<string, string> {
+    this.token ??= doorTokenHeaders(this.io, this.base)
+    return this.token
+  }
+
+  /** One line out, before anything after it: a reader that is gone ends the watch. */
+  private print(line: string): void {
+    try {
+      this.io.out(line)
+    } catch (error) {
+      throw new Fatal(`could not write a line (${error instanceof Error ? error.message : String(error)})`)
+    }
   }
 
   /** A poll: read from the file's number, print, write the number, and end. A failure ends it with the reason, for whatever runs it to say. */
@@ -220,11 +253,12 @@ class Watcher {
   private async drain(): Promise<void> {
     for (;;) {
       const changes = await this.ask(this.number)
+      // Every line of the page is written before the number that covers it is kept.
       if (changes.reset)
-        this.io.out(
+        this.print(
           `reset n=${changes.number} the store was restored to an earlier point; changes since may have been missed`,
         )
-      for (const line of watchLines(changes)) this.io.out(line)
+      for (const line of watchLines(changes)) this.print(line)
       this.keep(changes.number)
       if (!changes.more) return
     }
@@ -232,13 +266,7 @@ class Watcher {
 
   private async ask(since: number | null): Promise<Changes> {
     const path = `/api/changes${since === null ? '' : `?since=${since}`}`
-    // A token that cannot be read (sops cannot decrypt it) is not a moment's trouble: waiting will not mend it.
-    let token: Record<string, string>
-    try {
-      token = doorTokenHeaders(this.io, this.base)
-    } catch (error) {
-      throw new Fatal(error instanceof Error ? error.message : String(error))
-    }
+    const token = this.headers()
     let res: Response
     try {
       res = await this.io.fetch(this.base + path, {
@@ -287,6 +315,7 @@ class Watcher {
   private async hold(): Promise<void> {
     let wait = RECONNECT_FROM_MS
     while (!this.stopped) {
+      let openedAt: number | null = null
       const url = `${this.base.replace(/^http/i, 'ws')}/api/socket`
       let ended: () => void = () => {}
       const closed = new Promise<void>((resolve) => {
@@ -294,7 +323,7 @@ class Watcher {
       })
       let socket: WatchSocket | null = null
       try {
-        socket = this.io.connect(url, doorTokenHeaders(this.io, this.base))
+        socket = this.io.connect(url, this.headers())
       } catch (error) {
         this.io.err(`watch: could not open the socket (${error instanceof Error ? error.message : String(error)})`)
         ended()
@@ -304,8 +333,8 @@ class Watcher {
         const live = socket
         live.onopen = () => {
           this.up = true
-          wait = RECONNECT_FROM_MS
-          heard = this.io.now()
+          openedAt = this.io.now()
+          heard = openedAt
           // Every time the socket comes up it reads at once: what was missed while it was down is read, not waited for.
           this.nudge()
         }
@@ -338,8 +367,10 @@ class Watcher {
           }
         })()
       }
-      await Promise.race([closed, this.stoppedPromise()])
+      await Promise.race([closed, this.stoppedSignal])
       this.up = false
+      // Only a socket that held a while is a success: the next wait then starts from the first.
+      if (openedAt !== null && this.io.now() - openedAt >= STABLE_AFTER_MS) wait = RECONNECT_FROM_MS
       if (socket !== null) {
         const old = socket
         socket = null
@@ -350,16 +381,9 @@ class Watcher {
         }
       }
       if (this.stopped) return
-      await Promise.race([this.io.sleep(wait), this.stoppedPromise()])
+      await Promise.race([this.io.sleep(wait), this.stoppedSignal])
       wait = Math.min(wait * 2, RECONNECT_TO_MS)
     }
-  }
-
-  private stoppedPromise(): Promise<void> {
-    return new Promise((resolve) => {
-      if (this.stopped) return resolve()
-      this.io.signal?.addEventListener('abort', () => resolve(), { once: true })
-    })
   }
 }
 

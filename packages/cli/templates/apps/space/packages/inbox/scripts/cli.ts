@@ -249,12 +249,12 @@ export const USAGE = `usage: inbox.ts <command>
   watch [--state <file>] [--once]      print ONE LINE per change, for a session to be told by (hand it to anything that
                                        delivers each line printed). Without --once it is a STREAM: it holds a connection to the inbox, reads what changed
                                        when told and at least every ten minutes, and prints a line for each conversation (changed conversation=<id> n=<number>
-                                       mailbox=<address> state=<open|closed> unread=<0|1> drafts=<n> newest=<in|out|none> from=<address> inbound_at=<time>
+                                       mailbox=<address> state=<open|closed> unread=<0|1> drafts=<n> newest=<in|out|none>[+claude] from=<address> inbound_at=<time>
                                        active=<time>) and each mailbox (changed mailbox=<address> n=<number> kind=<gmail|jmap> state=<lapsed|disconnected|connected>);
                                        it never prints a message's words or a subject, and a line says only which conversation to read. With --once it is a POLL:
                                        it reads once from the number in the file, prints the lines and exits, so something that runs it every so often is told
                                        of each change once; a line is made only of the change, so the same change is always the same line. --state names the
-                                       file that keeps the number (needed for --once): a restart reads on from it and misses nothing, and a first run
+                                       file that keeps the number (needed for --once; one file for one watcher, two sharing it overwrite each other's number): a restart reads on from it and misses nothing, and a first run
                                        starts from now and prints nothing. A restored store is a line (reset), then it starts again from where the store stands.
                                        Lines go to stdout; what is wrong goes to stderr, and a stream that cannot reach the inbox for five minutes, or is
                                        refused, exits 1

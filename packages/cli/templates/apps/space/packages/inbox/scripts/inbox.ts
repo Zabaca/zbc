@@ -14,7 +14,7 @@
 // put there from the Access service token's creation (the secret is shown once).
 // INBOX_URL names a local run instead (http://localhost:4660), which needs no install and no token.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createInstall } from '@space/workspace'
 import { HOW_TO_NAME_THE_INSTALL, projectEnv, readDeclaration } from '../../workspace/scripts/project-env'
@@ -46,6 +46,20 @@ const sopsKey = (name: string): string => {
   return out.stdout.toString().trim()
 }
 
+/** Write `text` to a file descriptor before returning, all of it, waiting out a pipe that is full (a non-blocking one answers EAGAIN): the watch keeps its number after the lines it covers, so a line must not be left in a buffer. */
+function writeAll(fd: number, text: string): void {
+  const bytes = Buffer.from(text)
+  let at = 0
+  while (at < bytes.length) {
+    try {
+      at += writeSync(fd, bytes, at)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+    }
+  }
+}
+
 // `watch` holds a connection and prints a line at a time for as long as it runs (scripts/watch.ts), which a command that answers once and ends cannot: it is run here, apart from the others.
 if (process.argv[2] === 'watch') {
   const stop = new AbortController()
@@ -68,7 +82,7 @@ if (process.argv[2] === 'watch') {
       writeFileSync(beside, data)
       renameSync(beside, path)
     },
-    out: (line) => process.stdout.write(`${line}\n`),
+    out: (line) => writeAll(1, `${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),

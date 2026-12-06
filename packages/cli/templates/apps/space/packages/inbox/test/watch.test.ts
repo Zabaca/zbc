@@ -479,38 +479,78 @@ describe('a stream', () => {
     expect(await done).toBe(0)
   })
 
-  test('a socket that ends is opened again with a growing wait that stops at a minute, and every time it comes up it reads at once', async () => {
+  test('a socket that ends is opened again with a wait that grows to a minute, and every time it comes up it reads at once', async () => {
     const h = harness({}, { ai: null })
     const { r, done } = await started(h)
-    const waits: number[] = []
-    let last = r.clock()
-    for (let round = 0; round < 9; round++) {
+    /** Drop the newest socket and say how long until the next one is made. */
+    const dropAndWait = async (): Promise<number> => {
       const socket = r.sockets[r.sockets.length - 1] as FakeSocket
-      if (round % 2 === 0) {
-        socket.open()
-        await r.flush()
-      }
       const before = r.sockets.length
       socket.drop()
       await r.flush()
-      // How long until the next socket is made.
       let waited = 0
       while (r.sockets.length === before && waited < 130_000) {
-        await r.advance(500)
-        waited += 500
+        await r.advance(1_000)
+        waited += 1_000
+      }
+      expect(r.sockets.length).toBe(before + 1)
+      return waited
+    }
+    // Never up: 1, 2, 4, 8, 16, 32, then a minute and no more.
+    const waits: number[] = []
+    for (let round = 0; round < 8; round++) waits.push(await dropAndWait())
+    expect(waits.map((w) => Math.round(w / 1000))).toEqual([1, 2, 4, 8, 16, 32, 60, 60])
+    // Up: coming up reads at once.
+    const reads = r.requests.length
+    ;(r.sockets[r.sockets.length - 1] as FakeSocket).open()
+    await r.flush()
+    expect(r.requests.length).toBe(reads + 1)
+    r.stop.abort()
+    expect(await done).toBe(0)
+  }, 30_000)
+
+  test('a socket that opens and is closed at once is no success: a crowd of watchers, each closing the oldest, does not reconnect in a ring every second', async () => {
+    const h = harness({}, { ai: null })
+    const { r, done } = await started(h)
+    const waits: number[] = []
+    for (let round = 0; round < 8; round++) {
+      const socket = r.sockets[r.sockets.length - 1] as FakeSocket
+      const before = r.sockets.length
+      // It comes up (and reads), then the object closes it as the oldest of nine.
+      socket.open()
+      await r.flush()
+      await r.advance(2_000)
+      socket.drop()
+      await r.flush()
+      let waited = 0
+      while (r.sockets.length === before && waited < 130_000) {
+        await r.advance(1_000)
+        waited += 1_000
       }
       expect(r.sockets.length).toBe(before + 1)
       waits.push(waited)
-      last = r.clock()
     }
-    void last
-    // 1, 2, 4, 8, 16, 32, 60, 60: the wait doubles, and stops at a minute (a socket that came up starts again from one second).
-    for (let n = 1; n < waits.length; n++) expect(waits[n]).toBeLessThanOrEqual(60_500)
-    expect(waits[0]).toBeLessThanOrEqual(1_500)
-    expect(Math.max(...waits)).toBeGreaterThan(waits[0] as number)
+    expect(waits.map((w) => Math.round(w / 1000))).toEqual([1, 2, 4, 8, 16, 32, 60, 60])
+    // One that holds for a minute is a success: the wait starts again from a second.
+    const held = r.sockets[r.sockets.length - 1] as FakeSocket
+    held.open()
+    await r.flush()
+    for (let i = 0; i < 3; i++) {
+      await r.advance(25_000)
+      held.say('pong')
+    }
+    const before = r.sockets.length
+    held.drop()
+    await r.flush()
+    let waited = 0
+    while (r.sockets.length === before && waited < 130_000) {
+      await r.advance(1_000)
+      waited += 1_000
+    }
+    expect(Math.round(waited / 1000)).toBe(1)
     r.stop.abort()
     expect(await done).toBe(0)
-  })
+  }, 30_000)
 
   test('a connection that says nothing for too long is dropped and opened again, and a ping goes out every half minute', async () => {
     const h = harness({}, { ai: null })
@@ -602,15 +642,119 @@ describe('a stream', () => {
     expect(r.err.join(' ')).toContain('has not answered for 5 minutes')
   })
 
-  test('a token that cannot be read is the end of it, not a thing to wait on', async () => {
+  test('the token is read once for the life of the process, however many reads and reconnects follow', async () => {
     const h = harness({}, { ai: null })
     const r = rig(h)
+    const asked: string[] = []
     r.io.env = { INBOX_URL: DOOR_URL }
-    r.io.sopsKey = () => {
+    r.io.sopsKey = (name) => {
+      asked.push(name)
+      return name === 'INBOX_ACCESS_CLIENT_ID' ? CLIENT_ID : CLIENT_SECRET
+    }
+    const done = runWatch(['--state', '/s.json'], r.io)
+    await r.flush()
+    const socket = r.sockets[0] as FakeSocket
+    socket.open()
+    for (let n = 20; n < 23; n++) {
+      await arrive(h, n)
+      socket.say()
+      await r.flush()
+    }
+    socket.drop()
+    await r.advance(2_000)
+    expect(r.sockets.length).toBe(2)
+    expect(r.requests.length).toBeGreaterThanOrEqual(5)
+    expect(asked).toEqual(['INBOX_ACCESS_CLIENT_ID', 'INBOX_ACCESS_CLIENT_SECRET'])
+    r.stop.abort()
+    expect(await done).toBe(0)
+  })
+
+  test('a token that cannot be read for a moment is tried again, said on stderr, and the stream goes on; one that cannot be read for five minutes ends it with the reason', async () => {
+    const h = harness({}, { ai: null })
+    const r = rig(h)
+    let failing = true
+    r.io.env = { INBOX_URL: DOOR_URL }
+    r.io.sopsKey = (name) => {
+      if (failing) throw new Error('sops could not decrypt INBOX_ACCESS_CLIENT_ID')
+      return name === 'INBOX_ACCESS_CLIENT_ID' ? CLIENT_ID : CLIENT_SECRET
+    }
+    let code = null as number | null
+    const done = runWatch(['--state', '/s.json'], r.io)
+    void done.then((c) => {
+      code = c
+    })
+    await r.advance(60_000)
+    expect(code).toBeNull()
+    expect(r.err.join(' ')).toContain('sops could not decrypt')
+    failing = false
+    await r.advance(60_000)
+    expect(code).toBeNull()
+    expect(r.sockets.length).toBeGreaterThanOrEqual(1)
+    expect(r.requests.length).toBeGreaterThanOrEqual(1)
+    r.stop.abort()
+    expect(await done).toBe(0)
+
+    const lost = rig(h)
+    lost.io.env = { INBOX_URL: DOOR_URL }
+    lost.io.sopsKey = () => {
       throw new Error('sops could not decrypt INBOX_ACCESS_CLIENT_ID')
     }
-    expect(await runWatch(['--state', '/s.json'], r.io)).toBe(1)
-    expect(r.err.join(' ')).toContain('sops could not decrypt')
+    let lostCode = null as number | null
+    void runWatch(['--state', '/s.json'], lost.io).then((c) => {
+      lostCode = c
+    })
+    await lost.advance(GIVE_UP_AFTER_MS + 60_000)
+    expect(lostCode).toBe(1)
+    expect(lost.err.join(' ')).toContain('has not answered for 5 minutes')
+    // A poll has nothing to wait for: it ends with the reason at once.
+    const poll = rig(h)
+    poll.io.env = { INBOX_URL: DOOR_URL }
+    poll.io.sopsKey = () => {
+      throw new Error('sops could not decrypt INBOX_ACCESS_CLIENT_ID')
+    }
+    expect(await runWatch(['--once', '--state', '/s.json'], poll.io)).toBe(1)
+    expect(poll.err.join(' ')).toContain('sops could not decrypt')
+  })
+
+  test('every line of a page is written before the number that covers it is kept, so a stop in between repeats a line and never loses one', async () => {
+    const h = harness({}, { ai: null })
+    const r = rig(h)
+    const events: string[] = []
+    const out = r.io.out
+    const write = r.io.writeState
+    r.io.out = (line) => {
+      events.push('line')
+      out(line)
+    }
+    r.io.writeState = (path, data) => {
+      events.push('save')
+      write(path, data)
+    }
+    await runWatch(['--once', '--state', '/s.json'], r.io)
+    events.length = 0
+    for (let n = 30; n < 33; n++) await arrive(h, n)
+    await runWatch(['--once', '--state', '/s.json'], r.io)
+    expect(events).toEqual(['line', 'line', 'line', 'save'])
+  })
+
+  test('a line that cannot be written (the reader has gone) ends the watch with exit 1 and the number is not kept for it', async () => {
+    const h = harness({}, { ai: null })
+    const r = rig(h)
+    await runWatch(['--once', '--state', '/s.json'], r.io)
+    const kept = r.files['/s.json']
+    await arrive(h, 40)
+    r.io.out = () => {
+      throw new Error('EPIPE')
+    }
+    expect(await runWatch(['--once', '--state', '/s.json'], r.io)).toBe(1)
+    expect(r.err.join(' ')).toContain('EPIPE')
+    expect(r.files['/s.json']).toBe(kept)
+    const stream = rig(h, { files: { '/s.json': kept as string } })
+    stream.io.out = () => {
+      throw new Error('EPIPE')
+    }
+    expect(await runWatch(['--state', '/s.json'], stream.io)).toBe(1)
+    expect(stream.files['/s.json']).toBe(kept as string)
   })
 })
 
@@ -620,7 +764,7 @@ describe('the script', () => {
     expect(source.indexOf("process.argv[2] === 'watch'")).toBeGreaterThan(0)
     expect(source.indexOf("process.argv[2] === 'watch'")).toBeLessThan(source.indexOf('await runCli('))
     // Lines only on stdout, what is wrong on stderr.
-    expect(source).toContain('process.stdout.write')
+    expect(source).toContain('writeAll(1,')
     expect(source).toContain('process.stderr.write')
   })
 })

@@ -25,4 +25,4 @@ Status: accepted. **Supersedes [0001](0001-the-apps-verify-the-assertion-the-spa
 
 ## What this does not decide
 
-How the guest paths are checked (a call's name, a guest's session, a signer's token, each on its own path, with the Worker answering a guest path before the person check and a team path never without it) and how the live object checks a socket's person. The machine host for Gmail's push. Those are their own records' and extend this rule; none relaxes it.
+How the guest paths are checked (a call's name, a guest's session, a signer's token, each on its own path, with the Worker answering a guest path before the person check and a team path never without it) and how the live object checks a socket's person (a machine's socket, Claude's among them, is checked by its own door once at the upgrade and ended by the object after an hour: amendment to 0002). The machine host for Gmail's push. Those are their own records' and extend this rule; none relaxes it.
