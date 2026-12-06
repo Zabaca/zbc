@@ -552,7 +552,7 @@ export function createSpaceInbox(deps: SpaceDeps): InboxForSpace {
   ): Promise<Map<string, ClientLabel>> {
     const out = new Map<string, ClientLabel>()
     if (!dir?.available || unlinked.length === 0) return out
-    for (const s of suggestClients(await store.call('suggestionContacts', mail), dir.clients, owner.domain)) {
+    for (const s of suggestClients(await store.call('suggestionContacts', mail, unlinked), dir.clients, owner.domain)) {
       if (!out.has(s.contactId)) out.set(s.contactId, { id: s.clientId, name: s.clientName, listed: true })
     }
     return out

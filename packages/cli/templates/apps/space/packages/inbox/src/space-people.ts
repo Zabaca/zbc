@@ -110,10 +110,11 @@ export function createSpacePeople(deps: SpaceDeps, asOwner: AsOwner, asPerson: A
     unlinked: boolean,
     dir: ClientsRead | null,
     mail: MailScope,
+    named?: readonly string[],
   ): Promise<Map<string, ClientLabel>> {
     const out = new Map<string, ClientLabel>()
     if (!unlinked || !dir?.available) return out
-    for (const s of suggestClients(await store.call('suggestionContacts', mail), dir.clients, ownDomain)) {
+    for (const s of suggestClients(await store.call('suggestionContacts', mail, named), dir.clients, ownDomain)) {
       if (!out.has(s.contactId)) out.set(s.contactId, { id: s.clientId, name: s.clientName, listed: true })
     }
     return out
@@ -135,7 +136,11 @@ export function createSpacePeople(deps: SpaceDeps, asOwner: AsOwner, asPerson: A
     const dir = await readClients(deps.clients, deps.install)
     return {
       ok: true,
-      value: profileOf(found.value, dir, await suggestions(found.value.contact.clientId === null, dir, mail)),
+      value: profileOf(
+        found.value,
+        dir,
+        await suggestions(found.value.contact.clientId === null, dir, mail, [found.value.contact.id]),
+      ),
     }
   }
 

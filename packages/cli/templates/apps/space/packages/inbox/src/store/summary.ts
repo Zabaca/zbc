@@ -1519,16 +1519,17 @@ export class SummaryKeeper {
       for (const a of set) if (!teamOf.has(a)) teamOf.set(a, n)
     })
     if (teamOf.size > 0) {
-      // The contacts with an address of a team, and the team each belongs to (the first of their sorted addresses that is a team's, as `rowCounts` decides).
+      // The contacts with an address of a team, and the team each belongs to (the first of their sorted addresses that is a team's, as `rowCounts` decides). An email address is stored in its one spelling
+      // (src/store/address.ts), so the (kind, address) index finds these and the identities are not read to look: a read of every identity on each call is what the first version of this did.
       const found = new Map<string, string[]>()
       for (const r of this.sql
         .exec(
-          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND lower(trim(address)) IN (SELECT value FROM json_each(?1))`,
+          `SELECT contact_id, address FROM identity WHERE kind = 'email' AND address IN (SELECT value FROM json_each(?1))`,
           JSON.stringify([...teamOf.keys()]),
         )
         .toArray()) {
         const held = found.get(text(r.contact_id)) ?? []
-        held.push(text(r.address).trim().toLowerCase())
+        held.push(text(r.address))
         found.set(text(r.contact_id), held)
       }
       // A contact's other addresses can name another team first: read them all.
@@ -1541,7 +1542,7 @@ export class SummaryKeeper {
           )
           .toArray()) {
           const held = all.get(text(r.contact_id)) ?? []
-          held.push(text(r.address).trim().toLowerCase())
+          held.push(text(r.address))
           all.set(text(r.contact_id), held)
         }
       const groups = new Map<number, string[]>()
