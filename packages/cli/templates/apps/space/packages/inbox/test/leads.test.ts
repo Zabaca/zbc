@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { createInstall, type InboxLead, type InboxLeads, type SpaceReply } from '@space/workspace'
 import { receiveLeadFromSource } from '../src/space-leads'
+import { INBOX_MIGRATIONS, migrate } from '../src/store/schema'
+import { scopeWhere } from '../src/store/scope'
 import { asker, count, harness, T0, TEAM } from '../test-support/harness'
+import { sqlOver } from '../test-support/sql-over-sqlite'
 
 /**
  * The company's leads (src/store/leads.ts, src/space-leads.ts), on an invented company whose leads belong to its shared Desk mailbox: Alex owns the install, Bea is on the Desk, Cal is a member who is
@@ -359,5 +362,89 @@ describe('the leads’ mailbox, a request’s id and moment, a split, and the me
     expect((value(await space.navigation(as(ALEX))) as { openLeads?: number }).openLeads).toBe(1)
     expect((value(await space.navigation(as(BEA))) as { openLeads?: number }).openLeads).toBe(1)
     expect(value(await space.navigation(as(CAL)))).not.toHaveProperty('openLeads')
+  })
+})
+
+describe('the open leads count is kept (migration 28, `lead_count`)', () => {
+  const SETTLED = ['won', 'lost']
+  const grouped = (h: { db: { query: (q: string) => { all: () => unknown[] } } }) =>
+    h.db.query(`SELECT mailbox, stage, count(*) AS n FROM lead GROUP BY mailbox, stage ORDER BY mailbox, stage`).all()
+  const kept = (h: { db: { query: (q: string) => { all: () => unknown[] } } }) =>
+    h.db.query(`SELECT mailbox, stage, n FROM lead_count ORDER BY mailbox, stage`).all()
+
+  /** The count the way it was made before the table: every lead read, cut by the scope. The oracle the kept count is held to. */
+  const counted = (h: Awaited<ReturnType<typeof world>>['h'], scope: Parameters<typeof scopeWhere>[0]) => {
+    const seen = scopeWhere(
+      scope,
+      `(SELECT mb.id FROM mailbox mb WHERE mb.address = l.mailbox AND mb.kind IN ('cloudflare', 'jmap') LIMIT 1)`,
+      2,
+    )
+    return (
+      h.db
+        .query(
+          `SELECT count(*) AS n FROM lead l WHERE l.stage NOT IN (SELECT value FROM json_each(?1)) AND ${seen.sql}`,
+        )
+        .get(JSON.stringify(SETTLED), ...(seen.bindings as never[])) as { n: number }
+    ).n
+  }
+
+  test('it equals the leads grouped after a request, a fold, a move, a change of mailbox and a delete, and every scope reads the count the scan gave', async () => {
+    const { h, send, space, as } = await world()
+    const a = value(await send('q1', {}))
+    value(await send('q2', { email: 'sam@else.example', name: 'Sam' }))
+    value(await send('q3', { email: 'ida@else.example', name: 'Ida' }))
+    // A repeat folds into the open lead and makes none.
+    value(await send('q4', { email: 'sam@else.example', name: 'Sam' }))
+    value(await space.moveLead(as(ALEX), { leadId: a.lead.id, rev: 0, stage: 'called' }))
+    expect(kept(h)).toEqual(grouped(h))
+    expect(kept(h)).toEqual([
+      { mailbox: DESK, stage: 'called', n: 1 },
+      { mailbox: DESK, stage: 'new', n: 2 },
+    ])
+    value(await space.moveLead(as(ALEX), { leadId: a.lead.id, rev: 1, stage: 'won' }))
+    h.db.run(`UPDATE lead SET mailbox = '${BOOKS}' WHERE email = 'ida@else.example'`)
+    expect(kept(h)).toEqual(grouped(h))
+    // Every shape of scope the space has: the owner on every mailbox, the owner not on one, a teammate on the Desk, a teammate who is not, and nothing.
+    const scopes = [
+      h.inbox.mailScope(ALEX),
+      { mailboxIds: [], unfiled: true },
+      h.inbox.mailScope(BEA),
+      h.inbox.mailScope(CAL),
+      { mailboxIds: null, unfiled: true },
+      { mailboxIds: [], unfiled: false },
+    ]
+    for (const scope of scopes) expect(h.inbox.openLeadCount(scope, SETTLED)).toBe(counted(h, scope))
+    expect(h.inbox.openLeadCount(h.inbox.mailScope(ALEX), SETTLED)).toBe(2)
+    h.db.run(`DELETE FROM lead WHERE email = 'sam@else.example'`)
+    expect(kept(h)).toEqual(grouped(h))
+    for (const scope of scopes) expect(h.inbox.openLeadCount(scope, SETTLED)).toBe(counted(h, scope))
+    // A count reads the groups: the plan walks `lead_count` and never the table of leads.
+    const plan = h.db
+      .query(
+        `EXPLAIN QUERY PLAN SELECT sum(lc.n) FROM lead_count lc WHERE lc.stage NOT IN (SELECT value FROM json_each(?1))`,
+      )
+      .all(JSON.stringify(SETTLED)) as { detail: string }[]
+    expect(plan.map((p) => p.detail).join('\n')).not.toMatch(/\blead\b(?!_)/)
+  })
+
+  test('the migration fills it from the leads there are, and a store without leads has no rows', async () => {
+    const { h, send } = await world()
+    value(await send('q1', {}))
+    value(await send('q2', { email: 'sam@else.example', name: 'Sam' }))
+    const want = grouped(h)
+    expect(want).toHaveLength(1)
+    for (const t of h.db
+      .query(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lead_count_%'`)
+      .all() as {
+      name: string
+    }[])
+      h.db.run(`DROP TRIGGER "${t.name}"`)
+    h.db.run(`DROP TABLE lead_count`)
+    h.db.run(`DROP INDEX identity_domain_idx`)
+    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 1}`)
+    expect(migrate(sqlOver(h.db))).toBe(INBOX_MIGRATIONS.length)
+    expect(kept(h)).toEqual(want.map((r) => r))
+    const empty = await world(MARLOW, false)
+    expect(kept(empty.h)).toEqual([])
   })
 })

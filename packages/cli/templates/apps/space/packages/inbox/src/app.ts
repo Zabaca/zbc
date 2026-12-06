@@ -35,6 +35,7 @@ import {
   clientView,
   readClients,
   suggestClients,
+  suggestionMatching,
 } from './clients'
 import type { Arrivals } from './cloudflare/arrivals'
 import type { Mailroom } from './gmail/mailroom'
@@ -734,7 +735,7 @@ export function createApp(deps: Deps) {
       directory: statusOf(dir),
       // Offered, never applied: a suggestion takes effect only when it is accepted (PUT .../client).
       suggestions: suggestClients(
-        await store(c).call('suggestionContacts', c.get('scope')),
+        await store(c).call('suggestionContacts', c.get('scope'), [id]),
         dir.clients,
         owner.domain,
       ).filter((s) => s.contactId === id),
@@ -854,8 +855,14 @@ export function createApp(deps: Deps) {
    * part down there are none, because nothing can vouch for a Client.
    */
   app.get('/api/suggestions', async (c) => {
-    const [contacts, dir] = await Promise.all([store(c).call('suggestionContacts', c.get('scope')), directory(c)])
+    const dir = await directory(c)
     const only = c.req.query('contact')
+    const contacts = await store(c).call(
+      'suggestionContacts',
+      c.get('scope'),
+      only === undefined ? [] : [only],
+      only === undefined ? suggestionMatching(dir.clients, owner.domain) : undefined,
+    )
     const suggestions = suggestClients(contacts, dir.clients, owner.domain).filter(
       (s) => only === undefined || s.contactId === only,
     )

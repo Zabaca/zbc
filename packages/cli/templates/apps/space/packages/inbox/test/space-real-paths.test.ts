@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { suggestClients } from '../src/clients'
-import { ALL_MAIL } from '../src/queue'
+import { suggestClients, suggestionMatching } from '../src/clients'
+import { ALL_MAIL, type MailScope } from '../src/queue'
 import { createInboxPartFactory, type InboxPartEnv } from '../src/space-part'
+import type { ListedClient } from '../src/types'
 import { AGENT_ID, asker, harness, OWNER, TELEGRAM_ID } from '../test-support/harness'
 
 /**
@@ -281,5 +282,110 @@ describe("the suggestions for the people a page names are the ones the whole sto
     expect(facts.length).toBeLessThan(h.inbox.suggestionContacts(owner).length)
     // Nothing named, the Clients' own people only.
     expect(h.inbox.suggestionContacts(owner, []).every((c) => c.clientId !== null)).toBe(true)
+  })
+})
+
+describe("the suggestions for the Client page are the ones the whole store's facts give, read by address and domain", () => {
+  const listed = (id: number, name: string, matchAddress: string | null): ListedClient => ({
+    id,
+    name,
+    legalEntity: null,
+    matchAddress,
+    extra: {},
+    adminUrl: null,
+    archived: false,
+  })
+  const OWN = 'northfield.example'
+
+  test('every scope gives the answer the whole list gives, with a domain of one Client, a domain of two, and an address match off any Client domain', async () => {
+    const h = await worldOf(120)
+    const id = (address: string) =>
+      (h.db.query(`SELECT contact_id FROM identity WHERE address = ?`).get(address) as { contact_id: string })
+        .contact_id
+    // Client 1 holds p0 (acme.example); Client 3 has p9@town9.example's address as its match; Client 2 holds p11 of town11, so town11 is a domain of one Client with another person of it (p61) unlinked.
+    h.inbox.assignClient(id('p11@town11.example'), 2, OWNER.email)
+    h.inbox.listQueueFacts()
+    const dir = [
+      listed(1, 'Acme Legal', 'p3@acme.example'),
+      listed(2, 'Eleven', null),
+      listed(3, 'Nine', 'p9@town9.example'),
+    ]
+    const owner = h.inbox.mailScope(OWNER.email)
+    const scopes: [string, MailScope][] = [
+      ['the owner on every mailbox', owner],
+      ['everything', ALL_MAIL],
+      ['the owner on none', { mailboxIds: [], unfiled: true }],
+      ['a teammate on none', { mailboxIds: [], unfiled: false }],
+      // Not the whole of what the store holds (no unfiled mail), though it is on the one mailbox there is: the read cuts by what the scope sees and agrees with the one that cuts every contact.
+      ['a teammate on the mailbox', { mailboxIds: owner.mailboxIds ?? [], unfiled: false }],
+    ]
+    const everyone = (h.db.query(`SELECT id FROM contact`).all() as { id: string }[]).map((r) => r.id)
+    for (const [, scope] of scopes) {
+      const all = (h.inbox as unknown as { visibleContactIds: (s: MailScope) => Set<string> | null }).visibleContactIds(
+        scope,
+      )
+      const among = (h.inbox as unknown as { visibleAmong: (s: MailScope, ids: string[]) => Set<string> }).visibleAmong(
+        scope,
+        everyone,
+      )
+      expect([...among].sort()).toEqual((all === null ? everyone : [...all]).sort())
+    }
+    for (const [, scope] of scopes) {
+      const whole = suggestClients(h.inbox.suggestionContacts(scope), dir, OWN)
+      // (a scope that sees no mailbox sees no contact, so there is nothing to suggest: the read agrees with that)
+      if (scope.mailboxIds === null || scope.mailboxIds.length > 0) expect(whole.length).toBeGreaterThan(0)
+      for (const only of [undefined, 1, 2, 3]) {
+        const read = h.inbox.suggestionContacts(scope, [], suggestionMatching(dir, OWN, only))
+        const got = suggestClients(read, dir, OWN)
+        const want = only === undefined ? whole : whole.filter((x) => x.clientId === only)
+        expect(only === undefined ? got : got.filter((x) => x.clientId === only)).toEqual(want)
+      }
+    }
+    // Whole, the owner's answer holds the domain suggestions (acme's, town11's) and the address one (town9's).
+    const reasons = new Set(
+      suggestClients(h.inbox.suggestionContacts(owner), dir, OWN).map((x) => `${x.clientId}:${x.reason}`),
+    )
+    expect(reasons).toEqual(new Set(['1:domain', '1:address', '2:domain', '3:address']))
+  })
+
+  test('a domain two Clients write from suggests nothing, and the read says so with the same answer', async () => {
+    const h = await worldOf(60)
+    const id = (address: string) =>
+      (h.db.query(`SELECT contact_id FROM identity WHERE address = ?`).get(address) as { contact_id: string })
+        .contact_id
+    h.inbox.assignClient(id('p2@acme.example'), 2, OWNER.email)
+    h.inbox.listQueueFacts()
+    const dir = [listed(1, 'Acme Legal', null), listed(2, 'Two', null)]
+    const owner = h.inbox.mailScope(OWNER.email)
+    expect(suggestClients(h.inbox.suggestionContacts(owner), dir, OWN)).toEqual([])
+    expect(suggestClients(h.inbox.suggestionContacts(owner, [], suggestionMatching(dir, OWN)), dir, OWN)).toEqual([])
+  })
+
+  test('the read finds its contacts by the domain index and the address index and scans no table, and reads the same rows for ten times the people', async () => {
+    const ran = async (people: number) => {
+      const h = await worldOf(people)
+      const owner = h.inbox.mailScope(OWNER.email)
+      const dir = [listed(1, 'Acme Legal', 'p3@acme.example')]
+      h.inbox.suggestionContacts(owner, [], suggestionMatching(dir, OWN, 1))
+      const t = tap(h)
+      const facts = h.inbox.suggestionContacts(owner, [], suggestionMatching(dir, OWN, 1))
+      t.stop()
+      const plans = t.ran
+        .filter((r) => /identity_domain|DOMAIN|substr/i.test(r.query) || /lower\(substr/.test(r.query))
+        .map((r) =>
+          (h.db.query(`EXPLAIN QUERY PLAN ${r.query}`).all(...(r.bindings as never[])) as { detail: string }[])
+            .map((p) => p.detail)
+            .join(' | '),
+        )
+      return { scans: scansOf(h, t.ran), rows: t.rows.n, plans, facts: facts.length }
+    }
+    const small = await ran(60)
+    const large = await ran(600)
+    expect(small.plans.length).toBe(1)
+    expect(small.plans[0]).toContain('identity_domain_idx')
+    expect(small.scans).toEqual([])
+    expect(large.scans).toEqual([])
+    expect(large.facts).toBe(small.facts)
+    expect(large.rows).toBe(small.rows)
   })
 })

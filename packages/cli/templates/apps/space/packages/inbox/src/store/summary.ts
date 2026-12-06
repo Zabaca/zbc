@@ -1667,54 +1667,81 @@ export class SummaryKeeper {
    */
   totalsOf(scope: MailScope, team: readonly (readonly string[])[]): RowCounts {
     const where = scopeWhere(scope, 's.mailbox_id', 1)
+    // The mailboxes the scope may see that hold a conversation come from the kept counts of what each holds, and are not found by reading the scope's conversations for them.
+    const boxes = this.mailboxesWithConversations().filter(
+      (id) => scope.mailboxIds === null || scope.mailboxIds.includes(id),
+    )
     return this.countOf(
       `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
          FROM conversation_summary s JOIN menu_part mp ON mp.conversation_id = s.conversation_id
         WHERE ${where.sql}`,
-      `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND ${where.sql}`,
       where.bindings,
       team,
+      boxes,
     )
   }
 
   /** The counts of just these conversations, as `totalsOf` counts a scope's (the daily check holds them to the old way's, window by window). */
   totalsOfIds(ids: readonly string[], team: readonly (readonly string[])[]): RowCounts {
+    const boxes = this.sql
+      .exec(
+        `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND s.conversation_id ${IDS}`,
+        JSON.stringify(ids),
+      )
+      .toArray()
+      .map((r) => text(r.id))
     return this.countOf(
       `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
          FROM menu_part mp WHERE mp.conversation_id ${IDS}`,
-      `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND s.conversation_id ${IDS}`,
       [JSON.stringify(ids)],
       team,
+      boxes,
     )
   }
 
   private countOf(
     partsSql: string,
-    boxesSql: string,
     bindings: unknown[],
     team: readonly (readonly string[])[],
+    boxes: readonly string[],
   ): RowCounts {
     const parts: Part[] = []
     for (const r of this.sql.exec(partsSql, ...bindings).toArray())
       parts.push({ dim: text(r.dim), key: text(r.row_key), unread: Number(r.unread) === 1 })
-    const contacts = [...new Set(parts.map((p) => p.key))]
-    const emails = new Map<string, string[]>()
-    if (contacts.length > 0 && team.length > 0)
-      for (const r of this.sql
-        .exec(
-          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1))`,
-          JSON.stringify(contacts),
-        )
-        .toArray()) {
-        const held = emails.get(text(r.contact_id)) ?? []
-        held.push(text(r.address).trim().toLowerCase())
-        emails.set(text(r.contact_id), held)
-      }
-    const boxes = this.sql
-      .exec(boxesSql, ...bindings)
-      .toArray()
-      .map((r) => text(r.id))
+    const emails = this.teamAddressesOf([...new Set(parts.map((p) => p.key))], team)
     return countParts(parts, team, (c) => emails.get(c) ?? [], boxes)
+  }
+
+  /**
+   * For the contacts among these that have an address of a team, ALL their addresses (lower case): the team's join reads no other. Found by the (kind, address) index from the team's addresses, a few rows, and not by reading the
+   * addresses of every contact in the count (the scope's people, which grows with the scope's conversations).
+   */
+  private teamAddressesOf(contacts: readonly string[], team: readonly (readonly string[])[]): Map<string, string[]> {
+    const out = new Map<string, string[]>()
+    const addresses = [...new Set(team.flat())]
+    if (contacts.length === 0 || addresses.length === 0) return out
+    const wanted = new Set(contacts)
+    const holders = new Set<string>()
+    for (const r of this.sql
+      .exec(
+        `SELECT contact_id FROM identity WHERE kind = 'email' AND address IN (SELECT value FROM json_each(?1))`,
+        JSON.stringify(addresses),
+      )
+      .toArray()) {
+      if (wanted.has(text(r.contact_id))) holders.add(text(r.contact_id))
+    }
+    if (holders.size === 0) return out
+    for (const r of this.sql
+      .exec(
+        `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1))`,
+        JSON.stringify([...holders]),
+      )
+      .toArray()) {
+      const held = out.get(text(r.contact_id)) ?? []
+      held.push(text(r.address).trim().toLowerCase())
+      out.set(text(r.contact_id), held)
+    }
+    return out
   }
 }
 

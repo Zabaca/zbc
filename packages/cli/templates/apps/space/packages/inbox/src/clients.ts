@@ -151,6 +151,20 @@ export interface SuggestionContact {
   emails: string[]
 }
 
+/** What the Client suggestions look for beyond the contacts that have a Client: the addresses Clients were matched by (`ListedClient.matchAddress`) and the install's own domain (never evidence). */
+export interface SuggestionMatching {
+  addresses: readonly string[]
+  ownDomain: string
+}
+
+/** What `suggestClients` is to be answered from, for the store to read only those contacts: the addresses of the Clients that are not archived (only `only`, when one Client's suggestions are wanted) and the install's own domain. */
+export const suggestionMatching = (clients: ListedClient[], ownDomain: string, only?: number): SuggestionMatching => ({
+  addresses: clients
+    .filter((c) => !c.archived && c.matchAddress && (only === undefined || c.id === only))
+    .map((c) => c.matchAddress as string),
+  ownDomain,
+})
+
 /** The domain of an address, lower case; empty when there is no @. The one place it is cut, for suggestions and for the automated-sender rule. */
 export const domainOf = (address: string): string => {
   const at = address.lastIndexOf('@')

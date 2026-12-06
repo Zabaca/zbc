@@ -470,8 +470,10 @@ describe('while the summary is being built', () => {
       'person_search_vocab',
       'message_search',
       'person_search',
+      'lead_count',
     ])
       h.db.run(`DROP TABLE "${table}"`)
+    h.db.run(`DROP INDEX "identity_domain_idx"`)
     h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_MIGRATIONS.length)
     expect(h.inbox.summaryBuilding()).toBe(true)

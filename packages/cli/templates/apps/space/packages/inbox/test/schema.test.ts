@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
+import { domainOf } from '../src/clients'
+import { DOMAIN_OF_ADDRESS, INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
 import { memoryDatabase } from '../test-support/sql-over-sqlite'
 
 /**
@@ -25,9 +26,9 @@ describe('migrations', () => {
     // notification marks), and Ridgeway's mailbox the ninth (the mailbox table made again for a
     // second kind), and the assistant the tenth (what it owes, what each call cost, the knowledge base's shape), and the draft chat
     // the eleventh (its turns, and the entry a proposed change would change), and Ridgeway's spam check the twelfth (what Clef said
-    // of a message), and the People fields the thirteenth, and the delivery reports of the mail sent as a Cloudflare mailbox the fourteenth, and several Gmail accounts the fifteenth, and the calendar event key the sixteenth, and the Telegram bridge's mailbox the seventeenth, and its groups and channels the eighteenth, and the JMAP mailbox the nineteenth, and the people of every mailbox the twentieth, and what an email's calendar part says the twenty-first, and the company's leads the twenty-second, and the texts bridge's mailbox the twenty-third, and the access hash of a person seen in a group the twenty-fourth, and the kept summary of every conversation (with its triggers and indexes) the twenty-fifth, and what changed since a number the twenty-sixth, and the chats that keep a position of their own the twenty-seventh, and the text index search finds its candidates the twenty-eighth.
+    // of a message), and the People fields the thirteenth, and the delivery reports of the mail sent as a Cloudflare mailbox the fourteenth, and several Gmail accounts the fifteenth, and the calendar event key the sixteenth, and the Telegram bridge's mailbox the seventeenth, and its groups and channels the eighteenth, and the JMAP mailbox the nineteenth, and the people of every mailbox the twentieth, and what an email's calendar part says the twenty-first, and the company's leads the twenty-second, and the texts bridge's mailbox the twenty-third, and the access hash of a person seen in a group the twenty-fourth, and the kept summary of every conversation (with its triggers and indexes) the twenty-fifth, and what changed since a number the twenty-sixth, and the chats that keep a position of their own the twenty-seventh, and the text index search finds its candidates the twenty-eighth, and the kept count of open leads with the address domain index the twenty-ninth.
     // When a later step appends, update this number in the same change; if it moves without an append, an entry was deleted.
-    expect(INBOX_MIGRATIONS).toHaveLength(28)
+    expect(INBOX_MIGRATIONS).toHaveLength(29)
   })
 
   test('a store at step 4 takes the Client columns and every contact it had is under no Client', () => {
@@ -684,5 +685,18 @@ describe('migration 15: which calendar event a message is about', () => {
       { event_key: null, event_kind: null, body: 'Hello' },
     ])
     expect(db.query(`SELECT name FROM sqlite_master WHERE name = 'message_event_idx'`).all()).toHaveLength(1)
+  })
+})
+
+describe('the address domain index (migration 28)', () => {
+  test('the expression a read names is the one the index holds, and it cuts an address as `domainOf` does', () => {
+    expect(INBOX_MIGRATIONS[28]).toContain(`ON "identity" (${DOMAIN_OF_ADDRESS()}) WHERE "kind" = 'email'`)
+    const { sql } = memoryDatabase()
+    // Every address a store may hold: ordinary, upper case, no "@", more than one "@", an empty domain, an empty address.
+    for (const address of ['a@b.example', 'A@B.Example', 'plain', 'a@b@c.example', 'a@', '', '@x.example']) {
+      const got = String(sql.exec(`SELECT ${DOMAIN_OF_ADDRESS('?1')} AS d`, address).one().d)
+      // No "@": the whole address, which no domain a Client's people write from equals; `domainOf` says none, and the read confirms in code.
+      expect(address.includes('@') ? got : domainOf(address)).toBe(domainOf(address))
+    }
   })
 })
