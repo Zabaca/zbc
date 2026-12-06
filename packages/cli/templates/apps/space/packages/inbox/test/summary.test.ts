@@ -3,7 +3,7 @@ import { isBulk, type MailScope } from '../src/queue'
 import { readPlace } from '../src/store/paging'
 import { INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
 import { PENDING } from '../src/store/store'
-import { SUMMARY_CONVERSATION_COLUMNS, SUMMARY_MESSAGE_COLUMNS } from '../src/store/summary'
+import { SUMMARY_CONVERSATION_COLUMNS, SUMMARY_MESSAGE_COLUMNS, SUMMARY_TRIGGERS } from '../src/store/summary'
 import { asker, BRIDGE, harness } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, T, unwrap, world } from '../test-support/summary-world'
@@ -457,30 +457,7 @@ const TEAM = [
   ['tessa@northfield.example', 'tessa.m@gmail.example'],
   ['sam@northfield.example', 'sam@northfield.example'],
 ]
-const HEAD_TRIGGERS = [
-  'message_summary_insert',
-  'message_summary_delete',
-  'message_summary_update',
-  'conversation_summary_insert',
-  'conversation_summary_delete',
-  'conversation_summary_update',
-  'participant_summary_insert',
-  'participant_summary_delete',
-  'identity_summary_insert',
-  'identity_summary_update',
-  'identity_summary_delete',
-  'contact_summary_update',
-  'telegram_person_summary_insert',
-  'telegram_person_summary_update',
-  'message_hold_insert',
-  'message_hold_delete',
-  'message_hold_update',
-  'conversation_hold_insert',
-  'conversation_hold_delete',
-  'conversation_hold_update',
-  'contact_count_insert',
-  'contact_count_delete',
-]
+const HEAD_TRIGGERS = SUMMARY_TRIGGERS.filter((t) => !t.startsWith('mailbox_state'))
 
 /** The reference the list is held to: every conversation's fact, the filters of the scope, the order of the list, the cut. */
 function reference(

@@ -246,6 +246,10 @@ export const USAGE = `usage: inbox.ts <command>
                                        says its mailbox, whether it is open and unread, how many drafts wait, which way the newest message went, who wrote
                                        the newest one that came in and when, and its subject; never a message's words. What it costs the inbox is the rows
                                        that changed, and about four rows when nothing did. Reading marks nothing read
+  summary                              what the inbox's kept summary of every conversation is doing, to verify an apply on a real store: whether the lists,
+                                       counts and menu read it or the messages (and why: a build under way, or the switch off), how far a build has got, the
+                                       conversations marked and not yet settled, the triggers that keep it (and the names of any missing), the change clock,
+                                       and the counts of the last daily check that ended (all zero on a sound store). Numbers and names only. A read
   watch [--state <file>] [--once]      print ONE LINE per change, for a session to be told by (hand it to anything that
                                        delivers each line printed). Without --once it is a STREAM: it holds a connection to the inbox, reads what changed
                                        when told and at least every ten minutes, and prints a line for each conversation (changed conversation=<id> n=<number>
@@ -769,6 +773,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<CliResult> {
         return show(await call('POST', '/api/knowledge/propose', await json(args[0], 'the proposal')))
       case 'sync':
         return show(await call('POST', '/api/mailbox/sync', {}))
+      case 'summary':
+        return show(await call('GET', '/api/summary'))
       case 'changes':
         return show(await call('GET', `/api/changes${sinceQuery(args[0])}`))
       case 'calendar':

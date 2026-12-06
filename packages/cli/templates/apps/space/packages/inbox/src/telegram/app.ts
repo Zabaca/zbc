@@ -11,9 +11,10 @@
  * picture, which gives the bridge the one picture of a send it is being offered. No page, no other file out, no read of mail, nothing of Claude's.
  */
 
-import { type LiveBinding, MACHINE_SOCKET_PATH, openMachineSocket } from '@space/workspace'
+import { type LiveBinding, MACHINE_SOCKET_PATH } from '@space/workspace'
 import { type Context, Hono } from 'hono'
 import type { ServiceIdentity, StoreApi } from '../app'
+import { serveMachineSocket } from '../machine-socket-route'
 import type { Result } from '../store/store'
 import {
   LIMITS,
@@ -209,16 +210,8 @@ export function createTelegramApp(deps: TelegramDeps) {
     })
   })
 
-  // The bridge's one held connection (the space's ADR 0019, amended): handed to the company's live object as the Telegram bridge's, which then nudges it when work is owed. It carries no data and no call: the bridge asks
-  // for its work as it always did. Only the token the checks above admitted reaches here, and for a fixed hour (the object closes it, and the bridge connects again with its token), not for as long as the token's assertion lasts: a service token's assertion is minted per request and ends seconds later.
-  app.get(MACHINE_SOCKET_PATH, (c) => {
-    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
-      return c.json(refuseBody('A socket upgrade is needed.'), 426)
-    const identity = deps.named(c.req.raw)
-    if (identity === null) return c.json(refuseBody('Present the service token.'), 401)
-    if (!c.env.LIVE) return c.json(refuseBody('Live updates are not connected to the space.'), 503)
-    return openMachineSocket(c.env.LIVE, 'telegram', c.req.url)
-  })
+  // The bridge's one held connection, handed to the live object (src/machine-socket-route.ts).
+  serveMachineSocket(app, 'telegram', deps.named)
 
   app.all('*', (c) => c.json(refuseBody('Not found.'), 404))
   return app

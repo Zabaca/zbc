@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { MailScope } from '../src/queue'
 import { INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
+import { harness } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, world } from '../test-support/summary-world'
 
@@ -345,5 +346,65 @@ describe('the check of what each mailbox holds', () => {
     expect(keeper.checkHolds(true)).toBe(0)
     h.inbox.settleSummary()
     expect(co()).toBe(truth())
+  })
+})
+
+describe('what the summary is doing, readable on a real store (`summaryState`)', () => {
+  test('a settled store reads the summary: nothing marked, every trigger there, no check yet', async () => {
+    const h = await world()
+    h.inbox.settleSummary()
+    const state = h.inbox.summaryState()
+    expect(state).toMatchObject({
+      reads: 'summary',
+      because: null,
+      building: null,
+      marked: { conversations: 0, people: 0 },
+      triggers: { missing: [] },
+      check: { running: false, last: null },
+    })
+    expect(state.triggers.found).toBe(state.triggers.expected)
+    expect(state.clock).toBeGreaterThan(0)
+    // It is a read: it writes nothing.
+    const before = changes(h)
+    h.inbox.summaryState()
+    expect(changes(h)).toBe(before)
+  })
+
+  test('a build under way says so, with its place, and the messages are what is read meanwhile', async () => {
+    const h = await world()
+    leaveOutOfOracle(h.db)
+    justMigrated(h)
+    expect(h.inbox.summaryState()).toMatchObject({
+      reads: 'messages',
+      because: 'building',
+      building: { level: 'all', after: '', holds: false },
+    })
+    h.inbox.backfillSummary(4)
+    const state = h.inbox.summaryState()
+    expect(state.building?.after).not.toBe('')
+    expect(state.building?.holds).toBe(true)
+    while (h.inbox.backfillSummary(100));
+    expect(h.inbox.summaryState()).toMatchObject({ reads: 'summary', building: null })
+  })
+
+  test('the way back (the switch off) is said, a missing trigger is named, and the last check that ended is kept with when', async () => {
+    const off = harness({}, { ai: null, readsSummary: false })
+    expect(off.inbox.summaryState()).toMatchObject({ reads: 'messages', because: 'switched off' })
+
+    const h = await world()
+    leaveOutOfOracle(h.db)
+    h.db.run(`DROP TRIGGER "message_hold_insert"`)
+    expect(h.inbox.summaryState().triggers).toEqual({
+      expected: h.inbox.summaryState().triggers.expected,
+      found: h.inbox.summaryState().triggers.expected - 1,
+      missing: ['message_hold_insert'],
+    })
+
+    const checked = await world()
+    const done = checked.inbox.checkSummary({ repair: false })
+    checked.inbox.noteSummaryCheck(done)
+    const last = checked.inbox.summaryState().check.last
+    expect(last).toMatchObject({ missing: 0, stale: 0, extra: 0, totals: 0, holds: 0 })
+    expect(typeof last?.at).toBe('string')
   })
 })

@@ -37,7 +37,7 @@ export const LIVE_MACHINES = [...LIVE_BRIDGES, 'claude'] as const
 export type LiveMachine = (typeof LIVE_MACHINES)[number]
 
 /**
- * What a bridge's socket closes with when its hour is up: "present the token again". The bridge reconnects at once, presenting its service token to the door, which checks it afresh, so a token that has been revoked loses its
+ * What a bridge's socket closes with when its hour is up: "present the token again". The bridge reconnects about a second later (its first backoff), presenting its service token to the door, which checks it afresh, so a token that has been revoked loses its
  * socket within the hour. It is not the page's `LIVE_CLOSE_SIGNED_OUT` (a person whose sign-in ended must sign in); a bridge treats any close the same way and connects again.
  */
 export const LIVE_CLOSE_PROVE_AGAIN = 4402

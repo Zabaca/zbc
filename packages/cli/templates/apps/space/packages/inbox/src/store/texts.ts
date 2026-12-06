@@ -650,7 +650,7 @@ export class TextsStore extends TelegramStore {
           TEXTS_ACTOR,
         )
       }
-      this.sql.exec(`UPDATE mailbox SET last_push_at = ?2, last_arrival_at = ?2 WHERE id = ?1`, mailboxId, at)
+      this.stamp(`UPDATE mailbox SET last_push_at = ?2, last_arrival_at = ?2 WHERE id = ?1`, mailboxId, at)
       return ok(result)
     })
   }

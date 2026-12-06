@@ -132,6 +132,7 @@ import {
   READS_THE_SUMMARY,
   type SummaryCheck,
   SummaryKeeper,
+  type SummaryState,
 } from './summary'
 
 /** A contact's profile (migration 12): what is known of the person beyond their addresses, and the revision a write must name. */
@@ -163,6 +164,11 @@ export interface InboxPorts {
    * The triggers keep marking whichever it is, so flipping it either way loses nothing.
    */
   readsSummary?: boolean
+  /**
+   * Told how many rows a write that NO PAGE SHOWS stored (`Inbox.stamp`): a stamp of when a push came, a sync's place. The object tells the open pages only when a call or an alarm stored something besides these,
+   * so a push that brought nothing new is not a reason for every page to read the menu, the list and the open conversation again. Left out: nothing is quiet.
+   */
+  quiet?: (rows: number) => void
   /** The company's time zone (the declaration's `company.timeZone`), which the one line a calendar email without words is listed under says its time on (`summaryLine`). Left out: UTC. */
   zone?: string
 }
@@ -703,6 +709,15 @@ export class Inbox {
 
   protected now(): string {
     return this.ports.now().toISOString()
+  }
+
+  /**
+   * A write that no page shows: when a push last came, how far a sync has read. Its rows are told to the port (`InboxPorts.quiet`), so the object does not tell the open pages that mail moved for them alone. Only
+   * for a statement that changes nothing a screen draws (a mailbox's own stamps and cursors, never a state, an error or a count the menu shows); a write that is not sure is a plain `sql.exec`.
+   */
+  protected stamp(query: string, ...bindings: unknown[]): void {
+    const wrote = Number(this.sql.exec(query, ...bindings).rowsWritten ?? 0)
+    this.ports.quiet?.(wrote)
   }
 
   /** Writes one audit entry and answers its id (a merge names its entry, which is what its undo reads back). */
@@ -1292,7 +1307,7 @@ export class Inbox {
 
   /**
    * What `suggestClients` needs to answer for these contacts and no others: they, and the contacts that have a Client (whose addresses are the evidence for a domain's Client). Read by the contact's own index
-   * and the partial index on `client_id`, so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
+   * and the partial index on `client_id` (`+kind`: the plain test lets the planner walk the (kind, address) index of every email identity, which it does on Cloudflare), so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
    */
   private suggestionContactsAbout(named: readonly string[]): SuggestionContact[] {
     const byId = new Map<string, { rowid: number; id: string; name: string; clientId: number | null }>()
@@ -1319,7 +1334,7 @@ export class Inbox {
     if (byId.size > 0)
       for (const r of this.sql
         .exec(
-          `SELECT contact_id, address FROM identity WHERE kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
           JSON.stringify([...byId.keys()]),
         )
         .toArray()) {
@@ -2029,6 +2044,20 @@ export class Inbox {
   /** Bring the kept summary up to date with the writes made so far (the call that wrote does this, so the reads after it find nothing to settle). */
   settleSummary(): void {
     this.settled()
+  }
+
+  /** What the kept summary is doing (`SummaryState`): what the reads use and why, a build's place, the marks owed, the triggers, the clock and the last daily check. A read; it writes nothing. */
+  summaryState(): SummaryState {
+    return this.keeperOf().state(
+      this.readsSummary(),
+      this.ports.readsSummary ?? READS_THE_SUMMARY,
+      this.checking !== null,
+    )
+  }
+
+  /** Keep the result of the daily check that has just ended, for `summaryState`. */
+  noteSummaryCheck(found: SummaryCheck & { facts: number; menu: number }): void {
+    this.keeperOf().noteCheck(found, this.now())
   }
 
   /** Whether the summary is being built, so that reads answer from the messages meanwhile (`SummaryKeeper.backfill`). */

@@ -160,7 +160,7 @@ describe('the object', () => {
     expect(told).toEqual([])
   })
 
-  test('a push that holds nothing new still stamps the mailbox’s last push, which Settings shows, so it tells', async () => {
+  test('a push that holds nothing new stamps the mailbox’s last push and tells nobody (a page shows that time as it was when it was last told, and reads the new one when it is opened or anything else changes)', async () => {
     const told: unknown[] = []
     const object = await made((m) => void told.push(m))
     await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
@@ -168,7 +168,7 @@ describe('the object', () => {
     told.length = 0
     await object.call('pushTexts', [texts.push([texts.person()], [texts.message({ id: 'm1' })])])
     await settle()
-    expect(told).toEqual(MAIL_MOVED)
+    expect(told).toEqual([])
   })
 
   test('a push with a new message tells once', async () => {

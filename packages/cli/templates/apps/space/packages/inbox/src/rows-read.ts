@@ -11,8 +11,13 @@ import type { InboxSql, SqlCursor } from './store/schema'
  * or a status that did not change writes none. A statement that changed nothing (an UPDATE whose WHERE found nothing, an INSERT that was ignored) says so in its own count, so it is not a write.
  *
  * The total is the object's, not a call's. A call whose method returns at once (every store read) is counted for its own rows, taken the moment the method returns, so calls started together (the menu's nine in one
- * `Promise.all`) are each named for what they read. A call whose method returns a promise is counted to its end, and calls that overlap there (one waiting on the network while another runs) each see the rows the
- * other read in between, so a line can name a cheap call that ran beside an expensive one. An alarm is counted to its end.
+ * `Promise.all`) are each named for what they read, and CLAIMS them (`claim`). A call whose method returns a promise, and an alarm, are counted to their end less the rows claimed in between (`ownSince`): what
+ * they read, and not what the calls that ran beside them while they waited on the network read. (Before, an alarm that read 285 rows was named for 25,910, the two reads that ran in its wait.) What an async call's
+ * own awaits let another ASYNC call read in between is still counted to both.
+ *
+ * A space read that runs in the object (src/space-reads.ts) is made of such calls, its steps. Each step is named for its own rows, as above, and the read is named once more for all of them: its own rows (what its
+ * steps did not claim) and the steps' that returned at once, summed under the read's frame (durable.ts `StepFrame`). A step is told apart from a call of the Worker's by its line ("a step of ..."), and the read's line
+ * says "in all": the two are the same rows counted at two levels, and a reader does not add them.
  */
 
 /** A call or an alarm that reads more rows than this is named in the logs. */
@@ -36,6 +41,26 @@ export class RowsRead {
     this.total += rows
   }
 
+  private claimed = 0
+
+  /**
+   * Where the total and the rows already claimed stand now: what `ownSince` takes the rows of a call that waits (an alarm, a call whose method awaits) from. The total is the object's; a call or an alarm that
+   * waits on the network has other calls run in between, and their rows would be counted as its own (an alarm that read 285 rows was logged as reading 25,910, the two reads that ran beside it).
+   */
+  markOwn(): { read: number; claimed: number } {
+    return { read: this.total, claimed: this.claimed }
+  }
+
+  /** A call whose method returned at once names the rows it read as its own, in the same turn it read them: nothing else runs between, so they are exactly its. */
+  claim(rows: number): void {
+    this.claimed += rows
+  }
+
+  /** The rows read since `markOwn`, less those that calls which returned at once claimed in between: what this call or alarm read, and not what ran beside it while it waited. */
+  ownSince(mark: { read: number; claimed: number }): number {
+    return this.total - mark.read - (this.claimed - mark.claimed)
+  }
+
   /** Where the total of rows written stands now. */
   markWritten(): number {
     return this.wrote
@@ -48,6 +73,23 @@ export class RowsRead {
 
   addWritten(rows: number): void {
     this.wrote += rows
+  }
+
+  private stamped = 0
+
+  /** Where the rows written, and those of them that no page shows, stand now. */
+  markShown(): { written: number; stamped: number } {
+    return { written: this.wrote, stamped: this.stamped }
+  }
+
+  /** Rows a write stored that no page shows (a stamp of when a push came, a sync's place: `Inbox.stamp`). They are written rows still, and are left out of what `shownSince` says. */
+  addStamped(rows: number): void {
+    this.stamped += rows
+  }
+
+  /** The rows written since `markShown` that a page shows: those written less the stamps. Calls that overlap see each other's, as `writtenSince` does, so it can say yes for a call that stored nothing and never no for one that did. */
+  shownSince(mark: { written: number; stamped: number }): number {
+    return this.wrote - mark.written - (this.stamped - mark.stamped)
   }
 }
 
@@ -104,4 +146,26 @@ function watched(cursor: SqlCursor, rows: RowsRead): SqlCursor {
 /** One line for a run that read more than `HEAVY_ROWS`: `inbox: <what> read <n> rows`. `what` is the name of a call or an alarm, and nothing a caller sent. */
 export function logIfHeavy(what: string, read: number, log: (line: string) => void = console.log): void {
   if (read > HEAVY_ROWS) log(`inbox: ${what} read ${read} rows`)
+}
+
+/**
+ * A step of a space read that runs in the object (`readNavigation` and the four others, src/space-reads.ts): named for its own rows like any call, and said to be a step, so a reader does not take it for a call from the Worker
+ * or add it to its read's line. The same rows are in that line.
+ */
+export function logStepIfHeavy(
+  what: string,
+  read: string,
+  rows: number,
+  log: (line: string) => void = console.log,
+): void {
+  if (rows > HEAVY_ROWS) log(`inbox: ${what} read ${rows} rows, a step of ${read}`)
+}
+
+/**
+ * A space read that runs in the object, named for all it read: its own rows and its steps'. The steps over the threshold are logged apart as well (`logStepIfHeavy`), so this line is the whole and they are
+ * parts of it: never to be added together.
+ */
+export function logTotalIfHeavy(what: string, rows: number, log: (line: string) => void = console.log): void {
+  if (rows > HEAVY_ROWS)
+    log(`inbox: ${what} read ${rows} rows in all, its steps included (logged apart too, not on top of this)`)
 }

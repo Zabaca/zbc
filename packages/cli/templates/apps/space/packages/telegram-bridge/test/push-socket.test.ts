@@ -12,7 +12,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('the real socket', () => {
   test('carries the token in Access’s two headers on the upgrade, hears a nudge, and closes when the bridge stops', async () => {
-    const seen: { id: string | null; secret: string | null; path: string }[] = []
+    const seen: { id: string | null; secret: string | null; path: string; origin: string | null }[] = []
     const frames: string[] = []
     let server: ReturnType<typeof Bun.serve> | undefined
     let sockets: { send(d: string): void }[] = []
@@ -24,6 +24,8 @@ describe('the real socket', () => {
           id: req.headers.get('cf-access-client-id'),
           secret: req.headers.get('cf-access-client-secret'),
           path: new URL(req.url).pathname,
+          // The door refuses a request whose Origin is not its own, so the bridge's socket must send none (the Go bridge is pinned to the same in door_push_test.go).
+          origin: req.headers.get('origin'),
         })
         if (srv.upgrade(req, { data: {} })) return undefined
         return new Response('no', { status: 404 })
@@ -55,7 +57,7 @@ describe('the real socket', () => {
         backoffMinMs: 50,
       })
       expect(await push.next(false)).toBe('reconnect')
-      expect(seen).toEqual([{ id: 'the-id', secret: 'the-secret', path: '/agent/telegram/api/socket' }])
+      expect(seen).toEqual([{ id: 'the-id', secret: 'the-secret', path: '/agent/telegram/api/socket', origin: null }])
       expect(push.up()).toBe(true)
 
       const waiting = push.next(false)

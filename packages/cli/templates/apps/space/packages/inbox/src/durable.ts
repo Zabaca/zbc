@@ -46,7 +46,7 @@ import { Notifications, pushOverFetch } from './notify/deliver'
 import { parseVapidKey } from './notify/webpush'
 import { inboxOwnerOf, mailboxPeopleOf } from './owner'
 import { Restores } from './restore'
-import { logIfHeavy, meteredSql, RowsRead } from './rows-read'
+import { logIfHeavy, logStepIfHeavy, logTotalIfHeavy, meteredSql, RowsRead } from './rows-read'
 import { ScheduledSends } from './scheduled-sends'
 import { createSpaceInbox } from './space'
 import { SPACE_READ_METHODS, type SpaceReadMethod, SpaceReads } from './space-reads'
@@ -112,6 +112,31 @@ const SWEEPS_FILES_AFTER: ReadonlySet<string> = new Set([
   'updateDraft',
 ])
 
+/** What `InboxDO.call` is asked for by name: every surface the Worker reaches (src/app.ts), and the space's five whole reads. */
+type CallName =
+  | StoreMethod
+  | SpaceMethod
+  | LeadMethod
+  | TelegramMethod
+  | TextsMethod
+  | TelegramMediaMethod
+  | MailMethod
+  | JmapMethod
+  | NotifyMethod
+  | ArrivalMethod
+  | AssistantMethod
+  | RestoreMethod
+  | SpaceReadMethod
+
+/** How a space read that runs in the object makes one of its steps: a call of the object's own, counted under the read. */
+type StepCall = (method: string, args: unknown[]) => Promise<unknown>
+
+/** A space read's account of its steps: its name, and the rows of the steps that returned at once, which it adds to what it read itself. */
+interface StepFrame {
+  read: string
+  claimed: number
+}
+
 /**
  * The inbox's Durable Object and the typed face of its `call`: the one file of this package that touches the Workers runtime. The space's Worker defines the class from it (src: packages/space/src/inbox-do.ts
  * subclasses it for one method) and OWNS the store, and serves the machine entrances (Gmail's push,
@@ -149,7 +174,8 @@ export class InboxDO extends DurableObject<Env> {
   private readonly telegramMedia: TelegramMediaKeeper
   private readonly assistant: Assistant
   private readonly restores: Restores
-  private readonly spaceReads: SpaceReads
+  /** The space's five reads over a part whose steps are this object's own calls, made under the read that asked for them (`run`), so what the steps read is named for it. */
+  private readonly spaceReadsOver: (step: StepCall) => SpaceReads
   /** The rows this object's statements have read, call by call (src/rows-read.ts): a call or an alarm that reads a lot is named in the logs. */
   private readonly rowsRead = new RowsRead()
 
@@ -191,6 +217,7 @@ export class InboxDO extends DurableObject<Env> {
       content: bundledContent,
       mailboxPeople: mailboxPeopleOf(bundledInstall),
       zone: bundledInstall.company.timeZone,
+      quiet: (rows) => this.rowsRead.addStamped(rows),
     })
     // The VAPID key, checked once here. Unset or not a whole P-256 key, it is null and notifications fail closed: every
     // route says they are not set up, and nothing is sent. In `vite dev` the key is the dev one from .dev.vars, and the
@@ -254,15 +281,17 @@ export class InboxDO extends DurableObject<Env> {
       model: anthropicKey === '' ? null : modelOverFetch((url, init) => fetch(url, init), anthropicKey),
       now: () => new Date(),
     })
-    // The space's five busiest reads, run here whole (src/space-reads.ts): the inbox's part of the space over this object's own `call`, so each step is in-process and not a round trip from the Worker.
-    this.spaceReads = new SpaceReads(() =>
-      createSpaceInbox({
-        store: { call: ((method: string, ...a: unknown[]) => this.call(method as never, a)) as never },
-        install: bundledInstall,
-        clients: this.clientsPort(env),
-        googleClientId: env.INBOX_GOOGLE_CLIENT_ID,
-      }),
-    )
+    // The space's five busiest reads, run here whole (src/space-reads.ts): the inbox's part of the space over this object's own calls, so each step is in-process and not a round trip from the Worker. Each read gets a part
+    // whose steps are made under it (`run`): a step is named for its own rows, and the read for all of them.
+    this.spaceReadsOver = (step) =>
+      new SpaceReads(() =>
+        createSpaceInbox({
+          store: { call: ((method: string, ...a: unknown[]) => step(method, a)) as never },
+          install: bundledInstall,
+          clients: this.clientsPort(env),
+          googleClientId: env.INBOX_GOOGLE_CLIENT_ID,
+        }),
+      )
     // Point-in-time recovery of this object's own storage (src/restore.ts). Never reached by a request that is not the owner's.
     this.restores = new Restores({
       storage: {
@@ -368,6 +397,26 @@ export class InboxDO extends DurableObject<Env> {
    */
   private readonly wanted: { gmail: number | null; jmap: number | null } = { gmail: null, jmap: null }
 
+  /**
+   * A time the last alarm run could not finish (`ranFrom` says it was due then and is still here), and the minute it is put off to. Remembered, because the wish is worked out again from the tables each time the alarm
+   * is set and read again when it fires: a due time that is still in the table (a send that cannot be made, a timer that cannot be spent) would otherwise be put off by the alarm that ran it and due again at once for the
+   * next, and every turn of a summary build or check, which asks for the alarm a moment later, would be a whole alarm.
+   */
+  private readonly putOff = { scheduled: { ran: 0, until: 0 }, bridges: { ran: 0, until: 0 } }
+
+  /** `due` as the alarm is asked for it: itself, or, when the last run could not finish it, the minute it was put off to. */
+  private retried(which: keyof typeof this.putOff, due: number | null, ranFrom?: number): number | null {
+    if (due === null) return null
+    const held = this.putOff[which]
+    if (ranFrom !== undefined && due <= ranFrom) {
+      held.ran = ranFrom
+      held.until = Date.now() + SCHEDULE_RETRY_MS
+      return held.until
+    }
+    // Due no later than the run that could not finish it, and the minute not over: still put off. One that came due after that run, or after the minute, is asked for at its own time.
+    return due <= held.ran && Date.now() < held.until ? held.until : due
+  }
+
   /** Every time the alarm is wanted for something other than the summary (the mail sides, the sends held for a time, the bridges' timers); `ranFrom` as in `armAlarm`. */
   private wishes(ranFrom?: number): number[] {
     const owed = this.inbox.nextOwedAt()
@@ -375,20 +424,13 @@ export class InboxDO extends DurableObject<Env> {
     // is still here (the run could not make it, a store error before it was spent) is asked for again in a minute and not at once: a send that cannot be made must not make the alarm spin. One that came due while the alarm
     // was busy was not read by it, and is asked for at its own time, which has passed, so it runs at once. (A time missed by more than an hour is held, not sent, so none waits for ever.)
     const next = this.inbox.nextScheduledSendAt()
-    const due = next === null ? null : Date.parse(next)
-    const scheduled =
-      due === null ? null : ranFrom !== undefined && due <= ranFrom ? Date.now() + SCHEDULE_RETRY_MS : due
+    const scheduled = this.retried('scheduled', next === null ? null : Date.parse(next), ranFrom)
     // A scheduled send owed to a bridge is looked at every half minute while there is one, to tell the person if the bridge sends it back.
     const watching = this.inbox.sendWatches().length > 0 ? Date.now() + SEND_WATCH_EVERY_MS : null
     // The bridges' timers (a send never offered, a file owed for a week, a read mark owed for two minutes) wait for no ask: they are run by this alarm, at their time. One that was already due when the alarm ran and is
     // still there (a run that could not finish it) is asked for again in a minute and not at once, as a schedule is, so it cannot make the alarm spin.
     const bridgeDue = this.inbox.nextBridgeTimerAt()
-    const bridges =
-      bridgeDue === null
-        ? null
-        : ranFrom !== undefined && bridgeDue <= ranFrom
-          ? Date.now() + SCHEDULE_RETRY_MS
-          : bridgeDue
+    const bridges = this.retried('bridges', bridgeDue, ranFrom)
     return [
       this.wanted.gmail,
       this.wanted.jmap,
@@ -523,6 +565,7 @@ export class InboxDO extends DurableObject<Env> {
         const found = this.inbox.stepSummaryCheck(500)
         if (found !== null) {
           console.log(`inbox: summary check ${JSON.stringify(found)}`)
+          this.inbox.noteSummaryCheck(found)
           // What the check put right changes what a page shows: told once, at the end of the run (a sound store writes nothing and tells nobody). A build tells nobody: what a page reads does not change when it ends.
           if (found.missing + found.stale + found.extra + found.totals + found.holds > 0) mailMoved(this.env)
         }
@@ -556,25 +599,23 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /** The Worker's one way in: a store, Mailroom or notifications method by name. See STORE_METHODS, MAIL_METHODS, NOTIFY_METHODS. */
-  async call(
-    method:
-      | StoreMethod
-      | SpaceMethod
-      | LeadMethod
-      | TelegramMethod
-      | TextsMethod
-      | TelegramMediaMethod
-      | MailMethod
-      | JmapMethod
-      | NotifyMethod
-      | ArrivalMethod
-      | AssistantMethod
-      | RestoreMethod
-      | SpaceReadMethod,
-    args: unknown[],
-  ): Promise<unknown> {
-    const readBefore = this.rowsRead.mark()
+  async call(method: CallName, args: unknown[]): Promise<unknown> {
+    return this.run(method, args, null)
+  }
+
+  /**
+   * One call, from the Worker (`parent` is null) or as a step of a space read that runs here (`parent` is that read's frame). What the steps read is named twice on purpose: a step is a call, named for its own
+   * rows (a line ends "a step of <read>"), and a read made of steps is named for all of them together with its own (a line says "in all"), so one read's cost is in one line, and a step under the threshold in the total.
+   */
+  private async run(method: CallName, args: unknown[], parent: StepFrame | null): Promise<unknown> {
+    // The steps of a space read are counted for it: `mine` is its frame, and the steps its part makes are run under it.
+    const mine: StepFrame | null = (SPACE_READ_METHODS as readonly string[]).includes(method)
+      ? { read: method, claimed: 0 }
+      : null
+    const reads = mine && this.spaceReadsOver((step, stepArgs) => this.run(step as CallName, stepArgs, mine))
+    const readBefore = this.rowsRead.markOwn()
     const wroteBefore = this.rowsRead.markWritten()
+    const shownBefore = this.rowsRead.markShown()
     // Once a restore is armed nothing may write: the store is about to be replaced, so the object restarts instead (src/restore.ts).
     // First, and before the method is looked up, so a method added later is covered.
     this.restores.restartIfArmed()
@@ -591,7 +632,7 @@ export class InboxDO extends DurableObject<Env> {
       [ARRIVAL_METHODS, this.arrivals],
       [ASSISTANT_METHODS, this.assistant],
       [RESTORE_METHODS, this.restores],
-      [SPACE_READ_METHODS, this.spaceReads],
+      [SPACE_READ_METHODS, reads ?? {}],
     ]
     const target = surfaces.find(([names]) => names.includes(method))?.[1]
     if (!target) throw new Error(`No such method: ${method}`)
@@ -603,7 +644,12 @@ export class InboxDO extends DurableObject<Env> {
         target,
         args,
       )
-      if (!(done instanceof Promise)) own = this.rowsRead.since(readBefore)
+      if (!(done instanceof Promise)) {
+        own = this.rowsRead.ownSince(readBefore)
+        this.rowsRead.claim(own)
+        // A step that returned at once is part of the read that asked for it: its rows are added to that read's total (a step that waits is already in the read's own rows, which are counted to its end).
+        if (parent) parent.claimed += own
+      }
       const out = await done
       // A live Telegram push may have marked messages owed (src/store/telegram.ts): hand them on as a Cloudflare arrival's are, after the push is stored. NOT awaited: a slow push service must not
       // hold the bridge's reply until it times out and sends the batch again. The object stays up for the delivery (`waitUntil`), a failure is logged and never touches the push, and an owed mark
@@ -642,13 +688,17 @@ export class InboxDO extends DurableObject<Env> {
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
       const wrote = this.rowsRead.writtenSince(wroteBefore) > 0
+      // What a page shows: a push that brought nothing new stamps its mailbox and nothing else, and tells nobody (`Inbox.stamp`).
+      const shown = this.rowsRead.shownSince(shownBefore) > 0
       // The kept summary of every conversation is brought up to date by the call that wrote, so a page that is told and reads again (and every read after) finds it settled and writes nothing (src/store/summary.ts). A failure
       // is logged and never fails the call: the next read settles it first, as every read does.
       if (wrote) this.settleSummary()
-      if (changesMail(method) && wrote) mailMoved(this.env)
+      if (changesMail(method) && shown) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
-      logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
+      if (mine) logTotalIfHeavy(`call ${method}`, this.rowsRead.ownSince(readBefore) + mine.claimed)
+      else if (parent) logStepIfHeavy(`call ${method}`, parent.read, own ?? this.rowsRead.ownSince(readBefore))
+      else logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
       if (method === 'runDaily') {
         this.logTableCounts()
         // The daily check of the kept summary is run in the alarm's turns, a bounded step at a time (`stepSummary`).
@@ -778,8 +828,8 @@ export class InboxDO extends DurableObject<Env> {
     // A turn of the summary's build or daily check, first and bounded: the mail below is not made to wait for more than `SUMMARY_TURN_MS` of it. Before the marks of what this alarm writes, so a build's rows are not
     // told to the pages as mail that moved (a build changes no answer).
     this.stepSummary()
-    const readBefore = this.rowsRead.mark()
-    const wroteBefore = this.rowsRead.markWritten()
+    const readBefore = this.rowsRead.markOwn()
+    const shownBefore = this.rowsRead.markShown()
     try {
       await this.arrivals.runOwed()
     } catch (error) {
@@ -822,14 +872,14 @@ export class InboxDO extends DurableObject<Env> {
       await this.scheduled.runDue()
     } finally {
       // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again, if it stored anything (an alarm that found nothing owed tells nobody).
-      if (this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      if (this.rowsRead.shownSince(shownBefore) > 0) mailMoved(this.env)
       // A send held for a time that was made now is owed to a bridge, which is nudged to take it (the alarm is re-set just below, so only the nudge is done here).
       for (const machine of this.inbox.takeBridgesOwed()) nudgeLive(liveOf(this.env), machine)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.
       try {
         await this.armAlarm(ranFrom)
       } finally {
-        logIfHeavy('alarm', this.rowsRead.since(readBefore))
+        logIfHeavy('alarm', this.rowsRead.ownSince(readBefore))
       }
     }
     if (gmailFailed) throw gmailFailure

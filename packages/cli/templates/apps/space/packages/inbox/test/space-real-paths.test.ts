@@ -31,9 +31,21 @@ const GROWS = [
 
 type Ran = { query: string; bindings: unknown[] }
 
-/** A world of `people` people, each in a conversation of their own on Gmail; the first four write from one domain of a Client's and one of them is that Client's. */
-async function worldOf(people: number) {
+/**
+ * A world of `people` people, each in a conversation of their own on Gmail; the first four write from one domain of a Client's and one of them is that Client's. `more` gives the fourth person (p3) that many conversations
+ * besides their own, at times that fall between the others' and two of them at one time, so the order of a person's history is more than one row's.
+ */
+async function worldOf(people: number, more = 0) {
   const h = harness({}, { ai: null, readsSummary: true })
+  for (let i = 0; i < more; i++)
+    h.google.mailbox.add({
+      id: `gx${i}`,
+      threadId: `tx${i}`,
+      from: 'Person 3 <p3@acme.example>',
+      subject: `Also ${i}`,
+      at: T - 7 * 60_000 - Math.floor(i / 2) * 11 * 60_000,
+      labels: i % 3 === 0 ? ['INBOX'] : ['INBOX', 'UNREAD'],
+    })
   for (let i = 0; i < people; i++)
     h.google.mailbox.add({
       id: `g${i}`,
@@ -94,7 +106,10 @@ function scansOf(h: H, ran: Ran[]): string[] {
     if (!/^\s*(SELECT|WITH)/i.test(r.query)) continue
     const plan = h.db.query(`EXPLAIN QUERY PLAN ${r.query}`).all(...(r.bindings as never[])) as { detail: string }[]
     for (const p of plan) {
-      const at = /^SCAN (\w+)/.exec(p.detail)?.[1]
+      // A scan, or a search by an index on one column that most rows share (the kind of an identity): the same walk of the table.
+      const at =
+        /^SCAN (\w+)/.exec(p.detail)?.[1] ??
+        /^SEARCH (\w+) USING (?:COVERING )?INDEX \w+ \(kind=\?\)$/.exec(p.detail)?.[1]
       if (at === undefined) continue
       const table =
         GROWS.includes(at) || /^(mailbox|client|lead|audit|summary_meta|menu_total)$/.test(at)
@@ -131,6 +146,8 @@ async function measured(h: H, read: (part: ReturnType<typeof partOf>['part']) =>
   const { part } = partOf(h)
   await read(part)
   h.tick(20_000)
+  // Any write since the last read (a stamp, a push that brought nothing) makes the store's kept fold of every conversation stale: the first read after it is the one that costs.
+  h.db.run(`INSERT OR REPLACE INTO setting (key, value, updated_at, updated_by) VALUES ('probe', 'x', 'now', 'test')`)
   const t = tap(h)
   const answer = await read(part)
   t.stop()
@@ -175,6 +192,57 @@ describe("the space's real calls, with the owner's real scope", () => {
     const large = await measured(await worldOf(800), (part) => part.people(a, { include: ['bulk'] }))
     expect(large.scans).toEqual([])
     expect(large.rows).toBe(small.rows)
+  })
+})
+
+describe("a person's page", () => {
+  const a = asker(OWNER)
+  const ofPerson = (h: H) =>
+    (h.db.query(`SELECT contact_id FROM identity WHERE address = 'p3@acme.example'`).get() as { contact_id: string })
+      .contact_id
+
+  test('their conversations are read by the ids they are on: the same rows at three times the store, and the answer the whole-store read gave', async () => {
+    const small = await worldOf(260)
+    const large = await worldOf(800)
+    const read = (h: H) => (part: ReturnType<typeof partOf>['part']) =>
+      part.messagesWith(a, { contactId: ofPerson(h) }, { include: ['bulk', 'closed'] })
+    const little = await measured(small, read(small))
+    const big = await measured(large, read(large))
+    expect(big.scans).toEqual([])
+    expect(little.scans).toEqual([])
+    expect(big.rows).toBe(little.rows)
+  })
+
+  test('the conversations `all` names for a person are the ones the lists would show them in, in the same order', async () => {
+    const h = await worldOf(30, 6)
+    const owner = h.inbox.mailScope(OWNER.email)
+    const person = ofPerson(h)
+    const all = h.inbox.spaceConversations({
+      mail: owner,
+      contactIds: [person],
+      all: true,
+      bulk: true,
+      closed: true,
+      team: [],
+    })
+    // The oracle does not take its membership from the answer: the conversations the person is on are read from the participants, and the whole-store read of the lists is cut to them.
+    const theirs = new Set(
+      (
+        h.db
+          .query(
+            `SELECT DISTINCT p.conversation_id AS id FROM participant p JOIN identity i ON i.id = p.identity_id WHERE i.contact_id = ?1`,
+          )
+          .all(person) as { id: string }[]
+      ).map((r) => r.id),
+    )
+    const oldWay = h.inbox
+      .listQueueFacts(owner)
+      .filter((f) => theirs.has(f.id))
+      .map((f) => f.id)
+    // Their own conversation and the six more: seven, over times that tie, so an order that differs from the lists' would show.
+    expect(oldWay.length).toBe(7)
+    expect(all.conversations.map((c) => c.id)).toEqual(oldWay)
+    expect(all.more).toBe(false)
   })
 })
 

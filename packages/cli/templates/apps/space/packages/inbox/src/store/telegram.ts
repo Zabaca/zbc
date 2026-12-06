@@ -408,7 +408,7 @@ export class TelegramStore extends ArrivalStore {
   private keepPosition(mailboxId: string, next: TelegramPosition | undefined, current: TelegramPosition | null): void {
     if (!next) return
     if (current && next.pts < current.pts) return
-    this.sql.exec(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, mailboxId, JSON.stringify(next))
+    this.stamp(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, mailboxId, JSON.stringify(next))
   }
 
   // ─── people ──────────────────────────────────────────────────────────
@@ -590,7 +590,7 @@ export class TelegramStore extends ArrivalStore {
           TELEGRAM_ACTOR,
         )
       }
-      this.sql.exec(`UPDATE mailbox SET last_push_at = ?2, last_arrival_at = ?2 WHERE id = ?1`, mailboxId, at)
+      this.stamp(`UPDATE mailbox SET last_push_at = ?2, last_arrival_at = ?2 WHERE id = ?1`, mailboxId, at)
       return ok(result)
     })
   }

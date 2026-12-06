@@ -343,6 +343,23 @@ describe('everything the script does at the address, it does on the path', () =>
   })
 })
 
+describe('summary: what the kept summary is doing, read from outside', () => {
+  test('answers the state a person verifies an apply by, as numbers and names, and writes nothing', async () => {
+    const h = harness({}, { ai: null, readsSummary: true })
+    const { run } = script(h)
+    const res = await run('summary')
+    expect(res.exitCode).toBe(0)
+    expect(parse(res)).toMatchObject({
+      reads: 'summary',
+      because: null,
+      building: null,
+      marked: { conversations: 0, people: 0 },
+      triggers: { missing: [] },
+      check: { running: false, last: null },
+    })
+  })
+})
+
 describe('changes: what changed since a number (the inbox ADR 0001, decision 47)', () => {
   test('a first ask says where the store stands, asking again from that number finds nothing, a new conversation is one change, and no word of it is told', async () => {
     const h = harness({}, { ai: null })

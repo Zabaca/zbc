@@ -22,11 +22,15 @@ interface Alarmed {
   wanted: { gmail: number | null; jmap: number | null }
   scheduled: { runDue: () => Promise<unknown> }
   inbox: {
+    summaryBuilding: () => boolean
+    nextBridgeTimerAt: () => number | null
+    expireBridgeTimers: () => void
     scheduleSend: (...a: unknown[]) => unknown
     nextScheduledSendAt: () => string | null
     sql: { exec: (query: string, ...bindings: unknown[]) => unknown }
   }
   call(method: string, args: unknown[]): Promise<unknown>
+  stepSummary: () => void
 }
 let InboxDO: new (ctx: unknown, env: unknown) => Alarmed
 
@@ -217,5 +221,52 @@ describe('the sends held for a time', () => {
     alarms.length = 0
     await object.alarm()
     expect(alarms).toEqual([cameDue])
+  })
+})
+
+describe('a summary build under way, with a timer that cannot be spent', () => {
+  /** A build that never ends in the test, a timer the alarm cannot finish (it stays due), and every turn of the summary counted. */
+  async function stuck() {
+    const made_ = await made()
+    const { object, alarms } = made_
+    const ran = { mail: 0, turns: 0 }
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {
+      ran.mail += 1
+    })
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    spyOn(object.scheduled, 'runDue').mockImplementation(async () => {})
+    spyOn(object.inbox, 'summaryBuilding').mockImplementation(() => true)
+    spyOn(object.inbox, 'nextBridgeTimerAt').mockImplementation(() => Date.now() - 5_000)
+    spyOn(object.inbox, 'expireBridgeTimers').mockImplementation(() => {})
+    spyOn(object, 'stepSummary').mockImplementation(() => {
+      ran.turns += 1
+    })
+    return { ...made_, ran, alarms }
+  }
+
+  test('the alarm for a summary turn runs the summary alone: the mail sides are not run for each turn', async () => {
+    const { object, ran, alarms } = await stuck()
+    // The first alarm is a whole one (the timer is due); it puts the timer off a minute and asks for the summary's turn.
+    await object.alarm()
+    expect(ran).toEqual({ mail: 1, turns: 1 })
+    const asked = alarms.at(-1) as number
+    expect(asked - Date.now()).toBeLessThan(1_000)
+    // The turns after it are summary turns only, each asking for the next, until the timer's minute is over.
+    for (let turn = 0; turn < 3; turn++) {
+      await Bun.sleep(Math.max(0, (alarms.at(-1) as number) - Date.now()) + 5)
+      await object.alarm()
+    }
+    expect(ran).toEqual({ mail: 1, turns: 4 })
+  })
+
+  test('a timer that came due after the last whole run is not put off with the one that was stuck: the next alarm is a whole one', async () => {
+    const { object, ran, alarms } = await stuck()
+    await object.alarm()
+    expect(ran.mail).toBe(1)
+    // A new timer, due soon (a different one: after the run that could not finish the first).
+    spyOn(object.inbox, 'nextBridgeTimerAt').mockImplementation(() => Date.now() + 50)
+    await Bun.sleep(Math.max(0, (alarms.at(-1) as number) - Date.now()) + 60)
+    await object.alarm()
+    expect(ran.mail).toBe(2)
   })
 })
