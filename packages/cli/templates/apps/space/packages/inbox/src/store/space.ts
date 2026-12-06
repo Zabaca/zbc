@@ -906,7 +906,8 @@ export class SpaceStore extends AssistStore {
     if (!this.readsSummary()) return this.spaceRowCountsFolded(team, mail)
     const keeper = this.settled(team.flat())
     keeper.setTeamSets(team)
-    const everything = mail.mailboxIds === null && mail.unfiled
+    // A scope that sees everything is one that lists every mailbox there is, not only one that says null: the owner's real scope is a list, and takes the kept totals as the null one does.
+    const everything = this.scopeCoversEverything(mail)
     // How many contacts the scope may see: `listContacts(mail).length`, counted without judging and shaping every contact.
     const seen = everything ? null : this.visibleContactIds(mail)
     const contacts = seen === null ? keeper.contacts() : seen.size

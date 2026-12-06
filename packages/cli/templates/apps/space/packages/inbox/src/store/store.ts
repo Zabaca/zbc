@@ -1267,7 +1267,8 @@ export class Inbox {
    * What the Client suggestions are computed from: every contact's Client and its email
    * addresses, nothing else. The rule itself is pure (src/clients.ts, suggestClients).
    */
-  suggestionContacts(scope: MailScope = ALL_MAIL): SuggestionContact[] {
+  suggestionContacts(scope: MailScope = ALL_MAIL, named?: readonly string[]): SuggestionContact[] {
+    if (named !== undefined && this.scopeCoversEverything(scope)) return this.suggestionContactsAbout(named)
     const seen = this.visibleContactIds(scope)
     const emails = new Map<string, string[]>()
     for (const r of this.sql
@@ -1287,6 +1288,48 @@ export class Inbox {
         clientId: contactClient(r).clientId,
         emails: emails.get(text(r.id)) ?? [],
       }))
+  }
+
+  /**
+   * What `suggestClients` needs to answer for these contacts and no others: they, and the contacts that have a Client (whose addresses are the evidence for a domain's Client). Read by the contact's own index
+   * and the partial index on `client_id`, so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
+   */
+  private suggestionContactsAbout(named: readonly string[]): SuggestionContact[] {
+    const byId = new Map<string, { rowid: number; id: string; name: string; clientId: number | null }>()
+    const keep = (r: Row) =>
+      byId.set(text(r.id), {
+        rowid: Number(r.rowid),
+        id: text(r.id),
+        name: text(r.name),
+        clientId: contactClient(r).clientId,
+      })
+    if (named.length > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT rowid, id, name, client_id FROM contact WHERE id IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify(named),
+        )
+        .toArray())
+        keep(r)
+    for (const r of this.sql
+      .exec(`SELECT rowid, id, name, client_id FROM contact WHERE client_id IS NOT NULL`)
+      .toArray())
+      keep(r)
+    const emails = new Map<string, string[]>()
+    if (byId.size > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id, address FROM identity WHERE kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+          JSON.stringify([...byId.keys()]),
+        )
+        .toArray()) {
+        const list = emails.get(text(r.contact_id)) ?? []
+        list.push(text(r.address))
+        emails.set(text(r.contact_id), list)
+      }
+    return [...byId.values()]
+      .sort((a, b) => a.rowid - b.rowid)
+      .map((c) => ({ id: c.id, name: c.name, clientId: c.clientId, emails: emails.get(c.id) ?? [] }))
   }
 
   /**
@@ -3626,7 +3669,7 @@ export class Inbox {
       after: typeof r.after === 'string' ? JSON.parse(r.after) : null,
     })
     const cut = Math.trunc(limit)
-    if (scope.mailboxIds === null && scope.unfiled) {
+    if (this.scopeCoversEverything(scope)) {
       return this.sql
         .exec(`SELECT id, at, actor, action, subject, before, after FROM audit ORDER BY id DESC LIMIT ${cut}`)
         .toArray()
