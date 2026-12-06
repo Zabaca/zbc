@@ -31,9 +31,21 @@ const GROWS = [
 
 type Ran = { query: string; bindings: unknown[] }
 
-/** A world of `people` people, each in a conversation of their own on Gmail; the first four write from one domain of a Client's and one of them is that Client's. */
-async function worldOf(people: number) {
+/**
+ * A world of `people` people, each in a conversation of their own on Gmail; the first four write from one domain of a Client's and one of them is that Client's. `more` gives the fourth person (p3) that many conversations
+ * besides their own, at times that fall between the others' and two of them at one time, so the order of a person's history is more than one row's.
+ */
+async function worldOf(people: number, more = 0) {
   const h = harness({}, { ai: null, readsSummary: true })
+  for (let i = 0; i < more; i++)
+    h.google.mailbox.add({
+      id: `gx${i}`,
+      threadId: `tx${i}`,
+      from: 'Person 3 <p3@acme.example>',
+      subject: `Also ${i}`,
+      at: T - 7 * 60_000 - Math.floor(i / 2) * 11 * 60_000,
+      labels: i % 3 === 0 ? ['INBOX'] : ['INBOX', 'UNREAD'],
+    })
   for (let i = 0; i < people; i++)
     h.google.mailbox.add({
       id: `g${i}`,
@@ -95,7 +107,9 @@ function scansOf(h: H, ran: Ran[]): string[] {
     const plan = h.db.query(`EXPLAIN QUERY PLAN ${r.query}`).all(...(r.bindings as never[])) as { detail: string }[]
     for (const p of plan) {
       // A scan, or a search by an index on one column that most rows share (the kind of an identity): the same walk of the table.
-      const at = /^SCAN (\w+)/.exec(p.detail)?.[1] ?? /^SEARCH (\w+) USING (?:COVERING )?INDEX \w+ \(kind=\?\)$/.exec(p.detail)?.[1]
+      const at =
+        /^SCAN (\w+)/.exec(p.detail)?.[1] ??
+        /^SEARCH (\w+) USING (?:COVERING )?INDEX \w+ \(kind=\?\)$/.exec(p.detail)?.[1]
       if (at === undefined) continue
       const table =
         GROWS.includes(at) || /^(mailbox|client|lead|audit|summary_meta|menu_total)$/.test(at)
@@ -200,10 +214,9 @@ describe("a person's page", () => {
   })
 
   test('the conversations `all` names for a person are the ones the lists would show them in, in the same order', async () => {
-    const h = await worldOf(30)
+    const h = await worldOf(30, 6)
     const owner = h.inbox.mailScope(OWNER.email)
     const person = ofPerson(h)
-    // One person's conversations by the folded old way (the oracle's whole-store read) and by the kept summary.
     const all = h.inbox.spaceConversations({
       mail: owner,
       contactIds: [person],
@@ -212,12 +225,23 @@ describe("a person's page", () => {
       closed: true,
       team: [],
     })
+    // The oracle does not take its membership from the answer: the conversations the person is on are read from the participants, and the whole-store read of the lists is cut to them.
+    const theirs = new Set(
+      (
+        h.db
+          .query(
+            `SELECT DISTINCT p.conversation_id AS id FROM participant p JOIN identity i ON i.id = p.identity_id WHERE i.contact_id = ?1`,
+          )
+          .all(person) as { id: string }[]
+      ).map((r) => r.id),
+    )
     const oldWay = h.inbox
       .listQueueFacts(owner)
-      .filter((f) => all.conversations.some((c) => c.id === f.id))
+      .filter((f) => theirs.has(f.id))
       .map((f) => f.id)
+    // Their own conversation and the six more: seven, over times that tie, so an order that differs from the lists' would show.
+    expect(oldWay.length).toBe(7)
     expect(all.conversations.map((c) => c.id)).toEqual(oldWay)
-    expect(all.conversations.length).toBeGreaterThan(0)
     expect(all.more).toBe(false)
   })
 })

@@ -14,6 +14,10 @@ import type { InboxSql, SqlCursor } from './store/schema'
  * `Promise.all`) are each named for what they read, and CLAIMS them (`claim`). A call whose method returns a promise, and an alarm, are counted to their end less the rows claimed in between (`ownSince`): what
  * they read, and not what the calls that ran beside them while they waited on the network read. (Before, an alarm that read 285 rows was named for 25,910, the two reads that ran in its wait.) What an async call's
  * own awaits let another ASYNC call read in between is still counted to both.
+ *
+ * A space read that runs in the object (src/space-reads.ts) is made of such calls, its steps. Each step is named for its own rows, as above, and the read is named once more for all of them: its own rows (what its
+ * steps did not claim) and the steps' that returned at once, summed under the read's frame (durable.ts `StepFrame`). A step is told apart from a call of the Worker's by its line ("a step of ..."), and the read's line
+ * says "in all": the two are the same rows counted at two levels, and a reader does not add them.
  */
 
 /** A call or an alarm that reads more rows than this is named in the logs. */
@@ -142,4 +146,26 @@ function watched(cursor: SqlCursor, rows: RowsRead): SqlCursor {
 /** One line for a run that read more than `HEAVY_ROWS`: `inbox: <what> read <n> rows`. `what` is the name of a call or an alarm, and nothing a caller sent. */
 export function logIfHeavy(what: string, read: number, log: (line: string) => void = console.log): void {
   if (read > HEAVY_ROWS) log(`inbox: ${what} read ${read} rows`)
+}
+
+/**
+ * A step of a space read that runs in the object (`readNavigation` and the four others, src/space-reads.ts): named for its own rows like any call, and said to be a step, so a reader does not take it for a call from the Worker
+ * or add it to its read's line. The same rows are in that line.
+ */
+export function logStepIfHeavy(
+  what: string,
+  read: string,
+  rows: number,
+  log: (line: string) => void = console.log,
+): void {
+  if (rows > HEAVY_ROWS) log(`inbox: ${what} read ${rows} rows, a step of ${read}`)
+}
+
+/**
+ * A space read that runs in the object, named for all it read: its own rows and its steps'. The steps over the threshold are logged apart as well (`logStepIfHeavy`), so this line is the whole and they are
+ * parts of it: never to be added together.
+ */
+export function logTotalIfHeavy(what: string, rows: number, log: (line: string) => void = console.log): void {
+  if (rows > HEAVY_ROWS)
+    log(`inbox: ${what} read ${rows} rows in all, its steps included (logged apart too, not on top of this)`)
 }

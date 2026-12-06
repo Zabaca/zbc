@@ -1,9 +1,10 @@
 // What the object reads, named: the rows each call and alarm read are summed from the cursors, a run over HEAVY_ROWS is one log line (its name and the count), and the daily pass logs the tables' counts.
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
-import { HEAVY_ROWS, logIfHeavy, meteredSql, RowsRead } from '../src/rows-read'
+import { HEAVY_ROWS, logIfHeavy, logStepIfHeavy, logTotalIfHeavy, meteredSql, RowsRead } from '../src/rows-read'
 import type { InboxSql, SqlCursor } from '../src/store/schema'
 import { deferredStart } from '../test-support/deferred-start'
+import { asker, OWNER } from '../test-support/harness'
 import { sqlOver } from '../test-support/sql-over-sqlite'
 
 mock.module('cloudflare:workers', () => ({
@@ -135,6 +136,19 @@ describe('a run over the threshold is one line, with a name and a count', () => 
   test('the threshold is 5,000 rows', () => {
     expect(HEAVY_ROWS).toBe(5_000)
   })
+
+  test('a step and a whole read are worded so that they are not added: the step says it is a step of its read, the whole says it holds its steps', () => {
+    const said: string[] = []
+    logStepIfHeavy('call spaceRowCounts', 'readNavigation', HEAVY_ROWS, (l) => said.push(l))
+    logTotalIfHeavy('call readNavigation', HEAVY_ROWS, (l) => said.push(l))
+    expect(said).toEqual([])
+    logStepIfHeavy('call spaceRowCounts', 'readNavigation', 11_200, (l) => said.push(l))
+    logTotalIfHeavy('call readNavigation', 28_800, (l) => said.push(l))
+    expect(said).toEqual([
+      'inbox: call spaceRowCounts read 11200 rows, a step of readNavigation',
+      'inbox: call readNavigation read 28800 rows in all, its steps included (logged apart too, not on top of this)',
+    ])
+  })
 })
 
 interface Called {
@@ -214,6 +228,47 @@ describe('the object names what is heavy', () => {
     const alone = await lines(false)
     expect(alone.length).toBeGreaterThan(0)
     expect(await lines(true)).toEqual(alone)
+  })
+
+  test('a space read that runs in the object is named for all its steps, and each step for its own: a read of steps that are each under the threshold is still one line', async () => {
+    // 200 rows a select: every step is under 5,000, and the page read made of them is over it.
+    const object = await made(200)
+    const log = logged()
+    const answer = await object.call('readNavigation', [asker(OWNER)])
+    expect(answer).toMatchObject({ ok: true })
+    const said = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: call '))
+    const whole = said.filter((l) => l.includes(' in all, '))
+    expect(whole).toHaveLength(1)
+    expect(whole[0]).toMatch(/^inbox: call readNavigation read \d+ rows in all, its steps included/)
+    expect(Number(/read (\d+) rows/.exec(whole[0] as string)?.[1])).toBeGreaterThan(HEAVY_ROWS)
+    // No step was over the threshold: the whole is in a line that no step is.
+    expect(said.filter((l) => l.includes('a step of'))).toEqual([])
+  })
+
+  test('the steps over the threshold are named too, as steps of their read, and a step is never the read: the total holds them, once', async () => {
+    const object = await made(3_000)
+    const log = logged()
+    await object.call('readNavigation', [asker(OWNER)])
+    const said = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: call '))
+    const steps = said.filter((l) => l.includes(', a step of readNavigation'))
+    const whole = said.filter((l) => l.includes(' in all, '))
+    expect(whole).toHaveLength(1)
+    expect(steps.length).toBeGreaterThan(0)
+    // Every line is either a step (a step of its read) or the whole (in all), never a bare line a reader could take for a call of the Worker's.
+    expect(said).toHaveLength(steps.length + whole.length)
+    const rowsOf = (l: string) => Number(/ read (\d+) rows/.exec(l)?.[1])
+    const stepRows = steps.reduce((n, l) => n + rowsOf(l), 0)
+    // The whole holds every step that was named and the ones under the threshold, and each row once.
+    expect(rowsOf(whole[0] as string)).toBeGreaterThanOrEqual(stepRows)
+  })
+
+  test('a call of the Worker that is not a space read has no steps and is named as it was', async () => {
+    const object = await made(3_000)
+    const log = logged()
+    await object.call('telegramMailboxes', [])
+    const said = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: call '))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/^inbox: call telegramMailboxes read \d+ rows$/)
   })
 
   test('a call that reads little is not named', async () => {

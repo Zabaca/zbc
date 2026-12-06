@@ -716,9 +716,21 @@ export class MailStore extends TextsStore {
 
   // ─── what is owed ────────────────────────────────────────────────────
 
-  /** A push arrived for this account: remember when, and that changes are owed. */
+  /**
+   * A push arrived for this account: remember when, and that changes are owed. The time is a stamp, which no page shows (`stamp`), except for the push that answers a suspicion: while the daily pass has said
+   * "pushes may be broken" (`push_suspect_at`) and no push has come since, the amber line reads this time (`healthOf`), so that push is a change a page shows and tells, and the line goes from an open page.
+   */
   recordPush(mailboxId: string): void {
-    this.stamp(
+    const answers =
+      this.sql
+        .exec(
+          `SELECT 1 FROM mailbox WHERE id = ?1 AND push_suspect_at IS NOT NULL AND (last_push_at IS NULL OR last_push_at <= push_suspect_at)`,
+          mailboxId,
+        )
+        .toArray().length > 0
+    const write = (query: string, ...bindings: unknown[]) =>
+      answers ? void this.sql.exec(query, ...bindings) : this.stamp(query, ...bindings)
+    write(
       `UPDATE mailbox SET last_push_at = ?2, push_seq = push_seq + 1
         WHERE id = ?1 AND ${workingGrantSql()}`,
       mailboxId,

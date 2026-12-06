@@ -125,6 +125,45 @@ describe('the stamps a mailbox keeps (`Inbox.stamp`)', () => {
     expect(heard.stamped).toBe(heard.written)
   })
 
+  test('a push that answers "pushes may be broken" is a change a page shows: the amber goes, and the push after it is a stamp again', async () => {
+    const { h, id, heard } = await stamped()
+    const amber = () => h.inbox.mailboxStatus(id)?.health.reasons.filter((r) => r.includes('pushes may be broken'))
+    h.tick()
+    h.inbox.markPushSuspect(id)
+    expect(amber()).toHaveLength(1)
+    heard.written = 0
+    heard.stamped = 0
+    h.tick()
+    h.inbox.recordPush(id)
+    // Written, and not all of it a stamp: a call that wrote this tells the open pages (rows written less stamps is above nothing, as the object reads it).
+    expect(heard.written).toBeGreaterThan(0)
+    expect(heard.written - heard.stamped).toBeGreaterThan(0)
+    expect(amber()).toEqual([])
+    // Nothing is suspected now: the next push brings a time and nothing a page shows.
+    heard.written = 0
+    heard.stamped = 0
+    h.tick()
+    h.inbox.recordPush(id)
+    expect(heard.written).toBeGreaterThan(0)
+    expect(heard.stamped).toBe(heard.written)
+  })
+
+  test('a push while nothing is suspected, and one that arrives after the suspicion was answered, are quiet', async () => {
+    const { h, id, heard } = await stamped()
+    h.tick()
+    h.inbox.markPushSuspect(id)
+    h.tick()
+    h.inbox.recordPush(id)
+    heard.written = 0
+    heard.stamped = 0
+    h.tick()
+    h.inbox.recordPush(id)
+    h.tick()
+    h.inbox.recordPush(id)
+    expect(heard.written).toBeGreaterThan(0)
+    expect(heard.stamped).toBe(heard.written)
+  })
+
   test('a sync that clears an error is a change a page shows, and is not a stamp', async () => {
     const { h, id, heard } = await stamped()
     h.inbox.recordFailure(id, 'Google said no')

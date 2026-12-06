@@ -46,7 +46,7 @@ import { Notifications, pushOverFetch } from './notify/deliver'
 import { parseVapidKey } from './notify/webpush'
 import { inboxOwnerOf, mailboxPeopleOf } from './owner'
 import { Restores } from './restore'
-import { logIfHeavy, meteredSql, RowsRead } from './rows-read'
+import { logIfHeavy, logStepIfHeavy, logTotalIfHeavy, meteredSql, RowsRead } from './rows-read'
 import { ScheduledSends } from './scheduled-sends'
 import { createSpaceInbox } from './space'
 import { SPACE_READ_METHODS, type SpaceReadMethod, SpaceReads } from './space-reads'
@@ -112,6 +112,31 @@ const SWEEPS_FILES_AFTER: ReadonlySet<string> = new Set([
   'updateDraft',
 ])
 
+/** What `InboxDO.call` is asked for by name: every surface the Worker reaches (src/app.ts), and the space's five whole reads. */
+type CallName =
+  | StoreMethod
+  | SpaceMethod
+  | LeadMethod
+  | TelegramMethod
+  | TextsMethod
+  | TelegramMediaMethod
+  | MailMethod
+  | JmapMethod
+  | NotifyMethod
+  | ArrivalMethod
+  | AssistantMethod
+  | RestoreMethod
+  | SpaceReadMethod
+
+/** How a space read that runs in the object makes one of its steps: a call of the object's own, counted under the read. */
+type StepCall = (method: string, args: unknown[]) => Promise<unknown>
+
+/** A space read's account of its steps: its name, and the rows of the steps that returned at once, which it adds to what it read itself. */
+interface StepFrame {
+  read: string
+  claimed: number
+}
+
 /**
  * The inbox's Durable Object and the typed face of its `call`: the one file of this package that touches the Workers runtime. The space's Worker defines the class from it (src: packages/space/src/inbox-do.ts
  * subclasses it for one method) and OWNS the store, and serves the machine entrances (Gmail's push,
@@ -149,7 +174,8 @@ export class InboxDO extends DurableObject<Env> {
   private readonly telegramMedia: TelegramMediaKeeper
   private readonly assistant: Assistant
   private readonly restores: Restores
-  private readonly spaceReads: SpaceReads
+  /** The space's five reads over a part whose steps are this object's own calls, made under the read that asked for them (`run`), so what the steps read is named for it. */
+  private readonly spaceReadsOver: (step: StepCall) => SpaceReads
   /** The rows this object's statements have read, call by call (src/rows-read.ts): a call or an alarm that reads a lot is named in the logs. */
   private readonly rowsRead = new RowsRead()
 
@@ -255,15 +281,17 @@ export class InboxDO extends DurableObject<Env> {
       model: anthropicKey === '' ? null : modelOverFetch((url, init) => fetch(url, init), anthropicKey),
       now: () => new Date(),
     })
-    // The space's five busiest reads, run here whole (src/space-reads.ts): the inbox's part of the space over this object's own `call`, so each step is in-process and not a round trip from the Worker.
-    this.spaceReads = new SpaceReads(() =>
-      createSpaceInbox({
-        store: { call: ((method: string, ...a: unknown[]) => this.call(method as never, a)) as never },
-        install: bundledInstall,
-        clients: this.clientsPort(env),
-        googleClientId: env.INBOX_GOOGLE_CLIENT_ID,
-      }),
-    )
+    // The space's five busiest reads, run here whole (src/space-reads.ts): the inbox's part of the space over this object's own calls, so each step is in-process and not a round trip from the Worker. Each read gets a part
+    // whose steps are made under it (`run`): a step is named for its own rows, and the read for all of them.
+    this.spaceReadsOver = (step) =>
+      new SpaceReads(() =>
+        createSpaceInbox({
+          store: { call: ((method: string, ...a: unknown[]) => step(method, a)) as never },
+          install: bundledInstall,
+          clients: this.clientsPort(env),
+          googleClientId: env.INBOX_GOOGLE_CLIENT_ID,
+        }),
+      )
     // Point-in-time recovery of this object's own storage (src/restore.ts). Never reached by a request that is not the owner's.
     this.restores = new Restores({
       storage: {
@@ -571,23 +599,20 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /** The Worker's one way in: a store, Mailroom or notifications method by name. See STORE_METHODS, MAIL_METHODS, NOTIFY_METHODS. */
-  async call(
-    method:
-      | StoreMethod
-      | SpaceMethod
-      | LeadMethod
-      | TelegramMethod
-      | TextsMethod
-      | TelegramMediaMethod
-      | MailMethod
-      | JmapMethod
-      | NotifyMethod
-      | ArrivalMethod
-      | AssistantMethod
-      | RestoreMethod
-      | SpaceReadMethod,
-    args: unknown[],
-  ): Promise<unknown> {
+  async call(method: CallName, args: unknown[]): Promise<unknown> {
+    return this.run(method, args, null)
+  }
+
+  /**
+   * One call, from the Worker (`parent` is null) or as a step of a space read that runs here (`parent` is that read's frame). What the steps read is named twice on purpose: a step is a call, named for its own
+   * rows (a line ends "a step of <read>"), and a read made of steps is named for all of them together with its own (a line says "in all"), so one read's cost is in one line, and a step under the threshold in the total.
+   */
+  private async run(method: CallName, args: unknown[], parent: StepFrame | null): Promise<unknown> {
+    // The steps of a space read are counted for it: `mine` is its frame, and the steps its part makes are run under it.
+    const mine: StepFrame | null = (SPACE_READ_METHODS as readonly string[]).includes(method)
+      ? { read: method, claimed: 0 }
+      : null
+    const reads = mine && this.spaceReadsOver((step, stepArgs) => this.run(step as CallName, stepArgs, mine))
     const readBefore = this.rowsRead.markOwn()
     const wroteBefore = this.rowsRead.markWritten()
     const shownBefore = this.rowsRead.markShown()
@@ -607,7 +632,7 @@ export class InboxDO extends DurableObject<Env> {
       [ARRIVAL_METHODS, this.arrivals],
       [ASSISTANT_METHODS, this.assistant],
       [RESTORE_METHODS, this.restores],
-      [SPACE_READ_METHODS, this.spaceReads],
+      [SPACE_READ_METHODS, reads ?? {}],
     ]
     const target = surfaces.find(([names]) => names.includes(method))?.[1]
     if (!target) throw new Error(`No such method: ${method}`)
@@ -622,6 +647,8 @@ export class InboxDO extends DurableObject<Env> {
       if (!(done instanceof Promise)) {
         own = this.rowsRead.ownSince(readBefore)
         this.rowsRead.claim(own)
+        // A step that returned at once is part of the read that asked for it: its rows are added to that read's total (a step that waits is already in the read's own rows, which are counted to its end).
+        if (parent) parent.claimed += own
       }
       const out = await done
       // A live Telegram push may have marked messages owed (src/store/telegram.ts): hand them on as a Cloudflare arrival's are, after the push is stored. NOT awaited: a slow push service must not
@@ -669,7 +696,9 @@ export class InboxDO extends DurableObject<Env> {
       if (changesMail(method) && shown) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
-      logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
+      if (mine) logTotalIfHeavy(`call ${method}`, this.rowsRead.ownSince(readBefore) + mine.claimed)
+      else if (parent) logStepIfHeavy(`call ${method}`, parent.read, own ?? this.rowsRead.ownSince(readBefore))
+      else logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
       if (method === 'runDaily') {
         this.logTableCounts()
         // The daily check of the kept summary is run in the alarm's turns, a bounded step at a time (`stepSummary`).
