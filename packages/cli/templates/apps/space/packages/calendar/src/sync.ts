@@ -86,7 +86,10 @@ const describe = (error: unknown): string => {
 }
 
 export class CalendarSync {
-  /** When the inbox was last asked who is connected, whether or not it answered. Null until the first ask (the object has just started): a look is then owed at once. */
+  /**
+   * When the inbox was last asked who is connected, whether or not it answered, as this object has done it. Null until the first ask since the object started: `nextWake` then reads the store's own record of the last
+   * answer (an account's `checked_at`), so that a restart is not a look owed at once (the runtime evicts an idle object and makes a new one at the next call, which is minutes, not an hour).
+   */
   private lastAttempt: number | null = null
 
   constructor(private readonly d: SyncDeps) {}
@@ -317,7 +320,9 @@ export class CalendarSync {
     const accounts = this.store.accounts()
     // The next look at who is connected is timed from the last ATTEMPT, a failed one included: timed from an account's last success it would be in the past for as long as the inbox could not be reached, and the alarm
     // would ring every second for that whole time.
-    times.push(this.lastAttempt === null ? 0 : this.lastAttempt + ACCOUNTS_CHECK_MS)
+    // A new object has made no attempt yet; the store remembers the last answer it applied. With no account on it (a store just made, or nothing ever connected) a look is owed at once, as it is after a failure that left nothing to go by.
+    const lookedAt = this.lastLookAt(accounts)
+    times.push(lookedAt === null ? 0 : lookedAt + ACCOUNTS_CHECK_MS)
     for (const a of accounts) {
       times.push(this.store.listDueAt(a))
       if (a.state === 'live' && this.d.pushUrl !== null) times.push(this.channelDueAt(a.address, null, a.channelRetryAt))
@@ -331,6 +336,14 @@ export class CalendarSync {
     if (this.store.channels().some((ch) => ch.retire)) times.push(0)
     const soonest = Math.min(...times.filter((t) => Number.isFinite(t)))
     return Number.isFinite(soonest) ? Math.max(now, soonest) : now + ACCOUNTS_CHECK_MS
+  }
+
+  /** When the inbox was last asked and answered: this object's own last attempt, or else the newest answer the store holds. Null when neither exists. */
+  private lastLookAt(accounts: readonly AccountRow[]): number | null {
+    if (this.lastAttempt !== null) return this.lastAttempt
+    let newest: number | null = null
+    for (const a of accounts) if (a.checkedAt !== null && (newest === null || a.checkedAt > newest)) newest = a.checkedAt
+    return newest
   }
 
   /** When a target's channel is next owed: the retry time after a refusal, now when it has none, or when the newest one is within a day of ending. */

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { MailScope } from '../src/queue'
 import { INBOX_VERSION, migrate } from '../src/store/schema'
-import { harness } from '../test-support/harness'
+import { harness, madeAgain } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, world } from '../test-support/summary-world'
 
@@ -44,6 +44,7 @@ function justMigrated(h: H): void {
   h.db.run(`DROP INDEX "identity_domain_idx"`)
   h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
   expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
+  madeAgain(h)
 }
 
 const changes = (h: H): number => (rows<{ n: number }>(h, `SELECT total_changes() AS n`)[0] as { n: number }).n
@@ -151,6 +152,7 @@ describe('a rule that changed remakes stage two in steps and marks nothing', () 
     expect(h.inbox.summaryBuilding()).toBe(false)
     // The rules this build's code applies differ from those the summaries were made under.
     h.db.run(`UPDATE summary_meta SET value = '[0,0]' WHERE key = 'rules'`)
+    madeAgain(h)
     h.inbox.settleSummary()
     expect(rows(h, `SELECT 1 FROM summary_people_dirty`)).toHaveLength(0)
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
@@ -325,6 +327,7 @@ describe('a write between any two turns', () => {
       )
     expect(at().after).not.toBe('')
     h.db.run(`UPDATE summary_meta SET value = '[0,0]' WHERE key = 'rules'`)
+    madeAgain(h)
     h.inbox.settleSummary()
     h.inbox.backfillSummary(0)
     expect(at()).toMatchObject({ level: 'all', after: '' })

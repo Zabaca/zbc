@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CHANGES_THE_MAILBOXES } from '../src/store/store'
+import { changesTheMailboxes } from '../src/store/store'
 import { asker, harness, OWNER } from '../test-support/harness'
 import { aMinuteLater, objectOver, telegramAsk, textsAsk, world } from '../test-support/quiet-world'
 import { estimating } from '../test-support/rows-estimate'
@@ -161,24 +161,43 @@ describe('which statements change the mailboxes’ addresses', () => {
     ['INSERT INTO mailbox (id, kind, address) VALUES (?1, ?2, ?3)', true],
     ['  insert or replace into "mailbox" (id) values (1)', true],
     ['INSERT OR IGNORE INTO mailbox (id) VALUES (1)', true],
+    ['INSERT INTO mailbox(id, address) VALUES (1, 2)', true],
+    ['INSERT INTO main.mailbox (id, kind, address) VALUES (?1, ?2, ?3)', true],
+    ['INSERT INTO main . "mailbox" (id) VALUES (?1)', true],
+    ['INSERT INTO `mailbox` (id) VALUES (?1)', true],
+    ['WITH x AS (SELECT 1) INSERT INTO mailbox (id) SELECT 1 FROM x', true],
+    ['with x as (select 1) update mailbox set address = ?2 where id in (select * from x)', true],
+    ['/* kept */ INSERT INTO mailbox (id) VALUES (1)', true],
+    ['-- kept\nINSERT INTO mailbox (id) VALUES (1)', true],
+    ['/* a */ -- b\n  /* c */ DELETE FROM mailbox WHERE id = ?1', true],
     ['REPLACE INTO mailbox (id) VALUES (1)', true],
     ['DELETE FROM mailbox WHERE id = ?1', true],
+    ['DELETE FROM main.mailbox', true],
     ['UPDATE mailbox SET address = ?2 WHERE id = ?1', true],
+    ['UPDATE mailbox SET "address" = ?2 WHERE id = ?1', true],
+    ['UPDATE mailbox SET address=?2 WHERE id = ?1', true],
+    ['UPDATE mailbox SET\naddress = lower(?2) WHERE id = ?1', true],
+    ['UPDATE main.mailbox SET address = ?2 WHERE id = ?1', true],
+    ['UPDATE OR REPLACE mailbox SET address = ?2 WHERE id = ?1', true],
     ['UPDATE mailbox SET display_name = ?3,\n address = ?2 WHERE id = ?1', true],
+    ['UPDATE mailbox SET display_name = ?3 WHERE address = ?2', true],
     ['UPDATE mailbox SET last_push_at = ?2, push_seq = push_seq + 1 WHERE id = ?1', false],
-    ['UPDATE mailbox SET checked_in_at = ?2 WHERE id = ?1 AND address = ?3', false],
     ['UPDATE mailbox SET last_error = NULL, last_error_at = NULL WHERE id = ?1', false],
+    ['/* stamp */ UPDATE mailbox SET last_error = NULL WHERE id = ?1', false],
     ['INSERT INTO mailbox_person (mailbox_id, person) VALUES (?1, ?2)', false],
     ['DELETE FROM mailbox_person WHERE mailbox_id = ?1', false],
     ['INSERT INTO mailbox_state (mailbox_id) VALUES (?1)', false],
-    ['SELECT address FROM mailbox', false],
+    ['INSERT INTO lead (id, contact_id, mailbox, stage) VALUES (?1, ?2, ?3, ?4)', false],
     ['INSERT INTO message (id) SELECT id FROM mailbox', false],
+    ['SELECT address FROM mailbox', false],
+    ['/* read */ SELECT address FROM mailbox', false],
+    ['WITH x AS (SELECT 1) SELECT id FROM message', false],
   ])('%s', (query, changes) => {
-    expect(CHANGES_THE_MAILBOXES.test(query)).toBe(changes)
+    expect(changesTheMailboxes(query)).toBe(changes)
   })
 
   test('every statement of the store that writes the mailbox table is one the store drops its memory for, or one that never touches an address', () => {
-    // The statements are read from the store's own source: a new way to add a mailbox that this pattern did not see would be a mailbox the kept addresses never learn of.
+    // The statements are read from the store's own source: a new way to add a mailbox that the function did not see would be a mailbox the kept addresses never learn of.
     const dir = join(import.meta.dir, '../src')
     const files: string[] = []
     const walk = (d: string) => {
@@ -189,17 +208,30 @@ describe('which statements change the mailboxes’ addresses', () => {
       }
     }
     walk(dir)
+    // Every string that begins as a write or a WITH, behind any comments, and names the table.
     const writes: string[] = []
     for (const file of files) {
       const source = readFileSync(file, 'utf8')
-      for (const m of source.matchAll(/`\s*((?:INSERT|REPLACE|DELETE|UPDATE)[^`]*?\bmailbox(?!\w)[^`]*)`/gi))
-        writes.push(m[1] as string)
+      for (const m of source.matchAll(
+        /`((?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:INSERT|REPLACE|DELETE|UPDATE|WITH)\b[^`]*)`/gi,
+      )) {
+        const q = m[1] as string
+        if (/\bmailbox(?!\w)/i.test(q)) writes.push(q)
+      }
     }
-    // Statements that add or remove a row all match; the others only stamp, so none of them may set the address.
-    const unseen = writes.filter(
-      (q) => !CHANGES_THE_MAILBOXES.test(q) && /\baddress\s*=\s*\?/i.test(q.split(/\bwhere\b/i)[0] ?? ''),
+    expect(writes.length).toBeGreaterThan(30)
+    const bare = (q: string) => q.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '')
+    // What can change the answer, stated without the function: a row added or removed (the table is the statement's own target), or anything that names the table and an address and is not a read.
+    const mustDrop = writes.filter(
+      (q) =>
+        /^(?:insert(?:\s+or\s+\w+)?\s+into|replace\s+into|delete\s+from)\s+(?:main\.)?["`[]?mailbox(?!\w)/i.test(
+          bare(q),
+        ) || /\baddress\b/i.test(q.split(/\bwhere\b/i)[0] ?? ''),
     )
-    expect(unseen).toEqual([])
-    expect(writes.filter((q) => CHANGES_THE_MAILBOXES.test(q)).length).toBeGreaterThanOrEqual(5)
+    expect(mustDrop.filter((q) => !changesTheMailboxes(q))).toEqual([])
+    expect(mustDrop.filter((q) => /^(?:insert|replace|delete)/i.test(bare(q))).length).toBeGreaterThanOrEqual(5)
+    // And the stamps and cursors are not dropped for: otherwise every push would read the table again.
+    const stamps = writes.filter((q) => /^update\s+mailbox\s+set\s/i.test(bare(q)) && !changesTheMailboxes(q))
+    expect(stamps.length).toBeGreaterThanOrEqual(20)
   })
 })

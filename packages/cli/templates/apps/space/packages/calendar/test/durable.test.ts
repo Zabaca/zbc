@@ -71,7 +71,13 @@ function environment(options: { push?: string; accounts?: string[] } = {}) {
     CALENDAR: undefined,
   }
   const object = new CalendarDO(ctx, env)
-  return { mem, object, google, told, inboxCalls, getAlarm: () => alarm, restore: () => (globalThis.fetch = realFetch) }
+  // What the runtime does after it has evicted an idle object: a new one over the same storage (the alarm is kept by the storage, not the object).
+  const restart = async () => {
+    const again = new CalendarDO(ctx, env)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return again
+  }
+  return { mem, object, google, told, inboxCalls, getAlarm: () => alarm, restart, restore: () => (globalThis.fetch = realFetch) }
 }
 
 describe('the object', () => {
@@ -154,6 +160,46 @@ describe('the object', () => {
       expect(google.calls.length).toBe(mark)
       await object.alarm()
       expect(google.calls.slice(mark)).toContain(`events.list:${Z}:sync`)
+    } finally {
+      restore()
+    }
+  })
+
+  test('a restarted object leaves the alarm the last run asked for (an hour on an idle install) where it is, and still rings at once for what is owed', async () => {
+    const { mem, object, google, getAlarm, restart, inboxCalls, restore } = environment()
+    try {
+      const logs: string[] = []
+      const log = console.log
+      console.log = (line: unknown) => logs.push(String(line))
+      try {
+        google.addCalendar(Z, { id: Z, summary: 'Tessa', primary: true })
+        await object.alarm()
+      } finally {
+        console.log = log
+      }
+      const asked = getAlarm() as number
+      // Idle: the run asked for the look at who is connected an hour after it was made, and for nothing sooner.
+      expect(asked - Date.now()).toBeGreaterThan(HOUR - 60_000)
+      expect(logs.some((l) => /next alarm is in 3[56]\d\d seconds, asked for by the sync/.test(l))).toBe(true)
+      // The runtime has evicted the object; the next page or inbox call makes a new one. That is not a reason to ring early.
+      const calls = inboxCalls.length
+      for (let i = 0; i < 3; i++) await restart()
+      expect(getAlarm()).toBe(asked)
+      expect(inboxCalls.length).toBe(calls)
+      // What is owed still rings at once: a calendar's events marked dirty (a notification arrived before the object went).
+      mem.db.query(`UPDATE calendar SET dirty = 1`).run()
+      await restart()
+      expect(getAlarm() as number).toBeLessThanOrEqual(Date.now())
+    } finally {
+      restore()
+    }
+  })
+
+  test('a store with nobody connected yet is owed a look at once when its object starts', async () => {
+    const { getAlarm, restore } = environment({ accounts: [] })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(getAlarm() as number).toBeLessThanOrEqual(Date.now())
     } finally {
       restore()
     }

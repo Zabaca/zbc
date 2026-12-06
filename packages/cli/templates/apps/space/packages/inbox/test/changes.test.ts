@@ -5,7 +5,7 @@ import { logIfHeavy, meteredSql, RowsRead } from '../src/rows-read'
 import { readChanges } from '../src/store/changes'
 import { INBOX_MIGRATIONS, migrate } from '../src/store/schema'
 import { CHANGES_PAGE, type Changes } from '../src/types'
-import { AGENT, AGENT_AUD, firstGmail, harness, mint, STRANGER } from '../test-support/harness'
+import { AGENT, AGENT_AUD, firstGmail, harness, madeAgain, mint, STRANGER } from '../test-support/harness'
 import { leaveOutOfOracle, memoryDatabase, sqlOver } from '../test-support/sql-over-sqlite'
 
 /** The version a store is at before migration 24, the kept summary: rewound to it, the next `migrate` makes the summary, its totals and what came after again. */
@@ -476,6 +476,7 @@ describe('while the summary is being built', () => {
     h.db.run(`DROP INDEX "identity_domain_idx"`)
     h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_MIGRATIONS.length)
+    madeAgain(h)
     expect(h.inbox.summaryBuilding()).toBe(true)
     expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
     const ids = rows<{ id: string }>(h, `SELECT id FROM conversation ORDER BY rowid`).map((r) => r.id) as [
@@ -683,6 +684,7 @@ describe('what remakes a conversation without changing what a watcher decides fr
     expect((h.inbox.changedSince(before, EVERYONE) as Changes).conversations).toEqual([])
     // The owner's addresses change (a rule's input): stage two is remade for the conversations of the contacts that held one, and no number moves.
     h.db.run(`UPDATE summary_meta SET value = '[]' WHERE key = 'inside'`)
+    madeAgain(h)
     h.inbox.settleSummary()
     expect(stands()).toBe(before)
     // A message is a change as ever.

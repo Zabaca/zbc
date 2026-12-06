@@ -118,6 +118,33 @@ describe('migration 19: the people of every mailbox', () => {
     expect(settleMailboxPeople(sql, source, 'later')).toBe(0)
   })
 
+  test('a start reads every list once, however many mailboxes there are, and again only for a mailbox it wrote to', () => {
+    const { sql } = deployed()
+    migrate(sql)
+    const source: PeopleSource = {
+      owner: OWNER,
+      team: [OWNER, 'bea@northfield.example'],
+      peopleOf: (kind) => (kind === 'gmail' ? null : [OWNER]),
+    }
+    const ran: string[] = []
+    const counting = {
+      exec: (q: string, ...b: unknown[]) => {
+        ran.push(q.replace(/\s+/g, ' ').trim())
+        return sql.exec(q, ...b)
+      },
+    }
+    const reads = () => ran.filter((q) => /^SELECT .* FROM mailbox_person\b/i.test(q)).length
+    // The first start writes lists (it fills the ones nobody is on): one read for all of them, and one more for each mailbox written to.
+    const written = settleMailboxPeople(counting, source, 'now')
+    expect(written).toBeGreaterThan(0)
+    expect(reads()).toBeLessThanOrEqual(1 + written)
+    // Settled: one read in all, whatever the number of mailboxes (it was three for each).
+    ran.length = 0
+    expect(settleMailboxPeople(counting, source, 'later')).toBe(0)
+    expect(reads()).toBe(1)
+    expect(ran.filter((q) => /^(INSERT|UPDATE|DELETE)/i.test(q))).toEqual([])
+  })
+
   test('a person a source stops naming is taken off, a source that says nothing leaves a list as it is, and a source that does name people for a Gmail account (people kept by the space, later) is followed', () => {
     const { sql } = deployed()
     migrate(sql)
