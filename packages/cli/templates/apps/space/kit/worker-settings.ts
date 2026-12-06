@@ -109,10 +109,20 @@ export function spaceWorkerSettings(install: Install, file: InstallFile): Worker
     //
     // WORKERS TRACES, only where the install file turns them on (`tracing`, kit/install-file.ts), and kept by Cloudflare in the install's own account for seven days, with no export: a trace for each request, with a span for
     // each Durable Object call and for each SQL statement the objects run, and on a statement's span the rows it read and wrote (the objects' row cost, which the logs name only above 5,000 rows a call). `observability.enabled`
-    // alone does not turn traces on while they are in beta, so they are asked for under `traces`, with a rate of their own. UNLIKE THE LOGS, A STATEMENT'S SPAN CARRIES ITS TEXT AND ITS BINDINGS (what the statement was given: a search's words, an address, a
-    // message's text), and Cloudflare's documentation names no way to leave them out, so an install that turns traces on keeps, for those seven days, what its objects' statements were given. Traces are billed with the logs from the shared allowance
-    // (Cloudflare Observability pricing), so a sampling rate below 1 is how an install keeps the volume down.
-    observability: { enabled: true, head_sampling_rate: 1, ...(file.tracing?.enabled ? { traces: { enabled: true, head_sampling_rate: file.tracing.samplingRate } } : {}) },
+    // alone does not turn traces on while they are in beta, so they are asked for under `traces`, with a rate of their own. An install file that says `enabled: false` writes `traces: { enabled: false }` and one that says
+    // nothing writes no `traces` at all (the settings are then what they were before the option existed); whether Cloudflare turns traces off for a Worker whose new settings lack `traces` is not documented, so an
+    // install that turned them on says `enabled: false` to turn them off.
+    //
+    // WHAT TRACES KEEP, which the logs never did (Cloudflare's list of the automatic spans' attributes, which names no way to leave one out): a statement's span carries its text and its BINDINGS, the values it was given, so the traces hold a
+    // search's words, an address and a message's text, AND THE CREDENTIALS THAT PASS THROUGH A STATEMENT AS A VALUE: the Gmail refresh token when a mailbox is connected or reconnected, the calendar's push channel token and the
+    // mail server's push token when they are made or renewed, a browser's push keys when it subscribes. A request's span carries its full URL, so a signer's link, a booking's own link, a socket's ticket and the mail server's
+    // push address (which holds its token) are kept too, and an outbound call's URL (a Gmail query, calendar ids), and the email handler's from and to. Traces are billed with the logs from one shared allowance, and on a Free
+    // plan Cloudflare stops keeping all of it, logs included, when the day's allowance is used, so a sampling rate below 1 is how an install keeps the volume down. docs/install.md says all of this to the owner.
+    observability: {
+      enabled: true,
+      head_sampling_rate: 1,
+      ...(file.tracing === undefined ? {} : { traces: file.tracing.enabled ? { enabled: true, head_sampling_rate: file.tracing.samplingRate } : { enabled: false } }),
+    },
     // A flood of guesses or uploads on forms' public API is refused before it costs a database read, and the guests' emailed-code sign-in is limited per caller before it costs the workspace object a request: 120 and
     // 10 a minute. A namespace id belongs to the account and is kept unique in it.
     ratelimits: [

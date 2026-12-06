@@ -33,7 +33,7 @@ export interface DoorNames {
   secretHeldElsewhere?: true
 }
 
-/** Workers tracing, kept by Cloudflare in the install's own account (never exported): a span for each request, each Durable Object call and each of the object's SQL statements. Off unless the install file says `"tracing": { "enabled": true }`. */
+/** Workers tracing, kept by Cloudflare in the install's own account (never exported): a span for each request, each Durable Object call and each of the object's SQL statements. Off unless the install file says `"tracing": { "enabled": true }`; what traces keep is in docs/install.md. */
 export interface TracingSettings {
   enabled: boolean
   /** The share of requests traced, above 0 and at most 1; 1 where the install file leaves it out. Sampling is by request, so a traced request keeps all its spans. */
@@ -61,7 +61,7 @@ export interface InstallFile {
   calls?: { realtimeAppId: string; turnKeyId: string }
   /** The service account Gmail's push subscription signs its tokens as. Present exactly where the `gmail` switch is on. */
   gmail?: { pushServiceAccount: string }
-  /** Workers tracing (`TracingSettings`). Absent, and `enabled: false`, are the same: the Worker's settings carry no tracing. */
+  /** Workers tracing (`TracingSettings`). Absent: the Worker's settings say nothing about traces. `enabled: false`: they say traces are off, which is how an install that turned them on turns them off. */
   tracing?: TracingSettings
   access: {
     space: ApplicationNames
