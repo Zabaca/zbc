@@ -522,6 +522,25 @@ describe('while the summary is being built', () => {
   })
 })
 
+describe('the daily repair', () => {
+  test('a summary the daily check finds missing and makes again is a change: the conversation comes back into the lists, and a watcher is told', async () => {
+    const h = await world(4)
+    const ids = rows<{ id: string }>(h, `SELECT id FROM conversation ORDER BY rowid`).map((r) => r.id)
+    const lost = ids[1] as string
+    const from = h.inbox.changedSince(null).number
+    // A write path that missed: the summary row is gone and nothing marks the conversation.
+    h.db.run(`DELETE FROM conversation_summary WHERE conversation_id = '${lost}'`)
+    expect(rows(h, `SELECT 1 FROM summary_dirty WHERE conversation_id = '${lost}'`)).toHaveLength(0)
+    expect(h.inbox.summaryBuilding()).toBe(false)
+    expect(h.inbox.checkSummary({ repair: false }).missing).toBe(1)
+    expect(h.inbox.checkSummary().missing).toBe(1)
+    const got = h.inbox.changedSince(from)
+    expect(got.conversations.map((c) => c.id)).toEqual([lost])
+    expect(got.conversations[0]?.changedNo).toBeGreaterThan(from)
+    expect(h.inbox.checkSummary({ repair: false })).toMatchObject({ missing: 0, stale: 0, extra: 0 })
+  })
+})
+
 describe('the migration', () => {
   test('over a store at version 25 that holds mail, it adds the index and the states of the mailboxes that can lapse, at number 0, and nothing else changes', async () => {
     const db = new Database(':memory:')
