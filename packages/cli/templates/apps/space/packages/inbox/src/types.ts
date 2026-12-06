@@ -1323,3 +1323,58 @@ export type DeliveryOutcome = 'delivered' | 'gone' | 'refused' | 'too-large' | '
 
 /** The answer of every notification route while the Worker has no key. */
 export const NOTIFICATIONS_NOT_SET_UP = 'Notifications are not set up on the inbox: the Worker has no key to send with.'
+
+// ── What changed since a number (Claude's `changes`, the watcher's read; ADR 0001 decision 47) ────────────────────────
+
+/** How many conversations one answer of "what changed since" names at most: past it the answer says `more` and its `number` is where to ask again. */
+export const CHANGES_PAGE = 100
+
+/** The words a mailbox's state is told in: a Gmail account whose key is gone (`disconnected`), whose grant Google refuses (`lapsed`) or that works; a mailbox on the install's own mail server is `lapsed` or `connected`. */
+export type MailboxStateWord = 'connected' | 'lapsed' | 'disconnected'
+
+/**
+ * One conversation that changed, as a watcher is told of it: where it is, what state it is in and who wrote last. Facts of the kept summary and nothing of a message's text (no body, no snippet): a watcher decides from
+ * these whether to read the conversation, which is the call that shows the words.
+ */
+export interface ChangedConversation {
+  id: string
+  /** The number of the change that last altered the conversation's summary. */
+  changedNo: number
+  mailbox: MailboxMark | null
+  open: boolean
+  unread: boolean
+  /** Drafts waiting on it. */
+  drafts: number
+  lastActivityAt: string
+  /** Which way the newest message that is not a draft went, or null when there is none. */
+  newestDirection: 'in' | 'out' | null
+  /** The newest message that is not a draft is one Claude sent on the owner's instruction. */
+  newestFromClaude: boolean
+  /** The newest message that came in: the address (or handle, or number) it came from, as the contact holds it, and when. Null when none came in. */
+  inbound: { from: string; at: string } | null
+  subject: string
+}
+
+/** A mailbox whose state changed: a Gmail account or a mailbox on the install's own mail server that lapsed, was disconnected or connected. */
+export interface ChangedMailbox {
+  id: string
+  kind: 'gmail' | 'jmap'
+  name: string
+  address: string
+  state: MailboxStateWord
+  changedNo: number
+}
+
+/**
+ * The answer to "what changed since `since`" (`GET /api/changes`), cut to what the owner may read. `number` is the number to ask from next time: it is where the store stands now, or, when `more` says there were more than
+ * a page of conversations, how far this page reaches (ask again from it). The conversations come OLDEST CHANGE FIRST, so that asking again from `number` loses none. Without `since` nothing is listed and `number` is where the store
+ * stands now: a watcher's first ask, which starts it from now. A `since` beyond where the store stands (a store restored to an earlier point) is `reset`, lists nothing and answers where it stands.
+ */
+export interface Changes {
+  since: number | null
+  number: number
+  more: boolean
+  reset: boolean
+  conversations: ChangedConversation[]
+  mailboxes: ChangedMailbox[]
+}

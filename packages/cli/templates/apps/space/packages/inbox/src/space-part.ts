@@ -122,6 +122,7 @@ export function createInboxPartFactory(install: Install = bundledInstall): (env:
         // The router is given what it reads and nothing else of the Worker's environment.
         const routerEnv: AppEnv = {
           INBOX: env.INBOX,
+          ...(env.LIVE !== undefined && { LIVE: env.LIVE }),
           ...(env.clients && { CLIENT_LIST: env.clients }),
           ...(env.INBOX_ACCESS_CLIENT_ID !== undefined && { INBOX_ACCESS_CLIENT_ID: env.INBOX_ACCESS_CLIENT_ID }),
           ...(env.knowledge && { KNOWLEDGE: env.knowledge }),

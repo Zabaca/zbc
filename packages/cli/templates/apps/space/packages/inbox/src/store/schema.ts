@@ -1435,6 +1435,65 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     SELECT 'backfill', '{"level":"all","after":"","holds":false}'
     WHERE EXISTS (SELECT 1 FROM "conversation") OR EXISTS (SELECT 1 FROM "message") OR EXISTS (SELECT 1 FROM "contact");
   `,
+
+  // 25 ── what changed since a number: the index on the summary's change number, and the state of each mailbox that can lapse (ADR 0001 decision 47).
+  //
+  // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
+  // `summary_changed_idx`, an index on `conversation_summary` by its change number and then its row number (migration 24 kept the number and left the index for the read that asks "which conversations changed since N", which this is for): the read
+  // is a search of the index from N, so what it costs is the rows that changed and not the number of conversations. `mailbox_state`, one row for each Gmail account and each mailbox on the install's own mail server (the two
+  // kinds that can lapse or be disconnected) with its state word (`disconnected`: a Gmail account whose key is gone; `lapsed`: the grant is refused; `connected`: otherwise) and the number of the change that last altered it,
+  // taken from the same clock (`summary_clock`) as the conversations', so one number says where a watcher stands in both.
+  //
+  // ── HOW IT STAYS RIGHT ───────────────────────────────────────────────────
+  // Three triggers on `mailbox` write the row in the very statement that inserts a mailbox or changes the two columns its state is made of (`refresh_token`, `grant_lapsed_at`), and only when the state word differs from the
+  // stored one, so a sync's stamp, a push's counter and a cursor that move all day write nothing here. Nothing that writes a mailbox has to remember: the state word is a function of the row and the triggers are the only writer.
+  // Filled once, here, at number 0 (the state of the day the migration ran is not a change to anyone watching, who starts from the number it read).
+  //
+  // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
+  // A build before this one refuses a store at version 26 (`migrate`, below), so never redeploy an older commit as it was; undo by a build of the new code that no longer asks, and take a bookmark (scripts/inbox.ts bookmark)
+  // before applying. Both additions are derived: dropping them loses nothing a message or a mailbox holds.
+  `
+  CREATE INDEX "summary_changed_idx" ON "conversation_summary" ("changed_no", "seq");
+
+  CREATE TABLE "mailbox_state" (
+    "mailbox_id" TEXT PRIMARY KEY,
+    "state" TEXT NOT NULL,
+    "changed_no" INTEGER NOT NULL
+  );
+  CREATE INDEX "mailbox_state_changed_idx" ON "mailbox_state" ("changed_no");
+
+  INSERT INTO "mailbox_state" ("mailbox_id", "state", "changed_no")
+    SELECT "id",
+           CASE WHEN "kind" = 'gmail' AND "refresh_token" IS NULL THEN 'disconnected' WHEN "grant_lapsed_at" IS NOT NULL THEN 'lapsed' ELSE 'connected' END,
+           0
+      FROM "mailbox" WHERE "kind" IN ('gmail', 'jmap');
+
+  CREATE TRIGGER "mailbox_state_insert" AFTER INSERT ON "mailbox" WHEN NEW."kind" IN ('gmail', 'jmap')
+  BEGIN
+    UPDATE "summary_clock" SET "n" = "n" + 1 WHERE "id" = 'n';
+    INSERT OR REPLACE INTO "mailbox_state" ("mailbox_id", "state", "changed_no")
+      SELECT NEW."id",
+             CASE WHEN NEW."kind" = 'gmail' AND NEW."refresh_token" IS NULL THEN 'disconnected' WHEN NEW."grant_lapsed_at" IS NOT NULL THEN 'lapsed' ELSE 'connected' END,
+             "n" FROM "summary_clock" WHERE "id" = 'n';
+  END;
+
+  CREATE TRIGGER "mailbox_state_update" AFTER UPDATE OF "kind", "refresh_token", "grant_lapsed_at" ON "mailbox"
+  WHEN NEW."kind" IN ('gmail', 'jmap')
+   AND (SELECT "state" FROM "mailbox_state" WHERE "mailbox_id" = NEW."id") IS NOT
+       CASE WHEN NEW."kind" = 'gmail' AND NEW."refresh_token" IS NULL THEN 'disconnected' WHEN NEW."grant_lapsed_at" IS NOT NULL THEN 'lapsed' ELSE 'connected' END
+  BEGIN
+    UPDATE "summary_clock" SET "n" = "n" + 1 WHERE "id" = 'n';
+    INSERT OR REPLACE INTO "mailbox_state" ("mailbox_id", "state", "changed_no")
+      SELECT NEW."id",
+             CASE WHEN NEW."kind" = 'gmail' AND NEW."refresh_token" IS NULL THEN 'disconnected' WHEN NEW."grant_lapsed_at" IS NOT NULL THEN 'lapsed' ELSE 'connected' END,
+             "n" FROM "summary_clock" WHERE "id" = 'n';
+  END;
+
+  CREATE TRIGGER "mailbox_state_delete" AFTER DELETE ON "mailbox"
+  BEGIN
+    DELETE FROM "mailbox_state" WHERE "mailbox_id" = OLD."id";
+  END;
+  `,
 ]
 
 /** The version a fully migrated inbox reports. */

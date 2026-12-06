@@ -11,17 +11,21 @@
 // Worker reaches it (it is not bound to any other). The socket CLOSES WHEN THE SIGN-IN ENDS: the alarm cuts off every socket whose assertion's expiry has passed (`LIVE_CLOSE_SIGNED_OUT`), and a frame from a page whose
 // sign-in has ended is answered the same way.
 //
-// BRIDGES' SOCKETS sit here too, and never hear a page's frame (nor a page a bridge's): the Telegram bridge and the texts bridge each hold ONE, opened on their own door and handed here by the inbox's router with the
+// MACHINES' SOCKETS sit here too, and never hear a page's frame (nor a page a machine's): the Telegram bridge and the texts bridge each hold ONE, opened on their own door and handed here by the inbox's router with the
 // bridge's name (the space's ADR 0019, amended). A bridge's socket ends an hour after it opened (`MACHINE_SOCKET_LIFE_MS`; a service token's assertion ends seconds after its request, so it cannot say), when it is closed with
 // `LIVE_CLOSE_PROVE_AGAIN` and the bridge connects again at once. When the inbox has stored work a bridge is owed it calls `nudge(machine)` after the write, and the bridge's socket is sent one
 // frame with nothing in it; the bridge then asks for its work exactly as it always did. A quiet bridge costs nothing: it hibernates like a page, and its keep-alive ping is answered by the runtime. A new socket of a
 // bridge closes that bridge's older ones (a bridge runs in one place).
 //
+// CLAUDE'S WATCHERS hold a socket of the same kind, opened on Claude's door with Claude's token (the machine `claude`). Every MAIL notice (`tell` with part `mail`) sends each of them one frame with nothing in it,
+// and the watcher then reads "what changed since" on its own number (the inbox's ADR 0001 decision 47). There may be several (a session's watch, another's, a test): a new one replaces none, and past
+// `CLAUDE_SOCKETS_MAX` the oldest is let go.
+//
 // Channel guests are not here: they keep their own connection on meet's workspace object, unchanged.
 
 import { DurableObject } from 'cloudflare:workers'
 import { isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, liveFrame, machineFrame, parseLiveMessage } from '@space/workspace'
-import { type Attached, attachmentOf, audience, isMachine, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded } from './live-sockets'
+import { type Attached, attachmentOf, audience, isMachine, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from './live-sockets'
 
 export class LiveDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
@@ -41,13 +45,13 @@ export class LiveDO extends DurableObject {
     if (!who) return new Response('Bad request.', { status: 400 })
     // A sign-in that has already ended opens nothing: the alarm only waits for sign-ins that have not.
     if (signInEnded(who, Date.now())) return new Response('Your sign-in ended.', { status: 401 })
-    // A bridge runs in one place: its earlier sockets (one that died without saying so) are let go for the new one.
-    if (isMachine(who)) for (const old of machinesOf(this.sockets(), who.machine, Date.now())) this.cut(old.socket, 1000, 'Replaced by a newer connection.')
+    // A bridge runs in one place: its earlier sockets (one that died without saying so) are let go for the new one. Claude's watchers may be several, and only the oldest past the bound are let go.
+    if (isMachine(who)) for (const old of socketsToReplace(this.sockets(), who.machine, Date.now())) this.cut(old.socket, 1000, 'Replaced by a newer connection.')
     const { 0: client, 1: server } = new WebSocketPair()
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment(who)
     await this.scheduleExpiry()
-    if (isMachine(who)) console.log(`live: the ${who.machine} bridge's socket is open; it ends in ${Math.round((who.endsAt - opened) / 1000)} s and the bridge connects again`)
+    if (isMachine(who)) console.log(`live: the ${who.machine} socket is open; it ends in ${Math.round((who.endsAt - opened) / 1000)} s and it connects again`)
     return new Response(null, { status: 101, webSocket: client })
   }
 
@@ -68,6 +72,8 @@ export class LiveDO extends DurableObject {
         // Closing or closed: it will not hear this, and reconnecting reads everything again.
       }
     }
+    // A mail notice reaches Claude's watchers too, with a frame that holds nothing: they read "what changed since" on it. Told once whatever the people it names.
+    if (message.part === 'mail') this.nudge('claude')
     return told
   }
 

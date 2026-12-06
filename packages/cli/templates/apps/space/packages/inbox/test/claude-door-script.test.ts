@@ -342,3 +342,45 @@ describe('everything the script does at the address, it does on the path', () =>
     expect(parse(res)).toMatchObject({ received: { total: 6 }, balanced: true })
   })
 })
+
+describe('changes: what changed since a number (the inbox ADR 0001, decision 47)', () => {
+  test('a first ask says where the store stands, asking again from that number finds nothing, a new conversation is one change, and no word of it is told', async () => {
+    const h = harness({}, { ai: null })
+    const { run, requests } = script(h)
+    const first = parse(await run('changes'))
+    expect(first).toMatchObject({ since: null, more: false, reset: false, conversations: [], mailboxes: [] })
+    expect(parse(await run('changes', String(first.number))).conversations).toEqual([])
+    h.tick(1000)
+    const raw = `Return-Path: <ann@example.org>\nMIME-Version: 1.0\nFrom: Ann <ann@example.org>\nDate: Mon, 10 Aug 2026 13:00:00 -0700\nMessage-ID: <door1@example.org>\nSubject: Matter\nTo: info@ridgewaycycles.example\nContent-Type: text/plain; charset="UTF-8"\n\nThe words of the message.\n`
+    expect((await h.deliver(raw, { from: 'ann@example.org', to: 'info@ridgewaycycles.example' })).entered).toBe('filed')
+    h.inbox.settleSummary()
+    const next = await run('changes', String(first.number))
+    expect(next.exitCode).toBe(0)
+    expect(parse(next).conversations).toHaveLength(1)
+    expect(next.output).not.toContain('The words of the message')
+    expect(requests.map((r) => r.url.replace(DOOR_URL, ''))).toEqual([
+      '/api/changes',
+      `/api/changes?since=${first.number}`,
+      `/api/changes?since=${first.number}`,
+    ])
+  })
+
+  test('a since that is not a whole number is refused by the script, before anything is asked', async () => {
+    const h = harness({}, { ai: null })
+    const { run, requests } = script(h)
+    for (const bad of ['abc', '-1', '1.5', '1e3', '99999999999999999']) {
+      const res = await run('changes', bad)
+      expect(res.exitCode, bad).not.toBe(0)
+      expect(res.output, bad).toContain('since')
+    }
+    expect(requests).toEqual([])
+  })
+
+  test('a number the door refuses is a refusal with the reason', async () => {
+    const h = harness({}, { ai: null })
+    const { run } = script(h, {}, { INBOX_ACCESS_CLIENT_SECRET: 'wrong' })
+    const res = await run('changes')
+    expect(res.exitCode).toBe(1)
+    expect(res.output).toContain('403')
+  })
+})

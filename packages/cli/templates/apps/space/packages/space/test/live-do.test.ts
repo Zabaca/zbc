@@ -3,7 +3,7 @@
 // That a real page's real socket reaches this object through the Worker is a live check after a deploy.
 import { beforeAll, describe, expect, mock, test } from 'bun:test'
 import { EVERYONE, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, MACHINE_SOCKET_LIFE_MS, machineFrame } from '@space/workspace'
-import { type Attached, type LiveAttachment, type MachineAttachment, attachmentOf, audience, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded } from '../src/live-sockets'
+import { CLAUDE_SOCKETS_MAX, type Attached, type LiveAttachment, type MachineAttachment, attachmentOf, audience, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from '../src/live-sockets'
 
 mock.module('cloudflare:workers', () => ({
   DurableObject: class {
@@ -307,5 +307,88 @@ describe('a bridge’s socket', () => {
     expect((await object.fetch(new Request(url))).status).toBe(426)
     expect((await object.fetch(new Request(url, { headers: { upgrade: 'websocket' } }))).status).toBe(400)
     expect((await object.fetch(new Request(url, { headers: { upgrade: 'websocket', 'x-live-machine': 'mail' } }))).status).toBe(400)
+  })
+})
+
+describe('Claude’s watchers’ sockets', () => {
+  const m = (machine: 'telegram' | 'texts' | 'claude', endsAt: number): MachineAttachment => ({ machine, endsAt })
+
+  test('a mail notice sends each of Claude’s watchers one frame with nothing in it, whoever the notice is for, and any other part sends none', () => {
+    const page = new FakeSocket({ person: TESSA, endsAt: Date.now() + HOUR })
+    const one = new FakeSocket(m('claude', Date.now() + HOUR))
+    const two = new FakeSocket(m('claude', Date.now() + HOUR))
+    const telegram = new FakeSocket(m('telegram', Date.now() + HOUR))
+    const { object } = made([page, one, two, telegram])
+    // The answer is how many PAGES were told; the watchers hear the notice besides.
+    expect(object.tell({ part: 'mail', people: [ANA] })).toBe(0)
+    expect(one.sent).toEqual([machineFrame()])
+    expect(two.sent).toEqual([machineFrame()])
+    expect(page.sent).toEqual([])
+    expect(telegram.sent).toEqual([])
+    expect(object.tell({ part: 'mail', people: EVERYONE })).toBe(1)
+    expect(one.sent).toEqual([machineFrame(), machineFrame()])
+    // A change to anything but mail is not a thing for a watcher of the inbox.
+    for (const part of ['chat', 'calls', 'documents', 'knowledge', 'calendar', 'clients']) object.tell({ part, people: EVERYONE })
+    expect(one.sent).toHaveLength(2)
+    // And a watcher's frame is a nudge, which a page reads as nothing.
+    expect(JSON.parse(machineFrame())).toEqual({ t: 'nudge' })
+  })
+
+  test('a nudge to Claude reaches its watchers only, and not one whose hour is up', () => {
+    const open: Attached[] = [{ person: TESSA, endsAt: NOW + HOUR }, m('claude', NOW + HOUR), m('telegram', NOW + HOUR), m('claude', NOW - 1)]
+    expect(machinesOf(open, 'claude', NOW)).toEqual([m('claude', NOW + HOUR)])
+    expect(audience(open, { part: 'mail', people: EVERYONE }, NOW)).toEqual([{ person: TESSA, endsAt: NOW + HOUR }])
+    expect(peopleOpen(open, NOW)).toEqual([TESSA])
+    const watcher = new FakeSocket(m('claude', Date.now() + HOUR))
+    const bridge = new FakeSocket(m('telegram', Date.now() + HOUR))
+    const { object } = made([watcher, bridge])
+    expect(object.nudge('claude')).toBe(1)
+    expect(watcher.sent).toEqual([machineFrame()])
+    expect(bridge.sent).toEqual([])
+  })
+
+  test('a new watcher replaces none of the others, as a bridge’s new socket replaces its old one; past the bound the oldest are let go', () => {
+    const sockets: Attached[] = [m('claude', NOW + 1 * HOUR), m('claude', NOW + 2 * HOUR), m('telegram', NOW + 1 * HOUR), m('telegram', NOW + 2 * HOUR)]
+    expect(socketsToReplace(sockets, 'telegram', NOW)).toEqual([m('telegram', NOW + 1 * HOUR), m('telegram', NOW + 2 * HOUR)])
+    expect(socketsToReplace(sockets, 'claude', NOW)).toEqual([])
+    const crowd: Attached[] = Array.from({ length: CLAUDE_SOCKETS_MAX + 2 }, (_, n) => m('claude', NOW + (n + 1) * 1000))
+    // The new socket is one of the bound: of those already open, the oldest past `bound - 1` go.
+    expect(socketsToReplace(crowd, 'claude', NOW)).toEqual(crowd.slice(0, 3))
+    expect(CLAUDE_SOCKETS_MAX).toBe(8)
+  })
+
+  test('an upgrade the Claude door handed on is kept as Claude’s watcher for a fixed hour, and the older watchers stay open', async () => {
+    const older = new FakeSocket(m('claude', Date.now() + HOUR))
+    const sockets: FakeSocket[] = [older]
+    const server = new FakeSocket({ machine: 'claude', endsAt: 0 })
+    server.serializeAttachment = (a: Attached) => {
+      server.attach(a)
+      sockets.push(server)
+    }
+    ;(globalThis as Record<string, unknown>).WebSocketPair = class {
+      0 = {}
+      1 = server
+    }
+    const ctx = {
+      getWebSockets: () => sockets,
+      setWebSocketAutoResponse: () => {},
+      acceptWebSocket: () => {},
+      storage: { setAlarm: async () => {} },
+    }
+    const object = new LiveDO(ctx, {})
+    const before = Date.now()
+    try {
+      await object.fetch(new Request('https://space.northfield.example/agent/inbox/api/socket', { headers: { upgrade: 'websocket', 'x-live-machine': 'claude' } }))
+    } catch {
+      // Bun cannot make a 101 response; what the object kept on the socket is what matters.
+    }
+    const kept = server.deserializeAttachment() as MachineAttachment
+    expect(kept.machine).toBe('claude')
+    expect(kept.endsAt).toBeGreaterThanOrEqual(before + MACHINE_SOCKET_LIFE_MS)
+    expect(older.closed).toBeNull()
+    // The hour is up: told to present the token again, as a bridge is.
+    const expired = new FakeSocket(m('claude', Date.now() - 1))
+    await made([expired]).object.alarm()
+    expect(expired.closed).toEqual({ code: LIVE_CLOSE_PROVE_AGAIN, reason: 'Present the token again.' })
   })
 })

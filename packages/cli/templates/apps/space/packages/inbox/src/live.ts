@@ -92,6 +92,8 @@ export const UNFOLLOWED_CALLS = [
   'clientCard',
   'clientUsage',
   'listConversations',
+  // what changed since a number (a watcher's read): it settles the summary a call that wrote has already settled, and tells nobody
+  'changedSince',
   'listQueueFacts',
   'bulkReport',
   'searchConversations',
