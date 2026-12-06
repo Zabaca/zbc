@@ -736,8 +736,29 @@ export class SpaceStore extends AssistStore {
       if (!f.open) return scope.closed === true
       return isBulk(f) ? scope.bulk === true : true
     }
+    if (scope.all === true && scope.sent !== true && on !== null) {
+      // A person's history, past the screen the lists stop at: read by the ids of the conversations they are on, in the order the lists are drawn in, and never every conversation of the store.
+      const named = this.settled()
+        .read([...on])
+        .filter((r) => canSee(scope.mail, r.mailboxId))
+        .sort((x, y) =>
+          x.lastActivityAt === y.lastActivityAt ? y.seq - x.seq : x.lastActivityAt < y.lastActivityAt ? 1 : -1,
+        )
+      const everything = this.factsOf(named)
+        .map((e) => e.fact)
+        .filter(keeps)
+        .map((f) => f.id)
+      return {
+        conversations: this.shape(
+          everything.length === 0 ? [] : this.listConversations(everything, everything.length),
+          scope.team,
+        ),
+        more: false,
+        floor: null,
+      }
+    }
     if (scope.sent === true || scope.all === true) {
-      // Every conversation in scope, past the screen the lists stop at (a person's history), or the owner's sends: both read every conversation's facts, as they always did.
+      // Every conversation in scope, or the owner's sends: both read every conversation's facts, as they always did.
       const visible = this.queueFacts(null, scope.mail)
       if (scope.sent === true) return this.sentConversations(on, new Set(visible.map((f) => f.id)), scope)
       const everything = visible.filter((f) => (on === null || on.has(f.id)) && keeps(f)).map((f) => f.id)

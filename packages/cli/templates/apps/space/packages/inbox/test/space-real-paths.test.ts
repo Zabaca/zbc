@@ -131,6 +131,8 @@ async function measured(h: H, read: (part: ReturnType<typeof partOf>['part']) =>
   const { part } = partOf(h)
   await read(part)
   h.tick(20_000)
+  // Any write since the last read (a stamp, a push that brought nothing) makes the store's kept fold of every conversation stale: the first read after it is the one that costs.
+  h.db.run(`INSERT OR REPLACE INTO setting (key, value, updated_at, updated_by) VALUES ('probe', 'x', 'now', 'test')`)
   const t = tap(h)
   const answer = await read(part)
   t.stop()
@@ -175,6 +177,47 @@ describe("the space's real calls, with the owner's real scope", () => {
     const large = await measured(await worldOf(800), (part) => part.people(a, { include: ['bulk'] }))
     expect(large.scans).toEqual([])
     expect(large.rows).toBe(small.rows)
+  })
+})
+
+describe("a person's page", () => {
+  const a = asker(OWNER)
+  const ofPerson = (h: H) =>
+    (h.db.query(`SELECT contact_id FROM identity WHERE address = 'p3@acme.example'`).get() as { contact_id: string })
+      .contact_id
+
+  test('their conversations are read by the ids they are on: the same rows at three times the store, and the answer the whole-store read gave', async () => {
+    const small = await worldOf(260)
+    const large = await worldOf(800)
+    const read = (h: H) => (part: ReturnType<typeof partOf>['part']) =>
+      part.messagesWith(a, { contactId: ofPerson(h) }, { include: ['bulk', 'closed'] })
+    const little = await measured(small, read(small))
+    const big = await measured(large, read(large))
+    expect(big.scans).toEqual([])
+    expect(little.scans).toEqual([])
+    expect(big.rows).toBe(little.rows)
+  })
+
+  test('the conversations `all` names for a person are the ones the lists would show them in, in the same order', async () => {
+    const h = await worldOf(30)
+    const owner = h.inbox.mailScope(OWNER.email)
+    const person = ofPerson(h)
+    // One person's conversations by the folded old way (the oracle's whole-store read) and by the kept summary.
+    const all = h.inbox.spaceConversations({
+      mail: owner,
+      contactIds: [person],
+      all: true,
+      bulk: true,
+      closed: true,
+      team: [],
+    })
+    const oldWay = h.inbox
+      .listQueueFacts(owner)
+      .filter((f) => all.conversations.some((c) => c.id === f.id))
+      .map((f) => f.id)
+    expect(all.conversations.map((c) => c.id)).toEqual(oldWay)
+    expect(all.conversations.length).toBeGreaterThan(0)
+    expect(all.more).toBe(false)
   })
 })
 
