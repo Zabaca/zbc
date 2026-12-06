@@ -13,5 +13,5 @@
     "noUncheckedIndexedAccess": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "test", "northfield"]
+  "include": ["src", "test", "test-support", "northfield"]
 }

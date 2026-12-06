@@ -10,6 +10,7 @@
 
 import { Database } from 'bun:sqlite'
 import { Hono } from 'hono'
+import { assertWithinCloudflare } from '@space/workspace/cloudflare-limits'
 import { type AccessDeps, type Install, type SignedIn, createInstall, identify, resetJwksCache, signedIn } from '@space/workspace'
 import declaration from '../../workspace/northfield/workspace.json'
 import { type Deps, answerError } from '../src/app'
@@ -41,8 +42,13 @@ export function signedAs(install: Install, email: string, exp: number): SignedIn
 export function memSql(onRun?: () => void): Sql {
   const db = new Database(':memory:')
   return {
-    all: <T>(q: string, ...params: unknown[]) => db.query(q).all(...(params as never[])) as T[],
+    all: <T>(q: string, ...params: unknown[]) => {
+      // What Cloudflare's SQLite refuses and bun's takes fails here, as it would there (@space/workspace/cloudflare-limits).
+      assertWithinCloudflare(q, params)
+      return db.query(q).all(...(params as never[])) as T[]
+    },
     run: (q: string, ...params: unknown[]) => {
+      assertWithinCloudflare(q, params)
       onRun?.()
       db.query(q).run(...(params as never[]))
     },

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
+import { assertWithinCloudflare } from '@space/workspace/cloudflare-limits'
 import type { InboxSql, SqlCursor } from '../src/store/schema'
-import { assertWithinCloudflare } from './cloudflare-limits'
 
 /**
  * Enough of Cloudflare's `SqlStorage` for the inbox store, over a real SQLite.
@@ -19,7 +19,7 @@ import { assertWithinCloudflare } from './cloudflare-limits'
 export function sqlOver(db: Database): InboxSql {
   return {
     exec(query: string, ...bindings: unknown[]): SqlCursor {
-      // What Cloudflare's SQLite refuses and bun's takes (a compound of more than five terms, more than a hundred bound parameters) fails here, as it would there.
+      // What Cloudflare's SQLite refuses and bun's takes (a compound of more than five terms, more than a hundred bound parameters, a LIKE pattern over 50 bytes) fails here, as it would there.
       assertWithinCloudflare(query, bindings)
       const args = bindings as never[]
       if (countStatements(query) > 1) {
