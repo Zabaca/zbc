@@ -365,7 +365,7 @@ describe('the summary cannot drift', () => {
     expect(rows<{ n: number }>(h, `SELECT n FROM summary_clock`)[0]?.n).toBe(before as number)
   })
 
-  test('a store migrated with mail in it is filled by the same path as any write: every conversation marked, settled by the first read, equal to the old fold, and every trigger there', async () => {
+  test('a store migrated with mail in it is built in steps: the migration makes nothing, the reads answer from the messages meanwhile, and the end is the summary the messages say', async () => {
     const h = await world()
     h.inbox.listQueueFacts()
     h.inbox.spaceRowCounts(TEAM, EVERYONE)
@@ -388,10 +388,31 @@ describe('the summary cannot drift', () => {
       h.db.run(`DROP TABLE "${table}"`)
     h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 1}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
-    expect(rows<{ n: number }>(h, `SELECT count(*) AS n FROM summary_dirty`)[0]?.n).toBe(want.length)
-    expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
-    expect(h.inbox.listQueueFacts()).toEqual(want)
+    // The migration made nothing: no mark, no summary, no count; one row says the build is to be done.
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
+    expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
+    expect(rows(h, `SELECT 1 FROM menu_total`)).toHaveLength(0)
+    expect(rows<{ key: string }>(h, `SELECT key FROM summary_meta`)).toEqual([{ key: 'backfill' }])
+    expect(h.inbox.summaryBuilding()).toBe(true)
+    // Meanwhile every read answers from the messages, and equals the fold.
+    expect(h.inbox.listQueueFacts()).toEqual(want)
+    expect(h.inbox.spaceRowCounts(TEAM, EVERYONE)).toEqual(menu)
+    // A few conversations at a time: the build is under way after each step, reads stay equal to the fold, and a step never makes more than it was given.
+    let steps = 0
+    for (;;) {
+      const before = rows(h, `SELECT 1 FROM conversation_summary`).length
+      const more = h.inbox.backfillSummary(5)
+      steps += 1
+      expect(rows(h, `SELECT 1 FROM conversation_summary`).length - before).toBeLessThanOrEqual(5)
+      expect(h.inbox.listQueueFacts()).toEqual(want)
+      expect(h.inbox.spaceRowCounts(TEAM, EVERYONE)).toEqual(menu)
+      if (!more) break
+      expect(h.inbox.summaryBuilding()).toBe(true)
+    }
+    expect(steps).toBeGreaterThan(2)
+    expect(h.inbox.summaryBuilding()).toBe(false)
+    expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
+    expect(h.inbox.listQueueFacts()).toEqual(want)
     expect(h.inbox.spaceRowCounts(TEAM, EVERYONE)).toEqual(menu)
     sameAsTheOldSql(h)
     expect(h.inbox.checkSummary({ repair: false })).toMatchObject({
@@ -401,6 +422,7 @@ describe('the summary cannot drift', () => {
       totals: 0,
       holds: 0,
       facts: 0,
+      menu: 0,
     })
   })
 

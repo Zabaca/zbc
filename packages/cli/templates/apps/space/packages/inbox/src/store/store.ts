@@ -499,6 +499,26 @@ function mailboxFacts(r: Row): {
 }
 
 /** A fact with its keys in a fixed order, as one string: two facts are the same when these are. */
+/** How many conversations one step of the daily check looks at (`stepSummaryCheck`). */
+export const CHECK_WINDOW = 500
+
+/** The state of one run of the daily check, kept in memory: where it is, and what it has found so far. */
+interface SummaryRun {
+  phase: 'windows' | 'conversation_summary' | 'conversation_party' | 'menu_part' | 'totals' | 'holds' | 'done'
+  after: string
+  repair: boolean
+  gone: Set<string>
+  out: SummaryCheck & { facts: number; menu: number }
+}
+
+const freshRun = (repair: boolean): SummaryRun => ({
+  phase: 'windows',
+  after: '',
+  repair,
+  gone: new Set(),
+  out: { checked: 0, missing: 0, stale: 0, extra: 0, totals: 0, holds: 0, facts: 0, menu: 0 },
+})
+
 function canon(e: { mailboxId: string | null; fact: QueueFact }): string {
   const sort = (v: unknown): unknown =>
     Array.isArray(v)
@@ -1936,7 +1956,8 @@ export class Inbox {
 
   /** Whether the reads answer from the kept summary (the default) or fold the messages (the switch back). */
   protected readsSummary(): boolean {
-    return this.ports.readsSummary ?? READS_THE_SUMMARY
+    // While the summary is being built (the first start after migration 24, or after a rule changed) a conversation may have none or a stale one: every read answers the old way, from the messages, until it is done.
+    return (this.ports.readsSummary ?? READS_THE_SUMMARY) && !this.keeperOf().building()
   }
 
   private keeper?: SummaryKeeper
@@ -1953,7 +1974,7 @@ export class Inbox {
     return keeper
   }
 
-  private keeperOf(): SummaryKeeper {
+  protected keeperOf(): SummaryKeeper {
     this.keeper ??= new SummaryKeeper(this.sql, {
       judge: (ids) => new Set(this.senderJudgments(ids).keys()),
       ownAddresses: () => this.ownAddresses(),
@@ -1967,22 +1988,123 @@ export class Inbox {
     this.settled()
   }
 
-  /**
-   * THE DAILY PASS (and the tests): recompute every conversation's summary, parties, parts and the totals from the messages and the people, count what differs and put it right (src/store/summary.ts `check`), then
-   * compare what the lists and the counts read with what the fold of every message says (`foldEveryConversation`, the oracle) and count the differences. Counts only. Reads every message of the store once.
-   */
-  checkSummary(options: { repair: boolean } = { repair: true }): SummaryCheck & { facts: number } {
-    const found = this.keeperOf().check(options.repair)
-    return { ...found, facts: this.factDifferences() }
+  /** Whether the summary is being built, so that reads answer from the messages meanwhile (`SummaryKeeper.backfill`). */
+  summaryBuilding(): boolean {
+    return this.keeperOf().building()
   }
 
-  /** How many conversations' facts differ between the kept summary and the fold of the messages. Zero when the summary is right. */
-  protected factDifferences(): number {
-    const kept = new Map(this.factsOf(this.keeperOf().everyone()).map((e) => [e.fact.id, canon(e)] as const))
-    const folded = this.foldEveryConversation()
+  /** Make the summary of up to `limit` more conversations; answers whether more remain. Settles first what a write has marked. */
+  backfillSummary(limit: number): boolean {
+    this.keeperOf().settle()
+    return this.keeperOf().backfill(limit)
+  }
+
+  private checking: SummaryRun | null = null
+
+  /** Whether a daily check has begun and is not done (`stepSummaryCheck`). */
+  summaryCheckOwed(): boolean {
+    return this.checking !== null
+  }
+
+  /** Give up the daily check under way, if any. */
+  endSummaryCheck(): void {
+    this.checking = null
+  }
+
+  /** Begin the daily check, to be run in steps (`stepSummaryCheck`). Nothing happens when one is already under way. */
+  startSummaryCheck(repair = true): void {
+    this.checking ??= freshRun(repair)
+  }
+
+  /**
+   * One step of the daily check, at most `limit` conversations of it: recompute every conversation's summary, parties and parts from the messages and the people, count what differs and put it right when asked
+   * (`SummaryKeeper.checkWindow`); compare each window's facts with the fold of the same conversations (the oracle) and its menu counts with the old way's; look for what is kept of conversations that are gone; then, one step each,
+   * compare the references and totals with the parts and the counts of what each mailbox holds with the tables. Answers the result when the run is done and null while it goes on. Counts only. Waits while the summary is being built.
+   * A step writes nothing when it finds nothing, so a sound store's check tells no page; the state of a run is in memory, so a restart ends it and the next daily pass begins it again.
+   */
+  stepSummaryCheck(limit: number): (SummaryCheck & { facts: number; menu: number }) | null {
+    const run = this.checking
+    if (run === null) return null
+    const done = this.runCheck(run, limit)
+    if (done) this.checking = null
+    return done ? run.out : null
+  }
+
+  /** THE DAILY PASS (and the tests) in one go: every step of the check, to the end. */
+  checkSummary(options: { repair: boolean } = { repair: true }): SummaryCheck & { facts: number; menu: number } {
+    // The whole check needs a summary to compare: a build under way is finished first.
+    while (this.backfillSummary(Number.MAX_SAFE_INTEGER));
+    this.keeperOf().settle()
+    const run = freshRun(options.repair)
+    while (!this.runCheck(run, CHECK_WINDOW));
+    return run.out
+  }
+
+  private runCheck(run: SummaryRun, limit: number): boolean {
+    const keeper = this.keeperOf()
+    if (keeper.building()) return false
+    const out = run.out
+    switch (run.phase) {
+      case 'windows': {
+        if (run.repair) keeper.settle()
+        const w = keeper.checkWindow(run.after, limit, run.repair)
+        if (w.last === null) {
+          run.phase = 'conversation_summary'
+          run.after = ''
+          return false
+        }
+        run.after = w.last
+        out.checked += w.checked
+        out.missing += w.missing
+        out.stale += w.stale
+        // Held to the oracle in the same turn, over the same conversations: what the lists read against what the fold of their messages says, and the menu's counts against the old way's.
+        out.facts += this.factDifferencesOf(w.ids)
+        out.menu += this.menuDifferencesOf(w.ids)
+        return false
+      }
+      case 'conversation_summary':
+      case 'conversation_party':
+      case 'menu_part': {
+        const g = keeper.checkGone(run.phase, run.after, limit, run.repair)
+        for (const id of g.gone) run.gone.add(id)
+        if (g.last === null) {
+          out.extra = run.gone.size
+          run.phase =
+            run.phase === 'conversation_summary'
+              ? 'conversation_party'
+              : run.phase === 'conversation_party'
+                ? 'menu_part'
+                : 'totals'
+          run.after = ''
+        } else run.after = g.last
+        return false
+      }
+      case 'totals':
+        out.totals = keeper.checkTotals(run.repair)
+        run.phase = 'holds'
+        return false
+      case 'holds':
+        out.holds = keeper.checkHolds(run.repair)
+        run.phase = 'done'
+        return true
+      default:
+        return true
+    }
+  }
+
+  /** How many of these conversations' facts differ between the kept summary and the fold of their messages. Zero when the summary is right. */
+  protected factDifferencesOf(ids: readonly string[]): number {
+    if (ids.length === 0) return 0
+    const kept = new Map(this.factsOf(this.keeperOf().read(ids)).map((e) => [e.fact.id, canon(e)] as const))
+    const folded = this.foldEveryConversation(ids)
     let differ = 0
     for (const e of folded) if (kept.get(e.fact.id) !== canon(e)) differ += 1
     return differ + Math.abs(kept.size - folded.length)
+  }
+
+  /** How many lines of the menu differ, over these conversations, between the kept parts and the old way's counts. The store's menu is the space's: nothing here. */
+  protected menuDifferencesOf(_ids: readonly string[]): number {
+    return 0
   }
 
   /** The mailboxes' rows by id: what a conversation's fact says of the mailbox it is in. A few rows, read each time the facts are made, so a mailbox renamed shows at once. */
@@ -2033,9 +2155,17 @@ export class Inbox {
    * THE ORACLE, AND THE WAY BACK: the fold of every conversation from every message of the store, which every list and count was answered by before the summary was kept. The tests and the daily pass hold the summary's facts equal
    * to it (`checkSummary`), and `readsSummary` false answers every read with it.
    */
-  foldEveryConversation(): { mailboxId: string | null; fact: QueueFact }[] {
+  foldEveryConversation(only?: readonly string[]): { mailboxId: string | null; fact: QueueFact }[] {
+    const json = JSON.stringify(only ?? [])
     const byConversation = new Map<string, FoldRow[]>()
-    for (const r of this.sql.exec(`${FOLD_SELECT} WHERE m.conversation_id IS NOT NULL ORDER BY m.rowid`).toArray()) {
+    for (const r of this.sql
+      .exec(
+        only === undefined
+          ? `${FOLD_SELECT} WHERE m.conversation_id IS NOT NULL ORDER BY m.rowid`
+          : `${FOLD_SELECT} WHERE m.conversation_id IN (SELECT value FROM json_each(?1)) ORDER BY m.rowid`,
+        ...(only === undefined ? [] : [json]),
+      )
+      .toArray()) {
       const id = text(r.conversation_id)
       const list = byConversation.get(id) ?? []
       list.push(foldRow(r))
@@ -2049,15 +2179,23 @@ export class Inbox {
            FROM participant p
            JOIN identity i ON i.id = p.identity_id
            JOIN contact ct ON ct.id = i.contact_id
-          WHERE ct.client_id IS NOT NULL
+          WHERE ct.client_id IS NOT NULL${only === undefined ? '' : ' AND p.conversation_id IN (SELECT value FROM json_each(?1))'}
           ORDER BY ct.client_id`,
+        ...(only === undefined ? [] : [json]),
       )
       .toArray()) {
       const list = clientsOf.get(text(r.conversation_id)) ?? []
       list.push(Number(r.client_id))
       clientsOf.set(text(r.conversation_id), list)
     }
-    const automated = this.senderJudgments(null)
+    // Of a window, only the senders of its own inbound messages are judged (the keeper judges the same ones).
+    const automated = this.senderJudgments(
+      only === undefined
+        ? null
+        : [...byConversation.values()].flatMap((rows) =>
+            rows.filter((r) => r.inbound && r.identityId !== null).map((r) => r.identityId as string),
+          ),
+    )
     return this.sql
       .exec(
         `SELECT c.id, c.mailbox_id, c.last_activity_at, c.sort, c.sort_by, ${chatKindSql()} AS telegram_kind,
@@ -2065,8 +2203,9 @@ export class Inbox {
                 mb.display_name AS mailbox_name, mb.address AS mailbox_address,
                 (SELECT count(*) FROM message d WHERE d.conversation_id = c.id AND d.status IN ${PENDING}) AS drafts
            FROM conversation c
-           LEFT JOIN mailbox mb ON mb.id = c.mailbox_id
+           LEFT JOIN mailbox mb ON mb.id = c.mailbox_id${only === undefined ? '' : '\n          WHERE c.id IN (SELECT value FROM json_each(?1))'}
           ORDER BY c.last_activity_at DESC, c.rowid DESC`,
+        ...(only === undefined ? [] : [json]),
       )
       .toArray()
       .map((r) => {

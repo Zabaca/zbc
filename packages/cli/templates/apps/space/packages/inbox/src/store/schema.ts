@@ -1195,7 +1195,7 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
   // A build before this one refuses a store at version 25 (`migrate`, below), so never redeploy an older commit as it was: keep every migration in the list, undo by a build of the new code that reads the old way
   // (`READS_THE_SUMMARY`, src/store/summary.ts), and take a bookmark (scripts/inbox.ts bookmark) before applying. The tables and triggers are derived: `SummaryKeeper.check` rebuilds them from the messages. A later migration
-  // that makes `message`, `conversation`, `contact`, `identity`, `participant` or `telegram_person` again drops their triggers and renumbers rowids: it must create the triggers again and mark every conversation.
+  // that makes `message`, `conversation`, `contact`, `identity`, `participant` or `telegram_person` again drops their triggers and renumbers rowids: it must create the triggers again and start the build again (`INSERT OR REPLACE INTO summary_meta` of `backfill`, as migration 24 does).
   `
   CREATE TABLE "conversation_summary" (
     "conversation_id" TEXT PRIMARY KEY,
@@ -1429,12 +1429,11 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'contacts';
   END;
 
-  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") VALUES ('contacts', (SELECT count(*) FROM "contact"), 0);
-  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'msgs:' || "mailbox_id", count(*), 0 FROM "message" WHERE "mailbox_id" IS NOT NULL GROUP BY "mailbox_id";
-  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'judged:' || "mailbox_id", count("clef_junk"), 0 FROM "message" WHERE "mailbox_id" IS NOT NULL AND "clef_junk" IS NOT NULL GROUP BY "mailbox_id";
-  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'convs:' || "mailbox_id", count(*), 0 FROM "conversation" WHERE "mailbox_id" IS NOT NULL GROUP BY "mailbox_id";
-
-  INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT "id" FROM "conversation";
+  -- Nothing is read and nothing is made here, whatever the store's size: a store with anything in it is marked as to be built, and the object builds it in steps from its first start (\`SummaryKeeper.backfill\`: the
+  -- counts of what each mailbox holds first, then the summary of every conversation, a bounded number at a time, answering the old way until it is done). The triggers above count from zero meanwhile; the build sets the counts absolute.
+  INSERT INTO "summary_meta" ("key", "value")
+    SELECT 'backfill', '{"level":"all","after":"","holds":false}'
+    WHERE EXISTS (SELECT 1 FROM "conversation") OR EXISTS (SELECT 1 FROM "message") OR EXISTS (SELECT 1 FROM "contact");
   `,
 ]
 

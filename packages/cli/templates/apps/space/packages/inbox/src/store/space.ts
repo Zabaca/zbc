@@ -1104,20 +1104,18 @@ export class SpaceStore extends AssistStore {
   }
 
   /**
-   * The daily pass: the base's comparison of every conversation's facts with the fold, and the menu's counts (every view, mailbox and Client, from the kept totals with the teammates joined as the menu joined them) with the
-   * counts made by the old way from the fold. Counts only: how many lines of the menu differ.
+   * The daily pass's comparison of the menu, one window of conversations at a time: the counts of these conversations from the kept parts (the teammates joined as the menu joins them) against the counts the old way makes of
+   * the same conversations from the fold. How many lines of the menu differ. The people rows are counted within the window on both sides, so the two are comparable whatever the window.
    */
-  override checkSummary(
-    options: { repair: boolean } = { repair: true },
-  ): ReturnType<AssistStore['checkSummary']> & { menu: number } {
-    const found = super.checkSummary(options)
+  protected override menuDifferencesOf(ids: readonly string[]): number {
+    if (ids.length === 0) return 0
     const team = this.settled().teamSets()
-    const kept = flatten(this.settled().totalsWithTeam(team))
-    const old = flatten(this.spaceRowCountsFolded(team, ALL_MAIL))
+    const kept = flatten(this.keeperOf().totalsOfIds(ids, team))
+    const old = flatten(this.spaceRowCountsFolded(team, ALL_MAIL, ids))
     let menu = 0
     for (const k of new Set([...Object.keys(kept), ...Object.keys(old)]))
       if ((kept[k] ?? 0) !== (old[k] ?? 0)) menu += 1
-    return { ...found, menu }
+    return menu
   }
 
   /** The kind of each mailbox by id: a few rows. */
@@ -1204,22 +1202,37 @@ export class SpaceStore extends AssistStore {
   }
 
   /** THE OLD WAY: the menu's counts from the fold, the people on every conversation and the placement of each. */
-  private spaceRowCountsFolded(team: string[][], mail: MailScope): RowCounts & { contacts: number } {
+  private spaceRowCountsFolded(
+    team: string[][],
+    mail: MailScope,
+    only?: readonly string[],
+  ): RowCounts & { contacts: number } {
     const addresses = new Map<string, string[]>()
-    for (const r of this.sql.exec(`SELECT contact_id, address FROM identity WHERE kind = 'email'`).toArray()) {
+    for (const r of this.sql
+      .exec(
+        only === undefined
+          ? `SELECT contact_id, address FROM identity WHERE kind = 'email'`
+          : `SELECT contact_id, address FROM identity
+              WHERE +kind = 'email' AND contact_id IN (
+                SELECT pi.contact_id FROM participant p JOIN identity pi ON pi.id = p.identity_id WHERE p.conversation_id IN (SELECT value FROM json_each(?1)))`,
+        ...(only === undefined ? [] : [JSON.stringify(only)]),
+      )
+      .toArray()) {
       const held = addresses.get(text(r.contact_id)) ?? []
       held.push(text(r.address).trim().toLowerCase())
       addresses.set(text(r.contact_id), held)
     }
-    const facts = this.queueFacts(null, mail)
+    // Of some conversations only (the daily check's window): their facts from the fold of their own messages, the whole scope.
+    const facts = only === undefined ? this.queueFacts(null, mail) : this.foldEveryConversation(only).map((e) => e.fact)
     const visible = new Set(facts.map((f) => f.id))
-    const placed = this.placementsFolded(null, team.flat())
+    const placed = this.placementsFolded(only === undefined ? null : [...only], team.flat())
     const parties = this.sql
       .exec(
         `SELECT DISTINCT p.conversation_id AS conversation_id, ct.id AS contact_id, ct.client_id AS client_id
            FROM participant p
            JOIN identity i ON i.id = p.identity_id
-           JOIN contact ct ON ct.id = i.contact_id`,
+           JOIN contact ct ON ct.id = i.contact_id${only === undefined ? '' : '\n          WHERE p.conversation_id IN (SELECT value FROM json_each(?1))'}`,
+        ...(only === undefined ? [] : [JSON.stringify(only)]),
       )
       .toArray()
       .filter((r) => visible.has(text(r.conversation_id)))
@@ -1234,8 +1247,13 @@ export class SpaceStore extends AssistStore {
           placed.get(text(r.conversation_id))?.byClient.get(Number(r.client_id)) === text(r.contact_id),
       }))
     // How many contacts the scope may see: `listContacts(mail).length`, counted without judging and shaping every contact (which cost the menu most of its time at one owner's size).
-    const seen = this.visibleContactIds(mail)
-    const contacts = seen === null ? Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n) : seen.size
+    const seen = only === undefined ? this.visibleContactIds(mail) : null
+    const contacts =
+      only !== undefined
+        ? 0
+        : seen === null
+          ? Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n)
+          : seen.size
     return { ...rowCounts(facts, parties, team), contacts }
   }
 
@@ -1316,7 +1334,7 @@ export class SpaceStore extends AssistStore {
       for (const r of this.sql
         .exec(
           `SELECT contact_id, address FROM identity
-            WHERE kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+            WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
           JSON.stringify(contactIds),
         )
         .toArray()) {
@@ -1373,7 +1391,17 @@ export class SpaceStore extends AssistStore {
     const only = ids === null ? '' : 'AND conversation_id IN (SELECT value FROM json_each(?1))'
     const args = ids === null ? [] : [JSON.stringify(ids)]
     const emails = new Map<string, string[]>()
-    for (const r of this.sql.exec(`SELECT contact_id, address FROM identity WHERE kind = 'email'`).toArray()) {
+    // Of the people on the conversations named, when they are named (every contact's addresses would be read for a window of a few).
+    for (const r of this.sql
+      .exec(
+        ids === null
+          ? `SELECT contact_id, address FROM identity WHERE kind = 'email'`
+          : `SELECT contact_id, address FROM identity
+              WHERE +kind = 'email' AND contact_id IN (
+                SELECT pi.contact_id FROM participant p JOIN identity pi ON pi.id = p.identity_id WHERE p.conversation_id IN (SELECT value FROM json_each(?1)))`,
+        ...args,
+      )
+      .toArray()) {
       const held = emails.get(text(r.contact_id)) ?? []
       held.push(text(r.address))
       emails.set(text(r.contact_id), held)

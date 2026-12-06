@@ -28,6 +28,10 @@
  * The triggers name the columns the summary reads (`SUMMARY_MESSAGE_COLUMNS`, `SUMMARY_CONVERSATION_COLUMNS`), and the migration's text is held equal to these lists by a test: a column added to what `compute` reads is a
  * new migration that adds it to the trigger, never an edit of migration 24.
  *
+ * ── THE BUILD, IN STEPS ──────────────────────────────────────────────────
+ * The migration makes no summary: it says one is owed (`summary_meta` `backfill`), and a rule that changed says the same for stage two. `backfill` makes a bounded number of conversations at a time from a cursor, the object's start
+ * one bound and the alarm's turns the rest, and until it is done every read answers the old way, so no start is as long as the store is big and no screen shows a conversation that has no summary. The daily check is in windows too (`checkWindow`).
+ *
  * ── THE WAY BACK ─────────────────────────────────────────────────────────
  * `READS_THE_SUMMARY` is the switch in code: false and every read answers the old way, from the fold of the messages (the old code is kept beside the new, and the tests run both), while the triggers go on marking.
  *
@@ -663,6 +667,67 @@ export class SummaryKeeper {
     return value
   }
 
+  // ── THE BUILD ──────────────────────────────────────────────────────────
+  // A summary that has to be made for conversations that have none (the first start after migration 24) or remade at stage two for all of them (a rule changed) is made in steps, a bounded number of conversations at a
+  // time, in id order, with the cursor kept (`summary_meta` `backfill`). The migration itself marks nothing and reads nothing. While a build is under way the lists, the counts and the menu answer the old way, from the messages
+  // (`LeadStore.readsSummary`), so no screen is ever shown a conversation that has no summary yet or a stale one; a write meanwhile is marked by its triggers and settled as ever. A step is idempotent: a conversation made
+  // twice is written once.
+
+  /** Whether the summary of some conversation is yet to be made (a build is under way). */
+  building(): boolean {
+    return this.meta('backfill') !== null
+  }
+
+  private build(): { level: 'all' | 'people'; after: string; holds: boolean } | null {
+    const v = this.meta('backfill')
+    return v === null ? null : (JSON.parse(v) as { level: 'all' | 'people'; after: string; holds: boolean })
+  }
+
+  /** Begin a build at `level`, or widen one already under way (stage two alone is the narrower). */
+  private startBuilding(level: 'all' | 'people'): void {
+    const have = this.build()
+    if (have === null) this.meta('backfill', JSON.stringify({ level, after: '', holds: true }))
+    else if (have.level === 'people' && level === 'all')
+      this.meta('backfill', JSON.stringify({ level, after: '', holds: have.holds }))
+  }
+
+  /**
+   * Make the summary of up to `limit` more conversations (in whole batches), moving the cursor in the same transaction, and answer whether more remain. The counts of what each mailbox holds are set from the tables in the first
+   * step of a build that comes from the migration (one read of each table, no per-row work; the triggers have been counting from zero until then, and this sets them absolute in one transaction).
+   */
+  backfill(limit: number): boolean {
+    this.checkRules()
+    let left = limit
+    for (;;) {
+      const state = this.build()
+      if (state === null) return false
+      if (left <= 0) return true
+      if (!state.holds) {
+        this.ports.transaction(() => {
+          this.writeHolds(this.tableHolds())
+          this.meta('backfill', JSON.stringify({ ...state, holds: true }))
+        })
+        continue
+      }
+      const ids = this.sql
+        .exec(
+          `SELECT id FROM conversation WHERE id > ?1 ORDER BY id LIMIT ${Math.min(BATCH, Math.max(1, left))}`,
+          state.after,
+        )
+        .toArray()
+        .map((r) => text(r.id))
+      if (ids.length === 0) {
+        this.sql.exec(`DELETE FROM summary_meta WHERE key = 'backfill'`)
+        return false
+      }
+      this.ports.transaction(() => {
+        this.make(ids, state.level)
+        this.meta('backfill', JSON.stringify({ ...state, after: ids[ids.length - 1] }))
+      })
+      left -= ids.length
+    }
+  }
+
   /** The addresses stage two ranks behind outsiders: the owner's own and the team's. */
   private inside(): Set<string> {
     // Read each time: another keeper over the same store (the daily pass, a test's check) may have been given a team since.
@@ -671,20 +736,25 @@ export class SummaryKeeper {
   }
 
   /**
-   * What stage two reads that no trigger watches, compared on every settle. The rules' constants (a version of the Bulk rule and the classifier's threshold) differ only on a deploy: every conversation is marked
-   * for stage two. The addresses ranked inside (the owner's own and the team's) differ when the owner connects an account or the install's people change: the conversations of the contacts that hold an address that
+   * What stage two reads that no trigger watches, compared on every settle. The rules' constants (a version of the Bulk rule and the classifier's threshold) differ only on a deploy: every conversation is remade at
+   * stage two, in steps (`backfill`). The addresses ranked inside (the owner's own and the team's) differ when the owner connects an account or the install's people change: the conversations of the contacts that hold an address that
    * came or went are marked, and no others, so what it costs is those conversations.
    */
   private checkRules(): void {
     const rules = JSON.stringify([RULES_VERSION, CLEF_JUNK_THRESHOLD])
-    if (this.meta('rules') !== rules) {
+    const keptRules = this.meta('rules')
+    if (keptRules !== rules) {
       this.meta('rules', rules)
-      this.sql.exec(`INSERT OR IGNORE INTO summary_people_dirty (conversation_id) SELECT id FROM conversation`)
+      // Every conversation is remade at stage two, in steps (`backfill`), not marked in one statement and settled in one read. The first time the rules are kept there is nothing made under others: a store with mail in
+      // it was marked to be built by the migration.
+      if (keptRules !== null) this.startBuilding('people')
     }
     const now = [...this.inside()].sort()
     const kept = this.meta('inside')
     if (kept === JSON.stringify(now)) return
     this.meta('inside', JSON.stringify(now))
+    // The first time it is kept, every conversation is yet to be made (or remade) under it by the build.
+    if (kept === null && this.building()) return
     const had = new Set(kept === null ? [] : jsonArray<string>(kept))
     const have = new Set(now)
     const moved = [...new Set([...had, ...have])].filter((a) => had.has(a) !== have.has(a))
@@ -1112,27 +1182,40 @@ export class SummaryKeeper {
   }
 
   /**
-   * Compare every conversation's summary, parties and parts, the kept references and totals, and the counts of what each mailbox holds, with what the messages and the people say, and, when `repair` is set, write what
-   * they say. Reads every message of the store once: the daily pass and the tests, never a screen. Conversations still marked are settled first when `repair` is set, and left out of the comparison otherwise (a marked
-   * conversation is allowed to differ: that is what the mark says).
+   * One window of the daily check: the conversations after `after` (at most `limit`, in id order) that are not marked, recomputed from the messages and the people and compared with the summary, the parties and the parts
+   * kept; those that differ are made again when `repair` is set (a marked conversation is allowed to differ: that is what the mark says). Answers the conversations it compared, for the caller to compare with the fold, and the
+   * last id it looked at (null when there was nothing after `after`). A window is read and repaired in one turn, so what it compares cannot change under it; nothing is written when it finds nothing.
    */
-  check(repair: boolean): SummaryCheck {
-    if (repair) this.settle()
-    const out: SummaryCheck = { checked: 0, missing: 0, stale: 0, extra: 0, totals: 0, holds: 0 }
-    const ids = this.sql
-      .exec(
-        `SELECT c.id AS id FROM conversation c
-          WHERE c.id NOT IN (SELECT conversation_id FROM summary_dirty) AND c.id NOT IN (SELECT conversation_id FROM summary_people_dirty) ORDER BY c.rowid`,
-      )
+  checkWindow(
+    after: string,
+    limit: number,
+    repair: boolean,
+  ): { last: string | null; ids: string[]; checked: number; missing: number; stale: number } {
+    const window = this.sql
+      .exec(`SELECT id FROM conversation WHERE id > ?1 ORDER BY id LIMIT ${Math.trunc(limit)}`, after)
       .toArray()
       .map((r) => text(r.id))
-    const fix: string[] = []
+    const out = { last: window[window.length - 1] ?? null, ids: [] as string[], checked: 0, missing: 0, stale: 0 }
+    if (window.length === 0) return out
+    const marked = new Set(
+      this.sql
+        .exec(
+          `SELECT conversation_id FROM summary_dirty WHERE conversation_id ${IDS}
+           UNION SELECT conversation_id FROM summary_people_dirty WHERE conversation_id ${IDS}`,
+          JSON.stringify(window),
+        )
+        .toArray()
+        .map((r) => text(r.conversation_id)),
+    )
+    const ids = window.filter((id) => !marked.has(id))
+    out.ids = ids
     for (let from = 0; from < ids.length; from += BATCH) {
       const batch = ids.slice(from, from + BATCH)
       const want = this.expected(batch)
       const kept = new Map(this.read(batch).map((s) => [s.conversationId, s] as const))
       const keptParties = this.partiesOf(batch)
       const keptParts = this.partsOfConversations(batch)
+      const fix: string[] = []
       for (const id of batch) {
         out.checked += 1
         const w = want.get(id) as { summary: Summary; parties: Party[] }
@@ -1149,33 +1232,45 @@ export class SummaryKeeper {
           fix.push(id)
         }
       }
+      if (repair && fix.length > 0) this.ports.transaction(() => this.make(fix, 'all'))
     }
-    // Rows of a conversation that is gone and was not marked when it went (a marked one is settled by the next read, as any other).
-    const gone = this.sql
-      .exec(
-        `SELECT conversation_id AS id FROM conversation_summary
-          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)
-         UNION SELECT conversation_id FROM conversation_party
-          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)
-         UNION SELECT conversation_id FROM menu_part
-          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)`,
-      )
-      .toArray()
-      .map((r) => text(r.id))
-    out.extra = gone.length
-    if (repair) {
-      for (let from = 0; from < fix.length; from += BATCH)
-        this.ports.transaction(() => this.make(fix.slice(from, from + BATCH), 'all'))
-      for (let from = 0; from < gone.length; from += BATCH)
-        this.ports.transaction(() => this.make(gone.slice(from, from + BATCH), 'all'))
-    }
-    out.totals = this.checkTotals(repair)
-    out.holds = this.checkHolds(repair)
     return out
   }
 
+  /**
+   * One window of the search for what is kept of a conversation that is gone and was not marked when it went (a marked one is settled by the next read, as any other): the conversations named in `table` after `after` (at
+   * most `limit`) that are no longer in `conversation`, made again (that is, deleted) when `repair` is set. Answers the gone ones and the last id it looked at.
+   */
+  checkGone(
+    table: 'conversation_summary' | 'conversation_party' | 'menu_part',
+    after: string,
+    limit: number,
+    repair: boolean,
+  ): { last: string | null; gone: string[] } {
+    const window = this.sql
+      .exec(
+        `SELECT DISTINCT conversation_id AS id FROM ${table} WHERE conversation_id > ?1 ORDER BY conversation_id LIMIT ${Math.trunc(limit)}`,
+        after,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+    if (window.length === 0) return { last: null, gone: [] }
+    const gone = this.sql
+      .exec(
+        `SELECT value AS id FROM json_each(?1)
+          WHERE value NOT IN (SELECT id FROM conversation) AND value NOT IN (SELECT conversation_id FROM summary_dirty)`,
+        JSON.stringify(window),
+      )
+      .toArray()
+      .map((r) => text(r.id))
+    if (repair)
+      for (let from = 0; from < gone.length; from += BATCH)
+        this.ports.transaction(() => this.make(gone.slice(from, from + BATCH), 'all'))
+    return { last: window[window.length - 1] ?? null, gone }
+  }
+
   /** Whether `menu_ref` and `menu_total` are what the parts say; the number of rows that differ, repaired when asked. A conversation still marked is in its parts as it was, which is what the references hold. */
-  private checkTotals(repair: boolean): number {
+  checkTotals(repair: boolean): number {
     let differ = 0
     const counted = new Map<string, { n: number; u: number }>()
     for (const r of this.sql
@@ -1232,8 +1327,8 @@ export class SummaryKeeper {
     return differ
   }
 
-  /** Whether the counts of what each mailbox holds, and of contacts, are the tables'; the number that differ, repaired when asked. */
-  private checkHolds(repair: boolean): number {
+  /** The counts the triggers keep, as the tables say them: contacts, and per mailbox the messages, the messages the spam check judged and the conversations. Three reads of the tables, no row written. */
+  private tableHolds(): Map<string, number> {
     const want = new Map<string, number>()
     want.set('contacts', Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n))
     for (const r of this.sql
@@ -1248,6 +1343,21 @@ export class SummaryKeeper {
       .exec(`SELECT mailbox_id, count(*) AS n FROM conversation WHERE mailbox_id IS NOT NULL GROUP BY mailbox_id`)
       .toArray())
       want.set(`convs:${text(r.mailbox_id)}`, Number(r.n))
+    return want
+  }
+
+  /** Set the counts the triggers keep to these (the ones `tableHolds` names), in the caller's transaction. */
+  private writeHolds(want: ReadonlyMap<string, number>): void {
+    this.sql.exec(
+      `DELETE FROM menu_total WHERE dim = 'contacts' OR dim LIKE 'msgs:%' OR dim LIKE 'judged:%' OR dim LIKE 'convs:%'`,
+    )
+    for (const [dim, rows] of want)
+      this.sql.exec(`INSERT INTO menu_total (dim, rows, unread_rows) VALUES (?1, ?2, 0)`, dim, rows)
+  }
+
+  /** Whether the counts of what each mailbox holds, and of contacts, are the tables'; the number that differ, repaired when asked. */
+  checkHolds(repair: boolean): number {
+    const want = this.tableHolds()
     // What each mailbox's conversations that are open (and unread, and not Bulk) add up to, from the summaries of conversations not marked (a marked one is allowed to differ until it is settled).
     for (const r of this.sql
       .exec(
@@ -1449,15 +1559,35 @@ export class SummaryKeeper {
    */
   totalsOf(scope: MailScope, team: readonly (readonly string[])[]): RowCounts {
     const where = scopeWhere(scope, 's.mailbox_id', 1)
+    return this.countOf(
+      `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
+         FROM conversation_summary s JOIN menu_part mp ON mp.conversation_id = s.conversation_id
+        WHERE ${where.sql}`,
+      `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND ${where.sql}`,
+      where.bindings,
+      team,
+    )
+  }
+
+  /** The counts of just these conversations, as `totalsOf` counts a scope's (the daily check holds them to the old way's, window by window). */
+  totalsOfIds(ids: readonly string[], team: readonly (readonly string[])[]): RowCounts {
+    return this.countOf(
+      `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
+         FROM menu_part mp WHERE mp.conversation_id ${IDS}`,
+      `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND s.conversation_id ${IDS}`,
+      [JSON.stringify(ids)],
+      team,
+    )
+  }
+
+  private countOf(
+    partsSql: string,
+    boxesSql: string,
+    bindings: unknown[],
+    team: readonly (readonly string[])[],
+  ): RowCounts {
     const parts: Part[] = []
-    for (const r of this.sql
-      .exec(
-        `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
-           FROM conversation_summary s JOIN menu_part mp ON mp.conversation_id = s.conversation_id
-          WHERE ${where.sql}`,
-        ...where.bindings,
-      )
-      .toArray())
+    for (const r of this.sql.exec(partsSql, ...bindings).toArray())
       parts.push({ dim: text(r.dim), key: text(r.row_key), unread: Number(r.unread) === 1 })
     const contacts = [...new Set(parts.map((p) => p.key))]
     const emails = new Map<string, string[]>()
@@ -1473,10 +1603,7 @@ export class SummaryKeeper {
         emails.set(text(r.contact_id), held)
       }
     const boxes = this.sql
-      .exec(
-        `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND ${where.sql}`,
-        ...where.bindings,
-      )
+      .exec(boxesSql, ...bindings)
       .toArray()
       .map((r) => text(r.id))
     return countParts(parts, team, (c) => emails.get(c) ?? [], boxes)
