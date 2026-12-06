@@ -294,7 +294,11 @@ export class CalendarEngine {
   /** Google's notification: one write and an alarm. `false` is "not a channel of ours", which the Worker answers with nothing to learn from. */
   async receivePush(h: PushHeaders): Promise<boolean> {
     const accepted = this.sync.receivePush(h)
-    if (accepted) await this.d.alarmAt(this.d.now())
+    if (accepted) {
+      // Said so that a trace of an alarm that rang can tell which kind rang it (a notification, or the end of a wait the last alarm asked for). Nothing of the notification but its state, never the channel's secret or resource.
+      this.d.log?.(`calendar: a notification (${h.state ?? 'no state'}) woke the alarm`)
+      await this.d.alarmAt(this.d.now())
+    }
     return accepted
   }
 
@@ -311,7 +315,13 @@ export class CalendarEngine {
       // The busy blocks follow the read (the space's ADR 0024): what the sync just brought in is what they are worked out from. They never throw.
       if (await this.blocks.run()) this.d.tell()
       // At least a second on: a read that is owed and cannot be done must not spin the alarm.
-      await this.d.alarmAt(Math.max(Math.min(this.sync.nextWake(), this.blocks.nextWake(), this.bookings.nextWake()), this.d.now() + 1000))
+      const waits = { sync: this.sync.nextWake(), blocks: this.blocks.nextWake(), bookings: this.bookings.nextWake() }
+      const soonest = Math.min(waits.sync, waits.blocks, waits.bookings)
+      const at = Math.max(soonest, this.d.now() + 1000)
+      // Which of the three asked for it, and how far on: what tells a quiet install whose alarm rings every minute why.
+      const asked = (Object.keys(waits) as (keyof typeof waits)[]).find((k) => waits[k] === soonest) ?? 'sync'
+      this.d.log?.(`calendar: the next alarm is in ${Math.round((at - this.d.now()) / 1000)} seconds, asked for by the ${asked}`)
+      await this.d.alarmAt(at)
     })
     this.chain = run.catch(() => undefined)
     return run

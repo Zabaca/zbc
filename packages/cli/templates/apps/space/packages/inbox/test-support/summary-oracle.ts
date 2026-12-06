@@ -55,6 +55,8 @@ function shadow(db: Database): LeadStore | null {
     })
     shadows.set(db, store)
   }
+  // A second store over one storage does not see the statements the first one runs, so what it keeps in memory of the mailboxes' addresses is dropped each time it is used. (The object has one store over its storage.)
+  ;(store as unknown as { ownKept: null }).ownKept = null
   return store
 }
 

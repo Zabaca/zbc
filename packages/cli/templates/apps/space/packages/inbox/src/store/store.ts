@@ -556,6 +556,13 @@ function canon(e: { mailboxId: string | null; fact: QueueFact }): string {
   return JSON.stringify(sort(e))
 }
 
+/**
+ * A statement that changes which addresses the mailboxes hold: a row added, replaced or removed, or an address set. A mailbox's stamps and cursors (`UPDATE mailbox SET last_push_at = ...`) are not, and neither is
+ * a table that only starts with the word (`mailbox_person`).
+ */
+export const CHANGES_THE_MAILBOXES =
+  /^\s*(?:insert\s+(?:or\s+\w+\s+)?into|replace\s+into|delete\s+from)\s+"?mailbox(?!\w)|^\s*update\s+(?:or\s+\w+\s+)?"?mailbox(?!\w)"?\s+set\s(?:(?!\bwhere\b)[\s\S])*?\baddress\s*=/i
+
 export class Inbox {
   constructor(protected readonly ports: InboxPorts) {}
 
@@ -715,8 +722,10 @@ export class Inbox {
     this.counted ??= {
       exec: (query: string, ...bindings: unknown[]) => {
         const cursor = this.ports.sql.exec(query, ...bindings)
-        if (!/^\s*select\b/i.test(query) && !(cursor.rowsWritten === 0 && !/\breturning\b/i.test(query)))
-          this.written += 1
+        if (!/^\s*select\b/i.test(query)) {
+          if (CHANGES_THE_MAILBOXES.test(query)) this.ownKept = null
+          if (!(cursor.rowsWritten === 0 && !/\breturning\b/i.test(query))) this.written += 1
+        }
         return cursor
       },
     }
@@ -3050,11 +3059,23 @@ export class Inbox {
 
   // ─── replies ─────────────────────────────────────────────────────────
 
-  /** Our own addresses: the owner's and every mailbox's. Never the recipient of a reply, and never copied on one. */
-  protected ownAddresses(): Set<string> {
-    const own = new Set([this.ports.owner.email])
-    for (const r of this.sql.exec(`SELECT address FROM mailbox`).toArray()) own.add(text(r.address).toLowerCase())
-    return own
+  /** The answer of `ownAddresses`, kept in the object's memory until a statement that changes the mailboxes' addresses runs (`sql`). Null: not read yet. */
+  private ownKept: ReadonlySet<string> | null = null
+
+  /**
+   * Our own addresses: the owner's and every mailbox's. Never the recipient of a reply, and never copied on one.
+   *
+   * Kept in memory: every settle of the kept summary asks it, and a page's read settles a dozen times, so it was read from `mailbox` that often. It changes only when a mailbox row is added, replaced or removed or
+   * its address is set, and `sql`, which every statement of the store goes through, drops it for exactly those (`CHANGES_THE_MAILBOXES`). A restore replaces the storage and a migration changes it, and the object
+   * is made again for both, so the memory is empty then. The set is shared: nobody may change what it hands out.
+   */
+  protected ownAddresses(): ReadonlySet<string> {
+    if (this.ownKept === null) {
+      const own = new Set([this.ports.owner.email])
+      for (const r of this.sql.exec(`SELECT address FROM mailbox`).toArray()) own.add(text(r.address).toLowerCase())
+      this.ownKept = own
+    }
+    return this.ownKept
   }
 
   /**
