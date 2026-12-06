@@ -246,8 +246,8 @@ describe('asking again from the number it gave loses nothing', () => {
       `INSERT INTO mailbox (id, kind, address, display_name, connected_at, connected_by) VALUES ('m', 'cloudflare', 'a@b.example', 'B', '2026-11-10T00:00:00Z', 'test')`,
     )
     const insert = db.prepare(
-      `INSERT INTO conversation_summary (conversation_id, seq, mailbox_id, last_activity_at, open, unread, drafts, through, inbound_labels, inbound_unsubscribe, changed_no)
-       VALUES (?1, ?2, 'm', '2026-11-10T00:00:00Z', 1, 1, 0, 0, '[]', 0, ?3)`,
+      `INSERT INTO conversation_summary (conversation_id, seq, mailbox_id, last_activity_at, open, unread, drafts, through, inbound_labels, inbound_unsubscribe, automated, client_ids, bulk, people, placed, changed_no)
+       VALUES (?1, ?2, 'm', '2026-11-10T00:00:00Z', 1, 1, 0, 0, '[]', 0, 0, '[]', 0, '[]', '[]', ?3)`,
     )
     transaction(() => {
       for (let n = 0; n < 150; n++) insert.run(`a${n}`, n + 1, 5)
@@ -345,8 +345,10 @@ describe('what it costs', () => {
     const now = h.inbox.changedSince(null).number
     const t = tap(h)
     expect(h.inbox.changedSince(now).conversations).toEqual([])
-    // The answer is made from the clock alone when nothing has changed since the number asked from.
-    expect(t.returned()).toBeLessThanOrEqual(2)
+    // Nothing but the clock, the kept rules and the empty marks is read when nothing has changed since the number asked from.
+    expect(t.returned()).toBeLessThanOrEqual(
+      3 + (rows<{ n: number }>(h, `SELECT count(*) AS n FROM mailbox`)[0] as { n: number }).n,
+    )
     h.inbox.changedSince(now - 1)
     for (const r of t.ran.filter((x) => /^\s*SELECT/i.test(x.query))) {
       const lines = plan(h, r).join(' | ')
@@ -428,15 +430,95 @@ describe('what it costs', () => {
       t.restore()
       return n
     }
-    expect(await quiet(small)).toBeLessThanOrEqual(2)
+    // What every read of the summary does first (`settled`: the rules and the address list kept, one row for each mailbox, the two empty mark tables) and the clock: a few rows, none for a conversation.
+    const mailboxes = (h: H) => (rows<{ n: number }>(h, `SELECT count(*) AS n FROM mailbox`)[0] as { n: number }).n
+    expect(await quiet(small)).toBeLessThanOrEqual(3 + mailboxes(small))
     expect(await quiet(large)).toBe(await quiet(small))
     for (const k of [1, 5]) {
       const a = await cost(small, k)
       const b = await cost(large, k)
       expect(b, `k=${k}`).toBe(a)
       // Each change is its summary, its mailbox, the message it shows and the person who wrote: four rows, and a few for the clock; nothing that grows with the store.
-      expect(a, `k=${k}`).toBeLessThanOrEqual(4 * k + 4)
+      expect(a, `k=${k}`).toBeLessThanOrEqual(4 * k + 3 + mailboxes(small))
     }
+  })
+})
+
+describe('while the summary is being built', () => {
+  test('a change made while the build is under way is told, once, and the build itself is told as no change at all', async () => {
+    const h = await world(6)
+    // Put the store back as it was before migration 24 (as test/summary.test.ts does) and migrate it again: the summary is yet to be built, and reads answer from the messages meanwhile.
+    for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
+      h.db.run(`DROP TRIGGER "${t.name}"`)
+    for (const table of [
+      'mailbox_state',
+      'conversation_summary',
+      'conversation_party',
+      'menu_part',
+      'menu_ref',
+      'menu_total',
+      'summary_dirty',
+      'summary_people_dirty',
+      'summary_meta',
+      'summary_clock',
+    ])
+      h.db.run(`DROP TABLE "${table}"`)
+    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
+    expect(migrate(sqlOver(h.db))).toBe(INBOX_MIGRATIONS.length)
+    expect(h.inbox.summaryBuilding()).toBe(true)
+    expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
+    const ids = rows<{ id: string }>(h, `SELECT id FROM conversation ORDER BY rowid`).map((r) => r.id) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ]
+    const start = h.inbox.changedSince(null)
+    expect(start).toMatchObject({ conversations: [], mailboxes: [] })
+    // One conversation is read, another comes in, while nothing has been built.
+    h.tick(60_000)
+    rows(
+      h,
+      `UPDATE message SET read_at = '2026-11-10T13:00:00.000Z', read_by = 'owner' WHERE conversation_id = '${ids[2]}'`,
+    )
+    await arrive(h, 90, 1)
+    expect(h.inbox.summaryBuilding()).toBe(true)
+    const told = h.inbox.changedSince(start.number)
+    const newest = (
+      rows<{ id: string }>(h, `SELECT id FROM conversation ORDER BY rowid DESC LIMIT 1`)[0] as { id: string }
+    ).id
+    expect(told.conversations.map((c) => c.id).sort()).toEqual([ids[2], newest].sort())
+    expect(told.conversations.find((c) => c.id === newest)).toMatchObject({
+      open: true,
+      unread: true,
+      inbound: { from: 'p90@example.org' },
+    })
+    // The build goes on a few conversations at a time: it tells nothing new, whatever it makes, and asking again from the number gives finds nothing.
+    let from = told.number
+    for (let steps = 0; steps < 20; steps++) {
+      const more = h.inbox.backfillSummary(2)
+      const got = h.inbox.changedSince(from)
+      expect(got.conversations, `step ${steps}`).toEqual([])
+      from = got.number
+      if (!more) break
+    }
+    expect(h.inbox.summaryBuilding()).toBe(false)
+    // Whole, asking from the start still tells exactly the two that changed: not one of the six the build made.
+    expect(
+      h.inbox
+        .changedSince(start.number)
+        .conversations.map((c) => c.id)
+        .sort(),
+    ).toEqual([ids[2], newest].sort())
+    // And a change after the build is told once, like any other.
+    h.tick(60_000)
+    rows(
+      h,
+      `UPDATE message SET read_at = '2026-11-10T14:00:00.000Z', read_by = 'owner' WHERE conversation_id = '${ids[4]}'`,
+    )
+    expect(h.inbox.changedSince(from).conversations.map((c) => c.id)).toEqual([ids[4]])
   })
 })
 

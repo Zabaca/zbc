@@ -245,7 +245,7 @@ export const USAGE = `usage: inbox.ts <command>
                                        the number to ask from next time. Left out, \`since\` lists nothing and says where the store stands now. A conversation
                                        says its mailbox, whether it is open and unread, how many drafts wait, which way the newest message went, who wrote
                                        the newest one that came in and when, and its subject; never a message's words. What it costs the inbox is the rows
-                                       that changed, and about one row when nothing did. Reading marks nothing read
+                                       that changed, and about four rows when nothing did. Reading marks nothing read
   watch [--state <file>] [--once]      print ONE LINE per change, for a session to be told by (hand it to anything that
                                        delivers each line printed). Without --once it is a STREAM: it holds a connection to the inbox, reads what changed
                                        when told and at least every ten minutes, and prints a line for each conversation (changed conversation=<id> n=<number>

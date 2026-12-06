@@ -1125,6 +1125,14 @@ export class SummaryKeeper {
     const moveOpen = (summary: Summary | undefined, by: 1 | -1): void => {
       if (summary !== undefined) for (const dim of openDims(summary)) opened.set(dim, (opened.get(dim) ?? 0) + by)
     }
+    // A summary made for a conversation that has none and no mark (the build's) is no change to anyone who watches (`changedSince`, ADR 0001 decision 47): it takes number 0, which no watcher asks after. A conversation that
+    // is marked has been written since the migration, so its first summary is a change like any other, and so is every later difference.
+    const marked = new Set(
+      this.sql
+        .exec(`SELECT conversation_id FROM summary_dirty WHERE conversation_id ${IDS}`, json)
+        .toArray()
+        .map((r) => text(r.conversation_id)),
+    )
     let change: number | null = null
     for (const id of ids) {
       const w = want.get(id)
@@ -1143,12 +1151,13 @@ export class SummaryKeeper {
       if (have === undefined || !sameSummary(w.summary, have)) {
         moveOpen(have, -1)
         moveOpen(w.summary, 1)
-        change ??= this.nextChange()
+        const unwatched = have === undefined && !marked.has(id)
+        if (!unwatched) change ??= this.nextChange()
         this.sql.exec(
           `INSERT OR REPLACE INTO conversation_summary (${SUMMARY_COLUMNS.join(', ')}, changed_no)
            VALUES (${[...SUMMARY_COLUMNS, 'changed_no'].map((_, n) => `?${n + 1}`).join(', ')})`,
           ...values(w.summary),
-          change,
+          unwatched ? 0 : change,
         )
       }
       if (level === 'all') this.writeParties(id, w.parties, keptParties.get(id) ?? [])

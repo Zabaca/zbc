@@ -433,7 +433,10 @@ describe('the summary cannot drift', () => {
     const have = rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`).map(
       (r) => r.name,
     )
-    expect(have).toEqual([...HEAD_TRIGGERS].sort())
+    // (and the three of migration 25, on `mailbox`: what `changedSince` tells of a Gmail account's state)
+    expect(have).toEqual(
+      [...HEAD_TRIGGERS, 'mailbox_state_insert', 'mailbox_state_update', 'mailbox_state_delete'].sort(),
+    )
     // And each is on the table it is for: the one that marks a conversation when a message is stored, and the one that counts a mailbox's messages.
     const on = Object.fromEntries(
       rows<{ name: string; tbl_name: string }>(
