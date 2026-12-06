@@ -44,6 +44,7 @@ import { type CallActions, useCallActions } from './callActions'
 import { CalendarCard, showsCard } from './CalendarCard'
 import { ChannelPanel } from './Channels'
 import { DraftChat } from './DraftChat'
+import { useSwitches } from './switches'
 import { DraftEditor } from './DraftEdit'
 import { MarkSent, NotSentAfterAll, StuckSend } from './HandWork'
 import { ScheduledNote, SendLaterForm } from './SendLater'
@@ -296,6 +297,8 @@ function CopyWords({ text, label }: { text: string; label: string }) {
 }
 
 export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: { draft: DraftView; state: Compose | undefined; /** The company's time zone, which "Send later" reads its time on. */ zone: string; onSend(): void; onDismiss(): void; onChanged(): void }) {
+  // The assistant is the install's `assistant` switch: where it is off there is no chat with it and no word of it on the card.
+  const { assistant } = useSwitches()
   const unknown = state?.phase === 'unknown'
   const sending = state?.phase === 'sending'
   // The "Send later" picker, open or not.
@@ -350,7 +353,7 @@ export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: 
             <DraftPicture id={draft.id} rev={draft.rev} picture={draft.picture} byClaude={draft.author === 'claude' && draft.editedBy !== 'owner'} />
           </>
         )}
-        {saved && !editing && <Notice tone="ok" testid="draft-saved">Saved. Send it as it now stands, or ask the assistant to change it.</Notice>}
+        {saved && !editing && <Notice tone="ok" testid="draft-saved">{assistant ? 'Saved. Send it as it now stands, or ask the assistant to change it.' : 'Saved. Send it as it now stands.'}</Notice>}
         {draft.stuck && <StuckSend draft={draft} onChanged={onChanged} />}
         {draft.sending && (
           <Notice tone="ok" testid="draft-sending">
@@ -377,7 +380,7 @@ export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: 
         {state?.notice && <Notice tone={state.notice.tone} testid="draft-notice">{state.notice.text}</Notice>}
         {draft.scheduled !== undefined && !scheduling && !editing && <ScheduledNote draft={draft} zone={zone} busy={sending} onChange={() => setScheduling(true)} onChanged={onChanged} />}
         {scheduling && !editing && draft.sendable && <SendLaterForm draft={draft} zone={zone} onClose={() => setScheduling(false)} onChanged={onChanged} />}
-        <DraftChat draft={draft} onChanged={onChanged} />
+        {assistant && <DraftChat draft={draft} onChanged={onChanged} />}
       </div>
       <div className="card-act">
         {draft.sendable && !unknown && (

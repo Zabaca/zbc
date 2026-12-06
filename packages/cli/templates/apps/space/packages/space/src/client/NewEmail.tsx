@@ -14,6 +14,7 @@ import { Glyph } from './icons'
 import { AUTOMATIC, type FromChoice, type FromOption, addressOf, canChoose, canSendNew, filesAllowed, fromOf, fromOptions, nameIn, whyNotNew } from './newmailRules'
 import { useJson } from './People'
 import { INBOX, inboxPath } from './route'
+import { useSwitches } from './switches'
 import { useView } from './views'
 
 /** The key the detail pane is on for a new email: not a person's address, so it can never be a conversation's. */
@@ -229,6 +230,8 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
   const [sentTo, setSentTo] = useState<string | null>(null)
   const busy = useRef(false)
   const people = useJson<PeopleAnswer>('/api/people')
+  // Gmail is named only where the install has it.
+  const { gmail } = useSwitches()
   const mailboxes = useView<InboxMailboxes>('mailboxes')
 
   // The address in the page's own address changes (a link to write to someone else): the box starts on it, unless words are being written.
@@ -236,7 +239,7 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
     if (start !== '' && compose.text === '' && subject === '') setTo(start)
   }, [start, compose.text, subject])
 
-  const options = useMemo(() => fromOptions(mailboxes.state.kind === 'value' ? mailboxes.state.value : null), [mailboxes.state])
+  const options = useMemo(() => fromOptions(mailboxes.state.kind === 'value' ? mailboxes.state.value : null, gmail), [mailboxes.state, gmail])
   const suggestions = useMemo(() => suggestionsOf(people.value), [people.value])
   // What Automatic means for the address typed: the account that person last wrote to (the people list says), else the inbox's default Gmail account.
   const automaticFrom = useMemo(() => {
@@ -289,9 +292,9 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
   // Only Automatic is offered when the inbox's mailboxes could not be read, or when the inbox does not say it can honour a chosen mailbox and files (an older inbox would ignore both).
   const problem =
     mailboxes.state.kind === 'said'
-      ? 'The inbox’s mailboxes could not be read, so only Automatic is offered. It goes from the mailbox they last wrote to, else your Gmail.'
+      ? `The inbox’s mailboxes could not be read, so only Automatic is offered. It goes from the mailbox they last wrote to${gmail ? ', else your Gmail' : ''}.`
       : mailboxes.state.kind === 'value' && !canChoose(mailboxes.state.value)
-        ? 'The inbox has not been updated to send from a mailbox you choose or with files, so only Automatic is offered. It goes from the mailbox they last wrote to, else your Gmail.'
+        ? `The inbox has not been updated to send from a mailbox you choose or with files, so only Automatic is offered. It goes from the mailbox they last wrote to${gmail ? ', else your Gmail' : ''}.`
         : null
   return (
     <NewEmailView

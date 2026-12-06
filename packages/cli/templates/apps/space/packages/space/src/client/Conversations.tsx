@@ -21,7 +21,7 @@ import { DRAFT_BY } from './convo'
 import { ConversationPane } from './Conversation'
 import { DraftPane } from './DraftPane'
 import { NEW_EMAIL, NewEmailPane } from './NewEmail'
-import { NEW_MESSAGE, NewInboxMessagePane, START_THREAD } from './NewInboxMessage'
+import { buttonTitle, channelsOf, NEW_MESSAGE, NewInboxMessagePane, START_THREAD, waysNamed } from './NewInboxMessage'
 import {
   CAME_LABEL,
   isTextRow,
@@ -437,10 +437,12 @@ function SignIn() {
 const LIVE_WORDS: Partial<Record<LiveStatus, string>> = { open: 'Chat is live', reconnecting: 'Reconnecting chat' }
 
 /** The "pick one" note beside the list while nothing is open. */
-const PICK = {
-  mail: { title: 'Pick a conversation.', sub: 'A person’s emails open here.' },
-  chat: { title: 'Pick a conversation.', sub: 'A channel, a direct message, a call or the Phone opens here.' },
-} as const
+/** What the empty pane says opens in it: a call and the Phone only where the install has them (`calls`, `phone`). */
+function pickOf(scope: Scope, switches: Me['switches']) {
+  if (scope === 'mail') return { title: 'Pick a conversation.', sub: 'A person’s emails open here.' }
+  const things = ['A channel', 'a direct message', ...(switches.calls ? ['a call'] : []), ...(switches.phone ? ['the Phone'] : [])]
+  return { title: 'Pick a conversation.', sub: `${things.slice(0, -1).join(', ')} or ${things[things.length - 1]} opens here.` }
+}
 
 export function ConversationsScreen(p: ScreenProps) {
   const { me, answer, view, who, now } = p
@@ -453,14 +455,14 @@ export function ConversationsScreen(p: ScreenProps) {
   const searching = mail && p.results !== null
   const liveWord = mail ? undefined : LIVE_WORDS[p.live]
   const name = tabNameOf(scope)
-  const pick = PICK[scope]
+  const pick = pickOf(scope, me.switches)
   return (
     <div className={`split${p.selected !== null || (p.selectedDraft ?? null) !== null ? ' open' : ''}`} data-scope={scope}>
       <section className="list" aria-labelledby="h-conv" aria-busy={p.loading}>
         <header className="list-head">
           <h1 id="h-conv">{name}</h1>
-          {mail && p.onNewMessage && (
-            <button type="button" className="btn new-call" onClick={p.onNewMessage} title="Write to anyone, by email, Telegram or a text" data-testid="inbox-new-message">
+          {mail && p.onNewMessage && waysNamed(channelsOf(me)) !== '' && (
+            <button type="button" className="btn new-call" onClick={p.onNewMessage} title={buttonTitle(channelsOf(me))} data-testid="inbox-new-message">
               <Glyph name="plus" size={13} />
               New message
             </button>
@@ -753,7 +755,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
         : selected === NEW_EMAIL
           ? <NewEmailPane key={NEW_EMAIL} to={new URLSearchParams(search).get('to') ?? ''} onChanged={listAgain} go={go} />
           : selected === NEW_MESSAGE
-            ? <NewInboxMessagePane key={NEW_MESSAGE} go={go} />
+            ? <NewInboxMessagePane key={NEW_MESSAGE} go={go} channels={channelsOf(me)} />
             : <ConversationPane key={selected} scope="mail" me={me} convKey={selected} startThread={new URLSearchParams(search).get(START_THREAD)} fromClosed={view === 'closed'} refreshes={refreshes} onChanged={listAgain} go={go} />
     : selected === null
       ? undefined
