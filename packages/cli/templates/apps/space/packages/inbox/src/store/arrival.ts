@@ -29,7 +29,6 @@ import { type ParsedArrival, SNIPPET_CHARS } from '../cloudflare/parse'
 import type { MailForModel } from '../cloudflare/spam-check'
 import { bySubject, outsiders, referenceOrder, subjectKey } from '../cloudflare/thread'
 import type { ParsedAddress } from '../gmail/types'
-import { isBulk } from '../queue'
 import {
   CLOUDFLARE_ACTOR,
   type ClefFacts,
@@ -38,8 +37,10 @@ import {
   type MailboxMark,
 } from '../types'
 import { classifyAddress } from './address'
+import { spamCallOf } from './fold'
 import { belongsToMailbox } from './kinds'
-import { Inbox, spamCallOf, text, textOrNull } from './store'
+import { text, textOrNull } from './rows'
+import { Inbox } from './store'
 
 /** A Cloudflare mailbox row. Nothing in it is secret. */
 export interface CloudflareMailboxRow {
@@ -223,7 +224,7 @@ export class ArrivalStore extends Inbox {
     const held = this.mailboxHolds(id)
     // The mailbox's own view: open and not Bulk, so these are the numbers its menu entry shows (Gmail's, by contrast, count
     // Bulk because Gmail's Inbox does; there is no Gmail here to compare with).
-    const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
+    const open = this.mailboxOpen(id, 'left out')
     const unfiled = this.sql
       .exec(
         `SELECT count(*) FILTER (WHERE gave_up_at IS NULL) AS owed, count(*) FILTER (WHERE gave_up_at IS NOT NULL) AS gave_up
@@ -254,8 +255,8 @@ export class ArrivalStore extends Inbox {
       },
       messages: held.messages,
       conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
+      open: open.open,
+      unreadOpen: open.unreadOpen,
       health: {
         amber: owed + gaveUp > 0,
         reasons: [

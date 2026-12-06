@@ -60,6 +60,15 @@ import { bundledContent, bundledInstall } from './workspace'
 /** How soon a schedule that is already due, and still here after an alarm ran, is asked for again: a send that cannot be made must not make the alarm spin. */
 const SCHEDULE_RETRY_MS = 60_000
 
+/**
+ * How many conversations the start of the object makes the summary of (`SummaryKeeper.backfill`), at most, before it serves a request: about a quarter of a second at ten times a real store. The rest is made in the alarm's
+ * turns, `SUMMARY_TURN_MS` at a time, with the reads answering from the messages meanwhile, so no start is as long as the store is big (a start past 30 seconds is reset and begins again).
+ */
+const SUMMARY_START_CONVERSATIONS = 2_000
+/** How long one turn of the alarm works at the summary (a build, or the daily check), and how long it waits before the next, so a page and a push are served between the turns. */
+const SUMMARY_TURN_MS = 200
+const SUMMARY_PAUSE_MS = 100
+
 /** The install's owner, read once from the declaration this Worker was built with. */
 const owner = inboxOwnerOf(bundledInstall)
 
@@ -158,6 +167,16 @@ export class InboxDO extends DurableObject<Env> {
         if (settled > 0) console.log(`inbox: ${settled} mailbox people set to the declaration`)
       } catch (error) {
         console.error('inbox: the mailbox people could not be settled', error)
+      }
+      // The conversations a write marked and no read has settled since (a call cut off before its own settle) are brought up to date before a request is served, so no page's read pays for them. A failure is logged and does not
+      // stop the start: every read settles first.
+      this.settleSummary()
+      // The first start after migration 24 (and the first after a rule changed) makes the summaries in steps: a bounded number here, the rest in the alarm's turns (`stepSummary`), the reads answering from the messages
+      // until it is done. The migration itself made nothing, so a start is as long as this bound whatever the store's size.
+      try {
+        this.inbox.backfillSummary(SUMMARY_START_CONVERSATIONS)
+      } catch (error) {
+        console.error('inbox: the summary could not be built at the start', error)
       }
     })
     // The line the move's check reads in `wrangler tail space`: a moved object keeps running its old Worker's code until it restarts, so the first start under the space's code is
@@ -336,6 +355,7 @@ export class InboxDO extends DurableObject<Env> {
       now: () => new Date(),
       zone: bundledInstall.company.timeZone,
     })
+    this.catchUpOnSummary(ctx)
     this.catchUpOnCalendarMail(ctx)
     this.catchUpOnMailServer(ctx)
     this.catchUpOnScheduledSends(ctx)
@@ -348,7 +368,8 @@ export class InboxDO extends DurableObject<Env> {
    */
   private readonly wanted: { gmail: number | null; jmap: number | null } = { gmail: null, jmap: null }
 
-  private armAlarm(ranFrom?: number): Promise<void> {
+  /** Every time the alarm is wanted for something other than the summary (the mail sides, the sends held for a time, the bridges' timers); `ranFrom` as in `armAlarm`. */
+  private wishes(ranFrom?: number): number[] {
     const owed = this.inbox.nextOwedAt()
     // The next send held for a time is a wish for the alarm as well, so no other side's setting of it can push it later. After an alarm has RUN (`ranFrom` is when its sends were read), a schedule that was already due then and
     // is still here (the run could not make it, a store error before it was spent) is asked for again in a minute and not at once: a send that cannot be made must not make the alarm spin. One that came due while the alarm
@@ -368,7 +389,7 @@ export class InboxDO extends DurableObject<Env> {
         : ranFrom !== undefined && bridgeDue <= ranFrom
           ? Date.now() + SCHEDULE_RETRY_MS
           : bridgeDue
-    const times = [
+    return [
       this.wanted.gmail,
       this.wanted.jmap,
       typeof owed === 'string' ? Date.parse(owed) : typeof owed === 'number' ? owed : null,
@@ -376,6 +397,21 @@ export class InboxDO extends DurableObject<Env> {
       watching,
       bridges,
     ].filter((t): t is number => typeof t === 'number' && !Number.isNaN(t))
+  }
+
+  /**
+   * Set the one alarm to the earliest of everything wanted (`wishes`) and the summary's next turn while a build or the daily check is under way. When the summary's turn is the earliest, it is remembered (`summaryArmedAt`):
+   * the alarm that fires then is for the summary alone (`alarm`), and does not run the mail sides.
+   */
+  private armAlarm(ranFrom?: number): Promise<void> {
+    const times = this.wishes(ranFrom)
+    // The summary's build or daily check, while one is under way, takes its next turn after a pause (`stepSummary`).
+    const summary =
+      this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()
+        ? Math.max(Date.now() + SUMMARY_PAUSE_MS, this.summaryRetryAt)
+        : null
+    this.summaryArmedAt = summary !== null && times.every((x) => x > summary) ? summary : null
+    if (summary !== null) times.push(summary)
     return times.length === 0 ? Promise.resolve() : this.ctx.storage.setAlarm(Math.min(...times))
   }
 
@@ -451,6 +487,52 @@ export class InboxDO extends DurableObject<Env> {
       if (next !== null) await this.armNoLater(Math.max(next, Date.now()))
     } catch (error) {
       console.error('inbox: could not ask for the alarm for the bridges’ timers', error)
+    }
+  }
+
+  /** Asks for the alarm while the summary is still being built (the start made only a bounded part of it), so the rest is made in the alarm's turns. A failure is logged and never stops the object starting. */
+  private catchUpOnSummary(ctx: DurableObjectState): void {
+    ctx.blockConcurrencyWhile(async () => {
+      try {
+        if (this.inbox.summaryBuilding()) await this.armNoLater(Date.now())
+      } catch (error) {
+        console.error('inbox: could not ask for the alarm for the summary', error)
+      }
+    })
+  }
+
+  /** When the alarm may next work at the summary after a turn of it failed (`stepSummary`). */
+  private summaryRetryAt = 0
+  /** The time the alarm was last set for, when that was the summary's turn alone and nothing else is wanted before it. */
+  private summaryArmedAt: number | null = null
+
+  /**
+   * One turn of the alarm's work at the kept summary: more of its build, or more of the daily check, for about `SUMMARY_TURN_MS` and at least one step, and then the alarm is set again (`armAlarm`) a pause later. The check
+   * logs its result as counts when it ends; a check that put something right tells the open pages once, when it ends; a build and a check that found nothing tell nobody. Never throws.
+   */
+  private stepSummary(): void {
+    const began = Date.now()
+    // A turn that failed is not tried again for a minute, so a fault in it cannot make the alarm spin.
+    if (began < this.summaryRetryAt) return
+    try {
+      do {
+        if (this.inbox.summaryBuilding()) {
+          this.inbox.backfillSummary(1_000)
+          continue
+        }
+        const found = this.inbox.stepSummaryCheck(500)
+        if (found !== null) {
+          console.log(`inbox: summary check ${JSON.stringify(found)}`)
+          // What the check put right changes what a page shows: told once, at the end of the run (a sound store writes nothing and tells nobody). A build tells nobody: what a page reads does not change when it ends.
+          if (found.missing + found.stale + found.extra + found.totals + found.holds > 0) mailMoved(this.env)
+        }
+        if (!this.inbox.summaryCheckOwed()) break
+      } while (Date.now() - began < SUMMARY_TURN_MS && (this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()))
+    } catch (error) {
+      console.error('inbox: the summary could not be built or checked', error)
+      this.summaryRetryAt = Date.now() + SCHEDULE_RETRY_MS
+      // A check that fails is not tried again until the next daily pass; a build is, a minute later and at every start.
+      if (!this.inbox.summaryBuilding()) this.inbox.endSummaryCheck()
     }
   }
 
@@ -559,11 +641,43 @@ export class InboxDO extends DurableObject<Env> {
       // Told AFTER the call, and only when it stored something: a send that failed has stored its failure and tells, a refusal, a push that holds nothing new and a status that changed nothing store nothing and
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
-      if (changesMail(method) && this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      const wrote = this.rowsRead.writtenSince(wroteBefore) > 0
+      // The kept summary of every conversation is brought up to date by the call that wrote, so a page that is told and reads again (and every read after) finds it settled and writes nothing (src/store/summary.ts). A failure
+      // is logged and never fails the call: the next read settles it first, as every read does.
+      if (wrote) this.settleSummary()
+      if (changesMail(method) && wrote) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
       logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
-      if (method === 'runDaily') this.logTableCounts()
+      if (method === 'runDaily') {
+        this.logTableCounts()
+        // The daily check of the kept summary is run in the alarm's turns, a bounded step at a time (`stepSummary`).
+        this.beginSummaryCheck()
+      }
+    }
+  }
+
+  /** Settle the conversations a write marked (`SummaryKeeper.settle`). Never throws. */
+  private settleSummary(): void {
+    try {
+      this.inbox.settleSummary()
+    } catch (error) {
+      console.error('inbox: the summary could not be settled after a write', error)
+    }
+  }
+
+  /**
+   * Once a day, in the daily pass: begins the check of the kept summary, its parts and the menu's totals against the messages and the people, and of the lists' facts and the menu's counts against the fold and the old way (`stepSummary` runs
+   * it, in the alarm's turns; what differs is put right, and the counts are logged under names: a store that is right says zeros). Counts only. A failure is logged and never fails the pass.
+   */
+  private beginSummaryCheck(): void {
+    try {
+      this.inbox.startSummaryCheck()
+      void this.armNoLater(Date.now()).catch((error) =>
+        console.error('inbox: could not ask for the alarm for the summary check', error),
+      )
+    } catch (error) {
+      console.error('inbox: the summary could not be checked', error)
     }
   }
 
@@ -653,6 +767,17 @@ export class InboxDO extends DurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     this.restores.restartIfArmed()
+    // An alarm set for the summary's turn alone (nothing else is wanted yet) does the summary's turn and nothing else: no mail server session, no folders request, no sweep of the bridges' timers for a build or a check.
+    const now = Date.now()
+    if (this.summaryArmedAt !== null && now >= this.summaryArmedAt && !this.wishes().some((t) => t <= now + 1_000)) {
+      this.summaryArmedAt = null
+      this.stepSummary()
+      await this.armAlarm()
+      return
+    }
+    // A turn of the summary's build or daily check, first and bounded: the mail below is not made to wait for more than `SUMMARY_TURN_MS` of it. Before the marks of what this alarm writes, so a build's rows are not
+    // told to the pages as mail that moved (a build changes no answer).
+    this.stepSummary()
     const readBefore = this.rowsRead.mark()
     const wroteBefore = this.rowsRead.markWritten()
     try {

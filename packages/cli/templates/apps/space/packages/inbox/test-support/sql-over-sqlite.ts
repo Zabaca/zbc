@@ -95,16 +95,71 @@ function countStatements(query: string): number {
   return statements
 }
 
+/**
+ * Every database `memoryDatabase` made since the last `takeOpened`: the preload (test-support/summary-oracle.ts) reads them after each test, to hold the kept summary of every conversation equal to what its
+ * messages say over every write path the suite exercises.
+ */
+const opened = new Set<Database>()
+export const takeOpened = (): Database[] => {
+  const all = [...opened]
+  opened.clear()
+  return all
+}
+/** A test that breaks the store on purpose (a summary it corrupts, to see the check find it) says so here, and the oracle leaves its database be. */
+export const leaveOutOfOracle = (db: Database): void => {
+  opened.delete(db)
+}
+
+/**
+ * What runs after every outermost write a store makes through `memoryDatabase`: a statement outside any transaction, or a transaction when it commits. The preload (test-support/summary-oracle.ts) sets it, and it
+ * does what the Durable Object does after a call that wrote (`InboxDO.call`): settle the kept summary, so the next write is made against a settled store and a trigger that misses it is not hidden by a mark an earlier write left.
+ */
+let afterWrite: ((db: Database) => void) | null = null
+export const setAfterWrite = (hook: ((db: Database) => void) | null): void => {
+  afterWrite = hook
+}
+
+/** Stop settling after each write until the function it returns is called: for a test that counts what a settle writes, which must be the settle the test asks for and not the oracle's. */
+export const pauseSettling = (): (() => void) => {
+  const was = afterWrite
+  afterWrite = null
+  return () => {
+    afterWrite = was
+  }
+}
+
 /** A fresh in-memory database with foreign keys ON, as a Durable Object's is. */
 export function memoryDatabase(): { db: Database; sql: InboxSql; transaction: <T>(fn: () => T) => T } {
   const db = new Database(':memory:')
+  opened.add(db)
   // bun:sqlite ships foreign keys OFF and a Durable Object's SQLite does not, so
   // without this a REFERENCES clause would be inert and a broken one would pass.
   db.run('PRAGMA foreign_keys = ON')
+  const plain = sqlOver(db)
+  let depth = 0
+  const settled = (): void => {
+    if (depth === 0 && afterWrite !== null) afterWrite(db)
+  }
   return {
     db,
-    sql: sqlOver(db),
+    sql: {
+      exec(query: string, ...bindings: unknown[]): SqlCursor {
+        const out = plain.exec(query, ...bindings)
+        if (!/^\s*select\b/i.test(query) && out.rowsWritten > 0) settled()
+        return out
+      },
+    },
     // transactionSync's stand-in: commit if `fn` returns, roll back if it throws.
-    transaction: <T>(fn: () => T): T => db.transaction(fn)(),
+    transaction: <T>(fn: () => T): T => {
+      depth += 1
+      let out: T
+      try {
+        out = db.transaction(fn)()
+      } finally {
+        depth -= 1
+      }
+      settled()
+      return out
+    },
   }
 }

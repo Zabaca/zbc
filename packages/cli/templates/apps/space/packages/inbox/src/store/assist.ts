@@ -32,7 +32,8 @@ import {
 } from '../types'
 import { JmapStore } from './jmap'
 import { isEmailKind } from './kinds'
-import { EM_DASH, fail, ok, PENDING, type Result, text, textOrNull } from './store'
+import { text, textOrNull } from './rows'
+import { EM_DASH, fail, ok, PENDING, type Result } from './store'
 
 /** The first line of a note, as a draft's why. */
 const oneLine = (note: string, max: number): string => note.replace(/\s+/g, ' ').trim().slice(0, max)

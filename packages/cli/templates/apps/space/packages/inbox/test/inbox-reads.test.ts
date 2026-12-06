@@ -28,9 +28,8 @@ function tap(h: H): Ran[] {
 }
 
 const squash = (query: string) => query.replace(/\s+/g, ' ').trim()
-/** The fold of every conversation reads every message once, in this order and no other statement does. */
-const folds = (ran: Ran[]) =>
-  ran.filter((r) => squash(r.query).includes('WHERE m.conversation_id IS NOT NULL ORDER BY m.rowid')).length
+/** The kept fold of every conversation is made from every conversation's kept summary, read once, in this order and no other statement does. */
+const folds = (ran: Ran[]) => ran.filter((r) => squash(r.query) === 'SELECT * FROM conversation_summary').length
 
 const tgWork = async (h: H, over: Record<string, unknown> = {}) =>
   (await h.bridge(BRIDGE, '/api/work', { account: telegram.account, ...over })).json
@@ -41,7 +40,7 @@ const txPush = async (h: H, body: unknown) => (await h.texts(TEXTS_BRIDGE, '/api
 
 /** Both bridges' mailboxes exist and hold a chat each. */
 async function bothBridges() {
-  const h = harness()
+  const h = harness({}, { readsSummary: true })
   await tgPush(h, telegram.push([telegram.chat()], [telegram.message({ id: 5 })], { position: telegram.POSITION }))
   await txPush(h, texts.push([texts.person()], [texts.message({ id: 'm1' })]))
   return h
@@ -165,7 +164,7 @@ describe('the chats to be read again for their files are asked only when a chat 
     ).length
 
   test('Telegram: named until marked, then not asked again until a chat is added', async () => {
-    const h = harness()
+    const h = harness({}, { readsSummary: true })
     await tgPush(h, telegram.push([telegram.chat()], [telegram.message({ id: 1 })]))
     expect((await tgWork(h, { media: true })).mediaRead).toEqual(['2001'])
     await tgPush(h, { ...telegram.push([telegram.chat()], []), mediaRead: ['2001'] })
@@ -189,7 +188,7 @@ describe('the chats to be read again for their files are asked only when a chat 
   })
 
   test('texts: the same, and a chat made after another was left out is named though it takes the rowid the left-out one had', async () => {
-    const h = harness()
+    const h = harness({}, { readsSummary: true })
     await txPush(h, texts.push([texts.person()], [texts.message({ id: 'm1' })]))
     expect((await txWork(h, { media: true })).mediaRead).toEqual(['c-2001'])
     await txPush(h, { ...texts.push([texts.person()], []), mediaRead: ['c-2001'] })

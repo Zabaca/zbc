@@ -230,6 +230,9 @@ describe('search writes nothing', () => {
   test('as Tessa or as Claude, no row changes, nothing is marked read and Gmail is not called', async () => {
     const h = harness()
     await live(h, mailbox(h))
+    // The first read after a write brings the kept summary up to date, and the first read that names the team keeps it (derived rows, not anything a person wrote: src/store/summary.ts); from there a search changes nothing.
+    h.inbox.listQueueFacts()
+    await h.space().search(asker(OWNER), 'quote')
     const before = dump(h)
     const calls = h.google.calls.length
     // As Claude, through the door; as Tessa, through the space's entrypoint (his only way in).

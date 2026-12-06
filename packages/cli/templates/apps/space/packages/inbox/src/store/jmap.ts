@@ -23,7 +23,7 @@ import { DESTROYED_LABELS } from '../jmap/mapping'
 import type { JmapCursor } from '../jmap/types'
 import { JMAP_ACTOR } from '../types'
 import { MailStore, type StoredMessage } from './mail'
-import { text, textOrNull } from './store'
+import { text, textOrNull } from './rows'
 
 /** Work too long for one Worker invocation, kept in the mailbox row so the next alarm picks it up: a fill and a resync are the same walk (list a window of mail, store it), and a resync then reads the open conversations again. */
 export interface JmapJob {
@@ -209,13 +209,8 @@ export class JmapStore extends MailStore {
   /** How many messages, conversations, open and unread-open conversations a mailbox holds, by the queue's own rules (the same as a Gmail account's header). */
   jmapCounts(id: string): { messages: number; conversations: number; open: number; unreadOpen: number } {
     const held = this.mailboxHolds(id)
-    const open = this.queueFacts(id).filter((f) => f.open)
-    return {
-      messages: held.messages,
-      conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
-    }
+    const open = this.mailboxOpen(id, 'counted')
+    return { messages: held.messages, conversations: held.conversations, open: open.open, unreadOpen: open.unreadOpen }
   }
 
   // ─── what is owed ────────────────────────────────────────────────────

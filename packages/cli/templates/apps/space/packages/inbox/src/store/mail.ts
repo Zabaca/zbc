@@ -118,6 +118,7 @@ import {
 } from './kinds'
 import { personKey } from './people'
 import { prefixRange } from './prefix-range'
+import { jsonArray, text, textOrNull } from './rows'
 import {
   parseSchedule,
   parseWatch,
@@ -138,13 +139,10 @@ import {
   EM_DASH,
   fail,
   isoOrNull,
-  jsonArray,
   messageRow,
   ok,
   PENDING,
   type Result,
-  text,
-  textOrNull,
 } from './store'
 import type { PictureFacts, SendPicture, TelegramChatFacts } from './telegram'
 import { type OwedTextSend, TextsStore, type TextsTarget } from './texts'
@@ -557,8 +555,7 @@ export class MailStore extends TextsStore {
     // Open and unread-open by the SAME rules as the queue (store.ts foldConversation), over
     // this mailbox's conversations, bulk included, as Gmail's own Inbox count includes it:
     // these are the numbers to compare with Gmail's, and with the queue's.
-    const facts = this.queueFacts(row.id)
-    const open = facts.filter((f) => f.open)
+    const open = this.mailboxOpen(row.id, 'counted')
     const stamps: MailboxStamps = {
       address: row.address,
       connected: row.refreshToken !== null,
@@ -585,8 +582,8 @@ export class MailStore extends TextsStore {
       lastResyncAt: row.lastResyncAt,
       messages: held.messages,
       conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
+      open: open.open,
+      unreadOpen: open.unreadOpen,
       health: healthOf(stamps, this.ports.now()),
     }
   }

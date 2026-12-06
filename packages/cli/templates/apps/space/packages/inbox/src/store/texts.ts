@@ -26,7 +26,7 @@
 
 import { SNIPPET_CHARS } from '../cloudflare/parse'
 import { textsLoginEnded } from '../owner-words'
-import { ALL_MAIL, isBulk, type MailScope } from '../queue'
+import { ALL_MAIL, type MailScope } from '../queue'
 import { attachmentOf, MEDIA_OWED_FOR_MS, mediaKey, planTextsFile } from '../telegram/media'
 import { TELEGRAM_PICTURE_TYPES } from '../telegram/wire'
 import { textGroupAddress, textSenderAddress } from '../texts/sender'
@@ -71,7 +71,8 @@ import {
   type TextsMailboxStatus,
 } from '../types'
 import { prefixRange } from './prefix-range'
-import { fail, jsonArray, ok, PENDING, type Result, text, textOrNull } from './store'
+import { jsonArray, text, textOrNull } from './rows'
+import { fail, ok, PENDING, type Result } from './store'
 import {
   BRIDGE_FILES_LOOKED_AT_MS,
   CHECK_IN_EVERY_MS,
@@ -890,14 +891,17 @@ export class TextsStore extends TelegramStore {
       const changed = this.sql.exec(
         `UPDATE message SET read_at = ?3, read_by = ?4, updated_at = ?3, updated_by = ?4
           WHERE conversation_id = ?1 AND direction = 'in' AND status NOT IN ${PENDING}
-            AND sender_date <= ?2 AND read_at IS NULL`,
+            AND sender_date <= ?2 AND read_at IS NULL
+        RETURNING id`,
         text(conversation.id),
         r.upTo,
         at,
         TEXTS_ACTOR,
       )
-      if (changed.rowsWritten > 0) {
-        out.read += changed.rowsWritten
+      // The rows it changed, counted from what it returned: `rowsWritten` also counts what a trigger wrote (migration 24's marks) and the index entries.
+      const marked = changed.toArray().length
+      if (marked > 0) {
+        out.read += marked
         touched.add(text(conversation.id))
       }
     }
@@ -1855,7 +1859,7 @@ export class TextsStore extends TelegramStore {
   private textsStatusOf(r: Record<string, unknown>): TextsMailboxStatus {
     const id = text(r.id)
     const held = this.mailboxHolds(id)
-    const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
+    const open = this.mailboxOpen(id, 'left out')
     const checkedInAt = textOrNull(r.checked_in_at)
     const reportedState = textOrNull(r.bridge_state) as TextsState | null
     const stale = checkedInAt === null || this.ports.now().getTime() - Date.parse(checkedInAt) > NOT_CHECKED_IN_AFTER_MS
@@ -1894,8 +1898,8 @@ export class TextsStore extends TelegramStore {
       ),
       messages: held.messages,
       conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
+      open: open.open,
+      unreadOpen: open.unreadOpen,
       health: { amber: reasons.length > 0, reasons },
     }
   }

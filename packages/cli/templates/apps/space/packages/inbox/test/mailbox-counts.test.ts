@@ -39,7 +39,7 @@ const perMailbox = (ran: Ran[]) =>
 
 /** A Gmail account, a business mailbox, Telegram, texts and a mail server's mailbox, each holding mail of its own (and the Gmail account two conversations and the texts two). */
 async function everyKind() {
-  const h = harness({}, { jmap: true })
+  const h = harness({}, { jmap: true, readsSummary: true })
   h.google.mailbox.add({ id: 'z1', threadId: 'tz1', from: 'Dana Smith <dana@example.com>', subject: 'Quote', at: T0 })
   h.google.mailbox.add({
     id: 'z2',
@@ -146,45 +146,28 @@ describe('every status says what the per-mailbox count said', () => {
   })
 })
 
-describe('the menu reads each table once for all of them', () => {
-  test('one grouped read of messages and one of conversations for the five statuses, and no count per mailbox', async () => {
+describe('the menu counts no table: what each mailbox holds is kept', () => {
+  test('the five statuses read the counters, and count no table and no mailbox', async () => {
     const h = await everyKind()
     h.tick(20_000)
+    await menu(h)
     const ran = tap(h)
     await menu(h)
     expect(perMailbox(ran)).toEqual([])
-    expect(grouped(ran, 'message')).toHaveLength(1)
-    expect(grouped(ran, 'conversation')).toHaveLength(1)
-  })
-
-  test('each grouped read scans its table once, and searches no index once for each mailbox', async () => {
-    const h = await everyKind()
-    h.tick(20_000)
-    const ran = tap(h)
-    await menu(h)
-    for (const table of ['message', 'conversation'] as const) {
-      const [one] = grouped(ran, table)
+    expect(grouped(ran, 'message')).toEqual([])
+    expect(grouped(ran, 'conversation')).toEqual([])
+    expect(
+      ran.filter((r) => /count\(/i.test(r.query) && /FROM (message|conversation)\b/i.test(squash(r.query))),
+    ).toEqual([])
+    // What they read is the counters: a keyed read of `menu_total` for each, three per mailbox at most.
+    const reads = ran.filter((r) => /\bmenu_total\b/.test(r.query))
+    expect(reads.length).toBeGreaterThan(0)
+    for (const r of reads) {
       const plan = (
-        h.db.query(`EXPLAIN QUERY PLAN ${(one as Ran).query}`).all(...((one as Ran).bindings as never[])) as {
-          detail: string
-        }[]
+        h.db.query(`EXPLAIN QUERY PLAN ${r.query}`).all(...(r.bindings as never[])) as { detail: string }[]
       ).map((p) => p.detail)
-      expect(
-        plan.filter((line) => /\bSCAN\b/.test(line)),
-        `${table}: ${plan.join(' | ')}`,
-      ).toHaveLength(1)
+      expect(plan.join(' | '), r.query).not.toMatch(/\bSCAN\b/)
     }
-  })
-
-  test('a check-in that is not due, and a read, leave the counts standing: asked again, nothing is read again', async () => {
-    const h = await everyKind()
-    h.tick(20_000)
-    await menu(h)
-    const ran = tap(h)
-    await menu(h)
-    await menu(h)
-    expect(grouped(ran, 'message')).toHaveLength(0)
-    expect(grouped(ran, 'conversation')).toHaveLength(0)
   })
 
   test('a write is in the next read: a message stored in one mailbox is counted at once, in that mailbox alone', async () => {
@@ -196,9 +179,7 @@ describe('the menu reads each table once for all of them', () => {
       '/api/push',
       texts.push([texts.person()], [texts.message({ id: 'm9' }), texts.message({ id: 'm10' })]),
     )
-    const ran = tap(h)
     const after = await menu(h)
-    expect(grouped(ran, 'message')).toHaveLength(1)
     const textsId = (h.db.query(`SELECT id FROM mailbox WHERE kind = 'texts'`).get() as { id: string }).id
     for (const [id, was] of before) {
       expect(after.get(id)?.messages, id).toBe(id === textsId ? was.messages + 2 : was.messages)
@@ -206,13 +187,39 @@ describe('the menu reads each table once for all of them', () => {
     expect(after).toEqual(oldCounts(h))
   })
 
-  test('counts that are kept are not kept for long: after fifteen seconds they are read again, as the kept fold of every conversation is', async () => {
+  test('every way a row is counted in or out moves the counter in the statement itself: a delete, a move to another mailbox, a conversation gone, a message judged', async () => {
     const h = await everyKind()
-    h.tick(20_000)
-    await menu(h)
-    const ran = tap(h)
-    h.tick(16_000)
-    await menu(h)
-    expect(grouped(ran, 'message')).toHaveLength(1)
+    const ids = (h.db.query(`SELECT id FROM mailbox ORDER BY id`).all() as { id: string }[]).map((m) => m.id)
+    const same = async (what: string) => expect(await menu(h), what).toEqual(oldCounts(h))
+    await same('as built')
+    const [from, to] = ids as [string, string]
+    h.db.run(`UPDATE message SET mailbox_id = ?2 WHERE id = (SELECT id FROM message WHERE mailbox_id = ?1 LIMIT 1)`, [
+      from,
+      to,
+    ])
+    await same('a message moved to another mailbox')
+    h.db.run(`UPDATE message SET mailbox_id = NULL WHERE id = (SELECT id FROM message WHERE mailbox_id = ?1 LIMIT 1)`, [
+      to,
+    ])
+    await same('a message taken out of every mailbox')
+    h.db.run(`DELETE FROM message WHERE id = (SELECT id FROM message WHERE mailbox_id = ?1 LIMIT 1)`, [from])
+    await same('a message deleted')
+    h.db.run(
+      `UPDATE conversation SET mailbox_id = ?2 WHERE id = (SELECT id FROM conversation WHERE mailbox_id = ?1 LIMIT 1)`,
+      [from, to],
+    )
+    await same('a conversation moved')
+    const gone = (h.db.query(`SELECT id FROM conversation WHERE mailbox_id = ?1 LIMIT 1`).get(to) as { id: string }).id
+    for (const table of ['message', 'participant']) h.db.run(`DELETE FROM ${table} WHERE conversation_id = ?1`, [gone])
+    h.db.run(`DELETE FROM conversation WHERE id = ?1`, [gone])
+    await same('a conversation deleted')
+    h.db.run(`UPDATE message SET clef_junk = 0.5 WHERE id = (SELECT id FROM message WHERE mailbox_id = ?1 LIMIT 1)`, [
+      from,
+    ])
+    h.db.run(`UPDATE message SET clef_junk = NULL WHERE id = (SELECT id FROM message WHERE mailbox_id = ?1 LIMIT 1)`, [
+      from,
+    ])
+    await same('a message judged and unjudged')
+    expect(h.inbox.checkSummary({ repair: false })).toMatchObject({ holds: 0 })
   })
 })

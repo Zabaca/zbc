@@ -23,7 +23,7 @@
 
 import { type InboxSent, profileLimitMessage, WRITE_WITHIN_MS } from '@space/workspace'
 import { repairMojibake } from '../charset'
-import { isBulk, type MailScope } from '../queue'
+import { ALL_MAIL, canSee, isBulk, type MailScope } from '../queue'
 import { isRecord } from '../space-gate'
 import type {
   ContactListItem,
@@ -34,16 +34,36 @@ import type {
   MailboxMark,
   MessageRow,
   MessageStatus,
+  QueueFact,
   SendsFrom,
 } from '../types'
+import { QUEUE_PAGE } from '../types'
 import { AssistStore } from './assist'
 import { chatKindSql } from './kinds'
-import { cut, type Place, type Reach } from './paging'
+import { cut, isBelow, type Place, type Reach } from './paging'
 import { isInside, type Placed, type PlacementCandidate, placeConversation } from './placement'
 import { prefixRange } from './prefix-range'
 import { type RowCounts, rowCounts } from './row-counts'
+import { jsonArray, type Row, text, textOrNull } from './rows'
 import { scopeWhere } from './scope'
-import { type ContactProfile, fail, messageRow, ok, PENDING, type Result, text, textOrNull } from './store'
+import { type ContactProfile, fail, messageRow, ok, PENDING, type Result } from './store'
+import { type Kept, type Person, type PlacedJson, summaryOf } from './summary'
+
+/** A menu's counts as one level of numbers by the line they are of, for comparing two of them. */
+function flatten(c: RowCounts): Record<string, number> {
+  const out: Record<string, number> = {}
+  const put = (line: string, k: string, v: { count: number; unread: number }) => {
+    out[`${line}:${k}:count`] = v.count
+    out[`${line}:${k}:unread`] = v.unread
+  }
+  for (const [k, v] of Object.entries(c.views)) put('view', k, v)
+  for (const [k, v] of Object.entries(c.mailboxes)) put('mailbox', k, v)
+  for (const [k, v] of Object.entries(c.clients)) put('client', k, v)
+  return out
+}
+
+/** How many conversations the list reads from the summary at a time: a screen is `QUEUE_PAGE`, and most blocks hold the screen and one more. */
+const LIST_BLOCK = QUEUE_PAGE + 50
 
 /** How a record of a compose key is named in `setting`. */
 export const COMPOSE_PREFIX = 'compose:'
@@ -690,6 +710,8 @@ export class SpaceStore extends AssistStore {
    * before the cut to a screen and not after it: a list cut first and narrowed second would leave out a mailbox's mail that is older than the newest screen of the whole inbox, while the menu counted it.
    */
   spaceConversations(scope: SpaceScope): { conversations: SpaceConversation[]; more: boolean; floor: string | null } {
+    if (!this.readsSummary()) return this.spaceConversationsFolded(scope)
+    this.settled(scope.team)
     const on =
       scope.contactIds === undefined
         ? null
@@ -705,52 +727,133 @@ export class SpaceStore extends AssistStore {
                   .toArray()
                   .map((r) => text(r.id)),
           )
-    const visible = this.queueFacts(null, scope.mail)
-    if (scope.sent === true) return this.sentConversations(on, new Set(visible.map((f) => f.id)), scope)
-    const kept = visible.filter((f) => {
-      if (on !== null && !on.has(f.id)) return false
+    // The conversations the filters keep. The same rule for every way the list is read below; `on` (a person's page) and the scope's mailboxes are asked of the rows before it is.
+    const keeps = (f: QueueFact): boolean => {
       if (scope.mailbox !== undefined && f.mailbox?.id !== scope.mailbox) return false
       if (scope.client !== undefined && !f.clientIds.includes(scope.client)) return false
       if (scope.unread === true && !f.unread) return false
       if (scope.drafts === true) return f.drafts > 0
       if (!f.open) return scope.closed === true
       return isBulk(f) ? scope.bulk === true : true
-    })
-    if (scope.all === true) {
-      const everything = kept.map((f) => f.id)
+    }
+    if (scope.sent === true || scope.all === true) {
+      // Every conversation in scope, past the screen the lists stop at (a person's history), or the owner's sends: both read every conversation's facts, as they always did.
+      const visible = this.queueFacts(null, scope.mail)
+      if (scope.sent === true) return this.sentConversations(on, new Set(visible.map((f) => f.id)), scope)
+      const everything = visible.filter((f) => (on === null || on.has(f.id)) && keeps(f)).map((f) => f.id)
       return {
         conversations: this.shape(
-          everything.length === 0
-            ? []
-            : this.conversationsWhere(
-                'c.id IN (SELECT value FROM json_each(?1))',
-                [JSON.stringify(everything)],
-                everything.length,
-              ),
+          everything.length === 0 ? [] : this.listConversations(everything, everything.length),
           scope.team,
         ),
         more: false,
         floor: null,
       }
     }
-    // The list is already in the order the cut reads it (newest activity first, then the row number), so the only thing it lacks is each conversation's number.
-    const numbers = new Map(
-      this.sql
-        .exec(`SELECT id, rowid AS seq FROM conversation`)
-        .toArray()
-        .map((r) => [text(r.id), Number(r.seq)] as const),
-    )
-    const placeOf = (f: { id: string; lastActivityAt: string }): Place => ({
-      at: f.lastActivityAt,
-      seq: numbers.get(f.id) ?? 0,
-    })
-    const page = cut(kept, placeOf, on === null ? (scope.reach ?? {}) : {})
+    const page = this.listedPage(scope, on, keeps)
     const ids = page.shown.map((f) => f.id)
     return {
       conversations: this.shape(this.listConversations(ids, ids.length), scope.team),
       more: page.more,
       floor: page.floor,
     }
+  }
+
+  /**
+   * The conversations a list shows: the newest screen of those `keeps`, or everything down to the position the reader has read to and one more screen if it asks (`cut`, src/store/paging.ts). Read from the kept
+   * summary in the order the list is drawn in, a block at a time, and read no further than the screen needs (one conversation past its end, to say whether the list goes on): what it costs is what the list shows
+   * and what it passes over, and does not grow with a mailbox's history. A person's page (`on`) is read by the ids it names. Every filter that the SQL can say for a row (open, unread, a draft waiting, the mailbox, the
+   * scope's mailboxes) is said there, so the rows passed over are few; `keeps` is still the rule, and is asked of every fact.
+   */
+  private listedPage(
+    scope: SpaceScope,
+    on: Set<string> | null,
+    keeps: (f: QueueFact) => boolean,
+  ): { shown: QueueFact[]; more: boolean; floor: string | null } {
+    const keeper = this.settled()
+    const reach = on === null ? (scope.reach ?? {}) : {}
+    const seq = new Map<string, number>()
+    const placeOf = (f: { id: string; lastActivityAt: string }): Place => ({
+      at: f.lastActivityAt,
+      seq: seq.get(f.id) ?? 0,
+    })
+    const kept: QueueFact[] = []
+    const take = (rows: Kept[]): void => {
+      for (const r of rows) seq.set(r.conversationId, r.seq)
+      for (const { fact } of this.factsOf(rows)) if (keeps(fact)) kept.push(fact)
+    }
+    if (on !== null) {
+      const named = keeper.read([...on]).filter((r) => canSee(scope.mail, r.mailboxId))
+      take(
+        named.sort((x, y) =>
+          x.lastActivityAt === y.lastActivityAt ? y.seq - x.seq : x.lastActivityAt < y.lastActivityAt ? 1 : -1,
+        ),
+      )
+      return cut(kept, placeOf, reach)
+    }
+    // Whether the facts so far already hold the screen and the one conversation past it: the rest of the list could change neither what is shown nor whether it goes on.
+    const enough = (): boolean => {
+      let held = 0
+      if (reach.through !== undefined) {
+        const through = reach.through
+        while (held < kept.length && !isBelow(placeOf(kept[held] as QueueFact), through)) held += 1
+        if (held === kept.length) return false
+      }
+      const end = reach.through !== undefined && reach.older === true ? held + QUEUE_PAGE : Math.max(held, QUEUE_PAGE)
+      return kept.length > end
+    }
+    // Only what the rule could keep is read: a closed conversation is not read for the Inbox, a read one is not read for Unread, and a Bulk one is not read for any list that leaves Bulk out.
+    const wanted: string[] = []
+    const bindings: unknown[] = []
+    const where = scopeWhere(scope.mail, 's.mailbox_id', 1)
+    wanted.push(where.sql)
+    bindings.push(...where.bindings)
+    const bind = (value: unknown): string => {
+      bindings.push(value)
+      return `?${bindings.length}`
+    }
+    if (scope.mailbox !== undefined) wanted.push(`s.mailbox_id = ${bind(scope.mailbox)}`)
+    if (scope.unread === true) wanted.push('s.unread = 1')
+    // The index the rows are read by, chosen from what the filter says (the planner does not pick a partial index on its own, and a scan of the table in the list's order would pass over every row it does not keep).
+    let index = 'summary_activity_idx'
+    if (scope.drafts === true) {
+      wanted.push('s.drafts > 0')
+      index = 'summary_drafts_idx'
+    } else if (scope.closed === true) {
+      // Closed ones, and the open ones the other flags keep.
+      if (scope.bulk !== true) wanted.push('(s.open = 0 OR s.bulk = 0)')
+    } else {
+      wanted.push('s.open = 1')
+      if (scope.bulk !== true) {
+        wanted.push('s.bulk = 0')
+        index = scope.unread === true ? 'summary_unread_idx' : 'summary_inbox_idx'
+      } else index = 'summary_open_idx'
+    }
+    if (scope.mailbox !== undefined) index = 'summary_mailbox_idx'
+    const fixed = bindings.length
+    let after: Place | null = null
+    for (;;) {
+      bindings.length = fixed
+      const where = [...wanted]
+      if (after !== null) {
+        where.push(`(s.last_activity_at, s.seq) < (${bind(after.at)}, ${bind(after.seq)})`)
+      }
+      const rows = this.sql
+        .exec(
+          `SELECT s.* FROM conversation_summary s INDEXED BY ${index}
+            WHERE ${where.join(' AND ')}
+            ORDER BY s.last_activity_at DESC, s.seq DESC
+            LIMIT ${LIST_BLOCK}`,
+          ...bindings,
+        )
+        .toArray()
+        .map(summaryOf)
+      take(rows)
+      const last = rows[rows.length - 1]
+      if (last === undefined || rows.length < LIST_BLOCK || enough()) break
+      after = { at: last.lastActivityAt, seq: last.seq }
+    }
+    return cut(kept, placeOf, reach)
   }
 
   /**
@@ -795,41 +898,19 @@ export class SpaceStore extends AssistStore {
 
   /**
    * The menu's counts as rows, every conversation counted and none cut to a screen (see `rowCounts`, src/store/row-counts.ts). `team` is each teammate's addresses (the company
-   * address and the sign-in address), because the space puts a teammate known by both in one row. One read of the queue's facts, two of the people on them and the placement of every conversation (`placements`: the newest message from each contact on each conversation, grouped in SQL; no message body is read).
+   * address and the sign-in address), because the space puts a teammate known by both in one row. Read from the kept totals (src/store/summary.ts: a count per view, mailbox and Client, moved in the write's own settle), so
+   * what it costs is the totals' few rows and the rows of the few contacts that are a teammate's, and does not grow with the store. A person who may see only some mailboxes is counted from the parts of the
+   * conversations they may see instead: no total kept for every conversation says theirs.
    */
   spaceRowCounts(team: string[][], mail: MailScope): RowCounts & { contacts: number } {
-    const addresses = new Map<string, string[]>()
-    for (const r of this.sql.exec(`SELECT contact_id, address FROM identity WHERE kind = 'email'`).toArray()) {
-      const held = addresses.get(text(r.contact_id)) ?? []
-      held.push(text(r.address).trim().toLowerCase())
-      addresses.set(text(r.contact_id), held)
-    }
-    const facts = this.queueFacts(null, mail)
-    const visible = new Set(facts.map((f) => f.id))
-    const placed = this.placements(null, team.flat())
-    const parties = this.sql
-      .exec(
-        `SELECT DISTINCT p.conversation_id AS conversation_id, ct.id AS contact_id, ct.client_id AS client_id
-           FROM participant p
-           JOIN identity i ON i.id = p.identity_id
-           JOIN contact ct ON ct.id = i.contact_id`,
-      )
-      .toArray()
-      .filter((r) => visible.has(text(r.conversation_id)))
-      .map((r) => ({
-        conversationId: text(r.conversation_id),
-        contactId: text(r.contact_id),
-        clientId: r.client_id === null ? null : Number(r.client_id),
-        addresses: addresses.get(text(r.contact_id)) ?? [],
-        placed: placed.get(text(r.conversation_id))?.everyone === text(r.contact_id),
-        placedInClient:
-          r.client_id !== null &&
-          placed.get(text(r.conversation_id))?.byClient.get(Number(r.client_id)) === text(r.contact_id),
-      }))
-    // How many contacts the scope may see: `listContacts(mail).length`, counted without judging and shaping every contact (which cost the menu most of its time at one owner's size).
-    const seen = this.visibleContactIds(mail)
-    const contacts = seen === null ? Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n) : seen.size
-    return { ...rowCounts(facts, parties, team), contacts }
+    if (!this.readsSummary()) return this.spaceRowCountsFolded(team, mail)
+    const keeper = this.settled(team.flat())
+    keeper.setTeamSets(team)
+    const everything = mail.mailboxIds === null && mail.unfiled
+    // How many contacts the scope may see: `listContacts(mail).length`, counted without judging and shaping every contact.
+    const seen = everything ? null : this.visibleContactIds(mail)
+    const contacts = seen === null ? keeper.contacts() : seen.size
+    return { ...(everything ? keeper.totalsWithTeam(team) : keeper.totalsOf(mail, team)), contacts }
   }
 
   /** The conversations the inbox's search finds for these words (src/search.ts), with the line that matched, open or closed, Bulk or not. */
@@ -924,6 +1005,275 @@ export class SpaceStore extends AssistStore {
    */
   private shape(summaries: ConversationSummary[], team: readonly string[]): SpaceConversation[] {
     if (summaries.length === 0) return []
+    if (!this.readsSummary()) return this.shapeFolded(summaries, team)
+    // Which way the newest message went, when, who wrote it, how far it reaches, whether a group owes a reply, who is on it and where it is listed are the kept summary's, never folded from the messages here.
+    this.settled(team)
+    const ids = JSON.stringify(summaries.map((s) => s.id))
+    const newest = new Map<
+      string,
+      {
+        direction: 'in' | 'out'
+        at: string | null
+        through: number
+        canReply: boolean
+        telegramChat: 'group' | 'channel' | null
+        needsReply: boolean | null
+        /** Who wrote the newest message, as it names them: a group's row says it before the words. */
+        from: string
+      }
+    >()
+    const boxes = this.mailboxKinds()
+    const rows = this.sql
+      .exec(
+        `SELECT s.conversation_id AS id, s.mailbox_id AS mailbox_id, s.chat_kind AS telegram_kind, s.text_kind AS text_kind,
+                s.latest_direction AS direction, s.latest_at AS at, s.latest_from AS newest_from, s.through AS through, s.needs_reply AS needs_reply,
+                s.people AS people, s.placed AS placed
+           FROM conversation_summary s WHERE s.conversation_id IN (SELECT value FROM json_each(?1))`,
+        ids,
+      )
+      .toArray()
+      .map(
+        (r): Row => ({
+          ...r,
+          has_mailbox: r.mailbox_id === null ? 0 : 1,
+          mailbox_kind: boxes.get(textOrNull(r.mailbox_id) ?? ''),
+        }),
+      )
+    for (const r of rows) {
+      newest.set(text(r.id), {
+        direction: r.direction === 'in' ? 'in' : 'out',
+        at: textOrNull(r.at),
+        through: Number(r.through),
+        // A Telegram chat is answered through the bridge, one-to-one or in a group; a channel is one the owner follows and has no reply box, so a draft on it is a hand draft.
+        // A text chat with one person, or a group, is answered through the texts bridge; a business sender's chat (a short code, a named sender, a business chat) cannot be answered, so a draft on it is a hand
+        // draft (Copy words, Mark sent) and no reply box offers a Send the inbox could not make.
+        canReply:
+          Number(r.has_mailbox) === 1 &&
+          (r.mailbox_kind === 'texts' ? r.text_kind === 'person' || r.text_kind === 'group' : true) &&
+          !(r.mailbox_kind === 'telegram' && r.telegram_kind === 'channel'),
+        telegramChat: r.telegram_kind === 'group' || r.telegram_kind === 'channel' ? r.telegram_kind : null,
+        needsReply: r.needs_reply === null || r.needs_reply === undefined ? null : Number(r.needs_reply) === 1,
+        from: textOrNull(r.newest_from) ?? '',
+      })
+    }
+
+    // Who is on each conversation and where it is listed are the kept summary's (stage two, src/store/summary.ts), read with the same row: no contact, identity or message is read here.
+    const placed = new Map<string, Placed>()
+    const partiesOf = new Map<string, Map<string, SpaceParty>>()
+    for (const r of rows) {
+      const id = text(r.id)
+      const json = JSON.parse(text(r.placed ?? '{"everyone":null,"byClient":{}}')) as PlacedJson
+      placed.set(id, {
+        everyone: json.everyone,
+        byClient: new Map(Object.entries(json.byClient).map(([c, who]) => [Number(c), who] as const)),
+      })
+      partiesOf.set(
+        id,
+        new Map(
+          jsonArray<Person>(r.people).map((p) => [
+            p.id,
+            { contactId: p.id, name: p.name, clientId: p.clientId, emails: p.emails, here: p.here },
+          ]),
+        ),
+      )
+    }
+
+    return summaries.map((s) => {
+      const facts = newest.get(s.id)
+      return {
+        id: s.id,
+        subject: repairMojibake(s.subject),
+        snippet: groupSnippet(s.snippet, facts),
+        kind: s.kind,
+        newestAt: facts?.at ?? s.lastActivityAt,
+        direction: facts?.direction ?? 'out',
+        unread: s.unread,
+        open: s.open,
+        bulk: isBulk(s),
+        drafts: s.drafts,
+        mailbox: s.mailbox ?? null,
+        mailboxKind: s.mailboxKind ?? null,
+        through: facts?.through ?? 0,
+        canReply: facts?.canReply ?? false,
+        telegramChat: facts?.telegramChat ?? null,
+        needsReply: facts?.needsReply ?? null,
+        parties: [...(partiesOf.get(s.id)?.values() ?? [])],
+        placed: placed.get(s.id) ?? { everyone: null, byClient: new Map() },
+      }
+    })
+  }
+
+  /**
+   * FOR THE TESTS (the suite-wide oracle, test-support/summary-oracle.ts): how many lines of the menu the owner really reads (`spaceRowCounts`: the kept totals with the teammates joined) differ from the old way's counts
+   * over the whole store. Not run by the daily pass, which holds the menu to the old way a window at a time (`menuDifferencesOf`).
+   */
+  menuDifferences(): number {
+    const team = this.settled().teamSets()
+    const kept = flatten(this.spaceRowCounts(team, ALL_MAIL))
+    const old = flatten(this.spaceRowCountsFolded(team, ALL_MAIL))
+    let differ = 0
+    for (const k of new Set([...Object.keys(kept), ...Object.keys(old)]))
+      if ((kept[k] ?? 0) !== (old[k] ?? 0)) differ += 1
+    return differ
+  }
+
+  /**
+   * The daily pass's comparison of the menu, one window of conversations at a time: the counts of these conversations from the kept parts (the teammates joined as the menu joins them) against the counts the old way makes of
+   * the same conversations from the fold. How many lines of the menu differ. The people rows are counted within the window on both sides, so the two are comparable whatever the window.
+   */
+  protected override menuDifferencesOf(ids: readonly string[]): number {
+    if (ids.length === 0) return 0
+    const team = this.settled().teamSets()
+    const kept = flatten(this.keeperOf().totalsOfIds(ids, team))
+    const old = flatten(this.spaceRowCountsFolded(team, ALL_MAIL, ids))
+    let menu = 0
+    for (const k of new Set([...Object.keys(kept), ...Object.keys(old)]))
+      if ((kept[k] ?? 0) !== (old[k] ?? 0)) menu += 1
+    return menu
+  }
+
+  /** The kind of each mailbox by id: a few rows. */
+  private mailboxKinds(): Map<string, string> {
+    return new Map(
+      this.sql
+        .exec(`SELECT id, kind FROM mailbox`)
+        .toArray()
+        .map((r) => [text(r.id), text(r.kind)] as const),
+    )
+  }
+
+  // ─── THE OLD WAY, KEPT AS THE SWITCH BACK (`readsSummary`) ─────────────
+  // What the lists, the menu's counts and a row's people and placement were made of before migration 24: the fold of every conversation and reads of the messages and the people, as they were. Unchanged
+  // but for their names, and run by the tests beside the kept summary.
+
+  /** THE OLD WAY: the list from the fold of every conversation. */
+  private spaceConversationsFolded(scope: SpaceScope): {
+    conversations: SpaceConversation[]
+    more: boolean
+    floor: string | null
+  } {
+    const on =
+      scope.contactIds === undefined
+        ? null
+        : new Set(
+            scope.contactIds.length === 0
+              ? []
+              : this.sql
+                  .exec(
+                    `SELECT DISTINCT p.conversation_id AS id FROM participant p JOIN identity i ON i.id = p.identity_id
+                      WHERE i.contact_id IN (SELECT value FROM json_each(?1))`,
+                    JSON.stringify(scope.contactIds),
+                  )
+                  .toArray()
+                  .map((r) => text(r.id)),
+          )
+    const visible = this.queueFacts(null, scope.mail)
+    if (scope.sent === true) return this.sentConversations(on, new Set(visible.map((f) => f.id)), scope)
+    const kept = visible.filter((f) => {
+      if (on !== null && !on.has(f.id)) return false
+      if (scope.mailbox !== undefined && f.mailbox?.id !== scope.mailbox) return false
+      if (scope.client !== undefined && !f.clientIds.includes(scope.client)) return false
+      if (scope.unread === true && !f.unread) return false
+      if (scope.drafts === true) return f.drafts > 0
+      if (!f.open) return scope.closed === true
+      return isBulk(f) ? scope.bulk === true : true
+    })
+    if (scope.all === true) {
+      const everything = kept.map((f) => f.id)
+      return {
+        conversations: this.shapeFolded(
+          everything.length === 0
+            ? []
+            : this.conversationsWhere(
+                'c.id IN (SELECT value FROM json_each(?1))',
+                [JSON.stringify(everything)],
+                everything.length,
+              ),
+          scope.team,
+        ),
+        more: false,
+        floor: null,
+      }
+    }
+    // The list is already in the order the cut reads it (newest activity first, then the row number), so the only thing it lacks is each conversation's number.
+    const numbers = new Map(
+      this.sql
+        .exec(`SELECT id, rowid AS seq FROM conversation`)
+        .toArray()
+        .map((r) => [text(r.id), Number(r.seq)] as const),
+    )
+    const placeOf = (f: { id: string; lastActivityAt: string }): Place => ({
+      at: f.lastActivityAt,
+      seq: numbers.get(f.id) ?? 0,
+    })
+    const page = cut(kept, placeOf, on === null ? (scope.reach ?? {}) : {})
+    const ids = page.shown.map((f) => f.id)
+    return {
+      conversations: this.shapeFolded(this.listConversations(ids, ids.length), scope.team),
+      more: page.more,
+      floor: page.floor,
+    }
+  }
+
+  /** THE OLD WAY: the menu's counts from the fold, the people on every conversation and the placement of each. */
+  private spaceRowCountsFolded(
+    team: string[][],
+    mail: MailScope,
+    only?: readonly string[],
+  ): RowCounts & { contacts: number } {
+    const addresses = new Map<string, string[]>()
+    for (const r of this.sql
+      .exec(
+        only === undefined
+          ? `SELECT contact_id, address FROM identity WHERE kind = 'email'`
+          : `SELECT contact_id, address FROM identity
+              WHERE +kind = 'email' AND contact_id IN (
+                SELECT pi.contact_id FROM participant p JOIN identity pi ON pi.id = p.identity_id WHERE p.conversation_id IN (SELECT value FROM json_each(?1)))`,
+        ...(only === undefined ? [] : [JSON.stringify(only)]),
+      )
+      .toArray()) {
+      const held = addresses.get(text(r.contact_id)) ?? []
+      held.push(text(r.address).trim().toLowerCase())
+      addresses.set(text(r.contact_id), held)
+    }
+    // Of some conversations only (the daily check's window): their facts from the fold of their own messages, the whole scope.
+    const facts = only === undefined ? this.queueFacts(null, mail) : this.foldEveryConversation(only).map((e) => e.fact)
+    const visible = new Set(facts.map((f) => f.id))
+    const placed = this.placementsFolded(only === undefined ? null : [...only], team.flat())
+    const parties = this.sql
+      .exec(
+        `SELECT DISTINCT p.conversation_id AS conversation_id, ct.id AS contact_id, ct.client_id AS client_id
+           FROM participant p
+           JOIN identity i ON i.id = p.identity_id
+           JOIN contact ct ON ct.id = i.contact_id${only === undefined ? '' : '\n          WHERE p.conversation_id IN (SELECT value FROM json_each(?1))'}`,
+        ...(only === undefined ? [] : [JSON.stringify(only)]),
+      )
+      .toArray()
+      .filter((r) => visible.has(text(r.conversation_id)))
+      .map((r) => ({
+        conversationId: text(r.conversation_id),
+        contactId: text(r.contact_id),
+        clientId: r.client_id === null ? null : Number(r.client_id),
+        addresses: addresses.get(text(r.contact_id)) ?? [],
+        placed: placed.get(text(r.conversation_id))?.everyone === text(r.contact_id),
+        placedInClient:
+          r.client_id !== null &&
+          placed.get(text(r.conversation_id))?.byClient.get(Number(r.client_id)) === text(r.contact_id),
+      }))
+    // How many contacts the scope may see: `listContacts(mail).length`, counted without judging and shaping every contact (which cost the menu most of its time at one owner's size).
+    const seen = only === undefined ? this.visibleContactIds(mail) : null
+    const contacts =
+      only !== undefined
+        ? 0
+        : seen === null
+          ? Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n)
+          : seen.size
+    return { ...rowCounts(facts, parties, team), contacts }
+  }
+
+  /** THE OLD WAY: the people, the placement and the newest message of each conversation, read from the messages. */
+  private shapeFolded(summaries: ConversationSummary[], team: readonly string[]): SpaceConversation[] {
+    if (summaries.length === 0) return []
     const ids = JSON.stringify(summaries.map((s) => s.id))
     const newest = new Map<
       string,
@@ -976,7 +1326,7 @@ export class SpaceStore extends AssistStore {
       })
     }
 
-    const placed = this.placements(
+    const placed = this.placementsFolded(
       summaries.map((x) => x.id),
       team,
     )
@@ -998,7 +1348,7 @@ export class SpaceStore extends AssistStore {
       for (const r of this.sql
         .exec(
           `SELECT contact_id, address FROM identity
-            WHERE kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+            WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
           JSON.stringify(contactIds),
         )
         .toArray()) {
@@ -1049,16 +1399,23 @@ export class SpaceStore extends AssistStore {
     })
   }
 
-  /**
-   * Where each conversation is listed (see src/store/placement.ts, the rule): for these conversations, or for every one when `ids` is null (the menu's counts). The lists
-   * and the counts both read it, so they place a thread alike. Two reads: who is on each conversation, and the newest message of each of them from each contact.
-   */
-  private placements(ids: string[] | null, team: readonly string[]): Map<string, Placed> {
+  /** THE OLD WAY: where each conversation is listed, from a read of the messages. */
+  private placementsFolded(ids: string[] | null, team: readonly string[]): Map<string, Placed> {
     const inside = new Set([...this.ownAddresses(), ...team.map((a) => a.trim().toLowerCase())])
     const only = ids === null ? '' : 'AND conversation_id IN (SELECT value FROM json_each(?1))'
     const args = ids === null ? [] : [JSON.stringify(ids)]
     const emails = new Map<string, string[]>()
-    for (const r of this.sql.exec(`SELECT contact_id, address FROM identity WHERE kind = 'email'`).toArray()) {
+    // Of the people on the conversations named, when they are named (every contact's addresses would be read for a window of a few).
+    for (const r of this.sql
+      .exec(
+        ids === null
+          ? `SELECT contact_id, address FROM identity WHERE kind = 'email'`
+          : `SELECT contact_id, address FROM identity
+              WHERE +kind = 'email' AND contact_id IN (
+                SELECT pi.contact_id FROM participant p JOIN identity pi ON pi.id = p.identity_id WHERE p.conversation_id IN (SELECT value FROM json_each(?1)))`,
+        ...args,
+      )
+      .toArray()) {
       const held = emails.get(text(r.contact_id)) ?? []
       held.push(text(r.address))
       emails.set(text(r.contact_id), held)

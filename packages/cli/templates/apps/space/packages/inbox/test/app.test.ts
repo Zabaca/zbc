@@ -473,6 +473,8 @@ describe('reading never writes', () => {
     const sent = (await ownerMarkSent(h, d.id)).json
     await ownerDraft(h, { conversationId: sent.conversationId, body: 'two' })
 
+    // The first read after a write brings the kept summary up to date (derived rows, not anything a person wrote: src/store/summary.ts); from there a read changes nothing.
+    expect((await h.request(AGENT, 'GET', '/api/queue')).status).toBe(200)
     const changes = () => (h.db.query('SELECT total_changes() AS n').get() as { n: number }).n
     const before = changes()
     for (const path of [
