@@ -241,15 +241,20 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
 
   const options = useMemo(() => fromOptions(mailboxes.state.kind === 'value' ? mailboxes.state.value : null, gmail), [mailboxes.state, gmail])
   const suggestions = useMemo(() => suggestionsOf(people.value), [people.value])
-  // What Automatic means for the address typed: the account that person last wrote to (the people list says), else the inbox's default Gmail account.
+  // What Automatic means for the address typed: the account that person last wrote to (the people list says), else the inbox's default Gmail account, else (an inbox with none) its first business mailbox.
   const automaticFrom = useMemo(() => {
     const typed = addressOf(to)
     const known = typed === null ? undefined : suggestions.find((s) => s.address === typed)?.sendsFrom
     if (known) return known
-    const accounts = mailboxes.state.kind === 'value' ? mailboxes.state.value.gmailAccounts : []
-    const fallback = accounts.find((g) => g.sendsByDefault === true && g.connected && g.state !== 'lapsed')
-    return fallback ? { name: fallback.name, address: fallback.address } : null
-  }, [to, suggestions, mailboxes.state])
+    const choices = mailboxes.state.kind === 'value' ? mailboxes.state.value : null
+    const fallback = choices?.gmailAccounts.find((g) => g.sendsByDefault === true && g.connected && g.state !== 'lapsed')
+    if (fallback) return { name: fallback.name, address: fallback.address }
+    // An inbox with no Gmail account at all sends from its business mailboxes: the first, a Cloudflare one before a mail-server one (the rule `defaultBusinessMailboxId` is, in the inbox).
+    if (choices === null || choices.gmailAccounts.length > 0) return null
+    const named = [...choices.mailboxes.map((m) => ({ value: `business:${m.id}`, m })), ...(choices.jmap ?? []).map((m) => ({ value: `jmap:${m.id}`, m }))]
+    const first = options.map((o) => named.find((n) => n.value === o.value)?.m).find((m) => m !== undefined)
+    return first ? { name: first.name, address: first.address } : null
+  }, [to, suggestions, mailboxes.state, options])
   // A choice the inbox no longer lists (a mailbox that went) is not kept: the box falls back to automatic rather than sending from something it cannot name.
   useEffect(() => {
     if (!options.some((o) => o.value === from)) setFrom(AUTOMATIC)
@@ -274,7 +279,7 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
     const req = requestFor({ via: 'new', address, subject: subject.trim(), ...(name !== null && { name }), ...(sender !== undefined && { from: sender }) }, begun.key, begun.text)
     const files = filesOf(begun)
     const outcome = outcomeFromResponse(files.length > 0 ? await writeForm('/api/email/files', req.body, files) : await write(req.url, req.body))
-    const after = settle(begun, outcome, 'email')
+    const after = settle(begun, outcome, 'email', mintKey, undefined, gmail)
     busy.current = false
     const went = (outcome.result === 'done' && outcome.status === 'sent') || (outcome.result === 'repeated' && outcome.earlier === 'sent')
     // The space lost track of it: it may have gone, so the person is pointed at the conversation to look, and offered no second try with the same words.

@@ -35,11 +35,12 @@ export interface Channels {
 /** Every way, as the bundled install has them. */
 export const ALL_CHANNELS: Channels = { email: true, telegram: true, texts: true }
 
-export const channelsOf = (me: Me): Channels => ({ email: me.mail, telegram: me.switches.telegram, texts: me.switches.texts })
+/** A page served by a Worker from before `mail` existed has no such field: it reads as email available, as it always was. */
+export const channelsOf = (me: Me): Channels => ({ email: me.mail !== false, telegram: me.switches.telegram, texts: me.switches.texts })
 
 /** The ways named as a list: "email, Telegram or a text", "email or Telegram", "email". Empty when there are none. */
 export function waysNamed(c: Channels): string {
-  const names = [c.email && 'email', c.telegram && 'Telegram', c.texts && 'a text'].filter((n): n is string => n !== false)
+  const names = [c.email && 'email', c.telegram && 'Telegram', c.texts && 'a text'].filter((n): n is string => Boolean(n))
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
 }
 

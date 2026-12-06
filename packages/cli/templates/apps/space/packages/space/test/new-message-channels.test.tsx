@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { NORTHFIELD_FILE, northfield, readJson, T0 } from '../../workspace/test/helpers'
 import { meOf } from '../src/app'
 import { ConversationsScreen } from '../src/client/Conversations'
-import { type Channels, ALL_CHANNELS, buttonTitle, channelsOf, chooseLine, NewInboxMessageView, ways, type ViewProps } from '../src/client/NewInboxMessage'
+import { type Channels, ALL_CHANNELS, buttonTitle, channelsOf, chooseLine, NewInboxMessageView, ways, type ViewProps, waysNamed } from '../src/client/NewInboxMessage'
 import type { ConversationAnswer } from '../src/conversation'
 import type { PeopleEntry } from '../src/people'
 
@@ -20,6 +20,46 @@ const emailOnly = (() => {
   delete d.texts
   return createInstall(d)
 })()
+/** The same install with no Gmail and no hosted mailboxes: the three Cloudflare business mailboxes alone (the Gmail one, Tessa's, is not an address it can send from). */
+function install(change: (d: Record<string, any>) => void) {
+  const d = structuredClone(readJson(NORTHFIELD_FILE)) as Record<string, any>
+  change(d)
+  return createInstall(d)
+}
+const cloudflareOnly = install((d) => {
+  d.switches.gmail = false
+  d.switches.hostedMailboxes = false
+  delete d.gmailPush
+  delete d.googleApp
+  delete d.hostedMailboxes
+  d.businesses = d.businesses.filter((b: { id: string }) => b.id !== 'northfield')
+})
+const hostedOnly = install((d) => {
+  d.switches.gmail = false
+  delete d.gmailPush
+  delete d.googleApp
+  d.cloudflareMailboxes = []
+  d.businesses = d.businesses.map((b: Record<string, any>) => ({ ...b, mailboxes: [] }))
+  d.switches.assistant = false
+  d.switches.leads = false
+  delete d.leads
+})
+const noMail = install((d) => {
+  d.switches.gmail = false
+  d.switches.hostedMailboxes = false
+  d.switches.telegram = false
+  d.switches.texts = false
+  delete d.gmailPush
+  delete d.googleApp
+  delete d.hostedMailboxes
+  delete d.telegram
+  delete d.texts
+  d.cloudflareMailboxes = []
+  d.businesses = d.businesses.map((b: Record<string, any>) => ({ ...b, mailboxes: [] }))
+  d.switches.assistant = false
+  d.switches.leads = false
+  delete d.leads
+})
 const who = { address: 'tessa@northfield.example', name: 'Tessa' }
 const FULL_ME = meOf(who, full)
 const EMAIL_ME = meOf(who, emailOnly)
@@ -87,6 +127,33 @@ describe('what an install has', () => {
   test('channelsOf reads email from what the install can send and Telegram and texts from their switches', () => {
     expect(channelsOf(FULL_ME)).toEqual(ALL_CHANNELS)
     expect(channelsOf(EMAIL_ME)).toEqual(EMAIL_ONLY)
+  })
+})
+
+describe('mail, what the install can send', () => {
+  test('meOf says mail for Gmail, for hosted mailboxes alone and for Cloudflare mailboxes alone, and not for an install with none', () => {
+    expect(meOf(who, full).mail).toBe(true)
+    expect(hostedOnly.has('gmail')).toBe(false)
+    expect(meOf(who, hostedOnly).mail).toBe(true)
+    expect(cloudflareOnly.has('gmail')).toBe(false)
+    expect(meOf(who, cloudflareOnly).mail).toBe(true)
+    expect(meOf(who, noMail).mail).toBe(false)
+  })
+
+  test('a Me from a Worker that has no mail field yet reads as email available: the full install reads as it did and an email-only one keeps its button', () => {
+    const { mail: _gone, ...older } = FULL_ME
+    expect(channelsOf(older as typeof FULL_ME)).toEqual(ALL_CHANNELS)
+    const { mail: _gone2, ...olderEmailOnly } = EMAIL_ME
+    expect(channelsOf(olderEmailOnly as typeof EMAIL_ME)).toEqual(EMAIL_ONLY)
+    const button = renderToStaticMarkup(
+      <ConversationsScreen me={older as typeof FULL_ME} now={T0} answer={null} loading={false} problem={null} view="all" who="all" onWho={() => undefined} query="" onQuery={() => undefined} results={null} live="off" selected={null} go={() => undefined} onNewMessage={() => undefined} />,
+    )
+    expect(button).toContain('title="Write to anyone, by email, Telegram or a text"')
+    const emailOnlyButton = renderToStaticMarkup(
+      <ConversationsScreen me={olderEmailOnly as typeof EMAIL_ME} now={T0} answer={null} loading={false} problem={null} view="all" who="all" onWho={() => undefined} query="" onQuery={() => undefined} results={null} live="off" selected={null} go={() => undefined} onNewMessage={() => undefined} />,
+    )
+    expect(emailOnlyButton).toContain('title="Write to anyone, by email"')
+    expect(waysNamed(channelsOf(older as typeof FULL_ME))).toBe('email, Telegram or a text')
   })
 })
 

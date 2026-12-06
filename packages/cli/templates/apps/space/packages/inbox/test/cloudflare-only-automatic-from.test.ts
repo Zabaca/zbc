@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test'
+import type { ContactCard, MessageRow } from '../src/types'
+import { AGENT, asHttp, harness, ownerDraft, RIDGEWAY } from '../test-support/harness'
+import { OWNER_EMAIL } from '../test-support/owner'
+import { rawMail } from '../test-support/raw-mail'
+
+/**
+ * An install that sends from its business mailboxes alone (the `gmail` switch off, so no Gmail account is ever connected): a new email to someone who never wrote to any of them, with From left on Automatic, must go
+ * out from a business mailbox and say which, not pick a Gmail account that is not there ("Gmail is not connected, so nothing was sent"). The real store, the real send and the fake binding, over two business mailboxes.
+ */
+
+const SHOP = RIDGEWAY
+const WORKSHOP = { address: 'hello@shiftlantern.example', name: 'ShiftLantern' }
+const STRANGER = 'priya@harbor.example'
+
+type H = ReturnType<typeof harness>
+
+/** Two business mailboxes and no Gmail, each with a row (a business mailbox has one from its first mail), the shop's first. */
+async function world(): Promise<H> {
+  const h = harness({}, { mailboxes: [SHOP, WORKSHOP] })
+  for (const to of [SHOP.address, WORKSHOP.address])
+    expect((await h.deliver(rawMail('first'), { to })).entered).toBe('filed')
+  return h
+}
+
+async function newEmail(h: H, address = STRANGER): Promise<MessageRow> {
+  const made = await ownerDraft(h, { address, name: 'Priya Nair', subject: 'Hello', body: 'Hello Priya.' })
+  expect(made.status, JSON.stringify(made.json)).toBe(201)
+  return made.json as MessageRow
+}
+
+const press = async (h: H, draft: MessageRow) =>
+  asHttp(
+    await h.store.call('sendDraft', draft.id, { rev: draft.rev, through: null, instruction: undefined }, OWNER_EMAIL),
+  )
+
+const cardOf = async (h: H, address: string): Promise<ContactCard> => {
+  const row = h.db.query(`SELECT contact_id FROM identity WHERE address = ?`).get(address) as { contact_id: string }
+  return (await h.request(AGENT, 'GET', `/api/contacts/${row.contact_id}`)).json as ContactCard
+}
+
+describe('Automatic on an install with business mailboxes and no Gmail', () => {
+  test('a new email to someone who never wrote records the oldest business mailbox, the card names it, and Send goes out from it without asking Gmail', async () => {
+    const h = await world()
+    expect(h.db.query(`SELECT count(*) AS n FROM mailbox WHERE kind = 'gmail'`).get()).toEqual({ n: 0 })
+    const draft = await newEmail(h)
+    expect(draft.sentFrom).toBe(SHOP.address)
+    expect((await cardOf(h, STRANGER)).sendsFrom).toEqual({ name: SHOP.name, address: SHOP.address })
+    h.tick()
+    const res = await press(h, draft)
+    expect(res.status, JSON.stringify(res.json)).toBe(200)
+    expect(h.email.handed).toHaveLength(1)
+    expect(h.email.handed[0]).toMatchObject({ from: `${SHOP.name} <${SHOP.address}>`, to: STRANGER, subject: 'Hello' })
+    expect(h.google.calls.filter((c) => c.startsWith('send:'))).toHaveLength(0)
+  })
+
+  test('someone who last wrote to the second mailbox still hears from it', async () => {
+    const h = await world()
+    h.tick()
+    const from = rawMail('first')
+      .replace(/^From: .*$/m, 'From: Priya Nair <priya@harbor.example>')
+      .replace('Message-ID: <', 'Message-ID: <p-')
+    expect((await h.deliver(from, { to: WORKSHOP.address })).entered).toBe('filed')
+    const draft = await newEmail(h)
+    expect(draft.sentFrom).toBe(WORKSHOP.address)
+    expect((await cardOf(h, STRANGER)).sendsFrom).toEqual({ name: WORKSHOP.name, address: WORKSHOP.address })
+  })
+
+  test('with a Gmail account connected the choice is the install’s as it was: Gmail, and no business mailbox recorded', async () => {
+    const h = await world()
+    h.google.mailbox.add({ id: 'g1', threadId: 'tg', subject: 'Quote for the shop' })
+    expect((await h.connect()).ok).toBe(true)
+    await h.drain()
+    const draft = await newEmail(h)
+    expect(draft.sentFrom ?? null).toBe(null)
+    expect((await cardOf(h, STRANGER)).sendsFrom).toEqual({ name: 'northfield', address: 'tessa@northfield.example' })
+  })
+})
