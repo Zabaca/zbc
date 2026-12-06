@@ -324,6 +324,25 @@ describe('the index answers what the scan answered', () => {
     expect(indexed).toEqual(scanned)
   })
 
+  test("a query of six words the index takes is asked of it five times at most, for Cloudflare's SQLite allows an INTERSECT only five terms (and the answer is the scan's)", async () => {
+    const h = await worldOf(30)
+    // One conversation that holds all six words, each rare enough for the index to take.
+    h.db.run(`UPDATE message SET body = body || ' meeting notes quick brown lorem ipsum' WHERE id = ?1`, [
+      rows<{ id: string }>(h, `SELECT id FROM message WHERE conversation_id IS NOT NULL ORDER BY rowid LIMIT 1`)[0]
+        ?.id as string,
+    ])
+    const query = 'meeting notes quick brown lorem ipsum'
+    expect(searchTerms(query)).toHaveLength(6)
+    const scope = h.inbox.mailScope(OWNER.email)
+    modeOf(h, false)
+    const scanned = answer(h, query, scope)
+    modeOf(h, true)
+    // The test SQL refuses a statement Cloudflare would (test-support/cloudflare-limits.ts), so asking all six of the index would throw here.
+    const indexed = answer(h, query, scope)
+    expect(scanned.hits.length).toBeGreaterThan(0)
+    expect(indexed).toEqual(scanned)
+  })
+
   test("the space's own call (spaceSearch, with the team and the scope the object works out) is the same", async () => {
     const h = await worldOf(30)
     const team = [OWNER.email]

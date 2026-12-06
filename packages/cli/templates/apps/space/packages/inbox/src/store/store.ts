@@ -136,6 +136,7 @@ import {
   matchOf,
   READS_THE_SEARCH_INDEX,
   SEARCH_ALONGSIDE,
+  SEARCH_ASKED_MOST,
   SEARCH_CANDIDATES,
   type SearchCheck,
   SearchIndex,
@@ -2570,7 +2571,11 @@ export class Inbox {
       return match === null ? [] : [{ n, match, size: index.estimate(term, most) }]
     })
     const rarest = Math.min(...sized.map((w) => w.size))
-    const asks = sized.filter((w) => w.size <= most && w.size <= Math.max(4 * rarest, SEARCH_ALONGSIDE))
+    // At most `SEARCH_ASKED_MOST` of them, the rarest: the sets are joined by INTERSECT, and Cloudflare's SQLite allows a compound only five terms (a query may have six words). The words left out are asked by `LIKE` of the conversations the others name, as every word the index does not take is, so the answer is the same.
+    const asks = sized
+      .filter((w) => w.size <= most && w.size <= Math.max(4 * rarest, SEARCH_ALONGSIDE))
+      .sort((a, b) => a.size - b.size)
+      .slice(0, SEARCH_ASKED_MOST)
     if (asks.length === 0) return this.searchScanned(terms, scope)
     // ?1.. the words as `LIKE` patterns, then the index's questions, then the scope's.
     const on = scopeWhere(scope, 'c.mailbox_id', terms.length + asks.length + 1)
