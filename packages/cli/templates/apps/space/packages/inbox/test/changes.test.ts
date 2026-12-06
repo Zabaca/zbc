@@ -650,3 +650,34 @@ describe('Claude’s door', () => {
     expect(text).not.toContain('must never be told')
   })
 })
+
+describe('what remakes a conversation without changing what a watcher decides from is no change', () => {
+  test('a contact’s Client, a contact’s name and a change of the owner’s addresses move no number; a message still does', async () => {
+    const h = await world(3)
+    h.inbox.settleSummary()
+    const stands = (): number => (h.inbox.changedSince(null, EVERYONE) as Changes).number
+    const before = stands()
+    const contact = (
+      rows<{ contact_id: string }>(h, `SELECT contact_id FROM identity WHERE address = 'p1@example.org'`)[0] as {
+        contact_id: string
+      }
+    ).contact_id
+    // A contact's Client and name are read by stage two of every conversation they are on: those are remade (and marked) and take no number.
+    h.tick(1000)
+    expect(h.inbox.assignClient(contact, 9, 'tessa@northfield.example')).toBeDefined()
+    h.inbox.renameContact(contact, 'Person One', 'tessa@northfield.example')
+    h.inbox.settleSummary()
+    expect(rows(h, `SELECT 1 FROM conversation_summary WHERE changed_no > ${before}`)).toEqual([])
+    expect(stands()).toBe(before)
+    expect((h.inbox.changedSince(before, EVERYONE) as Changes).conversations).toEqual([])
+    // The owner's addresses change (a rule's input): stage two is remade for the conversations of the contacts that held one, and no number moves.
+    h.db.run(`UPDATE summary_meta SET value = '[]' WHERE key = 'inside'`)
+    h.inbox.settleSummary()
+    expect(stands()).toBe(before)
+    // A message is a change as ever.
+    await arrive(h, 10, 1)
+    const after = h.inbox.changedSince(before, EVERYONE) as Changes
+    expect(after.conversations).toHaveLength(1)
+    expect(after.number).toBeGreaterThan(before)
+  })
+})

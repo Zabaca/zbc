@@ -1244,12 +1244,15 @@ export class SummaryKeeper {
         moveOpen(have, -1)
         moveOpen(w.summary, 1)
         const unwatched = have === undefined && unwatchable.has(id)
-        if (!unwatched) change ??= this.nextChange()
+        // Stage two alone (who is on it, whether it is Bulk, where it is placed: a rule that changed, the owner's addresses, a contact's name or Client) changes none of what a watcher decides from (open, unread, drafts,
+        // which way the newest message went, who wrote it, the mailbox): the conversation keeps its number, so a rule that remakes a thousand conversations is not a thousand changes told.
+        const unchanged = level === 'people' && have !== undefined
+        if (!unwatched && !unchanged) change ??= this.nextChange()
         this.sql.exec(
           `INSERT OR REPLACE INTO conversation_summary (${SUMMARY_COLUMNS.join(', ')}, changed_no)
            VALUES (${[...SUMMARY_COLUMNS, 'changed_no'].map((_, n) => `?${n + 1}`).join(', ')})`,
           ...values(w.summary),
-          unwatched ? 0 : change,
+          unwatched ? 0 : unchanged ? have.changedNo : change,
         )
       }
       if (level === 'all') this.writeParties(id, w.parties, keptParties.get(id) ?? [])
