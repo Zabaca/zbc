@@ -107,7 +107,7 @@ The Worker's logs are always on. Traces are an option of the install file, off u
 
 `samplingRate` is the share of requests traced, above 0 and at most 1, and is 1 where left out. With no `tracing` at all the Worker's settings say nothing about traces. To turn them off again, say `"enabled": false` and apply, and do not just delete the key: whether Cloudflare turns traces off for a Worker whose settings no longer mention them is not documented. Cloudflare keeps the traces in the install's own account for seven days and nothing leaves it. A trace is one request, with a span for each call to a Durable Object and for each SQL statement the objects run, and a statement's span says how many rows it read and wrote, which is where the objects' cost is found. Read them in the account's dashboard, under the Worker's Observability.
 
-**What traces keep, which the logs never did.** The spans' attributes are Cloudflare's, and its documentation names no way to leave one out. Weigh this before turning traces on:
+**What traces keep.** The logs keep each request's path and query already; traces keep more. The spans' attributes are Cloudflare's, and its documentation names no way to leave one out. Weigh this before turning traces on:
 
 - A statement's span carries its SQL statement text and its bindings, the values the statement was given: a search's words, an address, the text of a message.
 - **Credentials that pass through a statement as a value are kept too**, for the seven days, readable by anyone in the account with access to Observability:

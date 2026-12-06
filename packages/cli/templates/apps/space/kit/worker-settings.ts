@@ -113,7 +113,7 @@ export function spaceWorkerSettings(install: Install, file: InstallFile): Worker
     // nothing writes no `traces` at all (the settings are then what they were before the option existed); whether Cloudflare turns traces off for a Worker whose new settings lack `traces` is not documented, so an
     // install that turned them on says `enabled: false` to turn them off.
     //
-    // WHAT TRACES KEEP, which the logs never did (Cloudflare's list of the automatic spans' attributes, which names no way to leave one out): a statement's span carries its text and its BINDINGS, the values it was given, so the traces hold a
+    // WHAT TRACES KEEP, beyond the logs' request paths (Cloudflare's list of the automatic spans' attributes, which names no way to leave one out): a statement's span carries its text and its BINDINGS, the values it was given, so the traces hold a
     // search's words, an address and a message's text, AND THE CREDENTIALS THAT PASS THROUGH A STATEMENT AS A VALUE: the Gmail refresh token when a mailbox is connected or reconnected, the calendar's push channel token and the
     // mail server's push token when they are made or renewed, a browser's push keys when it subscribes. A request's span carries its full URL, so a signer's link, a booking's own link, a socket's ticket and the mail server's
     // push address (which holds its token) are kept too, and an outbound call's URL (a Gmail query, calendar ids), and the email handler's from and to. Traces are billed with the logs from one shared allowance, and on a Free
