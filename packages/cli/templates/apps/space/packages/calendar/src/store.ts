@@ -938,7 +938,8 @@ export class CalendarStore {
    */
   agenda(from: number, to: number): CalendarAgenda {
     const accounts = new Map(this.accounts().map((a) => [a.address, a]))
-    const calendars = new Map(this.calendars().filter((c) => c.shown).map((c) => [c.id, c]))
+    const every = this.calendars()
+    const calendars = new Map(every.filter((c) => c.shown).map((c) => [c.id, c]))
     const rows = this.sql
       .exec(
         `SELECT * FROM event WHERE block IS NULL AND ((end_ms > ?1 AND start_ms < ?2) OR (start_ms = end_ms AND start_ms >= ?1 AND start_ms < ?2)) ORDER BY start_ms, end_ms, title`,
@@ -975,12 +976,11 @@ export class CalendarStore {
       from,
       to,
       events: order.map((k) => merged.get(k) as CalendarEvent),
-      accounts: [...accounts.values()].map((a) => ({
-        ...markOf(a),
-        state: this.stateView(a, this.calendars(a.address)),
-        reason: this.reasonFor(a, this.calendars(a.address)),
-        readAt: minRead(this.calendars(a.address)),
-      })),
+      // Each account's calendars are the ones of the read above that are its own, in the order `calendars(address)` gives them (the primary first, then by name), not a read for each of the three things said about it.
+      accounts: [...accounts.values()].map((a) => {
+        const own = every.filter((c) => c.account === a.address)
+        return { ...markOf(a), state: this.stateView(a, own), reason: this.reasonFor(a, own), readAt: minRead(own) }
+      }),
     }
   }
 

@@ -148,28 +148,44 @@ export class CalendarBlocks {
     return this.d.store
   }
 
+  /**
+   * An account's calendars as the store holds them, each account read once for as long as the returned function is used: a run of the plan asks about an account for every block it holds, and a screen's read for each of its
+   * parts, and each ask was a statement of its own.
+   */
+  private calendarsOnce(): (address: string) => CalendarRow[] {
+    const read = new Map<string, CalendarRow[]>()
+    return (address) => {
+      let held = read.get(address)
+      if (held === undefined) {
+        held = this.store.calendars(address)
+        read.set(address, held)
+      }
+      return held
+    }
+  }
+
   /** Whether an account can hold a block now, and the main calendar it goes on; or why not (in the owner's words) and which button cures it. */
-  private holder(a: AccountRow): { target: Target } | { skipped: string; fix: CalendarBlockingAccount['fix'] } {
+  private holder(a: AccountRow, calendarsOf: (address: string) => CalendarRow[]): { target: Target } | { skipped: string; fix: CalendarBlockingAccount['fix'] } {
     if (a.state === 'lapsed') return { skipped: `The sign-in of ${a.address} ended, so no block can be kept on it until it is connected again.`, fix: 'connect-again' }
     if (a.state === 'disconnected') return { skipped: `${a.address} is not connected, so no block can be kept on it.`, fix: 'connect-again' }
     if (a.state === 'needs-calendar') return { skipped: `${a.address} is connected for mail without the calendar permission, so no block can be kept on it. Press Connect calendar and accept it.`, fix: 'connect-calendar' }
     if (!a.events) return { skipped: `${a.address} was connected for reading only, so no block can be kept on it. Press Connect calendar and accept the permission to change events.`, fix: 'connect-calendar' }
-    const main = this.store.calendars(a.address).find((c) => c.primary)
+    const main = calendarsOf(a.address).find((c) => c.primary)
     if (!main || !main.shown) return { skipped: `The main calendar of ${a.address} is hidden, so no block can be kept on it. Show it above.`, fix: null }
     return { target: { account: a, calendar: main } }
   }
 
   /** Whether every account that takes part has had its calendars read once: until then a block that looks like it stands for nothing may stand for a meeting not yet read in, and nothing is removed for that reason. */
-  private complete(accounts: readonly AccountRow[]): boolean {
-    return accounts.every((a) => !a.blocks || a.state !== 'live' || (a.listToken !== null && this.store.calendars(a.address).every((c) => !c.shown || c.syncToken !== null)))
+  private complete(accounts: readonly AccountRow[], calendarsOf: (address: string) => CalendarRow[]): boolean {
+    return accounts.every((a) => !a.blocks || a.state !== 'live' || (a.listToken !== null && calendarsOf(a.address).every((c) => !c.shown || c.syncToken !== null)))
   }
 
   /** The first calendar of an account that takes part whose first read keeps failing, as a name: while one is unread no block is taken down for want of a meeting. Null when every one is read, or is only being read in. */
-  private unread(accounts: readonly AccountRow[]): string | null {
+  private unread(accounts: readonly AccountRow[], calendarsOf: (address: string) => CalendarRow[]): string | null {
     for (const a of accounts) {
       if (!a.blocks || a.state !== 'live') continue
       if (a.listToken === null && a.listProblem !== null) return `the calendars of ${a.address}`
-      const c = this.store.calendars(a.address).find((x) => x.shown && x.syncToken === null && x.problem !== null)
+      const c = calendarsOf(a.address).find((x) => x.shown && x.syncToken === null && x.problem !== null)
       if (c) return `${c.name} (${a.address})`
     }
     return null
@@ -181,14 +197,15 @@ export class CalendarBlocks {
     const now = this.d.now()
     const install = await this.install()
     const accounts = this.store.accounts()
+    const calendarsOf = this.calendarsOnce()
     const ours = this.store.blocksHeld().filter((b) => b.primary && (b.by === null || b.by === install))
-    const unread = s.enabled ? this.unread(accounts) : null
+    const unread = s.enabled ? this.unread(accounts, calendarsOf) : null
     return {
       on: s.enabled,
       kept: this.store.keptBlocks(now, install),
       problem: s.problem ?? (unread === null ? null : `No block is taken down for now: ${unread} has not been read yet, so a block that looks like it stands for nothing may stand for a meeting there.`),
       accounts: accounts.map((a) => {
-        const held = this.holder(a)
+        const held = this.holder(a, calendarsOf)
         if (!('skipped' in held)) return { address: a.address, label: a.label, hue: a.hue, takesPart: a.blocks, skipped: null, fix: null }
         // An account that cannot be written to keeps the blocks it holds when the switch goes off or it is ticked out: they go when it can be.
         const staying = !s.enabled || !a.blocks ? ours.filter((b) => b.account === a.address).length : 0
@@ -236,10 +253,12 @@ export class CalendarBlocks {
     const s = this.store.blocking()
     const accounts = this.store.accounts()
     const takingPart = new Set(accounts.filter((a) => a.blocks).map((a) => a.address))
+    // Each account's calendars are read once for the whole plan, and so is whether it can hold a block: the plan asks both of an account for every block that is held on it.
+    const calendarsOf = this.calendarsOnce()
     const targets = new Map<string, Target>()
     for (const a of accounts) {
       if (!a.blocks) continue
-      const held = this.holder(a)
+      const held = this.holder(a, calendarsOf)
       if ('target' in held) targets.set(a.address, held.target)
     }
     // Every block of this install's that is held on an account's main calendar, by its id: the ones this keeps. A block of another install is never touched, and counts only to say that a meeting is already blocked on a target. One on a calendar that
@@ -253,11 +272,15 @@ export class CalendarBlocks {
       else if (b.by === null || b.by === install) blocks.set(b.eventId, b)
       else elsewhere.add(`${b.meeting}|${b.account}`)
     }
+    const holders = new Map<string, Target | null>()
     const holderOf = (address: string): Target | null => {
+      const known = holders.get(address)
+      if (known !== undefined) return known
       const a = accounts.find((x) => x.address === address)
-      if (!a) return null
-      const held = this.holder(a)
-      return 'target' in held ? held.target : null
+      const held = a ? this.holder(a, calendarsOf) : null
+      const target = held !== null && 'target' in held ? held.target : null
+      holders.set(address, target)
+      return target
     }
 
     // The meetings that make the owner busy, each with every participating account that holds a busy copy: a meeting is blocked where it is not.
@@ -295,13 +318,14 @@ export class CalendarBlocks {
     }
 
     // What stands for nothing: everything when the switch is off or the account is taken out, and, with every account read once, a block of a future meeting that is not there any more (cancelled, declined, marked free, moved, out of a shown calendar).
-    const complete = this.complete(accounts)
+    const complete = this.complete(accounts, calendarsOf)
     for (const b of blocks.values()) {
       if (wanted.has(b.eventId)) continue
-      const target = holderOf(b.account)
-      if (!target) continue
+      // Whether it stands for nothing first: a block of a meeting that has been (the most of what is held) is never taken down, and asking whether its account can be written to is for the ones that will be.
       const unwanted = !s.enabled || !takingPart.has(b.account) || (complete && b.end > now)
-      if (unwanted) steps.push({ kind: 'remove', held: b, target })
+      if (!unwanted) continue
+      const target = holderOf(b.account)
+      if (target) steps.push({ kind: 'remove', held: b, target })
     }
     // What protects the owner's time first, and what Google refused with a decision last, so it cannot fill every batch.
     return steps.sort((x, y) => Number(this.stuck.has(keyOf(x))) - Number(this.stuck.has(keyOf(y))) || rank[x.kind] - rank[y.kind])
