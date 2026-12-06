@@ -73,6 +73,18 @@ describe('the calendar’s schema', () => {
     expect((mem.db.query(`SELECT count(*) AS n FROM blocking`).get() as { n: number }).n).toBe(1)
   })
 
+  test('the agenda’s indexes are made if absent: a run that made them and was cut off before it wrote the version is run again to the end', () => {
+    const mem = memoryDatabase()
+    for (let i = 0; i < 7; i++) mem.sql.exec(CALENDAR_MIGRATIONS[i] as string)
+    mem.sql.exec(`CREATE TABLE "calendar_meta" ("id" TEXT PRIMARY KEY CHECK ("id" = 'version'), "applied" INTEGER NOT NULL)`)
+    mem.sql.exec(`INSERT INTO calendar_meta (id, applied) VALUES ('version', 7)`)
+    // The eighth ran and made both indexes; the version still says seven.
+    mem.sql.exec(CALENDAR_MIGRATIONS[7] as string)
+    expect(migrate(mem.sql)).toBe(8)
+    const indexes = (mem.db.query(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('event_short_idx', 'event_long_idx') ORDER BY name`).all() as { name: string }[]).map((i) => i.name)
+    expect(indexes).toEqual(['event_long_idx', 'event_short_idx'])
+  })
+
   test('a store a newer build migrated is refused, loudly', () => {
     const mem = memoryDatabase()
     migrate(mem.sql)

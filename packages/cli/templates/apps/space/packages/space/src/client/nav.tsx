@@ -266,10 +266,39 @@ export function TreeBody({ nav, view, onList, go, then }: { nav: InboxNav; view:
   )
 }
 
-/** Settings, and under it the lines the inbox says there. Drawn at the foot of the rail and of the sheet. */
-export function SettingsFoot({ nav, now, active, go, then }: { nav: Loaded<InboxNav>; now: number; active: boolean; go: Go; then?: () => void }) {
+/**
+ * The time now, drawn again each minute while the page is on view and when it is shown again: for the words that count from a time the page holds ("last push 5m ago"), which nothing else redraws now that the page reads
+ * nothing while it is idle. No read: only the foot is drawn again.
+ */
+export function useMinute(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null
+    const stop = () => {
+      if (timer !== null) clearInterval(timer)
+      timer = null
+    }
+    const start = () => {
+      stop()
+      if (document.visibilityState !== 'visible') return
+      setNow(Date.now())
+      timer = setInterval(() => setNow(Date.now()), 60_000)
+    }
+    start()
+    document.addEventListener('visibilitychange', start)
+    return () => {
+      document.removeEventListener('visibilitychange', start)
+      stop()
+    }
+  }, [])
+  return now
+}
+
+/** Settings, and under it the lines the inbox says there. Drawn at the foot of the rail and of the sheet. `now` is for a test; the page draws from the minute's clock. */
+export function SettingsFoot({ nav, now, active, go, then }: { nav: Loaded<InboxNav>; now?: number; active: boolean; go: Go; then?: () => void }) {
   const calendar = useContext(CalendarContext)
-  const lines = [...(nav.kind === 'value' ? statusLines(nav.value, now) : []), ...(calendar.kind === 'value' ? calendarLines(calendar.value) : [])]
+  const minute = useMinute()
+  const lines = [...(nav.kind === 'value' ? statusLines(nav.value, now ?? minute) : []), ...(calendar.kind === 'value' ? calendarLines(calendar.value) : [])]
   return (
     <div className="t-foot" data-testid="settings-foot">
       <a href="/settings" className={`t-item gear${active ? ' on' : ''}`} aria-current={active ? 'page' : undefined} data-testid="settings-link" onClick={(e) => follow(e, '/settings', go, then)}>
@@ -415,7 +444,7 @@ export function ViewsSheet({ view, go }: { view: ListView; go: Go }): ReactNode 
       {(close) => (
         <>
           {nav.kind === 'value' ? <TreeBody nav={nav.value} view={view} onList go={go} then={close} /> : <p className="t-note sub">{nav.kind === 'said' ? 'The inbox’s views could not be read just now.' : 'Loading the views'}</p>}
-          <SettingsFoot nav={nav} now={Date.now()} active={false} go={go} then={close} />
+          <SettingsFoot nav={nav} active={false} go={go} then={close} />
         </>
       )}
     </Sheet>

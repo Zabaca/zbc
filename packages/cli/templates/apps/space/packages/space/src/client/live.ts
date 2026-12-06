@@ -228,6 +228,8 @@ export class LiveShell {
   private net: unknown = null
   private netMs = 0
   private awayAt: number | null = null
+  /** The net fell due while the tab was out of sight and so read nothing: a return, of any length, makes the catch-up it owes. */
+  private overdue = false
   private running = false
 
   constructor(
@@ -271,7 +273,7 @@ export class LiveShell {
     this.awayAt = null
     this.hub.shown()
     // `reconnecting`: the connection is being opened again and its coming back is the catch-up. `connecting`: the page has only just opened.
-    if (away >= AWAY_MS || this.status === 'off') this.catchUp()
+    if (away >= AWAY_MS || this.status === 'off' || this.overdue) this.catchUp()
     this.link.wake()
   }
 
@@ -283,6 +285,7 @@ export class LiveShell {
   }
 
   private catchUp(): void {
+    this.overdue = false
     this.hub.everything()
     this.arm(true)
   }
@@ -300,7 +303,8 @@ export class LiveShell {
     this.netMs = ms
     this.net = this.d.setTimer(() => {
       this.net = null
-      if (!this.d.hidden()) this.hub.everything()
+      if (this.d.hidden()) this.overdue = true
+      else this.hub.everything()
       this.arm(true)
     }, ms)
   }

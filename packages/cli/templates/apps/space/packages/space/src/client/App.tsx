@@ -183,7 +183,7 @@ export function Space({ me, pathname, search = '', go }: { me: Me; pathname: str
         <span className="grow" />
         {/* Settings at the foot, with the lines the inbox says there (Gmail's last push, each mailbox's last mail). A phone shows the gear alone, in the strip. */}
         <div className="rail-foot">
-          <SettingsFoot nav={nav} now={Date.now()} active={settings} go={go} />
+          <SettingsFoot nav={nav} active={settings} go={go} />
         </div>
         <a
           href={SETTINGS_PATH}

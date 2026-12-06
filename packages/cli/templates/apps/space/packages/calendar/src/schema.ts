@@ -246,8 +246,8 @@ export const CALENDAR_MIGRATIONS: readonly CalendarMigration[] = [
   // cost every future event, and the busy blocks the calendar keeps (never drawn) among them. Two partial indexes of the events that are drawn (`block IS NULL`), by start: the short ones, found within `SHORT_EVENT_MS` before the window,
   // and the long ones, which are few. Indexes only: no row changes, and an older build ignores them (but it refuses a store marked as at this version: see `migrate`, so the way back is a forward build, not an older one).
   `
-  CREATE INDEX "event_short_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" <= ${SHORT_EVENT_MS};
-  CREATE INDEX "event_long_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" > ${SHORT_EVENT_MS};
+  CREATE INDEX IF NOT EXISTS "event_short_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" <= ${SHORT_EVENT_MS};
+  CREATE INDEX IF NOT EXISTS "event_long_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" > ${SHORT_EVENT_MS};
   `,
 ]
 

@@ -6,9 +6,12 @@
 // not a simulation of the page's other code. The DOM is registered for this file only (as live-screens.test.tsx does).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import type { LivePart } from '@space/workspace'
+import type { LivePart, MeetCall, MeetLiveCall } from '@space/workspace'
 import { northfield } from '../../workspace/test/helpers'
 import { meOf } from '../src/app'
+import { standInForms, standInInbox, standInMeet } from '../src/stand-ins'
+import { today } from '../src/today'
+import { OWNER_SIGNED_IN } from './signed-in'
 
 const ME = meOf({ address: 'tessa@northfield.example', name: 'Tessa' }, northfield())
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -34,11 +37,14 @@ interface Pending {
 const pending = new Map<number, Pending>()
 let elapsed = 0
 let ids = 0
+/** The moment the page's clock reads when the test begins: the real one unless a test says (`open`'s `at`). */
+let base = 0
 
 function installClock(): void {
   elapsed = 0
+  base = real.now()
   pending.clear()
-  Date.now = () => real.now() + elapsed
+  Date.now = () => base + elapsed
   const set = (every: boolean) => (fn: () => void, ms = 0, ...args: unknown[]) => {
     if (ms < 1000) return (every ? real.setInterval : real.setTimeout)(fn as never, ms, ...args)
     const id = -++ids
@@ -138,11 +144,19 @@ afterEach(async () => {
   ;(globalThis as { WebSocket?: unknown }).WebSocket = real.WebSocket
 })
 
-/** The shell on `pathname`, every read it makes answered with a refusal (what each screen does with the answer is its own test) and counted by path. */
-async function open(pathname = '/calendar') {
+/**
+ * The shell on `pathname`, every read it makes answered with a refusal (what each screen does with the answer is its own test) and counted by path. `at` is the moment the page's clock starts at; `todays` is what the Worker
+ * answers `/api/today` with (the real `today()` over stand-ins: see `todayOf`), where a test is about Today.
+ */
+async function open(pathname = '/calendar', o: { at?: number; todays?: () => Promise<unknown> } = {}) {
+  if (o.at !== undefined) base = o.at
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'https://space.northfield.example')
     reads.push(url.pathname)
+    if (url.pathname === '/api/today' && o.todays) {
+      const answer = await o.todays()
+      return answer === null ? Response.json({ error: 'down' }, { status: 503 }) : Response.json(answer)
+    }
     return Response.json({ error: 'not here' }, { status: 503 })
   }) as typeof fetch
   const react = await import('react')
@@ -405,5 +419,182 @@ describe('a page brought back to the foreground', () => {
     expect(caught['/api/inbox/navigation']).toBe(1)
     expect(caught['/api/calendar/agenda']).toBe(1)
     expect(sockets()).toHaveLength(1)
+  })
+})
+
+// ── what Today says by the clock ─────────────────────────────────────────────────────────────────────────────────────
+
+const meeting = (title: string, startsAt: number): MeetCall => ({
+  name: title.replace(/\W/g, '').toLowerCase().padEnd(20, '0').slice(0, 20),
+  link: `https://space.northfield.example/r/${title.replace(/\W/g, '').toLowerCase().padEnd(20, '0').slice(0, 20)}`,
+  kind: 'meeting',
+  title,
+  madeBy: { name: 'Tessa', mine: true },
+  madeAt: startsAt - 24 * 60 * MIN,
+  conversationId: null,
+  home: 'corin@client.example',
+  startsAt,
+  invitees: [{ name: 'Corin Pike', address: 'corin@client.example' }],
+  present: 0,
+  people: 0,
+  messages: 0,
+  endedAt: null,
+  openedAt: null,
+})
+
+/** What the Worker answers `/api/today` with at the page's own clock: the real `today()` over stand-in apps, as production-shaped as the answer gets. `calls` are the live calls it draws "made 18 minutes ago" for. */
+const todayOf = (meetings: MeetCall[], calls: (now: number) => MeetLiveCall[] = () => []) => async () =>
+  today({
+    apps: { inbox: standInInbox([], []), forms: standInForms([]), meet: standInMeet({ direct: [], channels: [] }, { callsHeld: meetings, calls: calls(Date.now()), now: () => Date.now() }) },
+    install: northfield(),
+    signedIn: OWNER_SIGNED_IN,
+    self: ['tessa@northfield.example'],
+    answerWithinMs: 50,
+  now: () => Date.now(),
+  })
+
+// 2 November 2026 in Los Angeles, on standard time (UTC-8): 13:30 is 21:30 UTC.
+const LA = (h: number, m = 0, day = 2) => Date.UTC(2026, 10, day, h + 8, m, 0)
+const mine = (path: string) => reads.filter((r) => r === path).length
+const text = () => document.body.textContent ?? ''
+
+describe('Today, which the clock changes and nothing tells the page', () => {
+  test('the 14:00 case: a meeting at 14:00 is under Later today at 13:30, the page reads nothing for the half hour before it, and reads once just after, when it is no longer there', async () => {
+    const p = await open('/today', { at: LA(13, 30), todays: todayOf([meeting('Kickoff with Corin', LA(14)), meeting('Review at four', LA(16))]) })
+    expect(mine('/api/today')).toBe(1)
+    expect(text()).toContain('Kickoff with Corin')
+    await p.advance(29 * MIN)
+    expect(mine('/api/today')).toBe(1)
+    await p.advance(2 * MIN)
+    expect(mine('/api/today')).toBe(2)
+    expect(text()).not.toContain('Kickoff with Corin')
+    expect(text()).toContain('Review at four')
+    // The next one is at 16:00: nothing more is asked before the hourly net (14:30) falls due.
+    await p.advance(20 * MIN)
+    expect(mine('/api/today')).toBe(2)
+  })
+
+  test('midnight: a meeting tomorrow is drawn as today’s once the company’s day turns, by one read just after it', async () => {
+    const p = await open('/today', { at: LA(23, 50), todays: todayOf([meeting('Early breakfast', LA(9, 0, 3))]) })
+    expect(mine('/api/today')).toBe(1)
+    await p.advance(9 * MIN)
+    expect(mine('/api/today')).toBe(1)
+    await p.advance(2 * MIN)
+    expect(mine('/api/today')).toBe(2)
+    // Read at 00:01 on the 3rd, it is later today: it is in the later-today group, not the tomorrow one.
+    const html = document.querySelector('[data-testid="today"]')?.innerHTML ?? ''
+    expect(html).toContain('Early breakfast')
+    expect(html.indexOf('Later today')).toBeGreaterThanOrEqual(0)
+    expect(html.indexOf('Later today')).toBeLessThan(html.indexOf('Early breakfast'))
+    expect(html.indexOf('Tomorrow') === -1 || html.indexOf('Tomorrow') > html.indexOf('Early breakfast') || !html.includes('Tomorrow')).toBe(true)
+  })
+
+  test('a tab out of sight reads nothing for a boundary, and one read when it is shown again past it, not a second for the same return', async () => {
+    const p = await open('/today', { at: LA(13, 59, 2), todays: todayOf([meeting('Kickoff with Corin', LA(14))]) })
+    const mark = reads.length
+    await p.hide()
+    // A minute only: the shell does not catch up for so short an absence, and the boundary falls inside it.
+    await p.advance(2 * MIN)
+    expect(p.since(mark)).toEqual([])
+    await p.show()
+    await p.settle()
+    expect(p.tally(p.since(mark))['/api/today']).toBe(1)
+    expect(text()).not.toContain('Kickoff with Corin')
+  })
+
+  test('away long enough that the shell catches up: the shell’s read is the only one', async () => {
+    const p = await open('/today', { at: LA(13, 30), todays: todayOf([meeting('Kickoff with Corin', LA(14))]) })
+    const mark = reads.length
+    await p.hide()
+    await p.advance(40 * MIN)
+    expect(p.since(mark)).toEqual([])
+    await p.show()
+    await p.settle()
+    await p.settle()
+    expect(p.tally(p.since(mark))['/api/today']).toBe(1)
+    expect(text()).not.toContain('Kickoff with Corin')
+  })
+
+  test('a tab shown again before any boundary reads nothing', async () => {
+    const p = await open('/today', { at: LA(13, 30), todays: todayOf([meeting('Review at four', LA(16))]) })
+    const mark = reads.length
+    await p.hide()
+    await p.advance(2 * MIN)
+    await p.show()
+    await p.settle()
+    expect(p.since(mark)).toEqual([])
+  })
+
+  test('half an hour idle with no boundary in it: nothing is read, and the words that count from the answer move on by themselves', async () => {
+    const p = await open('/today', {
+      at: LA(13, 0),
+      todays: todayOf([meeting('Review at four', LA(16))], (now) => [{ name: 'k7m2qx9frtn4w6hbc8jd', startedAt: now - 18 * MIN, present: 2, why: 'started' }]),
+    })
+    expect(text()).toContain('made 18 minutes ago')
+    const mark = reads.length
+    await p.advance(30 * MIN)
+    expect(p.since(mark)).toEqual([])
+    expect(text()).toContain('made 48 minutes ago')
+  })
+
+  test('a read for a boundary that fails is tried again by the ten-minute net, not in a loop', async () => {
+    let up = true
+    const answer = todayOf([meeting('Kickoff with Corin', LA(14))])
+    const p = await open('/today', { at: LA(13, 59), todays: async () => (up ? answer() : null) })
+    up = false
+    await p.advance(2 * MIN)
+    expect(mine('/api/today')).toBe(2)
+    await p.advance(9 * MIN)
+    expect(mine('/api/today')).toBe(2)
+    await p.advance(2 * MIN)
+    expect(mine('/api/today')).toBe(3)
+  })
+
+  test('the foot of the menu draws its "last push" words again each minute from the time it holds, with no read, and not while the tab is out of sight', async () => {
+    const react = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { SettingsFoot } = await import('../src/client/nav')
+    const nav = { kind: 'value', value: { gmailAccounts: [{ id: 'gm-northfield', name: 'northfield', address: 'tessa@northfield.example', count: 3, unread: 0, connected: true, state: 'live', lastPushAt: Date.now() - 3 * MIN, reason: null }], mailboxes: [] } } as never
+    document.body.innerHTML = '<div id="root"></div>'
+    const root = createRoot(document.getElementById('root') as HTMLElement)
+    unmount = () => act(async () => root.unmount())
+    act = react.act
+    reads = []
+    await act(async () => {
+      root.render(react.createElement(SettingsFoot, { nav, active: false, go: () => undefined }))
+      await sleep(20)
+    })
+    expect(text()).toContain('last push 3 min ago')
+    const p = page()
+    await p.advance(5 * MIN)
+    expect(text()).toContain('last push 8 min ago')
+    expect(reads).toEqual([])
+    await p.hide()
+    await p.advance(10 * MIN)
+    expect(text()).toContain('last push 8 min ago')
+    await p.show()
+    expect(text()).toContain('last push 18 min ago')
+    expect(reads).toEqual([])
+  })
+})
+
+describe('the net, when it fell due while the tab was out of sight', () => {
+  test('a return of any length makes the catch-up the net owed: here after three minutes away, where nothing else would', async () => {
+    const p = await open()
+    await p.advance(58 * MIN)
+    await p.hide()
+    await p.advance(3 * MIN)
+    const mark = reads.length
+    expect(p.since(mark)).toEqual([])
+    await p.show()
+    const caught = p.tally(p.since(mark))
+    expect(caught['/api/inbox/navigation']).toBe(1)
+    expect(caught['/api/calendar/agenda']).toBe(1)
+    // Once: another return with nothing missed is not another.
+    const after = reads.length
+    await p.hide()
+    await p.advance(MIN)
+    await p.show()
+    expect(p.since(after)).toEqual([])
   })
 })
