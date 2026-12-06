@@ -148,6 +148,8 @@ export function meOf(who: Who, install: Install): Me {
     owner: { name: install.owner().name, address: install.owner().address },
     // Every switch and whether it is on: the page draws only what the install has (no call button, no phone, no Gmail connection where those are off).
     switches: install.switches(),
+    // Whether email can be sent at all (Gmail, the install's own mail server, or a business mailbox it declares): where the page names the ways to write to someone, email is named only then.
+    mail: install.has('gmail') || install.has('hostedMailboxes') || install.businesses().some((b) => b.mailboxes.length > 0),
     tabs: install.tabs().map(({ id, label, path, ownSignIn }) => ({ id, label, path, ...(ownSignIn ? { ownSignIn: true as const } : {}) })),
     home: HOME_TAB,
     // Call links are made on the space's own address (a call link is space.northfield.example/r/<name>, a path that needs no sign-in), so the page makes and recognises them on it (client/day.ts, ChatMessage.tsx).

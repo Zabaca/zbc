@@ -54,6 +54,15 @@ describe('after the answer', () => {
     expect(after.phase).toBe('writing')
   })
 
+  test('an install without Gmail does not name it where a send is in doubt: the same warning, with the same way on', () => {
+    const after = settle(begin(written()), outcomes.sending!, 'email', mint, undefined, false)
+    expect(after.notice).toEqual({ tone: 'warn', text: 'Nothing came back to say whether this went out. Check Sent before writing it again.' })
+    expect(after.phase).toBe('writing')
+    const again = settle(begin(written()), { result: 'repeated', earlier: 'sending' }, 'email', mint, undefined, false).notice
+    expect(again).toEqual({ tone: 'warn', text: 'That was already sent once, and nothing came back to say whether it went out. Check Sent. Nothing new went out.' })
+    for (const n of [after.notice, again]) expect(n?.text).not.toMatch(/gmail/i)
+  })
+
   test('a repeat shows what happened the first time, and sends nothing', () => {
     expect(settle(begin(written()), { result: 'repeated', earlier: 'sent' }, 'email', mint).notice?.text).toBe('That was already sent the first time. Nothing new went out.')
     expect(settle(begin(written()), { result: 'repeated', earlier: 'sending' }, 'email', mint).notice?.text).toContain('Gmail did not say whether it went out')

@@ -6,9 +6,11 @@
 //             with no chat is told to start one in Telegram, not offered a box that cannot send.
 //   Text      a text chat the inbox holds: their conversation opens on it. The inbox cannot send a text, so the line says the message goes from the phone.
 //
-// `ways` is pure and the view draws from literal state, so the tests check both without a browser. `NewInboxMessagePane` reads the people and, for the one picked, their conversation.
+// Only the ways the install has are named or offered: `Channels` (from the page's `Me`: `mail`, `switches.telegram`, `switches.texts`) says which, and an install with email alone says nothing of Telegram or texts, as one with
+// Telegram alone says nothing of email. `ways` is pure and the view draws from literal state, so the tests check both without a browser. `NewInboxMessagePane` reads the people and, for the one picked, their conversation.
 import { type MouseEvent, useEffect, useMemo, useState } from 'react'
 import type { ConversationAnswer } from '../conversation'
+import type { Me } from '../me'
 import type { PeopleAnswer, PeopleEntry } from '../people'
 import { read } from './api'
 import { Glyph } from './icons'
@@ -22,6 +24,32 @@ export const NEW_MESSAGE = 'new-message'
 
 /** The query a conversation opened from here carries: the thread its reply box starts on. */
 export const START_THREAD = 'thread'
+
+/** The ways of writing to someone this install has: email where it can send any, Telegram and texts where their switches are on. */
+export interface Channels {
+  email: boolean
+  telegram: boolean
+  texts: boolean
+}
+
+/** Every way, as the bundled install has them. */
+export const ALL_CHANNELS: Channels = { email: true, telegram: true, texts: true }
+
+/** A page served by a Worker from before `mail` existed has no such field: it reads as email available, as it always was. */
+export const channelsOf = (me: Me): Channels => ({ email: me.mail !== false, telegram: me.switches.telegram, texts: me.switches.texts })
+
+/** The ways named as a list: "email, Telegram or a text", "email or Telegram", "email". Empty when there are none. */
+export function waysNamed(c: Channels): string {
+  const names = [c.email && 'email', c.telegram && 'Telegram', c.texts && 'a text'].filter((n): n is string => Boolean(n))
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+}
+
+/** What the Inbox's New message button says it is for: "Write to anyone, by email, Telegram or a text" on the full install. */
+export const buttonTitle = (c: Channels): string => `Write to anyone, by ${waysNamed(c)}`
+
+/** The line under the screen's title: a choice of how only where there is more than one way. */
+export const chooseLine = (c: Channels): string =>
+  [c.email, c.telegram, c.texts].filter(Boolean).length > 1 ? `Choose who it is to, then how: ${waysNamed(c)}.` : 'Choose who it is to.'
 
 export type Way =
   | { kind: 'email'; address: string }
@@ -41,19 +69,21 @@ export function pathOf(way: Way, conversationKey: string | null): string {
 }
 
 /**
- * The ways a message can reach this person from the Inbox, email first, then Telegram, then texts. `answer` is their conversation, null when nothing has been said with them by
+ * The ways a message can reach this person from the Inbox, email first, then Telegram, then texts, those the install has. `answer` is their conversation, null when nothing has been said with them by
  * email (there are then no chats to offer).
  */
-export function ways(entry: PeopleEntry, answer: ConversationAnswer | null): { ways: Way[]; none: NoWay[] } {
-  const out: Way[] = entry.addresses.map((address) => ({ kind: 'email', address }))
+export function ways(entry: PeopleEntry, answer: ConversationAnswer | null, channels: Channels = ALL_CHANNELS): { ways: Way[]; none: NoWay[] } {
+  const out: Way[] = channels.email ? entry.addresses.map((address) => ({ kind: 'email', address })) : []
   const none: NoWay[] = []
   const threads = answer?.threads ?? []
-  const telegram = threads.filter((t) => t.kind === 'telegram' && t.canReply && t.telegramChat !== 'channel' && !t.bulk)
-  for (const t of telegram) out.push({ kind: 'telegram', thread: t.conversationId, label: t.telegramChat === 'group' ? `Telegram group${t.subject ? `: ${t.subject}` : ''}` : 'Telegram' })
-  if (telegram.length === 0)
-    none.push({ kind: 'telegram', why: `No Telegram chat with ${entry.name} yet. Start one in Telegram: it appears here once it does, and you can write in it from the space.` })
+  if (channels.telegram) {
+    const telegram = threads.filter((t) => t.kind === 'telegram' && t.canReply && t.telegramChat !== 'channel' && !t.bulk)
+    for (const t of telegram) out.push({ kind: 'telegram', thread: t.conversationId, label: t.telegramChat === 'group' ? `Telegram group${t.subject ? `: ${t.subject}` : ''}` : 'Telegram' })
+    if (telegram.length === 0)
+      none.push({ kind: 'telegram', why: `No Telegram chat with ${entry.name} yet. Start one in Telegram: it appears here once it does, and you can write in it from the space.` })
+  }
   // A chat in the texts mailbox, or a text filed by hand: both are the person's number, and both are sent from the phone.
-  for (const t of threads) if ((t.textChat === true || t.kind === 'sms') && !t.bulk) out.push({ kind: 'text', thread: t.conversationId, label: 'Text' })
+  if (channels.texts) for (const t of threads) if ((t.textChat === true || t.kind === 'sms') && !t.bulk) out.push({ kind: 'text', thread: t.conversationId, label: 'Text' })
   return { ways: out, none }
 }
 
@@ -65,9 +95,17 @@ export function matching(people: PeopleAnswer | null, q: string): PeopleEntry[] 
   return found.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** What the space lacks for someone with no way: "email address and no chat" where the install has both, the one it has otherwise. */
+const noWayWords = (c: Channels): string => {
+  const chat = c.telegram || c.texts
+  return c.email && chat ? 'email address and no chat' : c.email ? 'email address' : 'chat'
+}
+
 const WAY_GLYPH = { email: 'mail', telegram: 'chat', text: 'phone' } as const
 
 export interface ViewProps {
+  /** The ways the install has: what the screen names and offers. */
+  channels: Channels
   q: string
   onQ(q: string): void
   people: readonly PeopleEntry[]
@@ -88,7 +126,7 @@ export interface ViewProps {
 
 export function NewInboxMessageView(p: ViewProps) {
   const typed = addressOf(p.q)
-  const typedIsNew = typed !== null && !p.people.some((e) => e.addresses.includes(typed))
+  const typedIsNew = p.channels.email && typed !== null && !p.people.some((e) => e.addresses.includes(typed))
   return (
     <div className="newmail" data-testid="new-message">
       <a className="back" href={INBOX} onClick={p.onBack} data-testid="back">
@@ -98,7 +136,7 @@ export function NewInboxMessageView(p: ViewProps) {
       <div className="d-head e-head">
         <div className="grow">
           <h2 data-testid="new-message-title">New message</h2>
-          <div className="sub">Choose who it is to, then how: email, Telegram or a text.</div>
+          <div className="sub">{chooseLine(p.channels)}</div>
         </div>
       </div>
       <div className="newmail-body">
@@ -106,7 +144,7 @@ export function NewInboxMessageView(p: ViewProps) {
           <>
             <label className="nm-field">
               <span className="nm-label">To</span>
-              <input type="text" autoComplete="off" autoFocus value={p.q} placeholder="A name or an email address" onChange={(e) => p.onQ(e.target.value)} aria-label="To" data-testid="nm-search" />
+              <input type="text" autoComplete="off" autoFocus value={p.q} placeholder={p.channels.email ? 'A name or an email address' : 'A name'} onChange={(e) => p.onQ(e.target.value)} aria-label="To" data-testid="nm-search" />
             </label>
             {p.peopleProblem !== null && (
               <p className="sub nm-known" data-testid="nm-people-problem">
@@ -122,7 +160,9 @@ export function NewInboxMessageView(p: ViewProps) {
             {p.people.length === 0 ? (
               !typedIsNew && (
                 <p className="sub nm-known" data-testid="nm-none">
-                  {p.q.trim() === '' ? 'No one yet. Type an email address to write to someone new.' : 'No one by that name. Type their email address to write to them.'}
+                  {p.q.trim() === ''
+                    ? `No one yet.${p.channels.email ? ' Type an email address to write to someone new.' : ''}`
+                    : `No one by that name.${p.channels.email ? ' Type their email address to write to them.' : ''}`}
                 </p>
               )
             ) : (
@@ -157,7 +197,7 @@ export function NewInboxMessageView(p: ViewProps) {
               <>
                 {p.reach.ways.length === 0 ? (
                   <p className="sub nm-known" data-testid="nm-no-way">
-                    There is no way to write to {p.picked.name} from here yet: the space has no email address and no chat for them.
+                    There is no way to write to {p.picked.name} from here yet: the space has no {noWayWords(p.channels)} for them.
                   </p>
                 ) : (
                   <ul className="nm-ways" data-testid="nm-ways">
@@ -192,10 +232,11 @@ export function NewInboxMessageView(p: ViewProps) {
 }
 
 export interface PaneProps {
+  channels?: Channels
   go(path: string): void
 }
 
-export function NewInboxMessagePane({ go }: PaneProps) {
+export function NewInboxMessagePane({ go, channels = ALL_CHANNELS }: PaneProps) {
   const people = useJson<PeopleAnswer>('/api/people')
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<PeopleEntry | null>(null)
@@ -213,17 +254,18 @@ export function NewInboxMessagePane({ go }: PaneProps) {
       setAnswer(
         r.ok
           ? { key: picked.key, answer: r.value, problem: null }
-          : { key: picked.key, answer: null, problem: `Their conversation could not be read just now, so only email is offered.${r.message ? ` ${r.message}` : ''}` },
+          : { key: picked.key, answer: null, problem: `Their conversation could not be read just now${channels.email ? ', so only email is offered' : ''}.${r.message ? ` ${r.message}` : ''}` },
       )
     })
     return () => ctl.abort()
-  }, [picked])
+  }, [picked, channels.email])
 
   const shown = useMemo(() => matching(people.value, q), [people.value, q])
-  const reach = picked !== null && answer !== null && answer.key === picked.key ? ways(picked, answer.answer) : null
-  const problem = people.problem !== null && people.value === null ? 'The people list could not be read just now. You can still type an email address.' : null
+  const reach = picked !== null && answer !== null && answer.key === picked.key ? ways(picked, answer.answer, channels) : null
+  const problem = people.problem !== null && people.value === null ? `The people list could not be read just now.${channels.email ? ' You can still type an email address.' : ''}` : null
   return (
     <NewInboxMessageView
+      channels={channels}
       q={q}
       onQ={setQ}
       people={shown}

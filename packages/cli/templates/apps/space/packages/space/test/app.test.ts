@@ -112,6 +112,8 @@ describe("Northfield's space", () => {
       owner: { name: 'Tessa', address: 'tessa@northfield.example' },
       // Every switch is on in Northfield's install, so the page draws every part, as it always did.
       switches: { gmail: true, hostedMailboxes: true, clientDirectory: true, claudeScript: true, assistant: true, phone: true, manyClients: true, calls: true, telegram: true, texts: true, leads: true },
+      // Email can be sent (Gmail, the mail server and business mailboxes), so the Inbox's New message names it.
+      mail: true,
       tabs: [
         { id: 'today', label: 'Today', path: '/today' },
         { id: 'inbox', label: 'Inbox', path: '/inbox' },

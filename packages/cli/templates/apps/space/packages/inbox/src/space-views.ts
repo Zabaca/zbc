@@ -431,7 +431,7 @@ export function createSpaceViews(deps: SpaceDeps, asOwner: AsOwner, asPerson: As
   // ── Mailboxes, the spam check, Gmail ────────────────────────────────────
 
   async function readMailboxes(scope: MailScope): Promise<InboxMailboxes> {
-    const [gmail, business, telegram, jmap, texts, leftOut, usage] = await Promise.all([
+    const [gmail, business, telegram, jmap, texts, leftOut, usage, automatic] = await Promise.all([
       store.call('mailboxStatuses'),
       store.call('cloudflareMailboxes'),
       store.call('telegramMailboxes'),
@@ -439,6 +439,7 @@ export function createSpaceViews(deps: SpaceDeps, asOwner: AsOwner, asPerson: As
       store.call('textsMailboxes'),
       store.call('textsLeftOutList'),
       store.call('assistantUsage', null, null),
+      store.call('automaticBusinessSender', scope),
     ])
     const mine = <T extends { id: string }>(list: readonly T[]): T[] => list.filter((m) => canSee(scope, m.id))
     const myTelegram = mine(telegram)[0]
@@ -450,6 +451,8 @@ export function createSpaceViews(deps: SpaceDeps, asOwner: AsOwner, asPerson: As
       // The texts card, only where the install has the switch on. The chats left out are the owner's, listed with the mailbox that is theirs.
       ...(deps.install.has('texts') && { texts: myTexts ? textsOf(myTexts, leftOut) : null }),
       jmap: mine(jmap).map(jmapOf),
+      automaticFrom:
+        automatic === null ? null : { name: automatic.name || automatic.address, address: automatic.address },
       assistantKey: usage.ok && usage.value.keyConfigured,
       capabilities: [...INBOX_CAPABILITIES],
     }

@@ -159,12 +159,12 @@ export const begin = (c: Compose): Compose => (canSend(c) ? { ...c, phase: 'send
 const WHERE: Record<Way, string> = { email: 'Check Sent in your mail', chat: 'Check the conversation' }
 
 /**
- * The words of an outcome, and whether the compose is finished with its message (`next`) or has it back to send again (`again`) or can do neither (`stuck`). `via` says the message goes on Telegram or as a text, where
+ * The words of an outcome, and whether the compose is finished with its message (`next`) or has it back to send again (`again`) or can do neither (`stuck`). `gmail` is whether the install has Gmail, which only the words of a send that is not known to have gone follow (an install without it does not name Gmail). `via` says the message goes on Telegram or as a text, where
  * `sending` is not a doubt but the ordinary answer: the inbox has claimed the message and the bridge sends it within seconds, so the page says so and the conversation shows it when Telegram or the phone has it.
  */
 export type Bridged = 'telegram' | 'text'
 
-export function describe(outcome: WriteOutcome, what: Way, via?: Bridged): { notice: Notice; then: 'next' | 'again' | 'stuck' } {
+export function describe(outcome: WriteOutcome, what: Way, via?: Bridged, gmail = true): { notice: Notice; then: 'next' | 'again' | 'stuck' } {
   const telegram = via === 'telegram'
   const text = via === 'text'
   switch (outcome.result) {
@@ -175,7 +175,9 @@ export function describe(outcome: WriteOutcome, what: Way, via?: Bridged): { not
           ? { notice: { tone: 'ok', text: 'Sending as a text. It shows in the conversation when your phone has it.' }, then: 'next' }
           : telegram
             ? { notice: { tone: 'ok', text: 'Sending on Telegram. It shows in the conversation when Telegram has it.' }, then: 'next' }
-            : { notice: { tone: 'warn', text: 'Gmail did not say whether this went out. Check Sent in your mail before writing it again.' }, then: 'next' }
+            : gmail
+              ? { notice: { tone: 'warn', text: 'Gmail did not say whether this went out. Check Sent in your mail before writing it again.' }, then: 'next' }
+              : { notice: { tone: 'warn', text: 'Nothing came back to say whether this went out. Check Sent before writing it again.' }, then: 'next' }
     case 'repeated':
       return {
         notice:
@@ -186,7 +188,9 @@ export function describe(outcome: WriteOutcome, what: Way, via?: Bridged): { not
                 ? { tone: 'warn', text: 'That is already on its way as a text. Nothing new went out.' }
                 : telegram
                   ? { tone: 'warn', text: 'That is already on its way to Telegram. Nothing new went out.' }
-                  : { tone: 'warn', text: 'That was already sent once, and Gmail did not say whether it went out. Check Sent in your mail. Nothing new went out.' }
+                  : gmail
+                    ? { tone: 'warn', text: 'That was already sent once, and Gmail did not say whether it went out. Check Sent in your mail. Nothing new went out.' }
+                    : { tone: 'warn', text: 'That was already sent once, and nothing came back to say whether it went out. Check Sent. Nothing new went out.' }
               : { tone: 'warn', text: 'That is still being sent. Nothing new went out.' },
         then: 'next',
       }
@@ -207,8 +211,8 @@ export function describe(outcome: WriteOutcome, what: Way, via?: Bridged): { not
  * The compose after the answer. A message that went (or that the app says went before) is finished: a new compose with a new key, carrying the
  * notice. A refusal or a failure gives the message back, key and text unchanged. An unknown outcome leaves it as it was, with no way to send.
  */
-export function settle(c: Compose, outcome: WriteOutcome, what: Way, mint: () => string = mintKey, via?: Bridged): Compose {
-  const { notice, then } = describe(outcome, what, via)
+export function settle(c: Compose, outcome: WriteOutcome, what: Way, mint: () => string = mintKey, via?: Bridged, gmail = true): Compose {
+  const { notice, then } = describe(outcome, what, via, gmail)
   if (then === 'next') return newCompose(mint, notice)
   if (then === 'again') return { ...c, phase: 'writing', notice }
   return { ...c, phase: 'unknown', notice }

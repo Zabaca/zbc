@@ -28,6 +28,11 @@ export interface Me {
   tabs: TabView[]
   /** Every switch of the install and whether it is on. The page draws a part only where its switch is: no call button where `calls` is off, no phone, no Gmail connection or Calendars section where `gmail` is off. */
   switches: Record<Switch, boolean>
+  /**
+   * Whether the install can send email at all: Gmail, a mailbox on its own mail server, or a business mailbox it declares (Cloudflare's). An install with none (Telegram or texts alone) says nothing of email where it names the ways to write
+   * to someone (the Inbox's New message): the page asks this, and `switches.telegram` and `switches.texts`, for each way it names.
+   */
+  mail: boolean
   /** The tab the space opens on. */
   home: TabId
   /**

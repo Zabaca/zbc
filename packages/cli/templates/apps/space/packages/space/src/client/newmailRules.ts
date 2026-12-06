@@ -33,6 +33,8 @@ export interface MailboxChoices {
   mailboxes: readonly InboxMailbox[]
   /** The mailboxes on the mail server, when the inbox has any (ABSENT from an inbox that predates them). */
   jmap?: readonly Pick<InboxJmap, 'id' | 'name' | 'address' | 'declared' | 'state'>[]
+  /** The business mailbox the inbox says Automatic sends from for this person (where it has no Gmail account to send from); ABSENT from an inbox that predates it. */
+  automaticFrom?: { name: string; address: string } | null
   capabilities?: readonly string[]
 }
 
@@ -43,8 +45,8 @@ export const canChoose = (mailboxes: MailboxChoices | null): boolean => mailboxe
  * The From box's choices from what the inbox says it has: Automatic first, then each Gmail account that works, then each business mailbox, each named with its address. Only Automatic from an
  * inbox that does not say it can honour a choice.
  */
-export function fromOptions(mailboxes: MailboxChoices | null): FromOption[] {
-  const out: FromOption[] = [{ value: AUTOMATIC, label: 'Automatic: where they last wrote to, else your own Gmail' }]
+export function fromOptions(mailboxes: MailboxChoices | null, gmail = true): FromOption[] {
+  const out: FromOption[] = [{ value: AUTOMATIC, label: `Automatic: where they last wrote to${gmail ? ', else your own Gmail' : ''}` }]
   if (!canChoose(mailboxes)) return out
   // An account whose sign-in has lapsed cannot send, so it is not offered; Settings says to connect it again.
   for (const g of mailboxes?.gmailAccounts ?? []) {

@@ -1035,14 +1035,15 @@ export class Inbox {
   }
 
   /**
-   * The account a new email to this contact goes out from when the person chooses none: the mailbox they last wrote to (while its grant works), else the default Gmail account; null
-   * when there is neither (no Gmail account is connected). The one rule behind a card's `sendsFrom` and a draft's recorded account.
+   * The account a new email to this contact goes out from when the person chooses none: the mailbox they last wrote to (while its grant works), else the default Gmail account, else (where the inbox holds no Gmail account at all)
+   * the default business mailbox; null when there is none of these. The one rule behind a card's `sendsFrom` and a draft's recorded account.
    */
   protected newEmailSender(contactId: string, scope: MailScope = ALL_MAIL): CloudflareSender | null {
     const last = this.mailboxContactLastWroteTo(contactId, scope)
     if (last) return last.sender
     const id = this.defaultGmailId(scope)
-    return id === null ? null : this.gmailMailboxSender(id)
+    if (id !== null) return this.gmailMailboxSender(id)
+    return this.automaticBusinessSender(scope)
   }
 
   /**
@@ -2977,6 +2978,35 @@ export class Inbox {
   }
 
   /**
+   * The business mailbox a new email goes out from when the person chooses none, nobody last wrote to one of theirs and there is no Gmail account to send from: the oldest one the person is on (a Cloudflare mailbox before a
+   * mail-server one whose credential works, and the oldest first within a kind: the order the From box's list is in, which says it to a person). Only where the inbox holds no Gmail account at all (the install has Gmail off, or none is connected yet): a
+   * Gmail account that was connected and let go keeps its row, and the default stays none there, so mail the owner means to go from Gmail is refused rather than sent from the business.
+   */
+  protected defaultBusinessMailboxId(scope: MailScope = ALL_MAIL): string | null {
+    if (this.sql.exec(`SELECT 1 FROM mailbox WHERE kind = 'gmail' LIMIT 1`).toArray().length > 0) return null
+    const on = scopeWhere(scope, 'id', 1)
+    return (
+      text(
+        this.sql
+          .exec(
+            `SELECT id FROM mailbox WHERE (kind = 'cloudflare' OR (kind = 'jmap' AND grant_lapsed_at IS NULL)) AND ${on.sql} ORDER BY kind = 'cloudflare' DESC, rowid LIMIT 1`,
+            ...on.bindings,
+          )
+          .toArray()[0]?.id,
+      ) || null
+    )
+  }
+
+  /**
+   * The business mailbox Automatic sends a new email from for this scope where the contact last wrote to none and there is no Gmail account to send from, or null where there is none to name (the inbox holds a Gmail account, or the person is on no business mailbox).
+   * The ONE rule: `senderOfDraft` and `newEmailSender` take it, and the space's `mailboxes` answer says it, so the New email box shows what the send will do and decides nothing.
+   */
+  automaticBusinessSender(scope: MailScope = ALL_MAIL): CloudflareSender | null {
+    const id = this.defaultBusinessMailboxId(scope)
+    return id === null ? null : this.cloudflareMailboxSender(id)
+  }
+
+  /**
    * Claude's choice of From, said as text: a mailbox's address, its name or its id, as `mailbox` and `mailboxes` list them (case does not matter). Becomes the same `InboxFrom` the compose
    * box makes, so `createDraft` checks and records it as it does that one. Refused, in words that say what to do: on a reply (it goes from its conversation's mailbox), a name that is
    * none of ours or is two (never guessed), a Gmail account that is disconnected, and one whose grant lapsed (a draft that could not be sent is not made).
@@ -3593,6 +3623,11 @@ export class Inbox {
     if (last) return ok(last.sender)
     const mine = this.defaultGmailId(scope)
     if (mine !== null && (!scope.unfiled || mine !== this.defaultGmailId())) return ok(this.gmailMailboxSender(mine))
+    if (mine === null) {
+      // No Gmail account to send from, and none in the inbox at all (an install with Gmail off): Automatic is a business mailbox, which the draft records and the send keeps to.
+      const business = this.automaticBusinessSender(scope)
+      if (business !== null) return ok(business)
+    }
     return mine === null && !scope.unfiled ? fail(403, noMailboxToSendFrom()) : ok(null)
   }
 

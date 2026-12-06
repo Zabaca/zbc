@@ -14,6 +14,7 @@ import { type Compose, begin, mintKey, newCompose, outcomeFromResponse, requestF
 import { DraftCard, Mark } from './Conversation'
 import { Glyph } from './icons'
 import { draftListPath, follow, inboxPath } from './route'
+import { useSwitches } from './switches'
 
 /** What `/api/draft` answers. */
 type Opened = { state: 'draft'; draft: LooseDraft } | { state: 'conversation'; key: string }
@@ -134,6 +135,8 @@ export interface PaneProps {
 }
 
 export function DraftPane({ draftId, refreshes, onChanged, go, replace, zone }: PaneProps) {
+  // Gmail is named in a send's doubt only where the install has it.
+  const { gmail } = useSwitches()
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [compose, setCompose] = useState<Compose | undefined>(undefined)
   const shown = useRef<LooseDraft | null>(null)
@@ -192,7 +195,7 @@ export function DraftPane({ draftId, refreshes, onChanged, go, replace, zone }: 
     setCompose(begun)
     const req = requestFor({ via: 'draft', draftId: d.id, rev: d.rev, through: null }, begun.key, '')
     const outcome = outcomeFromResponse(await write(req.url, req.body))
-    const after = settle(begun, outcome, 'email')
+    const after = settle(begun, outcome, 'email', mintKey, undefined, gmail)
     busy.current = false
     if (outcome.result === 'done' || outcome.result === 'repeated') {
       // It went (or was sent before): this is no longer a draft, and the words say so and where to read it. The key is finished with; the person can open the conversation it made.

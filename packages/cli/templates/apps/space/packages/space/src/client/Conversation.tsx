@@ -44,6 +44,7 @@ import { type CallActions, useCallActions } from './callActions'
 import { CalendarCard, showsCard } from './CalendarCard'
 import { ChannelPanel } from './Channels'
 import { DraftChat } from './DraftChat'
+import { useSwitches } from './switches'
 import { DraftEditor } from './DraftEdit'
 import { MarkSent, NotSentAfterAll, StuckSend } from './HandWork'
 import { ScheduledNote, SendLaterForm } from './SendLater'
@@ -296,6 +297,8 @@ function CopyWords({ text, label }: { text: string; label: string }) {
 }
 
 export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: { draft: DraftView; state: Compose | undefined; /** The company's time zone, which "Send later" reads its time on. */ zone: string; onSend(): void; onDismiss(): void; onChanged(): void }) {
+  // The assistant is the install's `assistant` switch: where it is off there is no chat with it and no word of it on the card.
+  const { assistant } = useSwitches()
   const unknown = state?.phase === 'unknown'
   const sending = state?.phase === 'sending'
   // The "Send later" picker, open or not.
@@ -350,7 +353,7 @@ export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: 
             <DraftPicture id={draft.id} rev={draft.rev} picture={draft.picture} byClaude={draft.author === 'claude' && draft.editedBy !== 'owner'} />
           </>
         )}
-        {saved && !editing && <Notice tone="ok" testid="draft-saved">Saved. Send it as it now stands, or ask the assistant to change it.</Notice>}
+        {saved && !editing && <Notice tone="ok" testid="draft-saved">{assistant ? 'Saved. Send it as it now stands, or ask the assistant to change it.' : 'Saved. Send it as it now stands.'}</Notice>}
         {draft.stuck && <StuckSend draft={draft} onChanged={onChanged} />}
         {draft.sending && (
           <Notice tone="ok" testid="draft-sending">
@@ -377,7 +380,7 @@ export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: 
         {state?.notice && <Notice tone={state.notice.tone} testid="draft-notice">{state.notice.text}</Notice>}
         {draft.scheduled !== undefined && !scheduling && !editing && <ScheduledNote draft={draft} zone={zone} busy={sending} onChange={() => setScheduling(true)} onChanged={onChanged} />}
         {scheduling && !editing && draft.sendable && <SendLaterForm draft={draft} zone={zone} onClose={() => setScheduling(false)} onChanged={onChanged} />}
-        <DraftChat draft={draft} onChanged={onChanged} />
+        {assistant && <DraftChat draft={draft} onChanged={onChanged} />}
       </div>
       <div className="card-act">
         {draft.sendable && !unknown && (
@@ -842,6 +845,8 @@ const failure = (r: Extract<Fetched<unknown>, { ok: false }>): State => {
 }
 
 export function ConversationPane({ me, scope, convKey, startThread = null, fromClosed, refreshes, onChanged, go }: PaneProps) {
+  // Gmail is named in a send's doubt only where the install has it.
+  const { gmail } = useSwitches()
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [now, setNow] = useState(() => Date.now())
   const [compose, setCompose] = useState<Compose>(() => newCompose(mintKey))
@@ -1203,7 +1208,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     const outcome = outcomeFromResponse(toSend.length > 0 ? await writeForm('/api/email/files', req.body, toSend) : await write(req.url, req.body))
     const viaTelegram = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.kind === 'telegram')
     const viaText = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.textChat === true)
-    setCompose(settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : viaText ? 'text' : undefined))
+    setCompose(settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : viaText ? 'text' : undefined, gmail))
     busy.current = false
     // Send and close: only an email that is known to have gone, in a thread Close would close (open and on screen), is followed by a close, at the
     // position its reply was written over (our own reply is not mail the inbox counts as arrived). Gmail not saying whether it went is a send to
@@ -1218,7 +1223,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     if (asked !== null && closes) void closeThreads([{ conversationId: asked.conversationId, through: asked.through }], true)
     else if (andClose && (outcome.result === 'done' || outcome.result === 'repeated')) {
       // It was asked to close and did not: the person is told so, and why, rather than finding the thread still open.
-      setChanged({ tone: 'warn', text: went ? `Sent, but not closed. ${whyNotClosed(answer, asked?.conversationId ?? null)}` : viaTelegram ? 'Not closed: the message is still being sent on Telegram.' : viaText ? 'Not closed: the text is still being sent.' : 'Not closed: Gmail did not say whether the email went out.' })
+      setChanged({ tone: 'warn', text: went ? `Sent, but not closed. ${whyNotClosed(answer, asked?.conversationId ?? null)}` : viaTelegram ? 'Not closed: the message is still being sent on Telegram.' : viaText ? 'Not closed: the text is still being sent.' : gmail ? 'Not closed: Gmail did not say whether the email went out.' : 'Not closed: nothing came back to say whether the email went out.' })
     }
   }
 
@@ -1231,7 +1236,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     setDrafts((m) => ({ ...m, [d.id]: begun }))
     const req = requestFor({ via: 'draft', draftId: d.id, rev: d.rev, through: d.through }, begun.key, '')
     const outcome = outcomeFromResponse(await write(req.url, req.body))
-    const after = settle(begun, outcome, EMAIL, mintKey, d.kind === 'telegram' ? 'telegram' : d.kind === 'sms' ? 'text' : undefined)
+    const after = settle(begun, outcome, EMAIL, mintKey, d.kind === 'telegram' ? 'telegram' : d.kind === 'sms' ? 'text' : undefined, gmail)
     // A draft that went is no longer a draft: its notice is the compose's, and the next read drops the card.
     if (outcome.result === 'done' || outcome.result === 'repeated') {
       setDrafts((m) => {

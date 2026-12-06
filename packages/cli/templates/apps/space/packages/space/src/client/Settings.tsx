@@ -34,6 +34,8 @@ type Go = (path: string) => void
  */
 export function ClaudeSendingPanel({ state, busy, asking, onChange, onAsk, onCancel }: { state: InboxClaudeSending; busy: boolean; asking: boolean; onChange(enabled: boolean): void; onAsk(): void; onCancel(): void }) {
   const owner = useOwner()
+  // The mail a send already handed over is the mail server's: Gmail where the install has Gmail.
+  const { gmail } = useSwitches()
   const changed = state.changedAt ? `, changed ${when(state.changedAt)}` : ''
   return (
     <div className={`s-card${state.enabled ? ' amber' : ''}`} data-testid="claude-sending" data-on={state.enabled}>
@@ -47,7 +49,7 @@ export function ClaudeSendingPanel({ state, busy, asking, onChange, onAsk, onCan
                 <b>Claude’s sending is ON{changed}.</b> When you tell Claude to send (“send it”, in a session with Claude), it sends a draft already stored in the inbox from{' '}
                 {owner.address}, with no further step here, and records your instruction on the message. With no instruction from you it never sends.
               </p>
-              <p className="sub">Turning it off stops Claude’s next send. It cannot stop one that Gmail has already been asked for: that message goes out, and its instruction is on it in its conversation.</p>
+              <p className="sub">Turning it off stops Claude’s next send. It cannot stop one that {gmail ? 'Gmail' : 'the mail server'} has already been asked for: that message goes out, and its instruction is on it in its conversation.</p>
             </>
           ) : (
             <p>

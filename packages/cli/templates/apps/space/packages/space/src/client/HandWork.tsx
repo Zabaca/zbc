@@ -10,20 +10,23 @@ import type { InboxHandSent, InboxSendResolved } from '@space/workspace'
 import type { DraftView } from '../conversation'
 import { Glyph } from './icons'
 import { Say, useAction } from './settings-parts'
+import { useSwitches } from './switches'
 import { postView } from './views'
 
 /** The inbox page's own words over a send that never finished: which mailbox it went out of decides whether Gmail Sent can settle it. */
-export const stuckWords = (draft: Pick<DraftView, 'sentFrom' | 'to'> & { kind?: DraftView['kind'] }): string =>
+export const stuckWords = (draft: Pick<DraftView, 'sentFrom' | 'to'> & { kind?: DraftView['kind'] }, gmail = true): string =>
   draft.kind === 'sms'
     ? 'Sending as a text, or the send never finished. The bridge has not said whether this went out, so it has not been sent again. Check your phone, then say which it was.'
     : draft.kind === 'telegram'
     ? 'Sending on Telegram, or the send never finished. The bridge has not said whether this went out, so it has not been sent again. Check Telegram, then say which it was.'
     : fromMailbox(draft)
     ? `Sending, or the send never finished. Cloudflare did not say whether this went out from ${draft.sentFrom}, so it has not been sent again. There is no Sent folder for it: ask ${draft.to}, then say which it was.`
-    : 'Sending, or the send never finished. Gmail did not say whether this went out, so it has not been sent again. Check Gmail Sent, then say which it was.'
+    : gmail
+    ? 'Sending, or the send never finished. Gmail did not say whether this went out, so it has not been sent again. Check Gmail Sent, then say which it was.'
+    : 'Sending, or the send never finished. Nothing came back to say whether this went out, so it has not been sent again. Check Sent, then say which it was.'
 
 /** What each answer will do, said before it is given: the inbox page's own sentences. */
-export const askingWords = (draft: Pick<DraftView, 'sentFrom'> & { kind?: DraftView['kind'] }, asking: 'out' | 'not'): string =>
+export const askingWords = (draft: Pick<DraftView, 'sentFrom'> & { kind?: DraftView['kind'] }, asking: 'out' | 'not', gmail = true): string =>
   draft.kind === 'sms'
     ? asking === 'out'
       ? 'The text is in the conversation on your phone. This removes the stuck draft; the text on the phone is the record.'
@@ -37,8 +40,8 @@ export const askingWords = (draft: Pick<DraftView, 'sentFrom'> & { kind?: DraftV
       ? 'It went out. This records it as sent, on your word: the inbox has the only record of it.'
       : 'It did not go out. This makes it a draft again. If it did go out, sending it again delivers it twice.'
     : asking === 'out'
-      ? 'Gmail Sent shows this message. This removes the stuck draft; Gmail’s own copy is the record.'
-      : 'Gmail Sent does not show this message. This makes it a draft again. If it did go out, sending it again delivers it twice.'
+      ? `${gmail ? 'Gmail Sent' : 'Sent'} shows this message. This removes the stuck draft; ${gmail ? 'Gmail’s own' : 'the sent'} copy is the record.`
+      : `${gmail ? 'Gmail Sent' : 'Sent'} does not show this message. This makes it a draft again. If it did go out, sending it again delivers it twice.`
 
 /** Whether a stuck send went out of a business mailbox (no Sent folder to look in), decided once: every word and button below follows it. */
 export const fromMailbox = (draft: Pick<DraftView, 'sentFrom'>): boolean => Boolean(draft.sentFrom)
@@ -47,6 +50,8 @@ export function StuckSend({ draft, onChanged, initialAsking = null }: { draft: D
   const [asking, setAsking] = useState<'out' | 'not' | null>(initialAsking)
   const action = useAction()
   const mailbox = fromMailbox(draft)
+  // Gmail is named only where the install has it.
+  const { gmail } = useSwitches()
 
   const resolve = async (sent: boolean) => {
     await action.run(() => postView<InboxSendResolved>('resolve-send', { draftId: draft.id, sent }), 'Done.')
@@ -59,7 +64,7 @@ export function StuckSend({ draft, onChanged, initialAsking = null }: { draft: D
     <div className="stuck-send" data-testid="stuck-send">
       <p className="cnotice error" role="alert" data-testid="draft-notice">
         <Glyph name="warn" size={13} />
-        <span>{stuckWords(draft)}</span>
+        <span>{stuckWords(draft, gmail)}</span>
       </p>
       {asking === null ? (
         <div className="stuck-bar">
@@ -72,7 +77,7 @@ export function StuckSend({ draft, onChanged, initialAsking = null }: { draft: D
         </div>
       ) : (
         <div className="stuck-ask" data-testid="stuck-ask" data-asking={asking}>
-          <p>{askingWords(draft, asking)}</p>
+          <p>{askingWords(draft, asking, gmail)}</p>
           <div className="stuck-bar">
             <button type="button" className="btn primary" disabled={action.busy} onClick={() => void resolve(asking === 'out')} data-testid="stuck-yes">
               {asking === 'out' ? (mailbox ? 'Yes, it went out: record it as sent' : 'Yes, it went out: remove it') : 'Yes, it did not go out: make it a draft'}

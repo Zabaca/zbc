@@ -303,6 +303,11 @@ export interface InboxMailboxes {
   texts?: InboxTexts | null
   /** The mailboxes on the mail server, declared in the deploy (an empty list when none is); ABSENT from an inbox that predates them: Settings then has no such card. They are business mailboxes to a person: they are offered in From. */
   jmap?: InboxJmap[]
+  /**
+   * The business mailbox a new email goes out from when its From is left on Automatic, the person has no Gmail account to send from and nobody they write to last wrote to one of theirs: said by the inbox's own rule for the asker (`automaticBusinessSender`),
+   * so the New email box names it and decides nothing. Null where the inbox would send from Gmail or refuse; ABSENT from an inbox that predates it, which the box reads as nothing to say.
+   */
+  automaticFrom?: { name: string; address: string } | null
   /** Whether the inbox has the assistant's key, which the draft chat needs and the spam check does not. */
   assistantKey: boolean
   /** What this inbox can do (`INBOX_CAPABILITIES`). ABSENT from an inbox that predates capabilities: read as none. */
