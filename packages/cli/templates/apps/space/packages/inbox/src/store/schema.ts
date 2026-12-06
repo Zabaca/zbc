@@ -1494,6 +1494,23 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     DELETE FROM "mailbox_state" WHERE "mailbox_id" = OLD."id";
   END;
   `,
+
+  // 26 ── the chats that keep their own position, found by an index and not by reading every chat (ADR 0001 decision 49).
+  //
+  // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
+  // `conversation_telegram_pts_idx`, a partial index on the conversations that hold a position of their own (`telegram_pts`: a supergroup or a channel, a few of a store's chats): their mailbox, chat id and position. The Telegram bridge's
+  // work request answers every such position, every minute it is asked (an older bridge needs them in every answer, so the question cannot be left out), and without this index the answer read every conversation of the mailbox
+  // through its mailbox and left out those with no position afterwards. With it the read is the chats that have one and covers them: what it costs is the answer's own size, whatever the store holds.
+  //
+  // ── HOW IT STAYS RIGHT ───────────────────────────────────────────────────
+  // An index holds what the table holds, in the same statement that writes it, so nothing has to remember to keep it. Filled by the statement below from the rows there are.
+  //
+  // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
+  // A build before this one refuses a store at version 27 (`migrate`, below), so never redeploy an older commit as it was; undo by a build of the new code that no longer asks. The index is derived: dropping it loses nothing a row holds.
+  `
+  CREATE INDEX IF NOT EXISTS "conversation_telegram_pts_idx" ON "conversation" ("mailbox_id", "telegram_chat_id", "telegram_pts")
+    WHERE "telegram_pts" IS NOT NULL;
+  `,
 ]
 
 /** The version a fully migrated inbox reports. */

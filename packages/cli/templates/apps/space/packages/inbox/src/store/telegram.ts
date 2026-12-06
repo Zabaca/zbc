@@ -122,6 +122,12 @@ export const BACK_READ_PREFIX = 'telegram-back-read:'
 export const MEDIA_READ_PREFIX = 'telegram-media-read:'
 
 /**
+ * The `setting` rows that keep an EMPTY answer to "which chats are to be read again for their files" (`nothingToReadAgain`): `bridge-files-none:<the bridge and its mailbox>`, the value the newest conversation's rowid when the answer was
+ * empty. The answer stays empty until a conversation is added, so the next ask reads that one row and the rowid and nothing of the chats. A row exists only while the answer is empty. No table and no column, so no migration.
+ */
+export const READ_AGAIN_NONE_PREFIX = 'bridge-files-none:'
+
+/**
  * The `setting` row that says the videos left for being too large were looked at again for a video limit: `telegram-video-cap:<the limit in bytes>`. The limit went from 10 MB to 50 MB, so a video held
  * as `left` / `too-large` that is within the new limit is owed to the bridge once (`oweVideosWithinLimit`, run by the first `work` request of a bridge that says it takes videos of that size, `videoMax`: a bridge from before would refuse each for good, so its request neither runs the pass nor uses up its one run). The limit is in the key, so a later change of it
  * runs the pass once more, and the pass itself only touches what is still `left` for being too large: running it twice changes nothing. No table and no column, so no migration.
@@ -1140,33 +1146,47 @@ export class TelegramStore extends ArrivalStore {
       )
       .toArray()
       .map((r) => text(r.chat))
-    this.noteChatsToReadAgain(asked, chats.length)
+    this.noteChatsToReadAgain(asked, chats.length, TELEGRAM_ACTOR)
     return chats
   }
 
   /**
-   * "Which chats are to be read again for their files" is asked by every work request, every few seconds, and is answered by every conversation of the mailbox and a lookup of each one's marker: nothing at all, once
-   * every chat has its marker. A chat's marker is written once and never taken away, and a chat is a conversation made once with its chat id, so an empty answer stays true until a conversation is added. The empty
-   * answer is kept in memory under what asked it, with the newest conversation's rowid at the time; the rowid is read again before each ask (one row), and the answer is worked out afresh when it has moved. A
-   * restart of the object forgets it and asks once more. A conversation that is deleted frees its rowid for the next one made (`forgetChatsToReadAgain`).
+   * "Which chats are to be read again for their files" is asked by every work request, every minute even from a bridge held on a socket, and is answered by every conversation of the mailbox and a lookup of each one's marker: nothing
+   * at all, once every chat has its marker. A chat's marker is written once and never taken away, and a chat is a conversation made once with its chat id, so an empty answer stays true until a conversation is added. The empty answer
+   * is kept in the store, in a `setting` row under what asked it (`READ_AGAIN_NONE_PREFIX`), with the newest conversation's rowid at the time; the rowid is read again before each ask (one row), and the answer is worked out afresh
+   * when it has moved. It is kept in the store and not in memory because the object is evicted between the asks and starts cold: a memory kept in the object was forgotten every minute, and each cold ask read every conversation
+   * of the mailbox and a marker for each. A conversation that is deleted frees its rowid for the next one made (`forgetChatsToReadAgain`).
+   *
+   * True when the answer under `asked` was empty, and no conversation was added since. Two rows read, whatever the store holds.
    */
-  private readonly readAgainAnswered = new Map<string, number>()
-
-  /** True when the answer under `asked` was empty, and no conversation was added since. */
   protected nothingToReadAgain(asked: string): boolean {
-    const answeredAt = this.readAgainAnswered.get(asked)
-    return answeredAt !== undefined && answeredAt === this.newestConversationRowid()
+    const held = this.sql
+      .exec(`SELECT value FROM setting WHERE key = ?1`, `${READ_AGAIN_NONE_PREFIX}${asked}`)
+      .toArray()[0]
+    return held !== undefined && Number(held.value) === this.newestConversationRowid()
   }
 
-  /** Keeps an empty answer (and forgets a non-empty one: the bridge is about to be told, and asked again after). */
-  protected noteChatsToReadAgain(asked: string, found: number): void {
-    if (found > 0) this.readAgainAnswered.delete(asked)
-    else this.readAgainAnswered.set(asked, this.newestConversationRowid())
+  /** Keeps an empty answer (and forgets a non-empty one: the bridge is about to be told, and asked again after). Writes only when what is kept changes. */
+  protected noteChatsToReadAgain(asked: string, found: number, actor: string): void {
+    const key = `${READ_AGAIN_NONE_PREFIX}${asked}`
+    if (found > 0) {
+      this.sql.exec(`DELETE FROM setting WHERE key = ?1`, key)
+      return
+    }
+    this.sql.exec(
+      `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+        WHERE value IS NOT excluded.value`,
+      key,
+      String(this.newestConversationRowid()),
+      this.now(),
+      actor,
+    )
   }
 
   /** Forgets every kept empty answer: a conversation was deleted, so the next one made may take its rowid. */
   protected forgetChatsToReadAgain(): void {
-    this.readAgainAnswered.clear()
+    this.sql.exec(`DELETE FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(READ_AGAIN_NONE_PREFIX))
   }
 
   private newestConversationRowid(): number {

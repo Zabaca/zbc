@@ -1056,13 +1056,15 @@ export class TextsStore extends TelegramStore {
    */
   private owedTextsReads(mailboxId: string, now: Date): Array<{ chatId: string; upTo: string }> {
     const live: Array<{ chatId: string; upTo: string }> = []
-    const leftOut = new Set(this.leftOutIds())
-    for (const r of this.sql
+    const marks = this.sql
       .exec(
         `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
         ...prefixRange(TEXTS_READ_OWED_PREFIX),
       )
-      .toArray()) {
+      .toArray()
+    // The left-out list is read only when a mark is owed: most asks owe none, and the list is the owner's, as long as they have made it.
+    const leftOut = marks.length === 0 ? new Set<string>() : new Set(this.leftOutIds())
+    for (const r of marks) {
       const chatId = text(r.key).slice(TEXTS_READ_OWED_PREFIX.length)
       const owed = parseOwedTextsRead(r.value)
       if (owed && !leftOut.has(chatId) && now.getTime() - Date.parse(owed.at) < TEXTS_READ_OFFER_MS) {
@@ -1148,7 +1150,7 @@ export class TextsStore extends TelegramStore {
       )
       .toArray()
       .map((r) => text(r.chat))
-    this.noteChatsToReadAgain(asked, chats.length)
+    this.noteChatsToReadAgain(asked, chats.length, TEXTS_ACTOR)
     return chats
   }
 
