@@ -377,8 +377,10 @@ describe('the summary cannot drift', () => {
     // Put the store back as it was before migration 24: none of what it made is there, and the store says it is one migration behind.
     for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
       h.db.run(`DROP TRIGGER "${t.name}"`)
-    // (migration 25's table and migration 27's too: the store is put back to 24, and migrations 24 to 27 are made again)
+    // (migration 25's table and migrations 27's and 28's too: the store is put back to 24, and migrations 24 to 28 are made again)
+    h.db.run(`DROP INDEX "identity_domain_idx"`)
     for (const table of [
+      'lead_count',
       'message_search_vocab',
       'person_search_vocab',
       'message_search',
@@ -441,10 +443,10 @@ describe('the summary cannot drift', () => {
 
   test('every trigger of the summary exists at the head version, so a later migration that makes a table again and drops them is found', async () => {
     const h = harness({}, { readsSummary: true })
-    // (migration 27's triggers keep the text index, not the summary: test/search-index.test.ts holds them)
+    // (migration 27's triggers keep the text index, and migration 28's the lead counts, not the summary: test/search-index.test.ts and test/leads.test.ts hold them)
     const have = rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`)
       .map((r) => r.name)
-      .filter((name) => !name.includes('_search_'))
+      .filter((name) => !name.includes('_search_') && !name.startsWith('lead_count_'))
     // (and the three of migration 25, on `mailbox`: what `changedSince` tells of a Gmail account's state)
     expect(have).toEqual(
       [...HEAD_TRIGGERS, 'mailbox_state_insert', 'mailbox_state_update', 'mailbox_state_delete'].sort(),

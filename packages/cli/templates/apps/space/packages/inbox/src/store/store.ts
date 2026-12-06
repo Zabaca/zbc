@@ -47,7 +47,7 @@ import {
 } from '@space/workspace'
 import { judgeSender } from '../automated'
 import { repairMojibake } from '../charset'
-import type { SuggestionContact } from '../clients'
+import { domainOf, FREE_MAIL_DOMAINS, type SuggestionContact, type SuggestionMatching } from '../clients'
 import { reasonLines } from '../cloudflare/spam-check'
 import { type DeliveryEvent, type HeldEvent, notesFor } from '../delivery'
 import { lapsedReason, workingGrantSql } from '../gmail/health'
@@ -123,7 +123,7 @@ import {
 import { mailboxesOfPerson, peopleOnMailbox, personKey, putPeople, settleMailboxPeople as settlePeople } from './people'
 import { jsonArray, type Row, text, textOrNull } from './rows'
 import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } from './schedule'
-import type { InboxSql } from './schema'
+import { DOMAIN_OF_ADDRESS, type InboxSql } from './schema'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 import {
   matchOf,
@@ -924,16 +924,38 @@ export class Inbox {
    */
   protected visibleContactIds(scope: MailScope): Set<string> | null {
     if (this.scopeCoversEverything(scope)) return null
+    const inBoxes = this.mailboxesOfContacts(null)
+    return new Set(
+      this.sql
+        .exec(`SELECT id FROM contact`)
+        .toArray()
+        .map((r) => text(r.id))
+        .filter((id) => contactSeen(scope, inBoxes.get(id) ?? [])),
+    )
+  }
+
+  /** Which of these contacts a scope may see (`visibleContactIds`'s rule, asked of the ones named: it reads their conversations and drafts and no other contact's). */
+  protected visibleAmong(scope: MailScope, ids: readonly string[]): Set<string> {
+    if (this.scopeCoversEverything(scope) || ids.length === 0) return new Set(ids)
+    const inBoxes = this.mailboxesOfContacts(ids)
+    return new Set(ids.filter((id) => contactSeen(scope, inBoxes.get(id) ?? [])))
+  }
+
+  /** The mailboxes each contact is on (a conversation of it, or a draft to it on no conversation, which belongs to the mailbox it records), of the contacts named or of every contact. */
+  private mailboxesOfContacts(ids: readonly string[] | null): Map<string, (string | null)[]> {
     const inBoxes = new Map<string, (string | null)[]>()
     const note = (contactId: unknown, mailboxId: unknown) => {
       const held = inBoxes.get(text(contactId)) ?? []
       held.push(textOrNull(mailboxId))
       inBoxes.set(text(contactId), held)
     }
+    const only = ids === null ? '' : ' AND i.contact_id IN (SELECT value FROM json_each(?1))'
+    const bound = ids === null ? [] : [JSON.stringify(ids)]
     for (const r of this.sql
       .exec(
         `SELECT DISTINCT i.contact_id AS contact_id, cv.mailbox_id AS mailbox_id
-           FROM participant p JOIN identity i ON i.id = p.identity_id JOIN conversation cv ON cv.id = p.conversation_id`,
+           FROM participant p JOIN identity i ON i.id = p.identity_id JOIN conversation cv ON cv.id = p.conversation_id WHERE 1 = 1${only}`,
+        ...bound,
       )
       .toArray()) {
       note(r.contact_id, r.mailbox_id)
@@ -942,18 +964,13 @@ export class Inbox {
     for (const r of this.sql
       .exec(
         `SELECT DISTINCT i.contact_id AS contact_id, m.mailbox_id AS mailbox_id
-           FROM message m JOIN identity i ON i.id = m.identity_id WHERE m.conversation_id IS NULL AND m.status IN ${PENDING}`,
+           FROM message m JOIN identity i ON i.id = m.identity_id WHERE m.conversation_id IS NULL AND m.status IN ${PENDING}${only}`,
+        ...bound,
       )
       .toArray()) {
       note(r.contact_id, r.mailbox_id)
     }
-    return new Set(
-      this.sql
-        .exec(`SELECT id FROM contact`)
-        .toArray()
-        .map((r) => text(r.id))
-        .filter((id) => contactSeen(scope, inBoxes.get(id) ?? [])),
-    )
+    return inBoxes
   }
 
   /**
@@ -1298,8 +1315,12 @@ export class Inbox {
    * What the Client suggestions are computed from: every contact's Client and its email
    * addresses, nothing else. The rule itself is pure (src/clients.ts, suggestClients).
    */
-  suggestionContacts(scope: MailScope = ALL_MAIL, named?: readonly string[]): SuggestionContact[] {
-    if (named !== undefined && this.scopeCoversEverything(scope)) return this.suggestionContactsAbout(named)
+  suggestionContacts(
+    scope: MailScope = ALL_MAIL,
+    named?: readonly string[],
+    matching?: SuggestionMatching,
+  ): SuggestionContact[] {
+    if (named !== undefined || matching !== undefined) return this.suggestionContactsAbout(scope, named ?? [], matching)
     const seen = this.visibleContactIds(scope)
     const emails = new Map<string, string[]>()
     for (const r of this.sql
@@ -1321,11 +1342,45 @@ export class Inbox {
       }))
   }
 
+  /** The contacts the Client rule may suggest for, by an address a Client's source gave or a domain these addresses (those of the contacts that have a Client) are on: read by the address index and the domain index. */
+  private contactsMatching(clientAddresses: readonly string[], matching: SuggestionMatching): Set<string> {
+    const domains = new Set<string>()
+    for (const address of clientAddresses) {
+      const domain = domainOf(address)
+      if (domain !== '' && !FREE_MAIL_DOMAINS.includes(domain) && domain !== matching.ownDomain) domains.add(domain)
+    }
+    const found = new Set<string>()
+    if (matching.addresses.length > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id FROM identity WHERE kind = 'email' AND address IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify(matching.addresses),
+        )
+        .toArray())
+        found.add(text(r.contact_id))
+    if (domains.size > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id FROM identity INDEXED BY identity_domain_idx WHERE kind = 'email' AND ${DOMAIN_OF_ADDRESS()} IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify([...domains]),
+        )
+        .toArray())
+        found.add(text(r.contact_id))
+    return found
+  }
+
   /**
-   * What `suggestClients` needs to answer for these contacts and no others: they, and the contacts that have a Client (whose addresses are the evidence for a domain's Client). Read by the contact's own index
-   * and the partial index on `client_id` (`+kind`: the plain test lets the planner walk the (kind, address) index of every email identity, which it does on Cloudflare), so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
+   * What `suggestClients` needs to answer for these contacts and no others: they, and the contacts that have a Client (whose addresses are the evidence for a domain's Client), and, when `matching` is given, the contacts the
+   * rule would suggest a Client for: those holding the address a Client's source gave (`matching.addresses`) and those writing from a domain that Client contacts write from (not a free-mail domain, not the install's own).
+   * Read by the contact's own index, the partial index on `client_id` and the domain index (`identity_domain_idx`, migration 28, named in the statement: left to choose, the planner walks every email identity by `kind`; `+kind` on the plain reads: the plain test lets the planner walk the (kind, address) index of every
+   * email identity, which it does on Cloudflare), so what it costs is the people named, the people with a Client and the people who would be suggested one, and not every contact there is (a page of people asks about a page of them).
+   * The rule is pure over what it is given and ignores a contact none of its tests names, so the answer it gives of this list is the one it gives of the whole.
    */
-  private suggestionContactsAbout(named: readonly string[]): SuggestionContact[] {
+  private suggestionContactsAbout(
+    scope: MailScope,
+    named: readonly string[],
+    matching?: SuggestionMatching,
+  ): SuggestionContact[] {
     const byId = new Map<string, { rowid: number; id: string; name: string; clientId: number | null }>()
     const keep = (r: Row) =>
       byId.set(text(r.id), {
@@ -1346,18 +1401,42 @@ export class Inbox {
       .exec(`SELECT rowid, id, name, client_id FROM contact WHERE client_id IS NOT NULL`)
       .toArray())
       keep(r)
+    // A scope that does not see everything sees these people's evidence and no one else's, as the read of every contact gave: the ones it may not see are dropped (`visibleAmong`: their own conversations, not every contact's).
+    const sees = (ids: readonly string[]) => this.visibleAmong(scope, ids)
+    const first = sees([...byId.keys()])
+    for (const id of [...byId.keys()]) if (!first.has(id)) byId.delete(id)
     const emails = new Map<string, string[]>()
-    if (byId.size > 0)
+    const read = (ids: readonly string[]) => {
       for (const r of this.sql
         .exec(
           `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
-          JSON.stringify([...byId.keys()]),
+          JSON.stringify(ids),
         )
         .toArray()) {
         const list = emails.get(text(r.contact_id)) ?? []
         list.push(text(r.address))
         emails.set(text(r.contact_id), list)
       }
+    }
+    if (byId.size > 0) read([...byId.keys()])
+    if (matching !== undefined) {
+      // The contacts the rule would suggest for: by an address a Client's source gave, and by a domain a Client's contacts write from.
+      const found = this.contactsMatching(
+        [...byId.values()].filter((c) => c.clientId !== null).flatMap((c) => emails.get(c.id) ?? []),
+        matching,
+      )
+      const more = [...sees([...found].filter((id) => !byId.has(id)))]
+      if (more.length > 0) {
+        for (const r of this.sql
+          .exec(
+            `SELECT rowid, id, name, client_id FROM contact WHERE id IN (SELECT value FROM json_each(?1))`,
+            JSON.stringify(more),
+          )
+          .toArray())
+          keep(r)
+        read(more)
+      }
+    }
     return [...byId.values()]
       .sort((a, b) => a.rowid - b.rowid)
       .map((c) => ({ id: c.id, name: c.name, clientId: c.clientId, emails: emails.get(c.id) ?? [] }))

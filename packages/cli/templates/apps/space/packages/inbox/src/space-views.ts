@@ -64,7 +64,15 @@ import {
   type SignedIn,
   type SpaceReply,
 } from '@space/workspace'
-import { checkLink, clientLabel, clientsById, clientView, readClients, suggestClients } from './clients'
+import {
+  checkLink,
+  clientLabel,
+  clientsById,
+  clientView,
+  readClients,
+  suggestClients,
+  suggestionMatching,
+} from './clients'
 import { buildAuthUrl } from './gmail/google'
 import { inboxOwnerOf } from './owner'
 import { canSee, type MailScope } from './queue'
@@ -689,12 +697,17 @@ export function createSpaceViews(deps: SpaceDeps, asOwner: AsOwner, asPerson: As
   const client = (asker: SignedIn, id: number) =>
     asPerson(asker, async ({ scope }): Promise<SpaceReply<InboxClientPage>> => {
       if (!isClientId(id)) return refused('not-found', 'No such Client.')
-      const [card, dir, usage, candidates] = await Promise.all([
+      const [card, dir, usage] = await Promise.all([
         store.call('clientCard', id, scope),
         readClients(deps.clients, deps.install),
         store.call('clientUsage', scope),
-        store.call('suggestionContacts', scope),
       ])
+      const candidates = await store.call(
+        'suggestionContacts',
+        scope,
+        [],
+        suggestionMatching(dir.clients, ownDomain, id),
+      )
       const byId = clientsById(dir.clients)
       // A Client the part holds, or one the inbox holds people under (whatever the part says now).
       if (dir.available && !byId.has(id) && card.contacts.length === 0) return refused('not-found', 'No such Client.')

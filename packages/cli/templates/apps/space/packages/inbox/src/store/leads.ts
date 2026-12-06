@@ -337,12 +337,15 @@ export class LeadStore extends SpaceStore {
     })
   }
 
-  /** How many open leads the person may see: the menu's count. */
+  /**
+   * How many open leads the person may see: the menu's count. Read from `lead_count` (migration 28: how many leads each mailbox address and stage holds, kept by triggers on `lead`), so it costs the few rows of
+   * the groups and not every lead there is. A lead whose mailbox has no row yet is seen only by a person who sees unfiled mail, as the other reads of leads have it.
+   */
   openLeadCount(mail: MailScope, settled: readonly string[]): number {
-    const seen = scopeWhere(mail, LEAD_MAILBOX(), 2)
+    const seen = scopeWhere(mail, LEAD_MAILBOX('lc'), 2)
     const row = this.sql
       .exec(
-        `SELECT count(*) AS n FROM lead l WHERE l.stage NOT IN (SELECT value FROM json_each(?1)) AND ${seen.sql}`,
+        `SELECT coalesce(sum(lc.n), 0) AS n FROM lead_count lc WHERE lc.stage NOT IN (SELECT value FROM json_each(?1)) AND ${seen.sql}`,
         JSON.stringify(settled),
         ...seen.bindings,
       )

@@ -1593,7 +1593,58 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     SELECT 'search_build', '{"messages":0,"people":0}'
     WHERE EXISTS (SELECT 1 FROM "message") OR EXISTS (SELECT 1 FROM "identity");
   `,
+  // 28 (space 0.4.14; ADR 0001 decision 51): THE OPEN-LEADS COUNT KEPT, AND THE ADDRESS DOMAIN INDEXED.
+  //
+  // `lead_count` is how many leads there are in each (mailbox address, stage): the menu's count of open leads sums the rows whose stage is not a settled one and whose mailbox the person may see, so it reads the few rows of the
+  // groups and not every lead. Three triggers on `lead` (insert, a change of stage or mailbox, delete) keep it equal to the grouped count of the table, in the statement that changes the lead, so no write path has to remember it;
+  // a test holds it equal after every write path that touches a lead. The migration fills it from the leads there are now (the table is the site's requests, small by nature, and read once here).
+  // `identity_domain_idx` is the address's domain (the part after its last "@", lower case: `domainOf`, src/clients.ts) over the email addresses, so the Client suggestions read the contacts that write from a Client's domain and
+  // not every contact. The expression is held equal to `DOMAIN_OF_ADDRESS` (src/store/schema.ts) by a test, and the read that uses it names the same text.
+  //
+  // ── ONE-WAY, AND THE SMALLEST IT CAN BE ─────────────────────────────────
+  // One table, three triggers and one index; no row of any other table is touched, and a store with no leads fills nothing. Keep the migration in the list; undo by a build of the old code that still carries it, and take a
+  // bookmark (scripts/inbox.ts bookmark) before applying. The index is built once, reading the identities there are.
+  `
+  CREATE TABLE "lead_count" (
+    "mailbox" TEXT NOT NULL,
+    "stage" TEXT NOT NULL,
+    "n" INTEGER NOT NULL,
+    PRIMARY KEY ("mailbox", "stage")
+  ) WITHOUT ROWID;
+  INSERT INTO "lead_count" ("mailbox", "stage", "n")
+    SELECT "mailbox", "stage", count(*) FROM "lead" GROUP BY "mailbox", "stage";
+
+  CREATE TRIGGER "lead_count_insert" AFTER INSERT ON "lead"
+  BEGIN
+    INSERT INTO "lead_count" ("mailbox", "stage", "n") VALUES (NEW."mailbox", NEW."stage", 1)
+      ON CONFLICT ("mailbox", "stage") DO UPDATE SET "n" = "n" + 1;
+  END;
+
+  CREATE TRIGGER "lead_count_update" AFTER UPDATE OF "stage", "mailbox" ON "lead"
+  WHEN NEW."stage" IS NOT OLD."stage" OR NEW."mailbox" IS NOT OLD."mailbox"
+  BEGIN
+    UPDATE "lead_count" SET "n" = "n" - 1 WHERE "mailbox" = OLD."mailbox" AND "stage" = OLD."stage";
+    DELETE FROM "lead_count" WHERE "mailbox" = OLD."mailbox" AND "stage" = OLD."stage" AND "n" <= 0;
+    INSERT INTO "lead_count" ("mailbox", "stage", "n") VALUES (NEW."mailbox", NEW."stage", 1)
+      ON CONFLICT ("mailbox", "stage") DO UPDATE SET "n" = "n" + 1;
+  END;
+
+  CREATE TRIGGER "lead_count_delete" AFTER DELETE ON "lead"
+  BEGIN
+    UPDATE "lead_count" SET "n" = "n" - 1 WHERE "mailbox" = OLD."mailbox" AND "stage" = OLD."stage";
+    DELETE FROM "lead_count" WHERE "mailbox" = OLD."mailbox" AND "stage" = OLD."stage" AND "n" <= 0;
+  END;
+
+  CREATE INDEX "identity_domain_idx" ON "identity" (lower(substr("address", length(rtrim("address", replace("address", '@', ''))) + 1))) WHERE "kind" = 'email';
+  `,
 ]
+
+/**
+ * The SQL for the domain of an email address as `identity_domain_idx` (migration 28) holds it: what follows the last "@", lower case (the whole address when there is none, which no domain equals). A read by domain names
+ * exactly this text, which is how SQLite finds the index. `address` is the column's name (qualify it with the alias when a table is aliased).
+ */
+export const DOMAIN_OF_ADDRESS = (column = '"address"'): string =>
+  `lower(substr(${column}, length(rtrim(${column}, replace(${column}, '@', ''))) + 1))`
 
 /** The version a fully migrated inbox reports. */
 export const INBOX_VERSION = INBOX_MIGRATIONS.length
