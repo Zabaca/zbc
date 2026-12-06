@@ -1104,6 +1104,20 @@ export class SpaceStore extends AssistStore {
   }
 
   /**
+   * FOR THE TESTS (the suite-wide oracle, test-support/summary-oracle.ts): how many lines of the menu the owner really reads (`spaceRowCounts`: the kept totals with the teammates joined) differ from the old way's counts
+   * over the whole store. Not run by the daily pass, which holds the menu to the old way a window at a time (`menuDifferencesOf`).
+   */
+  menuDifferences(): number {
+    const team = this.settled().teamSets()
+    const kept = flatten(this.spaceRowCounts(team, ALL_MAIL))
+    const old = flatten(this.spaceRowCountsFolded(team, ALL_MAIL))
+    let differ = 0
+    for (const k of new Set([...Object.keys(kept), ...Object.keys(old)]))
+      if ((kept[k] ?? 0) !== (old[k] ?? 0)) differ += 1
+    return differ
+  }
+
+  /**
    * The daily pass's comparison of the menu, one window of conversations at a time: the counts of these conversations from the kept parts (the teammates joined as the menu joins them) against the counts the old way makes of
    * the same conversations from the fold. How many lines of the menu differ. The people rows are counted within the window on both sides, so the two are comparable whatever the window.
    */

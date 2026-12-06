@@ -314,3 +314,31 @@ describe('a write between any two turns', () => {
     equalToTheMessages(h, 'after the rule changed mid-build')
   })
 })
+
+describe('the check of what each mailbox holds', () => {
+  test('run while a conversation is marked, it leaves the counts of open conversations as the summaries as kept say, and the settle after it leaves them equal to the truth', async () => {
+    const h = await world()
+    leaveOutOfOracle(h.db)
+    const open = rows<{ id: string; mailbox_id: string }>(
+      h,
+      `SELECT conversation_id AS id, mailbox_id FROM conversation_summary WHERE open = 1 AND mailbox_id IS NOT NULL LIMIT 1`,
+    )[0] as { id: string; mailbox_id: string }
+    const co = (): number =>
+      rows<{ rows: number }>(h, `SELECT rows FROM menu_total WHERE dim = ?1`, `co:${open.mailbox_id}`)[0]?.rows ?? 0
+    const truth = (): number =>
+      (
+        rows<{ n: number }>(
+          h,
+          `SELECT count(*) AS n FROM conversation_summary WHERE open = 1 AND mailbox_id = ?1`,
+          open.mailbox_id,
+        )[0] as { n: number }
+      ).n
+    expect(co()).toBe(truth())
+    // A write that no read has settled yet, as the alarm leaves one (raw, so the harness does not settle it).
+    h.db.run(`INSERT INTO summary_dirty (conversation_id) VALUES (?1)`, [open.id])
+    const keeper = (h.inbox as unknown as { keeperOf(): { checkHolds(repair: boolean): number } }).keeperOf()
+    expect(keeper.checkHolds(true)).toBe(0)
+    h.inbox.settleSummary()
+    expect(co()).toBe(truth())
+  })
+})

@@ -11,7 +11,7 @@ import { setAfterWrite, sqlOver, takeOpened } from './sql-over-sqlite'
  * After every outermost write a store makes through `memoryDatabase` the kept summary is settled, as `InboxDO.call` settles after a call that wrote, so each write is made against a settled store: a trigger of migration 24
  * that misses a write cannot hide behind a mark an earlier write left, wherever in a test the write is. After each test, every store it opened is compared with the messages and the people, every conversation (none is left
  * out for being marked: it is settled first): the summary, the parties, the parts, the references and the totals, the counts of what each mailbox holds, the lists' facts against the fold of every message, and the
- * menu against the old way's counts. A miss fails the test that made it, by name, whatever that test was about. A store that has no summary yet (a migration test stopped before it) is left alone.
+ * menu against the old way's counts (window by window in the check, and the whole menu as the owner reads it). A miss fails the test that made it, by name, whatever that test was about. A store that has no summary yet (a migration test stopped before it) is left alone.
  */
 const shadows = new WeakMap<Database, LeadStore>()
 
@@ -51,7 +51,9 @@ afterEach(() => {
     store.settleSummary()
     const found = store.checkSummary({ repair: false })
     const wrong = Object.values(found).reduce((n, v) => n + v, 0) - found.checked
-    if (wrong > 0) failures.push(JSON.stringify(found))
+    // The menu as the owner reads it (the kept totals with the team joined), over the whole store, against the old way's.
+    const menu = store.menuDifferences()
+    if (wrong > 0 || menu > 0) failures.push(JSON.stringify({ ...found, wholeMenu: menu }))
   }
   if (failures.length > 0)
     throw new Error(`the kept summary differs from the messages after this test: ${failures.join(' ')}`)
