@@ -68,7 +68,7 @@ import {
   type MailScope,
   scopeOf,
 } from '../queue'
-import { excerptAround, likePattern } from '../search'
+import { excerptAround, holdsWord, wordBinding } from '../search'
 import {
   AGENT_PREFIX,
   type AttachmentInfo,
@@ -2504,10 +2504,10 @@ export class Inbox {
       .exec(
         `SELECT conversation_id, body FROM message
           WHERE conversation_id IN (SELECT value FROM json_each(?1))
-            AND (${terms.map((_, n) => `body LIKE ?${n + 2} ESCAPE '\\'`).join(' OR ')})
+            AND (${terms.map((term, n) => holdsWord('body', `?${n + 2}`, term)).join(' OR ')})
           ORDER BY coalesce(sent_at, created_at) DESC, rowid DESC`,
         JSON.stringify(ids),
-        ...terms.map(likePattern),
+        ...terms.map(wordBinding),
       )
       .toArray()) {
       const id = text(r.conversation_id)
@@ -2533,10 +2533,10 @@ export class Inbox {
     return this.sql
       .exec(
         `SELECT c.id FROM conversation c
-          WHERE ${terms.map((_, n) => this.searchHas(n + 1)).join(' AND ')} AND ${on.sql}
+          WHERE ${terms.map((term, n) => this.searchHas(n + 1, term)).join(' AND ')} AND ${on.sql}
           ORDER BY c.last_activity_at DESC, c.rowid DESC
           LIMIT ${QUEUE_PAGE + 1}`,
-        ...terms.map(likePattern),
+        ...terms.map(wordBinding),
         ...on.bindings,
       )
       .toArray()
@@ -2544,14 +2544,14 @@ export class Inbox {
   }
 
   /** Whether the conversation `c` has the word bound as `?n`, by `LIKE` over its people and its messages: the old predicate, one word of it. */
-  private searchHas(n: number): string {
+  private searchHas(n: number, term: string): string {
     return `(
       EXISTS (SELECT 1 FROM participant p
                 JOIN identity i ON i.id = p.identity_id
                 JOIN contact ct ON ct.id = i.contact_id
-               WHERE p.conversation_id = c.id AND (ct.name LIKE ?${n} ESCAPE '\\' OR i.address LIKE ?${n} ESCAPE '\\'))
+               WHERE p.conversation_id = c.id AND (${holdsWord('ct.name', `?${n}`, term)} OR ${holdsWord('i.address', `?${n}`, term)}))
       OR EXISTS (SELECT 1 FROM message m
-                  WHERE m.conversation_id = c.id AND (m.subject LIKE ?${n} ESCAPE '\\' OR m.body LIKE ?${n} ESCAPE '\\')))`
+                  WHERE m.conversation_id = c.id AND (${holdsWord('m.subject', `?${n}`, term)} OR ${holdsWord('m.body', `?${n}`, term)})))`
   }
 
   /**
@@ -2580,21 +2580,21 @@ export class Inbox {
     // ?1.. the words as `LIKE` patterns, then the index's questions, then the scope's.
     const on = scopeWhere(scope, 'c.mailbox_id', terms.length + asks.length + 1)
     const sets = asks.map(({ n }, k) => {
-      const like = `?${n + 1}`
+      const term = terms[n] as string
       const ask = `?${terms.length + k + 1}`
       return `SELECT id FROM (
           SELECT m.conversation_id AS id FROM message_search
             CROSS JOIN message m ON m.rowid = message_search.rowid
-           WHERE message_search MATCH ${ask} AND (m.subject LIKE ${like} ESCAPE '\\' OR m.body LIKE ${like} ESCAPE '\\')
+           WHERE message_search MATCH ${ask} AND (${holdsWord('m.subject', `?${n + 1}`, term)} OR ${holdsWord('m.body', `?${n + 1}`, term)})
           UNION
           SELECT p.conversation_id AS id FROM person_search
             CROSS JOIN identity i ON i.rowid = person_search.rowid
             JOIN contact ct ON ct.id = i.contact_id
             JOIN participant p ON p.identity_id = i.id
-           WHERE person_search MATCH ${ask} AND (ct.name LIKE ${like} ESCAPE '\\' OR i.address LIKE ${like} ESCAPE '\\'))`
+           WHERE person_search MATCH ${ask} AND (${holdsWord('ct.name', `?${n + 1}`, term)} OR ${holdsWord('i.address', `?${n + 1}`, term)}))`
     })
     const asked = new Set(asks.map((a) => a.n))
-    const rest = terms.flatMap((_, n) => (asked.has(n) ? [] : [this.searchHas(n + 1)]))
+    const rest = terms.flatMap((term, n) => (asked.has(n) ? [] : [this.searchHas(n + 1, term)]))
     return this.sql
       .exec(
         `SELECT c.id FROM (${sets.join(' INTERSECT ')}) hit
@@ -2602,7 +2602,7 @@ export class Inbox {
           WHERE ${[...rest, on.sql].join(' AND ')}
           ORDER BY c.last_activity_at DESC, c.rowid DESC
           LIMIT ${QUEUE_PAGE + 1}`,
-        ...terms.map(likePattern),
+        ...terms.map(wordBinding),
         ...asks.map((a) => a.match),
         ...on.bindings,
       )

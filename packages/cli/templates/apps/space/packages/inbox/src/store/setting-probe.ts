@@ -77,8 +77,9 @@ function columnOf(look: SettingLook, at: number, bind: (value: unknown) => strin
   }
   if (look.look === 'rows') {
     const [from, to] = prefixRange(look.prefix)
-    // The rows come back as one JSON text: a column holds one value, and a second SELECT joined on would be a compound statement, which Cloudflare's SQLite allows only a few terms of. An aggregate's subquery keeps its ORDER BY (SQLite does not flatten it away), so the order is the statement's own.
-    return `(SELECT json_group_array(json_array(key, value)) FROM (SELECT key, value FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)} ORDER BY updated_at, key)) AS ${as}`
+    // The rows come back as one JSON text: a column holds one value, and a second SELECT joined on would be a compound statement, which Cloudflare's SQLite allows only a few terms of. The order is said inside the aggregate (`ORDER BY` in
+    // the call, which bun's SQLite and Cloudflare's both run: checked on workerd, and the order held on bun by test/setting-probe.test.ts), so it is the statement's own `updated_at, key` and does not rest on how a subquery is read.
+    return `(SELECT json_group_array(json_array(key, value) ORDER BY updated_at, key) FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)}) AS ${as}`
   }
   if (look.look === 'value') return `(SELECT value FROM setting WHERE key = ${bind(look.key)}) AS ${as}`
   return `(SELECT CAST(coalesce(max(rowid), 0) AS TEXT) FROM conversation) AS ${as}`

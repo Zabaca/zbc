@@ -35,6 +35,32 @@ export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 }
 
+/** The longest `LIKE` pattern Cloudflare's SQLite takes, in bytes (the percent signs and the escapes count): a longer one fails the statement with "LIKE or GLOB pattern too complex". Measured on workerd: 50 runs, 51 fails. */
+export const LIKE_PATTERN_MAX_BYTES = 50
+
+/** Whether the `LIKE` pattern for `term` is short enough for Cloudflare's SQLite: 48 bytes of word, fewer when it holds a `%`, a `_` or a `\`. */
+export function likeFits(term: string): boolean {
+  return new TextEncoder().encode(likePattern(term)).length <= LIKE_PATTERN_MAX_BYTES
+}
+
+/**
+ * The value to bind at the placeholder `holdsWord` writes for `term`: its `LIKE` pattern, or, for a word too long for one, the word itself.
+ */
+export function wordBinding(term: string): string {
+  return likeFits(term) ? likePattern(term) : term
+}
+
+/**
+ * The SQL that says the text in `column` holds `term` (as `searchTerms` makes it, lower case), with `placeholder` bound to `wordBinding(term)`. A short word is the `LIKE` that always decided it; a word whose pattern
+ * is over `LIKE_PATTERN_MAX_BYTES` is `instr` of the text's lower case, which says the same: `LIKE` folds the ASCII letters and nothing else, and so does SQLite's `lower` (checked on workerd, Cloudflare's SQLite, and held on bun's by
+ * test/search-long-word.test.ts), and a `%`, a `_` and a `\` in the word are themselves in both.
+ */
+export function holdsWord(column: string, placeholder: string, term: string): string {
+  return likeFits(term)
+    ? `${column} LIKE ${placeholder} ESCAPE '\\'`
+    : `instr(lower(${column}), lower(${placeholder})) > 0`
+}
+
 /** How long a result's excerpt is, in characters, ellipses not counted. */
 export const EXCERPT_CHARS = 160
 
