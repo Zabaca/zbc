@@ -1495,7 +1495,7 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   END;
   `,
 
-  // 26 ── the chats that keep their own position, found by an index and not by reading every chat (ADR 0001 decision 48).
+  // 26 ── the chats that keep their own position, found by an index and not by reading every chat (ADR 0001 decision 49).
   //
   // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
   // `conversation_telegram_pts_idx`, a partial index on the conversations that hold a position of their own (`telegram_pts`: a supergroup or a channel, a few of a store's chats): their mailbox, chat id and position. The Telegram bridge's

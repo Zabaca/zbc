@@ -1,10 +1,12 @@
 import type { Database } from 'bun:sqlite'
 import { beforeAll, describe, expect, test } from 'bun:test'
+import { asker, OWNER } from '../test-support/harness'
 import {
   aMinuteLater,
   CHANNELS,
   LEFT_OUT,
   objectOver,
+  takeTold,
   telegramAsk,
   textsAsk,
   type World,
@@ -208,4 +210,78 @@ describe('the answer to "which chats are to be read again for their files" is ke
     expect(pushed.ok).toBe(true)
     expect(await named(await objectOver(sqlOver(db), db), 'textsWork', textsAsk)).toEqual(['c-9001'])
   }, 120_000)
+})
+
+/**
+ * AN OPEN PAGE THAT NOBODY TOUCHES, AND BOTH BRIDGES, FOR FIVE QUIET MINUTES. A page reads its screens again for three reasons only: the object told it a part moved, its socket came back after a gap, and its ten-minute net
+ * (src/client/live.ts, notify.ts); on a minute that nothing happens in, the first is the inbox's to keep quiet. Each minute here is what a real one holds: the object cold, both bridges asking for work and pushing nothing
+ * new, and the alarm. What the object told the live object in it (`takeTold`) is what the page would be told, and the page's batch (the menu and the list) is read once for each time it would be, and once in every minute
+ * besides in the worst case, a page that is told or reconnects every minute.
+ */
+interface Quiet {
+  minutes: { rows: number; told: string[] }[]
+  page: { navigation: number; list: number }
+}
+
+async function fiveQuietMinutes(w: World): Promise<Quiet> {
+  const db = w.h.db as unknown as Database
+  const first = await objectOver(sqlOver(db), db)
+  await first.call('telegramWork', [telegramAsk])
+  await first.call('textsWork', [textsAsk])
+  const meter = estimating(db, sqlOver(db))
+  const minutes: Quiet['minutes'] = []
+  for (let m = 0; m < 5; m++) {
+    aMinuteLater(db)
+    takeTold()
+    meter.take()
+    const object = await objectOver(meter.sql, db)
+    await object.call('telegramWork', [telegramAsk])
+    await object.call('textsWork', [textsAsk])
+    // The bridges push on their own too, and a push that brings nothing is a stamp and no change.
+    expect(((await object.call('pushTelegram', [tg.push([], [])])) as { ok: boolean }).ok).toBe(true)
+    expect(((await object.call('pushTexts', [tx.push([], [])])) as { ok: boolean }).ok).toBe(true)
+    await object.alarm()
+    minutes.push({ rows: rows(meter.take()), told: takeTold() })
+  }
+  // The page's batch, as the Worker asks it of the object: the menu, and the list of the main view.
+  aMinuteLater(db)
+  const object = await objectOver(meter.sql, db)
+  meter.take()
+  await object.call('readNavigation', [asker(OWNER)])
+  const navigation = rows(meter.take())
+  await object.call('readPeople', [asker(OWNER)])
+  const list = rows(meter.take())
+  return { minutes, page: { navigation, list } }
+}
+
+describe('an idle open page and both bridges, five quiet minutes', () => {
+  let one: Quiet
+  let ten: Quiet
+  beforeAll(async () => {
+    one = await fiveQuietMinutes(await world(1))
+    ten = await fiveQuietMinutes(await world(10))
+  }, 300_000)
+
+  test('the object tells no page in any of them, so the page reads nothing', () => {
+    for (const q of [one, ten]) expect(q.minutes.flatMap((m) => m.told)).toEqual([])
+  })
+
+  test('each minute of the object reads tens of rows, the same at ten times the store', () => {
+    for (const q of [one, ten]) for (const m of q.minutes) expect(m.rows).toBeLessThanOrEqual(200)
+    expect(ten.minutes.map((m) => m.rows)).toEqual(one.minutes.map((m) => m.rows))
+  })
+
+  test('the page batch is a screen of rows: the menu a couple of hundred, the list under a thousand, the same at ten times', () => {
+    for (const q of [one, ten]) {
+      expect(q.page.navigation).toBeLessThanOrEqual(300)
+      expect(q.page.list).toBeLessThanOrEqual(1000)
+    }
+    expect(ten.page).toEqual(one.page)
+  })
+
+  test('the worst case, a page that reads its batch every one of the five minutes, reads the same at ten times the store', () => {
+    const worst = (q: Quiet) => q.minutes.reduce((n, m) => n + m.rows, 0) + 5 * (q.page.navigation + q.page.list)
+    expect(worst(one)).toBeLessThanOrEqual(5 * (200 + 300 + 1000))
+    expect(worst(ten)).toBe(worst(one))
+  })
 })

@@ -118,6 +118,14 @@ export async function world(k: number): Promise<World> {
 
 export interface Obj {
   call(method: string, args: unknown[]): Promise<unknown>
+  alarm(): Promise<void>
+}
+
+const told: string[] = []
+
+/** What the object told the live object since this was last called: every page's frame and every bridge's nudge it asked for, by name. */
+export function takeTold(): string[] {
+  return told.splice(0)
 }
 
 let InboxDO: (new (ctx: unknown, env: unknown) => Obj) | undefined
@@ -137,7 +145,14 @@ export async function objectOver(sql: InboxSql, db: Database) {
     blockConcurrencyWhile: start.blockConcurrencyWhile,
     waitUntil: () => {},
   }
-  const live = { idFromName: (n: string) => n, get: () => ({ tell: () => {}, nudge: () => {}, openPeople: () => [] }) }
+  const live = {
+    idFromName: (n: string) => n,
+    get: () => ({
+      tell: (m: unknown) => void told.push(`tell ${JSON.stringify(m)}`),
+      nudge: (m: unknown) => void told.push(`nudge ${String(m)}`),
+      openPeople: () => [],
+    }),
+  }
   const object = new InboxDO(ctx, { LIVE: live })
   await start.started()
   return object
