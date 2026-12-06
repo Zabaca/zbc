@@ -1,34 +1,57 @@
 /**
- * THE KEPT SUMMARY OF EVERY CONVERSATION (migration 24; ADR 0001 decision 46), and the one place that writes it.
+ * THE KEPT SUMMARY OF EVERY CONVERSATION AND THE MENU'S TOTALS (migration 24; ADR 0001 decision 46), and the one place that writes them.
  *
  * ── WHY IT EXISTS ────────────────────────────────────────────────────────
- * Every list, every count of the menu and every mailbox's figures were answered by FOLDING EVERY MESSAGE of the store (`foldEveryConversation`, src/store/store.ts): about 34,000 rows read to show one screen, again after
- * every sleep of the object, growing with the mailbox. What a screen needs of a conversation is a few facts that are functions of its own messages (is it open, is it unread, which message came in last, how many drafts wait,
- * which message the row shows), so they are kept in one row per conversation and read by key, and a read costs the rows it shows.
+ * Every list, every count of the menu and every mailbox's figures were answered by FOLDING EVERY MESSAGE of the store (`foldEveryConversation`, src/store/store.ts): tens of thousands of rows read to show one screen, again after
+ * every sleep of the object, growing with the mailbox. What a screen needs of a conversation is a few facts that are functions of its messages and of the people on it, so they are kept in one row per conversation and read by
+ * key, and a read costs the rows it shows. The menu's counts are kept too, as the menu counts them (rows, a person each), so a menu read costs the number of its lines.
  *
- * ── WHAT IS KEPT, AND WHAT IS NOT ────────────────────────────────────────
- * Kept: what the rules of `foldConversation` (src/store/fold.ts) say of the conversation's own messages, and the pointers a list row and a "who wrote last" placement read (`conversation_summary`, `conversation_party`).
- * NOT kept: anything that hangs on a contact or a mailbox row, because one change there would have to rewrite many conversations: whether the sender is an automated one (read from the contact when a fact is made), a
- * contact's Clients and name, a mailbox's name and address. The message the envelope is read from is kept (`inbound_*`); the judgment of whoever wrote it is not.
+ * ── TWO STAGES, AND WHAT EACH IS A FUNCTION OF ───────────────────────────
+ * Stage one is a function of the conversation's own messages and its row: the state `foldConversation` (src/store/fold.ts) says, the message and the draft a list row shows, which way the newest message went, `through`,
+ * whether a Telegram group owes a reply, the newest inbound message's envelope, and each identity's newest times (`conversation_party`). Stage two is a function of stage one and of the people on the conversation: who they are
+ * and which Clients they are linked to, whether the sender of the newest inbound message is an automated one, whether the conversation is Bulk, which person it is listed under and under which Client's people (`placeConversation`,
+ * src/store/placement.ts), and what the conversation adds to each count of the menu (`partsOf`). A change to a message marks the conversation for both stages (`summary_dirty`); a change to who is on it or what is known of them (a
+ * participant, an identity, a contact's name or Client, a Telegram person) marks it for stage two only (`summary_people_dirty`), which reads no message.
+ *
+ * ── THE TOTALS ───────────────────────────────────────────────────────────
+ * `menu_part` holds what each conversation adds to each count (a view, a mailbox, a Client: a person's row in it, and whether it is unread), `menu_ref` how many conversations hold each person in each count, and `menu_total` the
+ * counts. All three are written in the same transaction as the summary row, by `Parts.apply`, from the difference between a conversation's old and new parts, so a count never has to be recounted. Rows are keyed by CONTACT; the
+ * space puts a teammate known by two contacts in one row, which is applied when the totals are read (`rowCounts`'s `team`), from the few contacts of the team.
  *
  * ── HOW IT CANNOT DRIFT ──────────────────────────────────────────────────
- * Not by every write path remembering to call something: about eighty statements write `message` and `conversation`, and the next one added would forget. SQLITE does it, in the statement that changes the row: a trigger
- * on `message` and on `conversation` (migration 24) writes the conversation's id into `summary_dirty`, in the same write as the change itself, so a conversation that changed is never without a mark. `settle` brings every
- * marked conversation's summary up to date from its messages and removes the mark, and EVERY READ OF THE SUMMARY SETTLES FIRST (the store's `settled`), so nothing reads a summary a write has made stale, and a write that
- * was cut off before it was settled is settled by the next read. A conversation is in `summary_dirty` or its summary equals what `compute` says of its messages: that is the invariant, and `check` (run by the daily pass, and
- * by the test of every write path the suites exercise) reads every conversation again and says where it does not hold.
+ * Not by every write path remembering to call something: about eighty statements write `message` and `conversation`, and the next one added would forget. SQLITE does it, in the statement that changes the row (migration 24's
+ * triggers). `settle` brings every marked conversation up to date and removes the mark, and EVERY READ OF THE SUMMARY SETTLES FIRST (the store's `settled`), so nothing reads a summary a write has made stale, and a write that was cut
+ * off before it was settled is settled by the next read. A conversation is marked or its summary, parties, parts and the totals equal what stages one and two say of it now: that is the invariant, and `check` (the daily pass, and the
+ * tests of every write path the suites exercise) reads every conversation again, says where it does not hold, and repairs it. What stage two read that no trigger watches (the owner's addresses, the team, the rules' constants) is
+ * a fingerprint in `summary_meta`, compared on every settle: a difference marks every conversation for stage two.
  *
  * The triggers name the columns the summary reads (`SUMMARY_MESSAGE_COLUMNS`, `SUMMARY_CONVERSATION_COLUMNS`), and the migration's text is held equal to these lists by a test: a column added to what `compute` reads is a
  * new migration that adds it to the trigger, never an edit of migration 24.
  *
+ * ── THE WAY BACK ─────────────────────────────────────────────────────────
+ * `READS_THE_SUMMARY` is the switch in code: false and every read answers the old way, from the fold of the messages (the old code is kept beside the new, and the tests run both), while the triggers go on marking.
+ *
  * Pure over the SQL it is given, so it runs under plain `bun` against the real migrations.
  */
 
-import type { ConversationState, MessageStatus } from '../types'
-import { type FoldRow, foldConversation, foldRow } from './fold'
+import { CLEF_JUNK_THRESHOLD, isBulk, type MailScope } from '../queue'
+import type { ConversationState, Envelope, MessageStatus, QueueFact } from '../types'
+import { type FoldRow, foldConversation, foldRow, spamCallOf } from './fold'
 import { chatKindSql, isMailboxKind } from './kinds'
+import { isInside, type PlacementCandidate, placeConversation } from './placement'
+import type { RowCounts } from './row-counts'
 import { jsonArray, type Row, text, textOrNull } from './rows'
 import type { InboxSql } from './schema'
+import { scopeWhere } from './scope'
+
+/**
+ * THE SWITCH BACK TO THE FOLD. True: the lists, the counts and the menu read the kept summary. False: they answer the old way, by folding the messages (the code that did is kept beside), which is what an undo build
+ * of this migration flips; the triggers stay and go on marking. A store option (`readsSummary`) overrides it, for the tests that run both.
+ */
+export const READS_THE_SUMMARY = true
+
+/** Bump when a rule stage two applies changes in code (the Bulk labels, the placement): the fingerprint then marks every conversation. */
+const RULES_VERSION = 1
 
 /** The columns of `message` the summary is made from: a change to one marks the conversation. Migration 24's trigger names exactly these. */
 export const SUMMARY_MESSAGE_COLUMNS = [
@@ -65,6 +88,25 @@ export const SUMMARY_CONVERSATION_COLUMNS = [
 /** How many marked conversations one pass of `settle` takes: a statement binds a list of ids as one JSON value, so the bound is the work, not the binding. */
 const BATCH = 200
 
+/** One person on a conversation, as a list row and the menu read them. */
+export interface Person {
+  id: string
+  name: string
+  clientId: number | null
+  /** The kind of the first of the contact's identities on the conversation. */
+  kind: string
+  /** The first email address of the contact on the conversation, or null. */
+  here: string | null
+  /** Every email address of the contact. */
+  emails: string[]
+}
+
+/** Where a conversation is listed: under `everyone`'s pick in every list but a Client's, and under `byClient[id]` in that Client's. */
+export interface PlacedJson {
+  everyone: string | null
+  byClient: Record<string, string>
+}
+
 /** What the summary says of a conversation: `conversation_summary`, a row each, without its change number. */
 export interface Summary {
   conversationId: string
@@ -74,6 +116,8 @@ export interface Summary {
   lastActivityAt: string
   /** `group` or `channel` for a Telegram chat with many people, or a texts group (`chatKindSql`); null for every other. */
   chatKind: 'group' | 'channel' | null
+  /** The kind of a text chat (`person`, `group`, a business's), which says whether it can be answered; null for every other conversation. */
+  textKind: string | null
   /** A person's call on Bulk, as the conversation holds it (`spamCallOf` reads it). */
   sort: string | null
   sortBy: string | null
@@ -103,6 +147,16 @@ export interface Summary {
   inboundLabels: string[]
   inboundUnsubscribe: boolean
   inboundJunk: number | null
+  // ── stage two ──
+  /** The sender of the newest inbound message is an automated one (`senderJudgments`): false for a group chat and for a conversation in no mailbox. */
+  automated: boolean
+  /** The Clients of the people on it, each once, ascending. */
+  clientIds: number[]
+  /** Whether it is Bulk (`isBulk`, src/queue.ts). */
+  bulk: boolean
+  /** Who is on it, by their contact's row number. */
+  people: Person[]
+  placed: PlacedJson
 }
 
 /** One identity's part in a conversation: the newest time a message from it came in, and the newest message of either direction, none of them drafts. */
@@ -112,9 +166,32 @@ export interface Party {
   touchedAt: string | null
 }
 
-/** A conversation's summary with its parties and the number of the change that last altered it. */
+/** A conversation's summary with the number of the change that last altered it. */
 export interface Kept extends Summary {
   changedNo: number
+}
+
+/**
+ * What a conversation adds to the counts of its mailbox's status: whether it is open, open and unread, open and not Bulk, and open, not Bulk and unread; and to each of its Clients' counts, whether it is on them and open.
+ * Counted in conversations (the statuses and the Clients' usage say how many conversations, where the menu says rows), kept in `menu_total` under `co:`, `cu:`, `cn:` and `cnu:` and the mailbox's id, and `cc:` and `cco:` and the Client's.
+ */
+export function openDims(s: Pick<Summary, 'mailboxId' | 'open' | 'unread' | 'bulk' | 'clientIds'>): string[] {
+  // How many conversations each Client's people are on, and how many of those are open (`clientUsage`): a conversation with a Client's person on it, wherever it is.
+  const clients = s.clientIds.flatMap((c) => [`cc:${c}`, ...(s.open ? [`cco:${c}`] : [])])
+  if (s.mailboxId === null || !s.open) return clients
+  return [
+    ...clients,
+    `co:${s.mailboxId}`,
+    ...(s.unread ? [`cu:${s.mailboxId}`] : []),
+    ...(s.bulk ? [] : [`cn:${s.mailboxId}`, ...(s.unread ? [`cnu:${s.mailboxId}`] : [])]),
+  ]
+}
+
+/** What a conversation adds to one count of the menu: a person's row in it, and whether the conversation is unread. */
+export interface Part {
+  dim: string
+  key: string
+  unread: boolean
 }
 
 /** What `check` found. All zero when the invariant holds. */
@@ -123,10 +200,14 @@ export interface SummaryCheck {
   checked: number
   /** A conversation with no summary row. */
   missing: number
-  /** A summary row that differs from what its messages say (a row or its parties). */
+  /** A summary row, its parties or its parts that differ from what its messages and people say. */
   stale: number
-  /** A summary row, or party rows, of a conversation that is gone. */
+  /** A summary row, party rows or part rows of a conversation that is gone. */
   extra: number
+  /** Rows of `menu_ref` or `menu_total` that differ from what the parts say. */
+  totals: number
+  /** Counts of what a mailbox holds, or of contacts, that differ from the tables. */
+  holds: number
 }
 
 /** The columns the compute reads of a message: the fold's and the ones a list row and a placement need. */
@@ -232,13 +313,119 @@ function ownerIsOwedReply(conv: Conv, settled: readonly Msg[]): boolean | null {
   return settled.some((m) => m.inbound && m.telegramToMe && !m.deleted && m.at > lastOut)
 }
 
+/** What stage two reads of the world, for a batch of conversations. */
+interface World {
+  /** By conversation: the people on it, in the order of their contacts. */
+  people: Map<string, Person[]>
+  /** An identity's contact. */
+  contactOf: Map<string, string>
+  /** The identities of the batch's inbound senders that the contact rules call automated. */
+  judged: ReadonlySet<string>
+  /** The owner's own addresses and the team's, lower case: ranked behind every outsider in a placement. */
+  inside: ReadonlySet<string>
+}
+
+/** The envelope Bulk is judged from, as the queue reads it: Gmail and JMAP carry labels, a Cloudflare mailbox the classifier's score. */
+export function envelopeOf(
+  s: Pick<Summary, 'inboundId' | 'inboundLabels' | 'inboundUnsubscribe' | 'inboundJunk'>,
+  kind: string | null,
+  automated: boolean,
+): Envelope | null {
+  if (s.inboundId === null) return null
+  return kind === 'cloudflare'
+    ? { labels: [], listUnsubscribe: s.inboundUnsubscribe, automated, clefJunk: s.inboundJunk }
+    : { labels: s.inboundLabels, listUnsubscribe: s.inboundUnsubscribe, automated }
+}
+
+/** Whether a conversation of this summary is Bulk: the queue's rule over the kept facts. */
+export function bulkOf(s: Summary, kind: string | null): boolean {
+  const spamCall = isMailboxKind(kind) ? spamCallOf(s.sort, s.sortBy) : undefined
+  return isBulk({
+    newestInbound: envelopeOf(s, kind, s.automated),
+    clientIds: s.clientIds,
+    ...(spamCall && { spamCall }),
+  })
+}
+
+/** Stage two: who is on the conversation, where it is listed, whether the sender is automated and whether it is Bulk, from stage one and the world. */
+function finish(core: Summary, parties: readonly Party[], kind: string | null, world: World): Summary {
+  const people = world.people.get(core.conversationId) ?? []
+  const clientIds = [...new Set(people.flatMap((p) => (p.clientId === null ? [] : [p.clientId])))].sort((a, b) => a - b)
+  // The newest sender is judged for any conversation in a mailbox, but not a group chat (a member who is a bot does not make the group an automated sender's).
+  const automated =
+    core.chatKind !== 'group' &&
+    core.inboundIdentityId !== null &&
+    isMailboxKind(kind) &&
+    world.judged.has(core.inboundIdentityId)
+  // The newest time each contact wrote on the conversation and was touched on it: the identities' times, folded to their contacts.
+  const times = new Map<string, { wroteAt: string | null; touchedAt: string | null }>()
+  for (const p of parties) {
+    const contact = world.contactOf.get(p.identityId)
+    if (contact === undefined) continue
+    const held = times.get(contact) ?? { wroteAt: null, touchedAt: null }
+    if (p.wroteAt !== null && (held.wroteAt === null || p.wroteAt > held.wroteAt)) held.wroteAt = p.wroteAt
+    if (p.touchedAt !== null && (held.touchedAt === null || p.touchedAt > held.touchedAt)) held.touchedAt = p.touchedAt
+    times.set(contact, held)
+  }
+  const candidates: (PlacementCandidate & { clientId: number | null })[] = people.map((p) => ({
+    contactId: p.id,
+    name: p.name,
+    clientId: p.clientId,
+    addresses: p.emails,
+    inside: isInside(p.emails, world.inside),
+    wroteAt: times.get(p.id)?.wroteAt ?? null,
+    touchedAt: times.get(p.id)?.touchedAt ?? null,
+  }))
+  const placed = placeConversation(candidates)
+  const done: Summary = {
+    ...core,
+    automated,
+    clientIds,
+    people,
+    placed: {
+      everyone: placed.everyone,
+      byClient: Object.fromEntries([...placed.byClient].map(([c, id]) => [String(c), id])),
+    },
+    bulk: false,
+  }
+  done.bulk = bulkOf(done, kind)
+  return done
+}
+
 /**
- * What the summary says of one conversation, from its row and its messages in the order they were stored (`ORDER BY rowid`). The ORDERS are the SQL's that read them before, spelled out, each held to that SQL by
- * test/summary.test.ts: the list row's message (`conversationsWhere`), the draft it shows, the newest message that is not a draft and `through` (`shape`), `needs_reply`, and the placement's times.
+ * What the conversation adds to each count of the menu (the rule is `rowCounts`'s, src/store/row-counts.ts, restated in parts): a person's row in a view is the contact the conversation is listed under; a conversation
+ * holds that row in Closed when it is closed, else in Bulk or in the Inbox (and the Inbox of its mailbox), and in Drafts when a draft waits whatever its state. In an open conversation every person on it that is in the Client's
+ * list the lists draw (a contact with no Client, or the pick among that Client's people) holds a line, which carries the unread of the whole person, and a contact with a Client holds a place in that Client's count.
+ */
+export function partsOf(s: Summary): Part[] {
+  const out: Part[] = []
+  const who = s.placed.everyone
+  if (who !== null) {
+    if (!s.open) out.push({ dim: 'v:closed', key: who, unread: s.unread })
+    else if (s.bulk) out.push({ dim: 'v:bulk', key: who, unread: s.unread })
+    else {
+      out.push({ dim: 'v:inbox', key: who, unread: s.unread })
+      if (s.mailboxId !== null) out.push({ dim: `m:${s.mailboxId}`, key: who, unread: s.unread })
+    }
+    if (s.drafts > 0) out.push({ dim: 'v:drafts', key: who, unread: s.unread })
+  }
+  if (s.open)
+    for (const p of s.people) {
+      const inClient = p.clientId !== null && s.placed.byClient[String(p.clientId)] === p.id
+      if (p.clientId === null || inClient) out.push({ dim: 'line', key: p.id, unread: s.unread })
+      if (inClient) out.push({ dim: `c:${p.clientId}`, key: p.id, unread: s.unread })
+    }
+  return out
+}
+
+/**
+ * Stage one: what the summary says of one conversation, from its row and its messages in the order they were stored (`ORDER BY rowid`). The ORDERS are the SQL's that read them before, spelled out, each held to that SQL by
+ * test/summary.test.ts: the list row's message (`conversationsWhere`), the draft it shows, the newest message that is not a draft and `through` (`shape`), `needs_reply`, and the placement's times. The stage-two fields are
+ * left empty here and made by `finish`.
  */
 export function compute(conv: Conv, messages: readonly Msg[]): { summary: Summary; parties: Party[] } {
   const kind = isMailboxKind(conv.mailboxKind) ? conv.mailboxKind : null
-  // The judgment of the sender is read from the contact when a fact is made, so none is kept: an empty map says no sender is judged here.
+  // The judgment of the sender is made in stage two, from the contact: an empty map says no sender is judged here.
   const folded = foldConversation(kind, [...messages], new Map())
   const state: ConversationState = folded.state
   const waiting = messages.filter((m) => m.draft)
@@ -255,6 +442,7 @@ export function compute(conv: Conv, messages: readonly Msg[]): { summary: Summar
       mailboxId: conv.mailboxId,
       lastActivityAt: conv.lastActivityAt,
       chatKind: conv.chatKind,
+      textKind: conv.textKind,
       sort: conv.sort,
       sortBy: conv.sortBy,
       open: state.open,
@@ -277,6 +465,11 @@ export function compute(conv: Conv, messages: readonly Msg[]): { summary: Summar
       inboundLabels: inbound?.labels ?? [],
       inboundUnsubscribe: inbound?.listUnsubscribe ?? false,
       inboundJunk: inbound?.clefJunk ?? null,
+      automated: false,
+      clientIds: [],
+      bulk: false,
+      people: [],
+      placed: { everyone: null, byClient: {} },
     },
     parties: partiesFrom(settled),
   }
@@ -289,6 +482,7 @@ const SUMMARY_COLUMNS = [
   'mailbox_id',
   'last_activity_at',
   'chat_kind',
+  'text_kind',
   'sort',
   'sort_by',
   'open',
@@ -311,6 +505,11 @@ const SUMMARY_COLUMNS = [
   'inbound_labels',
   'inbound_unsubscribe',
   'inbound_junk',
+  'automated',
+  'client_ids',
+  'bulk',
+  'people',
+  'placed',
 ] as const
 
 const flag = (b: boolean): number => (b ? 1 : 0)
@@ -323,6 +522,7 @@ function values(s: Summary): unknown[] {
     s.mailboxId,
     s.lastActivityAt,
     s.chatKind,
+    s.textKind,
     s.sort,
     s.sortBy,
     flag(s.open),
@@ -345,6 +545,11 @@ function values(s: Summary): unknown[] {
     JSON.stringify(s.inboundLabels),
     flag(s.inboundUnsubscribe),
     s.inboundJunk,
+    flag(s.automated),
+    JSON.stringify(s.clientIds),
+    flag(s.bulk),
+    JSON.stringify(s.people),
+    JSON.stringify(s.placed),
   ]
 }
 
@@ -356,6 +561,7 @@ export function summaryOf(r: Row): Kept {
     mailboxId: textOrNull(r.mailbox_id),
     lastActivityAt: text(r.last_activity_at),
     chatKind: r.chat_kind === 'group' || r.chat_kind === 'channel' ? r.chat_kind : null,
+    textKind: textOrNull(r.text_kind),
     sort: textOrNull(r.sort),
     sortBy: textOrNull(r.sort_by),
     open: Number(r.open) === 1,
@@ -378,12 +584,16 @@ export function summaryOf(r: Row): Kept {
     inboundLabels: jsonArray<string>(r.inbound_labels),
     inboundUnsubscribe: Number(r.inbound_unsubscribe) === 1,
     inboundJunk: typeof r.inbound_junk === 'number' ? r.inbound_junk : null,
+    automated: Number(r.automated) === 1,
+    clientIds: jsonArray<number>(r.client_ids),
+    bulk: Number(r.bulk) === 1,
+    people: jsonArray<Person>(r.people),
+    placed: JSON.parse(text(r.placed)) as PlacedJson,
     changedNo: Number(r.changed_no ?? 0),
   }
 }
 
 const sameSummary = (a: Summary, b: Summary): boolean => JSON.stringify(values(a)) === JSON.stringify(values(b))
-const sameParties = (a: readonly Party[], b: readonly Party[]): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 const partyOf = (r: Row): Party => ({
   identityId: text(r.identity_id),
@@ -394,32 +604,139 @@ const partyOf = (r: Row): Party => ({
 /** The conversations of a statement that takes its ids as one JSON value (a Durable Object's SQLite binds at most 100 values). */
 const IDS = 'IN (SELECT value FROM json_each(?1))'
 
+/** What the keeper needs of the store it does not own: the judgment of senders (a rule of the contact), the owner's own addresses, the transaction, and the owner's address for the fingerprint. */
+export interface KeeperPorts {
+  judge: (identityIds: readonly string[]) => ReadonlySet<string>
+  ownAddresses: () => ReadonlySet<string>
+  transaction: <T>(fn: () => T) => T
+}
+
+/** How one person stands in each count: whether they are a row in it, and whether the row is unread. */
+type Flags = Map<string, [present: number, unread: number]>
+
+/** The flags of one person from their `menu_ref` rows: a Client's count has the person unread when the person's line is (the whole person's, over every conversation of theirs that the lists keep). */
+function flagsOf(rows: readonly { dim: string; n: number; u: number }[]): Flags {
+  const line = rows.find((r) => r.dim === 'line')
+  const lineUnread = line !== undefined && line.u > 0
+  const out: Flags = new Map()
+  for (const r of rows) {
+    if (r.dim === 'line' || r.n <= 0) continue
+    out.set(r.dim, [1, r.dim.startsWith('c:') ? Number(lineUnread) : Number(r.u > 0)])
+  }
+  return out
+}
+
 export class SummaryKeeper {
-  constructor(private readonly sql: InboxSql) {}
+  constructor(
+    private readonly sql: InboxSql,
+    private readonly ports: KeeperPorts,
+  ) {}
+
+  /** The addresses of the team the placement ranks behind outsiders, lower case: the install's, given by the reads that have them. Kept, so the object's own settles after a restart use them; a difference is noticed by the next settle (`checkRules`). */
+  setTeam(team: readonly string[]): void {
+    const next = [...new Set(team.map((a) => a.trim().toLowerCase()))].sort()
+    const json = JSON.stringify(next)
+    if (this.meta('team') !== json) this.meta('team', json)
+  }
+
+  /** The teammates' address sets as the menu joins them (each teammate's company and sign-in address), kept for the daily comparison with the fold. */
+  setTeamSets(sets: readonly (readonly string[])[]): void {
+    const next = JSON.stringify(sets)
+    if (this.meta('team_sets') !== next) this.meta('team_sets', next)
+  }
+
+  /** The address sets last given to `setTeamSets`; none before the first menu read. */
+  teamSets(): string[][] {
+    return jsonArray<string[]>(this.meta('team_sets') ?? '[]')
+  }
+
+  private meta(key: string, value?: string): string | null {
+    if (value === undefined) {
+      const r = this.sql.exec(`SELECT value FROM summary_meta WHERE key = ?1`, key).toArray()[0]
+      return r === undefined ? null : text(r.value)
+    }
+    this.sql.exec(
+      `INSERT INTO summary_meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`,
+      key,
+      value,
+    )
+    return value
+  }
+
+  /** The addresses stage two ranks behind outsiders: the owner's own and the team's. */
+  private inside(): Set<string> {
+    // Read each time: another keeper over the same store (the daily pass, a test's check) may have been given a team since.
+    const team = jsonArray<string>(this.meta('team') ?? '[]')
+    return new Set([...[...this.ports.ownAddresses()].map((a) => a.trim().toLowerCase()), ...team])
+  }
 
   /**
-   * Bring the summary of every marked conversation up to date, and remove the marks. Answers how many were settled. Nothing marked: one read of an empty table.
+   * What stage two reads that no trigger watches, compared on every settle. The rules' constants (a version of the Bulk rule and the classifier's threshold) differ only on a deploy: every conversation is marked
+   * for stage two. The addresses ranked inside (the owner's own and the team's) differ when the owner connects an account or the install's people change: the conversations of the contacts that hold an address that
+   * came or went are marked, and no others, so what it costs is those conversations.
+   */
+  private checkRules(): void {
+    const rules = JSON.stringify([RULES_VERSION, CLEF_JUNK_THRESHOLD])
+    if (this.meta('rules') !== rules) {
+      this.meta('rules', rules)
+      this.sql.exec(`INSERT OR IGNORE INTO summary_people_dirty (conversation_id) SELECT id FROM conversation`)
+    }
+    const now = [...this.inside()].sort()
+    const kept = this.meta('inside')
+    if (kept === JSON.stringify(now)) return
+    this.meta('inside', JSON.stringify(now))
+    const had = new Set(kept === null ? [] : jsonArray<string>(kept))
+    const have = new Set(now)
+    const moved = [...new Set([...had, ...have])].filter((a) => had.has(a) !== have.has(a))
+    if (moved.length === 0) return
+    // `+kind`: the plain test would let the planner walk the (kind, address) index of every email identity; the address is compared lower case and trimmed, as placement reads it.
+    this.sql.exec(
+      `INSERT OR IGNORE INTO summary_people_dirty (conversation_id)
+       SELECT DISTINCT p.conversation_id FROM identity i JOIN participant p ON p.identity_id = i.id
+        WHERE +i.kind = 'email' AND lower(trim(i.address)) IN (SELECT value FROM json_each(?1))`,
+      JSON.stringify(moved),
+    )
+  }
+
+  /**
+   * Bring the summary of every marked conversation up to date, and remove the marks. Answers how many were settled. Nothing marked: one read of each of two empty tables.
    * A conversation whose summary comes out as it already is is not written (a change that did not change what the screens show, such as a notification mark, writes nothing and takes no change number).
    */
   settle(): number {
+    this.checkRules()
     let settled = 0
     for (;;) {
       const ids = this.sql
         .exec(`SELECT conversation_id FROM summary_dirty ORDER BY conversation_id LIMIT ${BATCH}`)
         .toArray()
         .map((r) => text(r.conversation_id))
+      if (ids.length === 0) break
+      this.ports.transaction(() => this.make(ids, 'all'))
+      settled += ids.length
+    }
+    for (;;) {
+      const ids = this.sql
+        .exec(`SELECT conversation_id FROM summary_people_dirty ORDER BY conversation_id LIMIT ${BATCH}`)
+        .toArray()
+        .map((r) => text(r.conversation_id))
       if (ids.length === 0) return settled
-      this.make(ids, true)
+      this.ports.transaction(() => this.make(ids, 'people'))
       settled += ids.length
     }
   }
 
-  /** Every conversation's summary, the newest activity first: the order every list reads (`ORDER BY last_activity_at DESC, rowid DESC`). Settle first. */
+  /**
+   * Every conversation's summary, the newest activity first: the order every list reads (`ORDER BY last_activity_at DESC, rowid DESC`). Settle first. The table is read once and sorted here: read by the activity index
+   * it would cost a second read of every row (the index entry, then the row).
+   */
   everyone(): Kept[] {
     return this.sql
-      .exec(`SELECT * FROM conversation_summary ORDER BY last_activity_at DESC, seq DESC`)
+      .exec(`SELECT * FROM conversation_summary`)
       .toArray()
       .map(summaryOf)
+      .sort((a, b) =>
+        a.lastActivityAt === b.lastActivityAt ? b.seq - a.seq : a.lastActivityAt < b.lastActivityAt ? 1 : -1,
+      )
   }
 
   /** The summaries of these conversations, as they are stored. Settle first: the keeper never answers from a conversation it has been told changed. */
@@ -431,58 +748,8 @@ export class SummaryKeeper {
       .map(summaryOf)
   }
 
-  /**
-   * Compare every conversation's summary with what its messages say, and, when `repair` is set, write what they say. Reads every message of the store once: the daily pass and the tests, never a screen.
-   * Conversations still marked are settled first when `repair` is set, and left out of the comparison otherwise (a marked conversation is allowed to differ: that is what the mark says).
-   */
-  check(repair: boolean): SummaryCheck {
-    if (repair) this.settle()
-    const out: SummaryCheck = { checked: 0, missing: 0, stale: 0, extra: 0 }
-    const ids = this.sql
-      .exec(
-        `SELECT c.id AS id FROM conversation c WHERE c.id NOT IN (SELECT conversation_id FROM summary_dirty) ORDER BY c.rowid`,
-      )
-      .toArray()
-      .map((r) => text(r.id))
-    const fix: string[] = []
-    for (let from = 0; from < ids.length; from += BATCH) {
-      const batch = ids.slice(from, from + BATCH)
-      const { summaries, parties } = this.expected(batch)
-      const kept = new Map(this.read(batch).map((s) => [s.conversationId, s] as const))
-      const keptParties = this.partiesOf(batch)
-      for (const id of batch) {
-        out.checked += 1
-        const want = summaries.get(id) as Summary
-        const have = kept.get(id)
-        if (have === undefined) {
-          out.missing += 1
-          fix.push(id)
-        } else if (!sameSummary(want, have) || !sameParties(parties.get(id) ?? [], keptParties.get(id) ?? [])) {
-          out.stale += 1
-          fix.push(id)
-        }
-      }
-    }
-    // Rows of a conversation that is gone and was not marked when it went (a marked one is settled by the next read, as any other).
-    const gone = this.sql
-      .exec(
-        `SELECT conversation_id AS id FROM conversation_summary
-          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)
-         UNION SELECT conversation_id FROM conversation_party
-          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)`,
-      )
-      .toArray()
-      .map((r) => text(r.id))
-    out.extra = gone.length
-    if (repair) {
-      for (let from = 0; from < fix.length; from += BATCH) this.make(fix.slice(from, from + BATCH), false)
-      for (let from = 0; from < gone.length; from += BATCH) this.make(gone.slice(from, from + BATCH), false)
-    }
-    return out
-  }
-
-  /** What the messages say of each of these conversations, without writing anything. */
-  expected(ids: readonly string[]): { summaries: Map<string, Summary>; parties: Map<string, Party[]> } {
+  /** Stage one for these conversations, from their messages. Nothing written. */
+  private stageOne(ids: readonly string[]): Map<string, { summary: Summary; parties: Party[]; kind: string | null }> {
     const json = JSON.stringify(ids)
     const convs = new Map<string, Conv>()
     for (const r of this.sql.exec(`${CONVERSATION_SELECT} WHERE c.id ${IDS}`, json).toArray()) {
@@ -498,14 +765,112 @@ export class SummaryKeeper {
       list.push(msgOf(r))
       messages.set(id, list)
     }
-    const summaries = new Map<string, Summary>()
-    const parties = new Map<string, Party[]>()
+    const out = new Map<string, { summary: Summary; parties: Party[]; kind: string | null }>()
     for (const [id, conv] of convs) {
       const made = compute(conv, messages.get(id) ?? [])
-      summaries.set(id, made.summary)
-      parties.set(id, made.parties)
+      out.set(id, { ...made, kind: isMailboxKind(conv.mailboxKind) ? conv.mailboxKind : null })
     }
-    return { summaries, parties }
+    return out
+  }
+
+  /** What stage two reads of the world for these conversations: the people on them, each identity's contact, and which of the senders are automated. */
+  private world(ids: readonly string[], senders: readonly string[], partyIdentities: readonly string[]): World {
+    const json = JSON.stringify(ids)
+    const rows = this.sql
+      .exec(
+        `SELECT p.conversation_id AS conversation_id, ct.id AS contact_id, ct.name AS name, ct.client_id AS client_id, i.kind AS kind, i.address AS address
+           FROM participant p
+           JOIN identity i ON i.id = p.identity_id
+           JOIN contact ct ON ct.id = i.contact_id
+          WHERE p.conversation_id ${IDS}
+          ORDER BY ct.rowid, i.rowid`,
+        json,
+      )
+      .toArray()
+    const contacts = [...new Set(rows.map((r) => text(r.contact_id)))]
+    const emails = new Map<string, string[]>()
+    if (contacts.length > 0)
+      // `+kind`: with the plain test the planner walks every email identity of the store by (kind, address) instead of the few contacts asked for.
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+          JSON.stringify(contacts),
+        )
+        .toArray()) {
+        const held = emails.get(text(r.contact_id)) ?? []
+        held.push(text(r.address))
+        emails.set(text(r.contact_id), held)
+      }
+    const people = new Map<string, Person[]>()
+    const byConversation = new Map<string, Map<string, Person>>()
+    for (const r of rows) {
+      const conversation = text(r.conversation_id)
+      const contact = text(r.contact_id)
+      const held = byConversation.get(conversation) ?? new Map<string, Person>()
+      const person = held.get(contact) ?? {
+        id: contact,
+        name: text(r.name),
+        clientId: r.client_id === null ? null : Number(r.client_id),
+        kind: text(r.kind),
+        here: null,
+        emails: emails.get(contact) ?? [],
+      }
+      if (person.here === null && r.kind === 'email') person.here = text(r.address)
+      held.set(contact, person)
+      byConversation.set(conversation, held)
+    }
+    for (const [conversation, held] of byConversation) people.set(conversation, [...held.values()])
+    const contactOf = new Map<string, string>()
+    const named = [...new Set(partyIdentities)]
+    if (named.length > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT id, contact_id FROM identity WHERE id IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify(named),
+        )
+        .toArray())
+        contactOf.set(text(r.id), text(r.contact_id))
+    return { people, contactOf, judged: this.ports.judge([...new Set(senders)]), inside: this.inside() }
+  }
+
+  /** The whole of a summary for these conversations, as it should be: stage one from the messages, then stage two. Nothing written. */
+  expected(ids: readonly string[]): Map<string, { summary: Summary; parties: Party[] }> {
+    const one = this.stageOne(ids)
+    const senders = [...one.values()].flatMap((o) =>
+      o.summary.inboundIdentityId === null ? [] : [o.summary.inboundIdentityId],
+    )
+    const identities = [...one.values()].flatMap((o) => o.parties.map((p) => p.identityId))
+    const world = this.world(ids, senders, identities)
+    const out = new Map<string, { summary: Summary; parties: Party[] }>()
+    for (const [id, o] of one) out.set(id, { summary: finish(o.summary, o.parties, o.kind, world), parties: o.parties })
+    return out
+  }
+
+  /** Stage two alone, over the stored stage one of these conversations (a change of who is on them reads no message). */
+  private expectedPeople(kept: readonly Kept[]): Map<string, { summary: Summary; parties: Party[] }> {
+    const ids = kept.map((k) => k.conversationId)
+    const parties = this.partiesOf(ids)
+    const kinds = new Map(
+      this.sql
+        .exec(
+          `SELECT c.id AS id, mb.kind AS kind FROM conversation c LEFT JOIN mailbox mb ON mb.id = c.mailbox_id WHERE c.id ${IDS}`,
+          JSON.stringify(ids),
+        )
+        .toArray()
+        .map((r) => [text(r.id), textOrNull(r.kind)] as const),
+    )
+    const senders = kept.flatMap((k) => (k.inboundIdentityId === null ? [] : [k.inboundIdentityId]))
+    const identities = [...parties.values()].flatMap((l) => l.map((p) => p.identityId))
+    const world = this.world(ids, senders, identities)
+    const out = new Map<string, { summary: Summary; parties: Party[] }>()
+    for (const k of kept) {
+      const kind = kinds.get(k.conversationId) ?? null
+      out.set(k.conversationId, {
+        summary: finish(k, parties.get(k.conversationId) ?? [], isMailboxKind(kind) ? kind : null, world),
+        parties: parties.get(k.conversationId) ?? [],
+      })
+    }
+    return out
   }
 
   private partiesOf(ids: readonly string[]): Map<string, Party[]> {
@@ -530,49 +895,667 @@ export class SummaryKeeper {
     return Number(this.sql.exec(`SELECT n FROM summary_clock WHERE id = 'n'`).one().n)
   }
 
+  private partsOfConversations(ids: readonly string[]): Map<string, Part[]> {
+    const out = new Map<string, Part[]>()
+    for (const r of this.sql
+      .exec(
+        `SELECT conversation_id, dim, row_key, unread FROM menu_part WHERE conversation_id ${IDS}`,
+        JSON.stringify(ids),
+      )
+      .toArray()) {
+      const id = text(r.conversation_id)
+      const list = out.get(id) ?? []
+      list.push({ dim: text(r.dim), key: text(r.row_key), unread: Number(r.unread) === 1 })
+      out.set(id, list)
+    }
+    return out
+  }
+
   /**
-   * Write what the messages say of these conversations (those that differ), delete the summary and parties of one that is gone, and, when `marks` is set, remove their marks. The marks go last: a pass cut off before
-   * it ends leaves the conversations marked, and the next read settles them again.
+   * Write the parts of these conversations and bring `menu_ref` and `menu_total` to match, from the difference between each conversation's old and new parts. The people whose rows change are looked at before and after
+   * (`flagsOf`), and each count moves by what they gained or lost, so no count is recounted. `next` holds the new parts of every conversation named; a conversation gone has none.
    */
-  private make(ids: readonly string[], marks: boolean): void {
-    const json = JSON.stringify(ids)
-    const { summaries, parties } = this.expected(ids)
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one pass that moves every count by what a part gained or lost; split, the old and new parts would be walked twice
+  private applyParts(next: Map<string, Part[]>): void {
+    const ids = [...next.keys()]
+    const old = this.partsOfConversations(ids)
+    const same = (a: Part, b: Part): boolean => a.dim === b.dim && a.key === b.key
+    const added: [string, Part][] = []
+    const removed: [string, Part][] = []
+    const flipped: [string, Part][] = []
+    for (const id of ids) {
+      const was = old.get(id) ?? []
+      const now = next.get(id) ?? []
+      for (const p of was) {
+        const kept = now.find((q) => same(p, q))
+        if (kept === undefined) removed.push([id, p])
+        else if (kept.unread !== p.unread) flipped.push([id, kept])
+      }
+      for (const q of now) if (!was.some((p) => same(p, q))) added.push([id, q])
+    }
+    if (added.length + removed.length + flipped.length === 0) return
+    const keys = [...new Set([...added, ...removed, ...flipped].map(([, p]) => p.key))]
+    const before = this.refsOf(keys)
+    const delta = new Map<string, { n: number; u: number }>()
+    const bump = (p: Part, n: number, u: number): void => {
+      const k = `${p.key}\u0000${p.dim}`
+      const held = delta.get(k) ?? { n: 0, u: 0 }
+      held.n += n
+      held.u += u
+      delta.set(k, held)
+    }
+    for (const [id, p] of removed) {
+      this.sql.exec(`DELETE FROM menu_part WHERE conversation_id = ?1 AND dim = ?2 AND row_key = ?3`, id, p.dim, p.key)
+      bump(p, -1, p.unread ? -1 : 0)
+    }
+    for (const [id, p] of added) {
+      this.sql.exec(
+        `INSERT INTO menu_part (conversation_id, dim, row_key, unread) VALUES (?1, ?2, ?3, ?4)`,
+        id,
+        p.dim,
+        p.key,
+        flag(p.unread),
+      )
+      bump(p, 1, p.unread ? 1 : 0)
+    }
+    for (const [id, p] of flipped) {
+      this.sql.exec(
+        `UPDATE menu_part SET unread = ?4 WHERE conversation_id = ?1 AND dim = ?2 AND row_key = ?3`,
+        id,
+        p.dim,
+        p.key,
+        flag(p.unread),
+      )
+      bump(p, 0, p.unread ? 1 : -1)
+    }
+    for (const [k, d] of delta) {
+      const [key, dim] = k.split('\u0000') as [string, string]
+      const has = before.get(key)?.find((r) => r.dim === dim) ?? { dim, n: 0, u: 0 }
+      const n = has.n + d.n
+      const u = has.u + d.u
+      if (n <= 0) this.sql.exec(`DELETE FROM menu_ref WHERE row_key = ?1 AND dim = ?2`, key, dim)
+      else
+        this.sql.exec(
+          `INSERT INTO menu_ref (row_key, dim, n, u) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (row_key, dim) DO UPDATE SET n = ?3, u = ?4`,
+          key,
+          dim,
+          n,
+          u,
+        )
+    }
+    const after = this.refsOf(keys)
+    const totals = new Map<string, [number, number]>()
+    for (const key of keys) {
+      const was = flagsOf(before.get(key) ?? [])
+      const now = flagsOf(after.get(key) ?? [])
+      for (const dim of new Set([...was.keys(), ...now.keys()])) {
+        const a = was.get(dim) ?? [0, 0]
+        const b = now.get(dim) ?? [0, 0]
+        const held = totals.get(dim) ?? [0, 0]
+        held[0] += b[0] - a[0]
+        held[1] += b[1] - a[1]
+        totals.set(dim, held)
+      }
+    }
+    for (const [dim, [rows, unread]] of totals) {
+      if (rows === 0 && unread === 0) continue
+      this.sql.exec(
+        `INSERT INTO menu_total (dim, rows, unread_rows) VALUES (?1, ?2, ?3) ON CONFLICT (dim) DO UPDATE SET rows = rows + ?2, unread_rows = unread_rows + ?3`,
+        dim,
+        rows,
+        unread,
+      )
+    }
+  }
+
+  /** The `menu_ref` rows of these people. */
+  private refsOf(keys: readonly string[]): Map<string, { dim: string; n: number; u: number }[]> {
+    const out = new Map<string, { dim: string; n: number; u: number }[]>()
+    if (keys.length === 0) return out
+    for (const r of this.sql
+      .exec(
+        `SELECT row_key, dim, n, u FROM menu_ref WHERE row_key IN (SELECT value FROM json_each(?1))`,
+        JSON.stringify(keys),
+      )
+      .toArray()) {
+      const key = text(r.row_key)
+      const list = out.get(key) ?? []
+      list.push({ dim: text(r.dim), n: Number(r.n), u: Number(r.u) })
+      out.set(key, list)
+    }
+    return out
+  }
+
+  /**
+   * Write what is expected of these conversations (those that differ), the parties that differ and the parts, delete what is kept of one that is gone, and remove their marks (of the level asked: `all` settles stage one and
+   * two, from the messages; `people` stage two alone, from the kept stage one). The marks go last: a pass cut off before it ends leaves the conversations marked, and the next read settles them again.
+   */
+  private make(ids: readonly string[], level: 'all' | 'people'): void {
     const kept = new Map(this.read(ids).map((s) => [s.conversationId, s] as const))
+    if (level === 'people') {
+      // A conversation with no summary yet has no stage one to finish: it is made whole.
+      const bare = ids.filter((id) => !kept.has(id))
+      if (bare.length > 0) {
+        this.make(bare, 'all')
+        ids = ids.filter((id) => kept.has(id))
+        if (ids.length === 0) return
+      }
+    }
+    const json = JSON.stringify(ids)
+    let want: Map<string, { summary: Summary; parties: Party[] }>
+    if (level === 'all') want = this.expected(ids)
+    else want = this.expectedPeople([...kept.values()])
     const keptParties = this.partiesOf(ids)
+    const parts = new Map<string, Part[]>()
+    const opened = new Map<string, number>()
+    const moveOpen = (summary: Summary | undefined, by: 1 | -1): void => {
+      if (summary !== undefined) for (const dim of openDims(summary)) opened.set(dim, (opened.get(dim) ?? 0) + by)
+    }
     let change: number | null = null
     for (const id of ids) {
-      const want = summaries.get(id)
-      if (want === undefined) {
-        // The conversation is gone: nothing of it is kept.
-        if (kept.has(id) || keptParties.has(id)) {
+      const w = want.get(id)
+      if (w === undefined) {
+        // The conversation is gone (or, at the people level, has no summary yet and is marked for the whole): nothing of a gone one is kept.
+        const gone = this.sql.exec(`SELECT 1 FROM conversation WHERE id = ?1`, id).toArray()[0] === undefined
+        if (gone) {
+          moveOpen(kept.get(id), -1)
           this.sql.exec(`DELETE FROM conversation_summary WHERE conversation_id = ?1`, id)
           this.sql.exec(`DELETE FROM conversation_party WHERE conversation_id = ?1`, id)
+          parts.set(id, [])
         }
         continue
       }
       const have = kept.get(id)
-      const wantParties = parties.get(id) ?? []
-      if (have === undefined || !sameSummary(want, have)) {
+      if (have === undefined || !sameSummary(w.summary, have)) {
+        moveOpen(have, -1)
+        moveOpen(w.summary, 1)
         change ??= this.nextChange()
         this.sql.exec(
           `INSERT OR REPLACE INTO conversation_summary (${SUMMARY_COLUMNS.join(', ')}, changed_no)
            VALUES (${[...SUMMARY_COLUMNS, 'changed_no'].map((_, n) => `?${n + 1}`).join(', ')})`,
-          ...values(want),
+          ...values(w.summary),
           change,
         )
       }
-      if (!sameParties(wantParties, keptParties.get(id) ?? [])) {
-        this.sql.exec(`DELETE FROM conversation_party WHERE conversation_id = ?1`, id)
-        for (const p of wantParties)
-          this.sql.exec(
-            `INSERT INTO conversation_party (conversation_id, identity_id, wrote_at, touched_at) VALUES (?1, ?2, ?3, ?4)`,
-            id,
-            p.identityId,
-            p.wroteAt,
-            p.touchedAt,
-          )
+      if (level === 'all') this.writeParties(id, w.parties, keptParties.get(id) ?? [])
+      parts.set(id, partsOf(w.summary))
+    }
+    this.applyParts(parts)
+    for (const [dim, by] of opened)
+      if (by !== 0)
+        this.sql.exec(
+          `INSERT INTO menu_total (dim, rows, unread_rows) VALUES (?1, ?2, 0) ON CONFLICT (dim) DO UPDATE SET rows = rows + ?2`,
+          dim,
+          by,
+        )
+    this.sql.exec(`DELETE FROM summary_dirty WHERE conversation_id ${IDS}`, json)
+    this.sql.exec(`DELETE FROM summary_people_dirty WHERE conversation_id ${IDS}`, json)
+  }
+
+  /** Write the parties of a conversation that differ from the kept ones, and delete those it no longer has: a new message in a group of many writes the one party it touched. */
+  private writeParties(id: string, want: readonly Party[], have: readonly Party[]): void {
+    const held = new Map(have.map((p) => [p.identityId, p] as const))
+    for (const p of want) {
+      const h = held.get(p.identityId)
+      held.delete(p.identityId)
+      if (h !== undefined && h.wroteAt === p.wroteAt && h.touchedAt === p.touchedAt) continue
+      this.sql.exec(
+        `INSERT OR REPLACE INTO conversation_party (conversation_id, identity_id, wrote_at, touched_at) VALUES (?1, ?2, ?3, ?4)`,
+        id,
+        p.identityId,
+        p.wroteAt,
+        p.touchedAt,
+      )
+    }
+    for (const gone of held.keys())
+      this.sql.exec(`DELETE FROM conversation_party WHERE conversation_id = ?1 AND identity_id = ?2`, id, gone)
+  }
+
+  /**
+   * Compare every conversation's summary, parties and parts, the kept references and totals, and the counts of what each mailbox holds, with what the messages and the people say, and, when `repair` is set, write what
+   * they say. Reads every message of the store once: the daily pass and the tests, never a screen. Conversations still marked are settled first when `repair` is set, and left out of the comparison otherwise (a marked
+   * conversation is allowed to differ: that is what the mark says).
+   */
+  check(repair: boolean): SummaryCheck {
+    if (repair) this.settle()
+    const out: SummaryCheck = { checked: 0, missing: 0, stale: 0, extra: 0, totals: 0, holds: 0 }
+    const ids = this.sql
+      .exec(
+        `SELECT c.id AS id FROM conversation c
+          WHERE c.id NOT IN (SELECT conversation_id FROM summary_dirty) AND c.id NOT IN (SELECT conversation_id FROM summary_people_dirty) ORDER BY c.rowid`,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+    const fix: string[] = []
+    for (let from = 0; from < ids.length; from += BATCH) {
+      const batch = ids.slice(from, from + BATCH)
+      const want = this.expected(batch)
+      const kept = new Map(this.read(batch).map((s) => [s.conversationId, s] as const))
+      const keptParties = this.partiesOf(batch)
+      const keptParts = this.partsOfConversations(batch)
+      for (const id of batch) {
+        out.checked += 1
+        const w = want.get(id) as { summary: Summary; parties: Party[] }
+        const have = kept.get(id)
+        if (have === undefined) {
+          out.missing += 1
+          fix.push(id)
+        } else if (
+          !sameSummary(w.summary, have) ||
+          JSON.stringify(w.parties) !== JSON.stringify(keptParties.get(id) ?? []) ||
+          !sameParts(partsOf(w.summary), keptParts.get(id) ?? [])
+        ) {
+          out.stale += 1
+          fix.push(id)
+        }
       }
     }
-    if (marks) this.sql.exec(`DELETE FROM summary_dirty WHERE conversation_id ${IDS}`, json)
+    // Rows of a conversation that is gone and was not marked when it went (a marked one is settled by the next read, as any other).
+    const gone = this.sql
+      .exec(
+        `SELECT conversation_id AS id FROM conversation_summary
+          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)
+         UNION SELECT conversation_id FROM conversation_party
+          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)
+         UNION SELECT conversation_id FROM menu_part
+          WHERE conversation_id NOT IN (SELECT id FROM conversation) AND conversation_id NOT IN (SELECT conversation_id FROM summary_dirty)`,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+    out.extra = gone.length
+    if (repair) {
+      for (let from = 0; from < fix.length; from += BATCH)
+        this.ports.transaction(() => this.make(fix.slice(from, from + BATCH), 'all'))
+      for (let from = 0; from < gone.length; from += BATCH)
+        this.ports.transaction(() => this.make(gone.slice(from, from + BATCH), 'all'))
+    }
+    out.totals = this.checkTotals(repair)
+    out.holds = this.checkHolds(repair)
+    return out
+  }
+
+  /** Whether `menu_ref` and `menu_total` are what the parts say; the number of rows that differ, repaired when asked. A conversation still marked is in its parts as it was, which is what the references hold. */
+  private checkTotals(repair: boolean): number {
+    let differ = 0
+    const counted = new Map<string, { n: number; u: number }>()
+    for (const r of this.sql
+      .exec(`SELECT row_key, dim, count(*) AS n, sum(unread) AS u FROM menu_part GROUP BY row_key, dim`)
+      .toArray())
+      counted.set(`${text(r.row_key)}\u0000${text(r.dim)}`, { n: Number(r.n), u: Number(r.u) })
+    const stored = new Map<string, { n: number; u: number }>()
+    for (const r of this.sql.exec(`SELECT row_key, dim, n, u FROM menu_ref`).toArray())
+      stored.set(`${text(r.row_key)}\u0000${text(r.dim)}`, { n: Number(r.n), u: Number(r.u) })
+    for (const k of new Set([...counted.keys(), ...stored.keys()])) {
+      const a = counted.get(k)
+      const b = stored.get(k)
+      if (a !== undefined && b !== undefined && a.n === b.n && a.u === b.u) continue
+      differ += 1
+    }
+    // The counts, from the references: a person is a row of a count when they hold it, unread when it is (a Client's count: when their line is).
+    const byKey = new Map<string, { dim: string; n: number; u: number }[]>()
+    for (const [k, v] of counted) {
+      const [key, dim] = k.split('\u0000') as [string, string]
+      const list = byKey.get(key) ?? []
+      list.push({ dim, ...v })
+      byKey.set(key, list)
+    }
+    const want = new Map<string, [number, number]>()
+    for (const rows of byKey.values())
+      for (const [dim, [present, unread]] of flagsOf(rows)) {
+        const held = want.get(dim) ?? [0, 0]
+        held[0] += present
+        held[1] += unread
+        want.set(dim, held)
+      }
+    const have = new Map<string, [number, number]>()
+    for (const r of this.sql.exec(`SELECT dim, rows, unread_rows FROM menu_total`).toArray()) {
+      const dim = text(r.dim)
+      if (dim.startsWith('v:') || dim.startsWith('m:') || dim.startsWith('c:'))
+        have.set(dim, [Number(r.rows), Number(r.unread_rows)])
+    }
+    for (const dim of new Set([...want.keys(), ...have.keys()])) {
+      const a = want.get(dim) ?? [0, 0]
+      const b = have.get(dim) ?? [0, 0]
+      if (a[0] !== b[0] || a[1] !== b[1]) differ += 1
+    }
+    if (repair && differ > 0)
+      this.ports.transaction(() => {
+        this.sql.exec(`DELETE FROM menu_ref`)
+        for (const [k, v] of counted) {
+          const [key, dim] = k.split('\u0000') as [string, string]
+          this.sql.exec(`INSERT INTO menu_ref (row_key, dim, n, u) VALUES (?1, ?2, ?3, ?4)`, key, dim, v.n, v.u)
+        }
+        this.sql.exec(`DELETE FROM menu_total WHERE dim LIKE 'v:%' OR dim LIKE 'm:%' OR dim LIKE 'c:%'`)
+        for (const [dim, [rows, unread]] of want)
+          this.sql.exec(`INSERT INTO menu_total (dim, rows, unread_rows) VALUES (?1, ?2, ?3)`, dim, rows, unread)
+      })
+    return differ
+  }
+
+  /** Whether the counts of what each mailbox holds, and of contacts, are the tables'; the number that differ, repaired when asked. */
+  private checkHolds(repair: boolean): number {
+    const want = new Map<string, number>()
+    want.set('contacts', Number(this.sql.exec(`SELECT count(*) AS n FROM contact`).one().n))
+    for (const r of this.sql
+      .exec(
+        `SELECT mailbox_id, count(*) AS n, count(clef_junk) AS judged FROM message WHERE mailbox_id IS NOT NULL GROUP BY mailbox_id`,
+      )
+      .toArray()) {
+      want.set(`msgs:${text(r.mailbox_id)}`, Number(r.n))
+      if (Number(r.judged) > 0) want.set(`judged:${text(r.mailbox_id)}`, Number(r.judged))
+    }
+    for (const r of this.sql
+      .exec(`SELECT mailbox_id, count(*) AS n FROM conversation WHERE mailbox_id IS NOT NULL GROUP BY mailbox_id`)
+      .toArray())
+      want.set(`convs:${text(r.mailbox_id)}`, Number(r.n))
+    // What each mailbox's conversations that are open (and unread, and not Bulk) add up to, from the summaries of conversations not marked (a marked one is allowed to differ until it is settled).
+    for (const r of this.sql
+      .exec(
+        `SELECT s.mailbox_id AS id, count(*) AS co, sum(s.unread) AS cu, sum(1 - s.bulk) AS cn, sum((1 - s.bulk) * s.unread) AS cnu
+           FROM conversation_summary s
+          WHERE s.open = 1 AND s.mailbox_id IS NOT NULL
+            AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_dirty) AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_people_dirty)
+          GROUP BY s.mailbox_id`,
+      )
+      .toArray()) {
+      for (const [dim, n] of [
+        ['co', r.co],
+        ['cu', r.cu],
+        ['cn', r.cn],
+        ['cnu', r.cnu],
+      ] as const)
+        if (Number(n) > 0) want.set(`${dim}:${text(r.id)}`, Number(n))
+    }
+    for (const r of this.sql
+      .exec(
+        `SELECT j.value AS client, count(*) AS cc, sum(s.open) AS cco
+           FROM conversation_summary s, json_each(s.client_ids) j
+          WHERE s.conversation_id NOT IN (SELECT conversation_id FROM summary_dirty) AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_people_dirty)
+          GROUP BY j.value`,
+      )
+      .toArray()) {
+      if (Number(r.cc) > 0) want.set(`cc:${Number(r.client)}`, Number(r.cc))
+      if (Number(r.cco) > 0) want.set(`cco:${Number(r.client)}`, Number(r.cco))
+    }
+    const have = new Map<string, number>()
+    for (const r of this.sql.exec(`SELECT dim, rows FROM menu_total`).toArray()) {
+      const dim = text(r.dim)
+      if (dim === 'contacts' || /^(msgs|judged|convs|co|cu|cn|cnu|cc|cco):/.test(dim)) have.set(dim, Number(r.rows))
+    }
+    let differ = 0
+    for (const dim of new Set([...want.keys(), ...have.keys()]))
+      if ((want.get(dim) ?? 0) !== (have.get(dim) ?? 0)) differ += 1
+    if (repair && differ > 0)
+      this.ports.transaction(() => {
+        this.sql.exec(
+          `DELETE FROM menu_total WHERE dim = 'contacts' OR dim LIKE 'msgs:%' OR dim LIKE 'judged:%' OR dim LIKE 'convs:%' OR dim LIKE 'co:%' OR dim LIKE 'cu:%' OR dim LIKE 'cn:%' OR dim LIKE 'cnu:%' OR dim LIKE 'cc:%' OR dim LIKE 'cco:%'`,
+        )
+        for (const [dim, rows] of want)
+          this.sql.exec(`INSERT INTO menu_total (dim, rows, unread_rows) VALUES (?1, ?2, 0)`, dim, rows)
+      })
+    return differ
+  }
+
+  /** The counts the menu reads, as `rowCounts` says them with no team joined (a person is a contact): for every conversation. */
+  totals(): RowCounts {
+    const counts = new Map<string, [number, number]>()
+    for (const r of this.sql.exec(`SELECT dim, rows, unread_rows FROM menu_total`).toArray())
+      counts.set(text(r.dim), [Number(r.rows), Number(r.unread_rows)])
+    return shapeTotals(counts, this.mailboxesWithConversations())
+  }
+
+  /** The mailboxes that hold a conversation, from the counters. */
+  private mailboxesWithConversations(): string[] {
+    return this.sql
+      .exec(`SELECT dim FROM menu_total WHERE dim LIKE 'convs:%' AND rows > 0`)
+      .toArray()
+      .map((r) => text(r.dim).slice('convs:'.length))
+  }
+
+  /** What a mailbox holds: its messages, its conversations, and the messages the spam check judged. */
+  holds(id: string): { messages: number; conversations: number; judged: number } {
+    const got = new Map(
+      this.sql
+        .exec(`SELECT dim, rows FROM menu_total WHERE dim IN (?1, ?2, ?3)`, `msgs:${id}`, `convs:${id}`, `judged:${id}`)
+        .toArray()
+        .map((r) => [text(r.dim), Number(r.rows)] as const),
+    )
+    return {
+      messages: got.get(`msgs:${id}`) ?? 0,
+      conversations: got.get(`convs:${id}`) ?? 0,
+      judged: got.get(`judged:${id}`) ?? 0,
+    }
+  }
+
+  /** The conversations of a mailbox that are open, open and unread, open and not Bulk, and open, not Bulk and unread: what its status says. Four keyed reads. */
+  openCounts(id: string): { open: number; unreadOpen: number; inbox: number; unreadInbox: number } {
+    const got = new Map(
+      this.sql
+        .exec(
+          `SELECT dim, rows FROM menu_total WHERE dim IN (?1, ?2, ?3, ?4)`,
+          `co:${id}`,
+          `cu:${id}`,
+          `cn:${id}`,
+          `cnu:${id}`,
+        )
+        .toArray()
+        .map((r) => [text(r.dim), Number(r.rows)] as const),
+    )
+    return {
+      open: got.get(`co:${id}`) ?? 0,
+      unreadOpen: got.get(`cu:${id}`) ?? 0,
+      inbox: got.get(`cn:${id}`) ?? 0,
+      unreadInbox: got.get(`cnu:${id}`) ?? 0,
+    }
+  }
+
+  /** For each Client: how many conversations its people are on and how many of those are open. A Client with none is absent. */
+  clientCounts(): Map<number, { conversations: number; open: number }> {
+    const out = new Map<number, { conversations: number; open: number }>()
+    for (const r of this.sql
+      .exec(`SELECT dim, rows FROM menu_total WHERE dim LIKE 'cc:%' OR dim LIKE 'cco:%'`)
+      .toArray()) {
+      const dim = text(r.dim)
+      const open = dim.startsWith('cco:')
+      const id = Number(dim.slice(open ? 4 : 3))
+      const held = out.get(id) ?? { conversations: 0, open: 0 }
+      if (open) held.open = Number(r.rows)
+      else held.conversations = Number(r.rows)
+      out.set(id, held)
+    }
+    return out
+  }
+
+  /** How many contacts there are. */
+  contacts(): number {
+    const r = this.sql.exec(`SELECT rows FROM menu_total WHERE dim = 'contacts'`).toArray()[0]
+    return r === undefined ? 0 : Number(r.rows)
+  }
+
+  /**
+   * The totals with the team joined: the space puts a teammate known by two contacts in one row, so a count in which two of a teammate's contacts hold a row holds one. Read from the references of the few contacts that
+   * have an address of a team (`team`: each teammate's addresses, lower case), and applied to the totals; everyone else's rows are as kept.
+   */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one pass over the references that changes a count by what a joined row gained or lost; split, the counts would be walked twice
+  totalsWithTeam(team: readonly (readonly string[])[]): RowCounts {
+    const counts = new Map<string, [number, number]>()
+    for (const r of this.sql.exec(`SELECT dim, rows, unread_rows FROM menu_total`).toArray())
+      counts.set(text(r.dim), [Number(r.rows), Number(r.unread_rows)])
+    const teamOf = new Map<string, number>()
+    team.forEach((set, n) => {
+      for (const a of set) if (!teamOf.has(a)) teamOf.set(a, n)
+    })
+    if (teamOf.size > 0) {
+      // The contacts with an address of a team, and the team each belongs to (the first of their sorted addresses that is a team's, as `rowCounts` decides).
+      const found = new Map<string, string[]>()
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND lower(trim(address)) IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify([...teamOf.keys()]),
+        )
+        .toArray()) {
+        const held = found.get(text(r.contact_id)) ?? []
+        held.push(text(r.address).trim().toLowerCase())
+        found.set(text(r.contact_id), held)
+      }
+      // A contact's other addresses can name another team first: read them all.
+      const all = new Map<string, string[]>()
+      if (found.size > 0)
+        for (const r of this.sql
+          .exec(
+            `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1))`,
+            JSON.stringify([...found.keys()]),
+          )
+          .toArray()) {
+          const held = all.get(text(r.contact_id)) ?? []
+          held.push(text(r.address).trim().toLowerCase())
+          all.set(text(r.contact_id), held)
+        }
+      const groups = new Map<number, string[]>()
+      for (const [contact, addresses] of all) {
+        for (const a of [...addresses].sort()) {
+          const n = teamOf.get(a)
+          if (n === undefined) continue
+          groups.set(n, [...(groups.get(n) ?? []), contact])
+          break
+        }
+      }
+      for (const members of groups.values()) {
+        if (members.length < 2) continue
+        const refs = this.refsOf(members)
+        const flags = members.map((m) => flagsOf(refs.get(m) ?? []))
+        const anyLine = members.some((m) => (refs.get(m) ?? []).some((r) => r.dim === 'line' && r.u > 0))
+        const dims = new Set(flags.flatMap((f) => [...f.keys()]))
+        for (const dim of dims) {
+          const held = flags.filter((f) => f.has(dim))
+          const mine = counts.get(dim) ?? [0, 0]
+          if (dim.startsWith('c:')) {
+            // One row for the whole teammate, unread when any of their lines is.
+            const was = held.reduce((n, f) => n + (f.get(dim) as [number, number])[1], 0)
+            counts.set(dim, [mine[0] - (held.length - 1), mine[1] - was + Number(anyLine)])
+          } else {
+            const unread = held.filter((f) => (f.get(dim) as [number, number])[1] > 0).length
+            counts.set(dim, [mine[0] - (held.length - 1), mine[1] - (unread - Number(unread > 0))])
+          }
+        }
+      }
+    }
+    return shapeTotals(counts, this.mailboxesWithConversations())
+  }
+
+  /**
+   * The counts of the conversations of a scope only, from their parts: a person who may not see every mailbox sees rows of those conversations, so no total kept for all of them can say it. Reads the parts of the
+   * conversations the scope may see (`scopeWhere`) and the addresses of the people on them for the team's join, so what it costs is those conversations.
+   */
+  totalsOf(scope: MailScope, team: readonly (readonly string[])[]): RowCounts {
+    const where = scopeWhere(scope, 's.mailbox_id', 1)
+    const parts: Part[] = []
+    for (const r of this.sql
+      .exec(
+        `SELECT mp.dim AS dim, mp.row_key AS row_key, mp.unread AS unread
+           FROM conversation_summary s JOIN menu_part mp ON mp.conversation_id = s.conversation_id
+          WHERE ${where.sql}`,
+        ...where.bindings,
+      )
+      .toArray())
+      parts.push({ dim: text(r.dim), key: text(r.row_key), unread: Number(r.unread) === 1 })
+    const contacts = [...new Set(parts.map((p) => p.key))]
+    const emails = new Map<string, string[]>()
+    if (contacts.length > 0 && team.length > 0)
+      for (const r of this.sql
+        .exec(
+          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1))`,
+          JSON.stringify(contacts),
+        )
+        .toArray()) {
+        const held = emails.get(text(r.contact_id)) ?? []
+        held.push(text(r.address).trim().toLowerCase())
+        emails.set(text(r.contact_id), held)
+      }
+    const boxes = this.sql
+      .exec(
+        `SELECT DISTINCT s.mailbox_id AS id FROM conversation_summary s WHERE s.mailbox_id IS NOT NULL AND ${where.sql}`,
+        ...where.bindings,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+    return countParts(parts, team, (c) => emails.get(c) ?? [], boxes)
   }
 }
+
+/** The menu's counts from the totals table's rows. */
+function shapeTotals(counts: ReadonlyMap<string, readonly [number, number]>, mailboxIds: Iterable<string>): RowCounts {
+  const at = (dim: string): { count: number; unread: number } => {
+    const c = counts.get(dim) ?? [0, 0]
+    return { count: c[0], unread: c[1] }
+  }
+  const inbox = at('v:inbox')
+  const mailboxes: Record<string, { count: number; unread: number }> = {}
+  const clients: Record<number, { count: number; unread: number }> = {}
+  // A mailbox with a conversation has a line, with 0 when none is in its Inbox.
+  for (const id of mailboxIds) mailboxes[id] = { count: 0, unread: 0 }
+  for (const dim of counts.keys()) {
+    if (dim.startsWith('m:')) mailboxes[dim.slice(2)] = at(dim)
+    else if (dim.startsWith('c:')) {
+      const c = at(dim)
+      if (c.count > 0) clients[Number(dim.slice(2))] = c
+    }
+  }
+  return {
+    views: {
+      inbox,
+      unread: { count: inbox.unread, unread: inbox.unread },
+      drafts: at('v:drafts'),
+      bulk: at('v:bulk'),
+      closed: at('v:closed'),
+    },
+    mailboxes,
+    clients,
+  }
+}
+
+/** The counts from parts directly: the unkept path (a person with a scope, and the tests that hold the kept totals to it). A person is a contact, or the teammate whose address any of theirs is. */
+export function countParts(
+  parts: readonly Part[],
+  team: readonly (readonly string[])[],
+  addressesOf: (contact: string) => readonly string[],
+  mailboxIds: Iterable<string> = [],
+): RowCounts {
+  const teamOf = new Map<string, number>()
+  team.forEach((set, n) => {
+    for (const a of set) if (!teamOf.has(a)) teamOf.set(a, n)
+  })
+  const keyOf = (contact: string): string => {
+    for (const a of [...addressesOf(contact)].sort()) {
+      const n = teamOf.get(a)
+      if (n !== undefined) return `team:${n}`
+    }
+    return `contact:${contact}`
+  }
+  const rows = new Map<string, Map<string, boolean>>()
+  const lineUnread = new Map<string, boolean>()
+  for (const p of parts) {
+    const key = keyOf(p.key)
+    if (p.dim === 'line') {
+      lineUnread.set(key, (lineUnread.get(key) ?? false) || p.unread)
+      continue
+    }
+    const dim = rows.get(p.dim) ?? new Map<string, boolean>()
+    dim.set(key, (dim.get(key) ?? false) || p.unread)
+    rows.set(p.dim, dim)
+  }
+  const counts = new Map<string, [number, number]>()
+  for (const [dim, members] of rows) {
+    let unread = 0
+    for (const [key, u] of members) unread += dim.startsWith('c:') ? Number(lineUnread.get(key) ?? false) : Number(u)
+    counts.set(dim, [members.size, unread])
+  }
+  return shapeTotals(counts, mailboxIds)
+}
+
+const sameParts = (a: readonly Part[], b: readonly Part[]): boolean => {
+  const k = (p: Part): string => `${p.dim}\u0000${p.key}\u0000${Number(p.unread)}`
+  return JSON.stringify(a.map(k).sort()) === JSON.stringify(b.map(k).sort())
+}
+
+export type { QueueFact }

@@ -4,8 +4,8 @@
  */
 
 import { inPlay, LABEL } from '../gmail/types'
-import type { ConversationState, Envelope, MessageStatus, SenderJudgment } from '../types'
-import { isPending } from '../types'
+import type { ConversationState, Envelope, MessageStatus, SenderJudgment, SpamCall } from '../types'
+import { ASSISTANT_ACTOR, isAgent, isPending } from '../types'
 import { labelsAreTruth, type MailboxKind, ownsItsStamps } from './kinds'
 import { jsonArray, type Row, text, textOrNull } from './rows'
 
@@ -108,5 +108,17 @@ export function foldConversation(
     newestInbound: inbound ? envelope(inbound) : null,
     // The message the envelope is read from, for the kept summary (src/store/summary.ts), which stores who wrote it and judges the sender when it is read.
     newestInboundRow: inbound,
+  }
+}
+
+/**
+ * A person's call on spam, from the two columns migration 11 explains: `sort_by` is whoever set it, and a row the old assistant
+ * wrote (its actor, or none) is no call at all. A call is Bulk when `sort` holds one of the words that meant Bulk.
+ */
+export function spamCallOf(sort: string | null, sortBy: string | null): SpamCall | undefined {
+  if (sortBy === null || sortBy === ASSISTANT_ACTOR) return undefined
+  return {
+    spam: sort === 'spam' || sort === 'promotional' || sort === 'newsletter',
+    by: isAgent(sortBy) ? 'claude' : 'owner',
   }
 }

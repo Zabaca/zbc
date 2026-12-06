@@ -159,6 +159,9 @@ export class InboxDO extends DurableObject<Env> {
       } catch (error) {
         console.error('inbox: the mailbox people could not be settled', error)
       }
+      // The conversations a write marked and no read has settled since (a call cut off before its own settle) are brought up to date before a request is served, so no page's read pays for them. The first start after
+      // migration 24 settles every conversation here once. A failure is logged and does not stop the start: every read settles first.
+      this.settleSummary()
     })
     // The line the move's check reads in `wrangler tail space`: a moved object keeps running its old Worker's code until it restarts, so the first start under the space's code is
     // the proof it has (the space's runbook for the move, "The restart of the moved object").
@@ -584,7 +587,8 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /**
-   * Once a day, in the daily pass: the kept summary of every conversation compared with what the messages say, and put right where it differs, with the counts logged under names (a store that is right says zeros).
+   * Once a day, in the daily pass: the kept summary, its parts and the menu's totals recomputed from the messages and the people, and the lists' facts and the menu's counts compared with what the fold of the messages says; what differs
+   * is put right, and the counts are logged under names (a store that is right says zeros). Counts only.
    * Reads every message once. A failure is logged and never fails the pass.
    */
   private checkSummary(): void {

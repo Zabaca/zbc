@@ -982,14 +982,17 @@ export class TelegramStore extends ArrivalStore {
       const changed = this.sql.exec(
         `UPDATE message SET read_at = ?3, read_by = ?4, updated_at = ?3, updated_by = ?4
           WHERE conversation_id = ?1 AND direction = 'in' AND status NOT IN ${PENDING}
-            AND telegram_msg_id IS NOT NULL AND telegram_msg_id <= ?2 AND read_at IS NULL`,
+            AND telegram_msg_id IS NOT NULL AND telegram_msg_id <= ?2 AND read_at IS NULL
+        RETURNING id`,
         text(conversation.id),
         r.upTo,
         at,
         TELEGRAM_ACTOR,
       )
-      if (changed.rowsWritten > 0) {
-        out.read += changed.rowsWritten
+      // The rows it changed, counted from what it returned: `rowsWritten` also counts what a trigger wrote (migration 24's marks) and the index entries.
+      const marked = changed.toArray().length
+      if (marked > 0) {
+        out.read += marked
         touched.add(text(conversation.id))
       }
     }
@@ -2210,7 +2213,7 @@ export class TelegramStore extends ArrivalStore {
   private telegramStatusOf(r: Record<string, unknown>): TelegramMailboxStatus {
     const id = text(r.id)
     const held = this.mailboxHolds(id)
-    const open = this.queueFacts(id).filter((f) => f.open && !isBulk(f))
+    const open = this.mailboxOpen(id, 'left out')
     const owedRow = this.sql
       .exec(
         `SELECT count(*) AS n, min(updated_at) AS oldest FROM setting WHERE key >= ?1 AND key < ?2`,
@@ -2261,8 +2264,8 @@ export class TelegramStore extends ArrivalStore {
       unknownSends,
       messages: held.messages,
       conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
+      open: open.open,
+      unreadOpen: open.unreadOpen,
       health: { amber: reasons.length > 0, reasons },
     }
   }

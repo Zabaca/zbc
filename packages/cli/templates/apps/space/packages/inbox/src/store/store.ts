@@ -71,7 +71,6 @@ import {
 import { excerptAround, likePattern } from '../search'
 import {
   AGENT_PREFIX,
-  ASSISTANT_ACTOR,
   type AttachmentInfo,
   type AuditRow,
   type BulkCounts,
@@ -109,7 +108,7 @@ import {
   type SpamCall,
 } from '../types'
 import { type Classified, classifyAddress, parseCcList } from './address'
-import { FOLD_SELECT, type FoldRow, foldConversation, foldRow } from './fold'
+import { FOLD_SELECT, type FoldRow, foldConversation, foldRow, spamCallOf } from './fold'
 import {
   chatKindSql,
   domainIsOurs,
@@ -126,7 +125,14 @@ import { jsonArray, type Row, text, textOrNull } from './rows'
 import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } from './schedule'
 import type { InboxSql } from './schema'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
-import { type Kept, SummaryKeeper } from './summary'
+import {
+  envelopeOf,
+  type Kept,
+  type Person as KeptPerson,
+  READS_THE_SUMMARY,
+  type SummaryCheck,
+  SummaryKeeper,
+} from './summary'
 
 /** A contact's profile (migration 12): what is known of the person beyond their addresses, and the revision a write must name. */
 export interface ContactProfile {
@@ -152,6 +158,11 @@ export interface InboxPorts {
    * account is its connector's). Left out, no mailbox is said: every new one is the owner's alone. Read when a mailbox is made and when the object starts (`settleMailboxPeople`).
    */
   mailboxPeople?: (kind: MailboxKind, address: string) => readonly string[] | null
+  /**
+   * Whether the lists, the counts and the menu read the kept summary (src/store/summary.ts) or fold every message as they did before migration 24: the switch back (`READS_THE_SUMMARY` is the default). Left out: the default.
+   * The triggers keep marking whichever it is, so flipping it either way loses nothing.
+   */
+  readsSummary?: boolean
   /** The company's time zone (the declaration's `company.timeZone`), which the one line a calendar email without words is listed under says its time on (`summaryLine`). Left out: UTC. */
   zone?: string
 }
@@ -339,7 +350,7 @@ export function isoOrNull(value: unknown): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
 }
 
-/** How long the fold of every conversation is kept even when no change was counted (`Inbox.everyQueueFact`): a bound on how stale a list can be if a write ever went uncounted. */
+/** How long the queue facts of every conversation are kept even when no change was counted (`Inbox.everyQueueFact`): a bound on how stale a list can be if a write ever went uncounted. */
 const FOLD_KEPT_MS = 15_000
 
 /** How long what each mailbox holds is kept even when no change was counted (`Inbox.mailboxHolds`): the same bound as the fold's. */
@@ -487,16 +498,20 @@ function mailboxFacts(r: Row): {
   }
 }
 
-/**
- * A person's call on spam, from the two columns migration 11 explains: `sort_by` is whoever set it, and a row the old assistant
- * wrote (its actor, or none) is no call at all. A call is Bulk when `sort` holds one of the words that meant Bulk.
- */
-export function spamCallOf(sort: string | null, sortBy: string | null): SpamCall | undefined {
-  if (sortBy === null || sortBy === ASSISTANT_ACTOR) return undefined
-  return {
-    spam: sort === 'spam' || sort === 'promotional' || sort === 'newsletter',
-    by: isAgent(sortBy) ? 'claude' : 'owner',
-  }
+/** A fact with its keys in a fixed order, as one string: two facts are the same when these are. */
+function canon(e: { mailboxId: string | null; fact: QueueFact }): string {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sort)
+      : v !== null && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v as Record<string, unknown>)
+              .filter(([, x]) => x !== undefined)
+              .sort(([x], [y]) => (x < y ? -1 : 1))
+              .map(([k, x]) => [k, sort(x)]),
+          )
+        : v
+  return JSON.stringify(sort(e))
 }
 
 export class Inbox {
@@ -645,14 +660,14 @@ export class Inbox {
     return out
   }
 
-  /** Statements this store ran that changed a row (anything but a SELECT, and not one that wrote nothing): one half of what says the kept fold is still the store's state (`everyQueueFact`). */
+  /** Statements this store ran that changed a row (anything but a SELECT, and not one that wrote nothing): one half of what says the kept queue facts are still the store's state (`everyQueueFact`). */
   private written = 0
   private counted: InboxSql | undefined
 
   /**
    * The store's SQL, through which every part's statement goes (the Mailroom, arrivals and the rest write through the store's methods); each statement that is not a SELECT is counted, EXCEPT one that says it wrote
-   * no row (`rowsWritten` is 0): the bridges' check-ins run an UPDATE every few seconds that changes a row once a minute, and counting the runs made the kept fold stale every few seconds. A statement that
-   * does not say (a cursor with no count, or a RETURNING, whose rows are written as they are read) is counted, as before; and SQLite's own count of changed rows is the other half of the fold's stamp.
+   * no row (`rowsWritten` is 0): the bridges' check-ins run an UPDATE every few seconds that changes a row once a minute, and counting the runs made the kept queue facts stale every few seconds. A statement that
+   * does not say (a cursor with no count, or a RETURNING, whose rows are written as they are read) is counted, as before; and SQLite's own count of changed rows is the other half of the stamp of the kept queue facts.
    */
   protected get sql(): InboxSql {
     this.counted ??= {
@@ -1298,13 +1313,21 @@ export class Inbox {
     for (const r of this.sql.exec(`SELECT id, client_id FROM contact WHERE client_id IS NOT NULL`).toArray()) {
       if (seen === null || seen.has(text(r.id))) of(Number(r.client_id)).contacts += 1
     }
-    for (const fact of this.listQueueFacts(scope)) {
-      for (const clientId of fact.clientIds) {
+    if (this.readsSummary() && seen === null) {
+      // Every conversation counts: the kept counters, a keyed read of the Clients' own rows.
+      for (const [clientId, c] of this.settled().clientCounts()) {
         const u = of(clientId)
-        u.conversations += 1
-        if (fact.open) u.open += 1
+        u.conversations = c.conversations
+        u.open = c.open
       }
-    }
+    } else
+      for (const fact of this.listQueueFacts(scope)) {
+        for (const clientId of fact.clientIds) {
+          const u = of(clientId)
+          u.conversations += 1
+          if (fact.open) u.open += 1
+        }
+      }
     return [...usage.values()].sort((a, b) => a.clientId - b.clientId)
   }
 
@@ -1426,24 +1449,113 @@ export class Inbox {
    * the one that needs the owner.
    */
   protected conversationsWhere(where: string, bindings: unknown[], limit: number): ConversationSummary[] {
-    // The kept summary, settled: what each row says of its messages (its state, its draft count, the message and the draft it shows) is read by key, and no row reads its conversation's messages to find them.
+    return this.readsSummary()
+      ? this.conversationsFromSummary({ where, bindings }, limit)
+      : this.conversationsFolded(where, bindings, limit)
+  }
+
+  /**
+   * The list rows from the kept summary, settled: what each row says of its messages (its state, its draft count, the message and the draft it shows), who is on it and whether it is Bulk is read by key from the
+   * summary row, with the two messages the row shows. No conversation, contact, identity or mailbox row is read for a row: the mailboxes are a few rows, read once. `ids` names the conversations (the list's own way
+   * in, which reads the summary and nothing else); a `where` over `c` is for the callers that ask by something the summary does not hold (a person's conversations, a Client's).
+   */
+  private conversationsFromSummary(
+    from: { ids: readonly string[] } | { where: string; bindings: unknown[] },
+    limit: number,
+  ): ConversationSummary[] {
     this.settled()
+    const byIds = 'ids' in from
+    const rows = this.sql
+      .exec(
+        `SELECT s.conversation_id AS id, s.last_activity_at, s.sort, s.sort_by, s.chat_kind AS telegram_kind, s.mailbox_id,
+                s.drafts AS drafts, s.unread, s.open, s.read_by, s.read_at, s.closed_by, s.closed_at,
+                s.inbound_id, s.inbound_labels, s.inbound_unsubscribe, s.inbound_junk, s.automated, s.client_ids, s.people,
+                p.subject AS subject, p.body AS body, p.calendar AS calendar, p.from_header AS from_header,
+                (p.status = 'sent' AND p.direction = 'out' AND p.sent_by LIKE '${AGENT_PREFIX}%' AND p.instruction_text IS NOT NULL) AS from_claude,
+                w.created_by AS draft_by, w.updated_by AS draft_updated_by, w.rev AS draft_rev,
+                w.body AS draft_body, w.status AS draft_status
+           FROM ${byIds ? '' : 'conversation c JOIN '}conversation_summary s${byIds ? '' : ' ON s.conversation_id = c.id'}
+           LEFT JOIN message p ON p.id = s.newest_id
+           LEFT JOIN message w ON w.id = s.draft_id
+          WHERE ${byIds ? 's.conversation_id IN (SELECT value FROM json_each(?1))' : from.where}
+          ORDER BY s.last_activity_at DESC, s.seq DESC
+          LIMIT ${Math.trunc(limit)}`,
+        ...(byIds ? [JSON.stringify(from.ids)] : from.bindings),
+      )
+      .toArray()
+
+    const boxes = this.mailboxRows()
+    return rows.map((row) => {
+      const box = boxes.get(textOrNull(row.mailbox_id) ?? '')
+      const r: Row = { ...row, mailbox_kind: box?.kind, mailbox_name: box?.display_name, mailbox_address: box?.address }
+      const kind = isMailboxKind(r.mailbox_kind) ? r.mailbox_kind : null
+      const people = jsonArray<KeptPerson>(r.people)
+      const newestInbound = envelopeOf(
+        {
+          inboundId: textOrNull(r.inbound_id),
+          inboundLabels: jsonArray<string>(r.inbound_labels),
+          inboundUnsubscribe: Number(r.inbound_unsubscribe) === 1,
+          inboundJunk: typeof r.inbound_junk === 'number' ? r.inbound_junk : null,
+        },
+        kind,
+        Number(r.automated) === 1,
+      )
+      return {
+        id: text(r.id),
+        contactIds: people.map((p) => p.id),
+        contactNames: people.map((p) => p.name),
+        contactClientIds: people.map((p) => p.clientId),
+        kind: (people.length > 0 ? (people[0] as KeptPerson).kind : 'manual') as IdentityKind,
+        clientIds: jsonArray<number>(r.client_ids),
+        subject: text(r.subject),
+        // Repaired before the whitespace is collapsed and the line cut: a no-break space or a cut inside "â€™" would leave it garbled (src/charset.ts).
+        // An email with no words of its own that carries a calendar summary is listed under the line the summary makes ("Ines Okafor accepted: Roadmap review, ..."), where the line would otherwise be empty.
+        snippet: this.listLine(text(r.body), r.calendar, text(r.from_header)),
+        newestFromClaude: Number(r.from_claude) === 1,
+        draft:
+          r.draft_by === null || r.draft_by === undefined
+            ? null
+            : {
+                stuck: r.draft_status === 'sending',
+                author: draftAuthor(text(r.draft_by)),
+                editedBy: draftEditedBy(text(r.draft_by), text(r.draft_updated_by), Number(r.draft_rev)),
+                excerpt: repairMojibake(text(r.draft_body)).replace(/\s+/g, ' ').trim().slice(0, 160),
+              },
+        lastActivityAt: text(r.last_activity_at),
+        drafts: Number(r.drafts),
+        unread: Number(r.unread) === 1,
+        open: Number(r.open) === 1,
+        readBy: textOrNull(r.read_by),
+        readAt: textOrNull(r.read_at),
+        closedBy: textOrNull(r.closed_by),
+        closedAt: textOrNull(r.closed_at),
+        newestInbound,
+        ...mailboxFacts(r),
+        ...(r.telegram_kind === 'group' || r.telegram_kind === 'channel' ? { telegramChat: r.telegram_kind } : {}),
+      }
+    })
+  }
+
+  /** THE OLD WAY, KEPT AS THE SWITCH BACK (`readsSummary`): the same list rows, made as before migration 24, from the messages and the people read now. */
+  private conversationsFolded(where: string, bindings: unknown[], limit: number): ConversationSummary[] {
     const rows = this.sql
       .exec(
         `SELECT c.id, c.last_activity_at, c.sort, c.sort_by, ${chatKindSql()} AS telegram_kind,
                 c.mailbox_id, mb.kind AS mailbox_kind,
                 mb.display_name AS mailbox_name, mb.address AS mailbox_address,
-                s.drafts AS drafts, s.unread, s.open, s.read_by, s.read_at, s.closed_by, s.closed_at,
-                s.inbound_id, s.inbound_identity_id, s.inbound_labels, s.inbound_unsubscribe, s.inbound_junk,
+                (SELECT count(*) FROM message d WHERE d.conversation_id = c.id AND d.status IN ${PENDING}) AS drafts,
                 p.subject AS subject, p.body AS body, p.calendar AS calendar, p.from_header AS from_header,
                 (p.status = 'sent' AND p.direction = 'out' AND p.sent_by LIKE '${AGENT_PREFIX}%' AND p.instruction_text IS NOT NULL) AS from_claude,
                 w.created_by AS draft_by, w.updated_by AS draft_updated_by, w.rev AS draft_rev,
                 w.body AS draft_body, w.status AS draft_status
            FROM conversation c
            LEFT JOIN mailbox mb ON mb.id = c.mailbox_id
-           LEFT JOIN conversation_summary s ON s.conversation_id = c.id
-           LEFT JOIN message p ON p.id = s.newest_id
-           LEFT JOIN message w ON w.id = s.draft_id
+           LEFT JOIN message p ON p.id = (
+             SELECT l.id FROM message l WHERE l.conversation_id = c.id
+              ORDER BY (l.status IN ${PENDING}), coalesce(l.sent_at, l.created_at) DESC, l.rowid DESC LIMIT 1)
+           LEFT JOIN message w ON w.id = (
+             SELECT d.id FROM message d WHERE d.conversation_id = c.id AND d.status IN ${PENDING}
+              ORDER BY (d.status = 'sending') DESC, d.created_at DESC, d.rowid DESC LIMIT 1)
           WHERE ${where}
           ORDER BY c.last_activity_at DESC, c.rowid DESC
           LIMIT ${Math.trunc(limit)}`,
@@ -1451,47 +1563,26 @@ export class Inbox {
       )
       .toArray()
 
-    // The sender of the newest message that came in is judged now, from its contact (a Telegram group is not judged by who last spoke in it: see `stateAndEnvelope`).
-    const judged = this.senderJudgments([
-      ...new Set(
-        rows.flatMap((r) =>
-          typeof r.inbound_identity_id === 'string' && r.telegram_kind !== 'group' && isMailboxKind(r.mailbox_kind)
-            ? [r.inbound_identity_id]
-            : [],
-        ),
-      ),
-    ])
-    const stateOf = (r: Row): { state: ConversationState; newestInbound: Envelope | null } => {
-      const kind = isMailboxKind(r.mailbox_kind) ? r.mailbox_kind : null
-      const automated =
-        r.telegram_kind !== 'group' && typeof r.inbound_identity_id === 'string' && judged.has(r.inbound_identity_id)
-      const labels = jsonArray<string>(r.inbound_labels)
-      const unsubscribe = Number(r.inbound_unsubscribe) === 1
-      let newestInbound: Envelope | null = null
-      if (r.inbound_id !== null && r.inbound_id !== undefined)
-        newestInbound =
-          kind === 'cloudflare'
-            ? {
-                labels: [],
-                listUnsubscribe: unsubscribe,
-                automated,
-                clefJunk: typeof r.inbound_junk === 'number' ? r.inbound_junk : null,
-              }
-            : { labels, listUnsubscribe: unsubscribe, automated }
+    // Each row's state and envelope come from the queue facts of every conversation when they are kept for this state of the store (`everyQueueFact`): the same rules (`foldConversation`) over the
+    // same rows, without reading each conversation's messages again. A conversation the fold does not hold is read on its own.
+    const folded = rows.length > 1 ? new Map(this.everyQueueFact().map((e) => [e.fact.id, e.fact] as const)) : null
+    const stateOf = (id: string): { state: ConversationState; newestInbound: Envelope | null } => {
+      const f = folded?.get(id)
+      if (f === undefined) return this.stateAndEnvelope(id)
       return {
         state: {
-          unread: Number(r.unread) === 1,
-          open: Number(r.open) === 1,
-          readBy: textOrNull(r.read_by),
-          readAt: textOrNull(r.read_at),
-          closedBy: textOrNull(r.closed_by),
-          closedAt: textOrNull(r.closed_at),
+          unread: f.unread,
+          open: f.open,
+          readBy: f.readBy,
+          readAt: f.readAt,
+          closedBy: f.closedBy,
+          closedAt: f.closedAt,
         },
-        newestInbound,
+        newestInbound: f.newestInbound,
       }
     }
     return rows.map((r) => {
-      const facts = stateOf(r)
+      const facts = stateOf(text(r.id))
       const people = this.sql
         .exec(
           `SELECT DISTINCT ct.id, ct.name, ct.client_id, i.kind
@@ -1760,7 +1851,7 @@ export class Inbox {
    */
   private folded: { stamp: string; at: number; rows: { mailboxId: string | null; fact: QueueFact }[] } | null = null
 
-  /** What must be unchanged for the kept fold to stand: the statements this store wrote (`written`) AND SQLite's own count of changed rows, so a write either one missed is still seen. Null when SQLite refuses `total_changes()`. */
+  /** What must be unchanged for the kept queue facts to stand: the statements this store wrote (`written`) AND SQLite's own count of changed rows, so a write either one missed is still seen. Null when SQLite refuses `total_changes()`. */
   private changeStamp(): string | null {
     try {
       return `${this.written}:${Number(this.ports.sql.exec(`SELECT total_changes() AS n`).one().n)}`
@@ -1772,14 +1863,20 @@ export class Inbox {
   private held: { stamp: string; at: number; byMailbox: Map<string, MailboxHolds> } | null = null
 
   /**
-   * WHAT A MAILBOX HOLDS, FROM ONE READ OF EACH TABLE FOR ALL OF THEM. Every mailbox's status (Gmail, a business mailbox, Telegram, texts, the mail server's) says how many messages and conversations it holds, and the menu
-   * reads all of them. No index starts with the mailbox alone (every one that does is partial), so a count for one mailbox reads the whole table: with the menu's five status reads that was every mailbox's own
-   * read of the message table and of the conversation table. A grouped count reads each table once whatever the number of mailboxes, and is kept for the same state of the store as the fold above (a change to either of its two counts, or
-   * FOLD_KEPT_MS). Answers the same numbers: a message or a conversation that belongs to no mailbox is in no count, as it was in none. A mailbox with nothing holds zero.
+   * WHAT A MAILBOX HOLDS: how many messages and conversations it has and how many messages the spam check judged. Kept as counters that the triggers of migration 24 move in the statement that adds or removes the row,
+   * so a status read is three keyed reads and no table is counted (the menu reads every mailbox's, and counting them was a pass over the message table and the conversation table). Answers the same numbers as the
+   * grouped counts did: a message or a conversation that belongs to no mailbox is in no count. A mailbox with nothing holds zero.
    */
   protected mailboxHolds(id: string): MailboxHolds {
-    // A summary left to settle is settled before the stamp is taken: its own writes would otherwise make the next status read this again.
-    this.settled()
+    if (!this.readsSummary()) return this.mailboxHoldsCounted(id)
+    return this.settled().holds(id)
+  }
+
+  /**
+   * THE OLD WAY, KEPT AS THE SWITCH BACK (`readsSummary`): what each mailbox holds from one grouped read of each table for all of them, kept for the same state of the store as the fold (a change to either of its two
+   * counts, or FOLD_KEPT_MS).
+   */
+  private mailboxHoldsCounted(id: string): MailboxHolds {
     const stamp = this.changeStamp()
     const at = this.ports.now().getTime()
     const kept = this.held
@@ -1809,27 +1906,59 @@ export class Inbox {
   }
 
   protected everyQueueFact(): { mailboxId: string | null; fact: QueueFact }[] {
+    const reads = this.readsSummary()
     // The summary first: a write made since it was last read is in it before the stamp below is taken, so what is kept is the state the read saw.
-    const keeper = this.settled()
+    const keeper = reads ? this.settled() : null
     const stamp = this.changeStamp()
     const at = Date.now()
     const kept = this.folded
     if (stamp !== null && kept !== null && kept.stamp === stamp && at - kept.at < FOLD_KEPT_MS) return kept.rows
-    const rows = this.factsOf(keeper.everyone(), true)
+    const rows = keeper === null ? this.foldEveryConversation() : this.factsOf(keeper.everyone())
     // Taken again after the facts are made: a read that wrote anything (it should not) is not kept.
     this.folded = stamp !== null && this.changeStamp() === stamp ? { stamp, at, rows } : null
     return rows
+  }
+
+  /**
+   * How many of a mailbox's conversations are open and how many of those are unread, as its status says them: counting Bulk (`withBulk`), as Gmail's own Inbox does, or not. Kept as counters moved by the settle
+   * (src/store/summary.ts), so a status reads four rows and not every conversation's fact; the old way folds every conversation.
+   */
+  protected mailboxOpen(id: string, bulk: 'counted' | 'left out'): { open: number; unreadOpen: number } {
+    if (!this.readsSummary()) {
+      const open = this.queueFacts(id).filter((f) => f.open && (bulk === 'counted' || !isBulk(f)))
+      return { open: open.length, unreadOpen: open.filter((f) => f.unread).length }
+    }
+    const counts = this.settled().openCounts(id)
+    return bulk === 'counted'
+      ? { open: counts.open, unreadOpen: counts.unreadOpen }
+      : { open: counts.inbox, unreadOpen: counts.unreadInbox }
+  }
+
+  /** Whether the reads answer from the kept summary (the default) or fold the messages (the switch back). */
+  protected readsSummary(): boolean {
+    return this.ports.readsSummary ?? READS_THE_SUMMARY
   }
 
   private keeper?: SummaryKeeper
 
   /**
    * THE KEPT SUMMARY OF EVERY CONVERSATION, SETTLED (src/store/summary.ts). Every read of it goes through here, so a conversation a write has changed since is brought up to date first: the triggers of migration 24
-   * mark it in the write itself, and nothing else has to remember. Settling is one read of an empty table when nothing was written.
+   * mark it in the write itself, and nothing else has to remember. Settling is one read of two empty tables (and of the mailboxes' addresses) when nothing was written. `team` is the install's, from the reads that have
+   * it: the addresses ranked behind outsiders in a placement.
    */
-  protected settled(): SummaryKeeper {
-    this.keeper ??= new SummaryKeeper(this.sql)
-    this.keeper.settle()
+  protected settled(team?: readonly string[]): SummaryKeeper {
+    const keeper = this.keeperOf()
+    if (team !== undefined) keeper.setTeam(team)
+    keeper.settle()
+    return keeper
+  }
+
+  private keeperOf(): SummaryKeeper {
+    this.keeper ??= new SummaryKeeper(this.sql, {
+      judge: (ids) => new Set(this.senderJudgments(ids).keys()),
+      ownAddresses: () => this.ownAddresses(),
+      transaction: (fn) => this.ports.transaction(fn),
+    })
     return this.keeper
   }
 
@@ -1839,12 +1968,21 @@ export class Inbox {
   }
 
   /**
-   * Compare the kept summary of every conversation with what the messages say, and put right what differs (src/store/summary.ts `check`): the daily pass, which logs the counts, and the tests. Reads every message of
-   * the store once.
+   * THE DAILY PASS (and the tests): recompute every conversation's summary, parties, parts and the totals from the messages and the people, count what differs and put it right (src/store/summary.ts `check`), then
+   * compare what the lists and the counts read with what the fold of every message says (`foldEveryConversation`, the oracle) and count the differences. Counts only. Reads every message of the store once.
    */
-  checkSummary(): { checked: number; missing: number; stale: number; extra: number } {
-    this.keeper ??= new SummaryKeeper(this.sql)
-    return this.keeper.check(true)
+  checkSummary(options: { repair: boolean } = { repair: true }): SummaryCheck & { facts: number } {
+    const found = this.keeperOf().check(options.repair)
+    return { ...found, facts: this.factDifferences() }
+  }
+
+  /** How many conversations' facts differ between the kept summary and the fold of the messages. Zero when the summary is right. */
+  protected factDifferences(): number {
+    const kept = new Map(this.factsOf(this.keeperOf().everyone()).map((e) => [e.fact.id, canon(e)] as const))
+    const folded = this.foldEveryConversation()
+    let differ = 0
+    for (const e of folded) if (kept.get(e.fact.id) !== canon(e)) differ += 1
+    return differ + Math.abs(kept.size - folded.length)
   }
 
   /** The mailboxes' rows by id: what a conversation's fact says of the mailbox it is in. A few rows, read each time the facts are made, so a mailbox renamed shows at once. */
@@ -1858,71 +1996,14 @@ export class Inbox {
   }
 
   /**
-   * The Clients of the people on conversations, each client once and in ascending order: of every conversation (`ids` null) or of these. Every conversation is read from the contacts that have a Client, through the
-   * index on that column, so what it costs is the people with a Client, not the people there are.
+   * The queue's fact of each of these conversations from their kept summaries: what the summary holds (the conversation's own messages, who is on it, whether the sender of the newest message that came in is automated, the Clients),
+   * with the mailbox's name read now (a few rows). Pure over the rows given: no contact, identity or message is read. In the order the summaries came in.
    */
-  private clientsOf(ids: readonly string[] | null): Map<string, number[]> {
-    const rows =
-      ids === null
-        ? // From the contacts that have a Client, by the index of exactly those (a partial one): without it the planner reads every contact of the store to find the few that do.
-          this.sql
-            .exec(
-              `SELECT DISTINCT p.conversation_id AS conversation_id, ct.client_id AS client_id
-                 FROM contact ct INDEXED BY contact_client_idx
-                 JOIN identity i ON i.contact_id = ct.id
-                 JOIN participant p ON p.identity_id = i.id
-                WHERE ct.client_id IS NOT NULL
-                ORDER BY ct.client_id`,
-            )
-            .toArray()
-        : this.sql
-            .exec(
-              `SELECT DISTINCT p.conversation_id AS conversation_id, ct.client_id AS client_id
-                 FROM participant p
-                 JOIN identity i ON i.id = p.identity_id
-                 JOIN contact ct ON ct.id = i.contact_id
-                WHERE ct.client_id IS NOT NULL AND p.conversation_id IN (SELECT value FROM json_each(?1))
-                ORDER BY ct.client_id`,
-              JSON.stringify(ids),
-            )
-            .toArray()
-    const out = new Map<string, number[]>()
-    for (const r of rows) {
-      const list = out.get(text(r.conversation_id)) ?? []
-      list.push(Number(r.client_id))
-      out.set(text(r.conversation_id), list)
-    }
-    return out
-  }
-
-  /**
-   * The queue's fact of each of these conversations from their kept summaries (`foldEveryConversation` made them from the messages): what the summary holds of the conversation's own messages, with what hangs on a contact or
-   * a mailbox read now (whether the sender of the newest message that came in is an automated one, the Clients of the people, the mailbox's name). `all` says the summaries are every conversation's, which is read from the
-   * contacts with a Client and judges the senders that wrote last and no others; otherwise by the ids. In the order the summaries came in.
-   */
-  protected factsOf(summaries: readonly Kept[], all: boolean): { mailboxId: string | null; fact: QueueFact }[] {
+  protected factsOf(summaries: readonly Kept[]): { mailboxId: string | null; fact: QueueFact }[] {
     const boxes = this.mailboxRows()
-    const clients = this.clientsOf(all ? null : summaries.map((s) => s.conversationId))
-    // A Telegram group is not judged by who last spoke in it (see `stateAndEnvelope`), and a conversation in no mailbox has no envelope.
-    const judged = this.senderJudgments([
-      ...new Set(
-        summaries.flatMap((s) =>
-          s.inboundIdentityId !== null && s.chatKind !== 'group' && isMailboxKind(boxes.get(s.mailboxId ?? '')?.kind)
-            ? [s.inboundIdentityId]
-            : [],
-        ),
-      ),
-    ])
     return summaries.map((s) => {
       const box = boxes.get(s.mailboxId ?? '')
       const kind = isMailboxKind(box?.kind) ? box.kind : null
-      const automated = s.chatKind !== 'group' && s.inboundIdentityId !== null && judged.has(s.inboundIdentityId)
-      let newestInbound: Envelope | null = null
-      if (s.inboundId !== null)
-        newestInbound =
-          kind === 'cloudflare'
-            ? { labels: [], listUnsubscribe: s.inboundUnsubscribe, automated, clefJunk: s.inboundJunk }
-            : { labels: s.inboundLabels, listUnsubscribe: s.inboundUnsubscribe, automated }
       const fact: QueueFact = {
         id: s.conversationId,
         lastActivityAt: s.lastActivityAt,
@@ -1933,8 +2014,8 @@ export class Inbox {
         readAt: s.readAt,
         closedBy: s.closedBy,
         closedAt: s.closedAt,
-        newestInbound,
-        clientIds: clients.get(s.conversationId) ?? [],
+        newestInbound: envelopeOf(s, kind, s.automated),
+        clientIds: s.clientIds,
         ...mailboxFacts({
           mailbox_kind: box?.kind,
           mailbox_id: s.mailboxId,
@@ -1949,8 +2030,8 @@ export class Inbox {
   }
 
   /**
-   * THE OLD WAY, KEPT AS THE ORACLE: the fold of every conversation from every message of the store, which every list and count was answered by before the summary was kept. Nothing answers a screen with it now; the tests
-   * hold the summary's facts equal to it over every write path they exercise (test/summary.test.ts).
+   * THE ORACLE, AND THE WAY BACK: the fold of every conversation from every message of the store, which every list and count was answered by before the summary was kept. The tests and the daily pass hold the summary's facts equal
+   * to it (`checkSummary`), and `readsSummary` false answers every read with it.
    */
   foldEveryConversation(): { mailboxId: string | null; fact: QueueFact }[] {
     const byConversation = new Map<string, FoldRow[]>()
@@ -2017,7 +2098,9 @@ export class Inbox {
   listConversations(ids: string[], limit: number = QUEUE_PAGE): ConversationSummary[] {
     if (ids.length === 0) return []
     // json_each, not one `?` per id: a Durable Object's SQLite takes only 100 bound values.
-    return this.conversationsWhere('c.id IN (SELECT value FROM json_each(?1))', [JSON.stringify(ids)], limit)
+    return this.readsSummary()
+      ? this.conversationsFromSummary({ ids }, limit)
+      : this.conversationsFolded('c.id IN (SELECT value FROM json_each(?1))', [JSON.stringify(ids)], limit)
   }
 
   /**

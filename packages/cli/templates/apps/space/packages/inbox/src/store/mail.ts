@@ -555,8 +555,7 @@ export class MailStore extends TextsStore {
     // Open and unread-open by the SAME rules as the queue (store.ts foldConversation), over
     // this mailbox's conversations, bulk included, as Gmail's own Inbox count includes it:
     // these are the numbers to compare with Gmail's, and with the queue's.
-    const facts = this.queueFacts(row.id)
-    const open = facts.filter((f) => f.open)
+    const open = this.mailboxOpen(row.id, 'counted')
     const stamps: MailboxStamps = {
       address: row.address,
       connected: row.refreshToken !== null,
@@ -583,8 +582,8 @@ export class MailStore extends TextsStore {
       lastResyncAt: row.lastResyncAt,
       messages: held.messages,
       conversations: held.conversations,
-      open: open.length,
-      unreadOpen: open.filter((f) => f.unread).length,
+      open: open.open,
+      unreadOpen: open.unreadOpen,
       health: healthOf(stamps, this.ports.now()),
     }
   }

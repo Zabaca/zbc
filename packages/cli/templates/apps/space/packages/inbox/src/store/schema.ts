@@ -37,7 +37,7 @@
  * cost, and the knowledge base's shape. The draft chat and the knowledge base's page added migration 10: the
  * chat's turns and a proposed change's target. The spam check added migration 11: what the spam classifier said
  * of a message. Several Gmail accounts added migration 14: when a grant lapsed, and the label of the account that already exists. The Telegram bridge
- * added migration 16: the mailbox table made again for a third kind, and what a Telegram chat, person and message need. Its groups and channels added migration 17: a chat's kind, a supergroup's or channel's own position, the identity that stands for a group, and whether a group message is addressed to the owner. A mailbox on the install's own mail server added migration 18: the mailbox table made again for a fourth kind (read and written over JMAP) and the server's own message and thread ids. Mailbox people added migration 19: the people of every mailbox. The calendar summary added migration 20: what an email's calendar part says, on the message. The company's leads added migration 21. The texts bridge added migration 22: the mailbox table made again for a fifth kind, and what a text conversation needs. The kept summary of every conversation added migration 24: its tables, the triggers that mark a changed conversation, and the indexes a count by mailbox reads.
+ * added migration 16: the mailbox table made again for a third kind, and what a Telegram chat, person and message need. Its groups and channels added migration 17: a chat's kind, a supergroup's or channel's own position, the identity that stands for a group, and whether a group message is addressed to the owner. A mailbox on the install's own mail server added migration 18: the mailbox table made again for a fourth kind (read and written over JMAP) and the server's own message and thread ids. Mailbox people added migration 19: the people of every mailbox. The calendar summary added migration 20: what an email's calendar part says, on the message. The company's leads added migration 21. The texts bridge added migration 22: the mailbox table made again for a fifth kind, and what a text conversation needs. The kept summary of every conversation added migration 24: its tables, the triggers that mark a changed conversation, the menu's totals and the counts of what each mailbox holds.
  * There is NO approval column anywhere: Claude's send is
  * authorised by the owner's instruction, recorded with each send, in place of an approval step.
  * `message.status` already names every status that is used, because SQLite
@@ -1171,28 +1171,31 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   ALTER TABLE "telegram_person" ADD COLUMN "access_hash" TEXT;
   `,
 
-  // 24 ── a kept summary of every conversation, and the two indexes a count by mailbox reads (ADR 0001 decision 46).
+  // 24 ── a kept summary of every conversation, the menu's totals kept beside it, and what each mailbox holds (ADR 0001 decision 46).
   //
   // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
-  // `conversation_summary`, a row per conversation holding what the lists and the counts need of its messages (src/store/summary.ts says which), so they read a screen's rows and not every message of the store;
-  // `conversation_party`, the newest time each identity wrote on a conversation and was touched on it (the placement's input, which used to be a grouped read of every message); `summary_dirty`, the conversations
-  // changed and not yet settled; and `summary_clock`, the number of the last change to a summary (a later read of "what changed since" is made on it). Nothing stored is changed or deleted.
+  // `conversation_summary`, a row per conversation holding what a list row, a list's filters and the menu need of it (src/store/summary.ts says which: the state its messages fold to, the message and the draft a row shows, who is
+  // on it and where it is listed, whether Bulk), so a list reads a screen's rows and not every message of the store; `conversation_party`, the newest time each identity wrote on a conversation and was touched on it (the
+  // placement's input); `menu_part`, `menu_ref` and `menu_total`, what each conversation adds to each count of the menu, how many conversations hold each person in each count, and the counts themselves, as the menu
+  // counts them (rows, a person each); the counts of what each mailbox holds (messages, conversations, messages the spam check judged) and of contacts, in the same `menu_total`; `summary_dirty` and
+  // `summary_people_dirty`, the conversations changed and not yet settled; `summary_meta`, what the kept placement was made under; and `summary_clock`. Nothing stored is changed or deleted.
   //
   // ── HOW IT STAYS EQUAL TO THE MESSAGES ───────────────────────────────────
-  // Six triggers write a conversation's id into `summary_dirty` in the very statement that inserts, deletes or changes a `message` or a `conversation` row (an update only when it names a column the summary reads: the two
-  // lists in src/store/summary.ts, held equal to the columns below by test/summary.test.ts). `SummaryKeeper.settle` settles whatever is marked and every read of the summary settles first, so no write path, now or added later,
-  // can leave a summary behind: it needs no call from the code that writes.
+  // Triggers write a conversation's id into `summary_dirty` in the very statement that inserts, deletes or changes a `message` or a `conversation` row (an update only when it names a column the summary reads: the two
+  // lists in src/store/summary.ts, held equal to the columns below by test/summary.test.ts), and into `summary_people_dirty` in the statement that changes who is on a conversation or what is known of them (a participant, an
+  // identity, a contact's name or Client, a Telegram person). `SummaryKeeper.settle` settles whatever is marked and every read of the summary settles first, so no write path, now or added later, can leave a summary
+  // behind: it needs no call from the code that writes. The mailbox and contact counts are kept by triggers alone, in the statement that changes the row counted.
   //
   // ── FILLED ONCE, BY THE SAME PATH ────────────────────────────────────────
-  // Every conversation is marked dirty here, so the first read after the migration settles them all from the stored messages (one read of each message, as one fold of the store used to be) and nothing is special-cased.
+  // Every conversation is marked dirty here, and the object settles them when it starts under this migration (src/durable.ts), so the first request finds them settled; nothing is special-cased. The counts are filled from the tables here.
   //
-  // ── THE INDEXES ──────────────────────────────────────────────────────────
-  // `message(mailbox_id, clef_junk)` and `conversation(mailbox_id)`: every mailbox's status counts its messages (and those the spam check judged) and its conversations in one grouped read, which without an index sorts
-  // every row (Cloudflare counted it twice: a read of the table and a read of the sorted rows) and with one reads the index once, whole (a covering index: no row of the table is read for it).
+  // ── NO INDEX ON `message` OR `conversation` ──────────────────────────────
+  // The counts of what a mailbox holds are kept, so the grouped counts (and the indexes they needed) are gone; the daily pass compares the kept counts with the grouped ones.
   //
   // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
-  // A build before this one refuses a store at version 25 (`migrate`, below), so never redeploy an older commit as it was: keep every migration in the list, undo by a build of the new code that reads the old way, and take a
-  // bookmark (scripts/inbox.ts bookmark) before applying. The tables and triggers are derived: dropping them loses nothing, and `SummaryKeeper.check` rebuilds them from the messages.
+  // A build before this one refuses a store at version 25 (`migrate`, below), so never redeploy an older commit as it was: keep every migration in the list, undo by a build of the new code that reads the old way
+  // (`READS_THE_SUMMARY`, src/store/summary.ts), and take a bookmark (scripts/inbox.ts bookmark) before applying. The tables and triggers are derived: `SummaryKeeper.check` rebuilds them from the messages. A later migration
+  // that makes `message`, `conversation`, `contact`, `identity`, `participant` or `telegram_person` again drops their triggers and renumbers rowids: it must create the triggers again and mark every conversation.
   `
   CREATE TABLE "conversation_summary" (
     "conversation_id" TEXT PRIMARY KEY,
@@ -1200,6 +1203,7 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     "mailbox_id" TEXT,
     "last_activity_at" TEXT NOT NULL,
     "chat_kind" TEXT,
+    "text_kind" TEXT,
     "sort" TEXT,
     "sort_by" TEXT,
     "open" INTEGER NOT NULL,
@@ -1222,10 +1226,19 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     "inbound_labels" TEXT NOT NULL,
     "inbound_unsubscribe" INTEGER NOT NULL,
     "inbound_junk" REAL,
+    "automated" INTEGER NOT NULL,
+    "client_ids" TEXT NOT NULL,
+    "bulk" INTEGER NOT NULL,
+    "people" TEXT NOT NULL,
+    "placed" TEXT NOT NULL,
     "changed_no" INTEGER NOT NULL
   );
   CREATE INDEX "summary_activity_idx" ON "conversation_summary" ("last_activity_at", "seq");
-  CREATE INDEX "summary_open_idx" ON "conversation_summary" ("open", "last_activity_at", "seq");
+  CREATE INDEX "summary_open_idx" ON "conversation_summary" ("last_activity_at", "seq") WHERE "open" = 1;
+  CREATE INDEX "summary_inbox_idx" ON "conversation_summary" ("last_activity_at", "seq") WHERE "open" = 1 AND "bulk" = 0;
+  CREATE INDEX "summary_unread_idx" ON "conversation_summary" ("last_activity_at", "seq") WHERE "open" = 1 AND "bulk" = 0 AND "unread" = 1;
+  CREATE INDEX "summary_mailbox_idx" ON "conversation_summary" ("mailbox_id", "last_activity_at", "seq");
+  CREATE INDEX "summary_drafts_idx" ON "conversation_summary" ("last_activity_at", "seq") WHERE "drafts" > 0;
 
   CREATE TABLE "conversation_party" (
     "conversation_id" TEXT NOT NULL,
@@ -1235,8 +1248,39 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     PRIMARY KEY ("conversation_id", "identity_id")
   ) WITHOUT ROWID;
 
+  CREATE TABLE "menu_part" (
+    "conversation_id" TEXT NOT NULL,
+    "dim" TEXT NOT NULL,
+    "row_key" TEXT NOT NULL,
+    "unread" INTEGER NOT NULL,
+    PRIMARY KEY ("conversation_id", "dim", "row_key")
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "menu_ref" (
+    "row_key" TEXT NOT NULL,
+    "dim" TEXT NOT NULL,
+    "n" INTEGER NOT NULL,
+    "u" INTEGER NOT NULL,
+    PRIMARY KEY ("row_key", "dim")
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "menu_total" (
+    "dim" TEXT PRIMARY KEY,
+    "rows" INTEGER NOT NULL,
+    "unread_rows" INTEGER NOT NULL
+  ) WITHOUT ROWID;
+
   CREATE TABLE "summary_dirty" (
     "conversation_id" TEXT PRIMARY KEY
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "summary_people_dirty" (
+    "conversation_id" TEXT PRIMARY KEY
+  ) WITHOUT ROWID;
+
+  CREATE TABLE "summary_meta" (
+    "key" TEXT PRIMARY KEY,
+    "value" TEXT NOT NULL
   ) WITHOUT ROWID;
 
   CREATE TABLE "summary_clock" (
@@ -1281,10 +1325,116 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
     INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") VALUES (NEW."id");
   END;
 
-  INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT "id" FROM "conversation";
+  CREATE TRIGGER "participant_summary_insert" AFTER INSERT ON "participant"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id") VALUES (NEW."conversation_id");
+  END;
 
-  CREATE INDEX "message_mailbox_idx" ON "message" ("mailbox_id", "clef_junk");
-  CREATE INDEX "conversation_mailbox_idx" ON "conversation" ("mailbox_id");
+  CREATE TRIGGER "participant_summary_delete" AFTER DELETE ON "participant"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id") VALUES (OLD."conversation_id");
+  END;
+
+  CREATE TRIGGER "identity_summary_insert" AFTER INSERT ON "identity"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" = NEW."contact_id"
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" = NEW."contact_id" AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "identity_summary_update" AFTER UPDATE OF "contact_id", "kind", "address" ON "identity"
+  WHEN OLD."contact_id" IS NOT NEW."contact_id" OR OLD."kind" IS NOT NEW."kind" OR OLD."address" IS NOT NEW."address"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" IN (NEW."contact_id", OLD."contact_id")
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" IN (NEW."contact_id", OLD."contact_id") AND m."conversation_id" IS NOT NULL
+      UNION SELECT m."conversation_id" FROM "message" m WHERE m."identity_id" = NEW."id" AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "identity_summary_delete" AFTER DELETE ON "identity"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" = OLD."contact_id"
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" = OLD."contact_id" AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "contact_summary_update" AFTER UPDATE OF "name", "client_id" ON "contact"
+  WHEN OLD."name" IS NOT NEW."name" OR OLD."client_id" IS NOT NEW."client_id"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" = NEW."id"
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" = NEW."id" AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "telegram_person_summary_insert" AFTER INSERT ON "telegram_person"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" = (SELECT "contact_id" FROM "identity" WHERE "id" = NEW."identity_id")
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" = (SELECT "contact_id" FROM "identity" WHERE "id" = NEW."identity_id") AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "telegram_person_summary_update" AFTER UPDATE OF "bot", "chat" ON "telegram_person"
+  WHEN OLD."bot" IS NOT NEW."bot" OR OLD."chat" IS NOT NEW."chat"
+  BEGIN
+    INSERT OR IGNORE INTO "summary_people_dirty" ("conversation_id")
+      SELECT p."conversation_id" FROM "participant" p JOIN "identity" i ON i."id" = p."identity_id" WHERE i."contact_id" = (SELECT "contact_id" FROM "identity" WHERE "id" = NEW."identity_id")
+      UNION SELECT m."conversation_id" FROM "message" m JOIN "identity" i ON i."id" = m."identity_id" WHERE i."contact_id" = (SELECT "contact_id" FROM "identity" WHERE "id" = NEW."identity_id") AND m."conversation_id" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "message_hold_insert" AFTER INSERT ON "message" WHEN NEW."mailbox_id" IS NOT NULL
+  BEGIN
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") VALUES ('msgs:' || NEW."mailbox_id", 1, 0) ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'judged:' || NEW."mailbox_id", 1, 0 WHERE NEW."clef_junk" IS NOT NULL ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+  END;
+
+  CREATE TRIGGER "message_hold_delete" AFTER DELETE ON "message" WHEN OLD."mailbox_id" IS NOT NULL
+  BEGIN
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'msgs:' || OLD."mailbox_id";
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'judged:' || OLD."mailbox_id" AND OLD."clef_junk" IS NOT NULL;
+  END;
+
+  CREATE TRIGGER "message_hold_update" AFTER UPDATE OF "mailbox_id", "clef_junk" ON "message"
+  WHEN OLD."mailbox_id" IS NOT NEW."mailbox_id" OR OLD."clef_junk" IS NOT NEW."clef_junk"
+  BEGIN
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'msgs:' || OLD."mailbox_id" AND OLD."mailbox_id" IS NOT NULL;
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'judged:' || OLD."mailbox_id" AND OLD."mailbox_id" IS NOT NULL AND OLD."clef_junk" IS NOT NULL;
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'msgs:' || NEW."mailbox_id", 1, 0 WHERE NEW."mailbox_id" IS NOT NULL ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'judged:' || NEW."mailbox_id", 1, 0 WHERE NEW."mailbox_id" IS NOT NULL AND NEW."clef_junk" IS NOT NULL ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+  END;
+
+  CREATE TRIGGER "conversation_hold_insert" AFTER INSERT ON "conversation" WHEN NEW."mailbox_id" IS NOT NULL
+  BEGIN
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") VALUES ('convs:' || NEW."mailbox_id", 1, 0) ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+  END;
+
+  CREATE TRIGGER "conversation_hold_delete" AFTER DELETE ON "conversation" WHEN OLD."mailbox_id" IS NOT NULL
+  BEGIN
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'convs:' || OLD."mailbox_id";
+  END;
+
+  CREATE TRIGGER "conversation_hold_update" AFTER UPDATE OF "mailbox_id" ON "conversation"
+  WHEN OLD."mailbox_id" IS NOT NEW."mailbox_id"
+  BEGIN
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'convs:' || OLD."mailbox_id" AND OLD."mailbox_id" IS NOT NULL;
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'convs:' || NEW."mailbox_id", 1, 0 WHERE NEW."mailbox_id" IS NOT NULL ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+  END;
+
+  CREATE TRIGGER "contact_count_insert" AFTER INSERT ON "contact"
+  BEGIN
+    INSERT INTO "menu_total" ("dim", "rows", "unread_rows") VALUES ('contacts', 1, 0) ON CONFLICT ("dim") DO UPDATE SET "rows" = "rows" + 1;
+  END;
+
+  CREATE TRIGGER "contact_count_delete" AFTER DELETE ON "contact"
+  BEGIN
+    UPDATE "menu_total" SET "rows" = "rows" - 1 WHERE "dim" = 'contacts';
+  END;
+
+  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") VALUES ('contacts', (SELECT count(*) FROM "contact"), 0);
+  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'msgs:' || "mailbox_id", count(*), 0 FROM "message" WHERE "mailbox_id" IS NOT NULL GROUP BY "mailbox_id";
+  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'judged:' || "mailbox_id", count("clef_junk"), 0 FROM "message" WHERE "mailbox_id" IS NOT NULL AND "clef_junk" IS NOT NULL GROUP BY "mailbox_id";
+  INSERT INTO "menu_total" ("dim", "rows", "unread_rows") SELECT 'convs:' || "mailbox_id", count(*), 0 FROM "conversation" WHERE "mailbox_id" IS NOT NULL GROUP BY "mailbox_id";
+
+  INSERT OR IGNORE INTO "summary_dirty" ("conversation_id") SELECT "id" FROM "conversation";
   `,
 ]
 
