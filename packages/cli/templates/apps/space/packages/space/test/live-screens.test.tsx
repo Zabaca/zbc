@@ -65,30 +65,29 @@ async function mount(screen: (react: typeof import('react')) => import('react').
       await sleep(40)
     })
   }
-  const shown = async () => {
+  /** The window gains focus and the page's `visibilitychange` fires, with no shell over the screen: the screen reads nothing for them, they are the shell's. */
+  const focused = async () => {
     await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
       document.dispatchEvent(new window.Event('visibilitychange'))
       await sleep(40)
     })
   }
   /**
-   * The tab goes out of sight, or comes back as the shell (`LiveProvider`) sees it: the hub is told it is shown AND the page's `visibilitychange` fires, which is what every screen's own read on being shown listens to.
-   * (happy-dom's `document.visibilityState` stays `visible`; what is hidden here is the hub's own question.)
+   * The tab goes out of sight, or comes back as the shell (`LiveProvider`, `LiveShell`) sees it: the hub is told it is shown, and a page that was away long enough has everything read (`hub.everything`). The screens
+   * have no listener of their own for it. (happy-dom's `document.visibilityState` stays `visible`; what is hidden here is the hub's own question.)
    */
   const hide = (out: boolean) => async () => {
     hidden = out
     await act(async () => {
-      if (!out) {
-        hub.shown()
-        document.dispatchEvent(new window.Event('visibilitychange'))
-      }
+      if (!out) hub.shown()
       await sleep(400)
     })
   }
-  return { reads, count, told, everything, shown, goHidden: hide(true), comeBack: hide(false) }
+  return { reads, count, told, everything, goHidden: hide(true), comeBack: hide(false), focused }
 }
 
-/** What every screen does: reads again for the parts it draws, for nothing else, when the connection comes back and when the page is shown again. */
+/** What every screen does: reads again for the parts it draws, for nothing else, and for everything when everything may have moved; and nothing for a focus or a visibility change of the page, which is the shell's. */
 async function behaves(path: string, draws: LivePart[], screen: Parameters<typeof mount>[0]) {
   const s = await mount(screen)
   const first = s.count(path)
@@ -103,9 +102,9 @@ async function behaves(path: string, draws: LivePart[], screen: Parameters<typeo
     expect([path, part, s.count(path)]).toEqual([path, part, expected])
   }
   await s.everything()
-  expect([path, 'reconnected', s.count(path)]).toEqual([path, 'reconnected', expected + 1])
-  await s.shown()
-  expect([path, 'shown again', s.count(path)]).toEqual([path, 'shown again', expected + 2])
+  expect([path, 'everything', s.count(path)]).toEqual([path, 'everything', expected + 1])
+  await s.focused()
+  expect([path, 'focus and visibility', s.count(path)]).toEqual([path, 'focus and visibility', expected + 1])
 }
 
 describe('a tab out of sight is not read for what it is told, and is read once when it is shown', () => {
@@ -207,10 +206,8 @@ describe('the Forms pages read again when documents move', () => {
   })
 })
 
-describe('the safety net', () => {
-  test('is ten minutes, and nothing reads on its own sooner', async () => {
-    const { SAFETY_NET_MS } = await import('../src/client/notify')
-    expect(SAFETY_NET_MS).toBe(600_000)
+describe('a screen alone', () => {
+  test('keeps no timer: nothing reads on its own, whatever the page does (the shell decides when everything is read: test/idle-page.test.tsx)', async () => {
     const s = await mount(({ createElement }) => {
       const { Knowledge } = require('../src/client/Knowledge') as typeof import('../src/client/Knowledge')
       return createElement(Knowledge, { business: null, onPick: () => undefined })

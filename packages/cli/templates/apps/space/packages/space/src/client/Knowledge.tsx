@@ -445,7 +445,7 @@ export function KnowledgeView({
 /** The knowledge base, read whole and again after every change made from it; `business` and `onPick` are the page's (the address holds the choice). */
 export function Knowledge({ business, onPick }: { business: string | null; onPick(id: string | null): void }) {
   const view = useView<KnowledgeBase>('knowledge')
-  // A change or a proposal (Claude's) moves the base: read again at once, and when the page is shown again (the base has no other way to hear of one).
+  // A change or a proposal (Claude's) moves the base: read again at once, and in a catch-up (the base has no other way to hear of one).
   useFresh(['knowledge'], view.reload)
   const action = useAction()
   const change = async (c: KnowledgeChange): Promise<Changed> => {

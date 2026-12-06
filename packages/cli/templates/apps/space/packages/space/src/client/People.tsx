@@ -941,7 +941,7 @@ function Merged({ merged, busy, say, onUndo, onDismiss }: { merged: InboxMerged;
 export function People({ pathname, go }: { pathname: string; go: Go }) {
   const [showAutomated, setShowAutomated] = useState(false)
   const list = useJson<PeopleAnswer>(showAutomated ? '/api/people?automated=1' : '/api/people')
-  // The directory is the inbox's contacts, meet's people and the Clients' names on their pills: it is read again when any moves, when the page is shown again, and every ten minutes.
+  // The directory is the inbox's contacts, meet's people and the Clients' names on their pills: it is read again when any moves or everything may have.
   useFresh(['mail', 'chat', 'clients'], list.reload)
   const [query, setQuery] = useState('')
   const [merged, setMerged] = useState<InboxMerged | null>(null)

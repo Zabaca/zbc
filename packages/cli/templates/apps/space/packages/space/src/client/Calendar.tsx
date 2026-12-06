@@ -386,7 +386,7 @@ export function CalendarTab({ me, pathname, search = '', go }: { me: Me; pathnam
   const shown = useMemo(() => daysShown(focus, shape), [focus, shape])
   const { from, to } = useMemo(() => spanOf(shown, zone), [shown, zone])
   const view = useView<CalendarAgendaAnswer>('calendar/agenda', { from: String(from), to: String(to) })
-  // Google's changes reach the store, which tells the page; a booked meeting in Meet moves with chat. Besides that, when the page is shown again and every ten minutes (the net for a lost message).
+  // Google's changes reach the store, which tells the page; a booked meeting in Meet moves with chat. Besides that, everything is read again when the connection comes back or the page is shown after being away (live.ts `LiveShell`).
   useFresh(['calendar', 'chat'], view.reload)
   const openKey = eventKeyAt(pathname)
   const query = focusSearch(focus, today)

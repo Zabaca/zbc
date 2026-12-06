@@ -192,7 +192,7 @@ export function EnvelopePage({ id }: { id: string }) {
   const owner = useOwner().name
   const [reason, setReason] = useState('')
   const [confirming, setConfirming] = useState<'send' | 'cancel' | 'purge' | null>(null)
-  // The envelope moves on its own (a signer opens or signs it, it is sealed, it expires): it is read again when documents move and when the page is shown again.
+  // The envelope moves on its own (a signer opens or signs it, it is sealed, it expires): it is read again when documents move and in a catch-up.
   useFresh(['documents'], () => void reload())
   if (error) return <Notice kind="error">{error}</Notice>
   if (!view) return <p className="text-sm text-muted-foreground">Loading…</p>

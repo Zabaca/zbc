@@ -79,7 +79,7 @@ async function open(inbox = eight(), search = '') {
   }
   const again = async () =>
     act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
+      window.dispatchEvent(new window.Event('space:refresh'))
       await sleep(80)
     })
   const go = (to: string) =>

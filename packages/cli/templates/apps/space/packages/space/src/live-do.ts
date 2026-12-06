@@ -110,6 +110,12 @@ export class LiveDO extends DurableObject {
   }
 
   webSocketClose(ws: WebSocket, code: number, reason: string): void {
+    // A page's socket that closes is the page reading everything again when it returns (src/client/live.ts `LiveShell`), and nothing else here sees it: said once, with the code and nothing of who, so a trace of a quiet install shows whether a page's socket flaps.
+    try {
+      if (!isMachine(ws.deserializeAttachment() as Attached)) console.log(`live: a page's socket closed with code ${code}`)
+    } catch {
+      // No attachment to read: nothing to say.
+    }
     try {
       ws.close(code === 1005 ? 1000 : code, reason)
     } catch {

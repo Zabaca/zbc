@@ -9,7 +9,7 @@ const STATUSES = ['draft', 'sent', 'prepared', 'sealing', 'completed', 'declined
 export function Envelopes({ client, status }: { client: string | null; status: string | null }) {
   const clients = useLoad(() => api.clients(), [])
   const list = useLoad(() => api.envelopes({ client: client ?? undefined, status: status ?? undefined }), [client, status])
-  // A sending moves on its own (opened, signed, sealed, expired): the list is read again when documents move and when the page is shown again.
+  // A sending moves on its own (opened, signed, sealed, expired): the list is read again when documents move and in a catch-up.
   useFresh(['documents'], () => void list.reload())
   const set = (key: 'client' | 'status', v: string) => {
     const q = new URLSearchParams({ ...(client ? { client } : {}), ...(status ? { status } : {}) })

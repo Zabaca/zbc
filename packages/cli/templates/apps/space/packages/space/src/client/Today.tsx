@@ -13,7 +13,7 @@ import { type Fetched, type Problem, read } from './api'
 import { Glyph, TabIcon } from './icons'
 import { ago, agoWords } from './format'
 import { useLive } from './liveHub'
-import { SAFETY_NET_MS, useKeepFresh } from './notify'
+import { useOnRefresh } from './notify'
 import { draftPath, eventPath, INBOX, inboxPath, MEET, meetPath, PHONE_PATH } from './route'
 import { accountsWords, responseTag } from './calendar-words'
 import { backLine, callHref, clockIn, documentPath, draftAuthorWords, draftDocumentLine, draftTitle, noticesFor, outLine, peopleWords, summaryLine } from './day'
@@ -527,10 +527,10 @@ export function Today({ me, go }: { me: Me; pathname: string; search: string; go
     return () => inflight.current?.abort()
   }, [load])
 
-  // Read again as the Inbox's and Meet's lists are: when the page is shown again, every ten minutes while it is visible, and when a notification was kept quiet; and, at once, when a part Today draws moves
-  // (what needs the person comes from mail, chat, calls, documents and the calendar: today.ts).
-  useKeepFresh(load, SAFETY_NET_MS)
-  useLive(['mail', 'chat', 'calls', 'documents', 'calendar'], () => load(true), { readsOnShow: true })
+  // Read again as the Inbox's and Meet's lists are: when a notification was kept quiet, and, at once, when a part Today draws moves or everything may have (what needs the person comes from mail, chat, calls,
+  // documents and the calendar: today.ts).
+  useOnRefresh(() => load(true))
+  useLive(['mail', 'chat', 'calls', 'documents', 'calendar'], () => load(true))
 
   return <TodayScreen me={me} now={now} answer={answer} loading={loading} problem={problem} go={go} />
 }

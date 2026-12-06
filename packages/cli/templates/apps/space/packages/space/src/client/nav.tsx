@@ -17,7 +17,7 @@ import type { CalendarAccountView, InboxNav } from '@space/workspace'
 import type { ListView, MeetView } from './format'
 import { Glyph } from './icons'
 import { useFresh, useLive } from './liveHub'
-import { REFRESH_EVENT, SAFETY_NET_MS } from './notify'
+import { REFRESH_EVENT } from './notify'
 import { usePhoneHandle } from './phone/PhoneHost'
 import { useSwitches } from './switches'
 import { MEET, PHONE_PATH } from './route'
@@ -35,12 +35,12 @@ export const announceChange = (): void => {
 export const NavContext = createContext<Loaded<InboxNav>>({ kind: 'loading' })
 export const useNav = (): Loaded<InboxNav> => useContext(NavContext)
 
-/** The menu's data, read when the page opens and kept fresh: when mail moves (the live connection), the page shown again, a change made here, the service worker saying so, and ten minutes as the net. */
+/** The menu's data, read when the page opens and kept fresh: when mail moves or everything may have (the live connection), a change made here, and the service worker saying so. */
 export function useNavData(): Loaded<InboxNav> {
   const { state, reload, follow } = useView<InboxNav>('navigation')
   // The menu counts mail (its views, mailboxes and Clients) and the Gmail lines: it is read again when mail moves. A change made here is read at once (`reload`); everything else waits for a read
   // under way (`follow`, views.ts), so a burst of mail is not a stack of reads on the inbox's store.
-  useLive(['mail', 'clients'], follow, { readsOnShow: true })
+  useLive(['mail', 'clients'], follow)
   useEffect(() => {
     const again = () => {
       if (document.visibilityState === 'visible') follow()
@@ -48,15 +48,9 @@ export function useNavData(): Loaded<InboxNav> {
     const changed = () => {
       if (document.visibilityState === 'visible') reload()
     }
-    const timer = setInterval(again, SAFETY_NET_MS)
-    window.addEventListener('focus', again)
-    document.addEventListener('visibilitychange', again)
     window.addEventListener(CHANGED_EVENT, changed)
     window.addEventListener(REFRESH_EVENT, again)
     return () => {
-      clearInterval(timer)
-      window.removeEventListener('focus', again)
-      document.removeEventListener('visibilitychange', again)
       window.removeEventListener(CHANGED_EVENT, changed)
       window.removeEventListener(REFRESH_EVENT, again)
     }
@@ -67,7 +61,7 @@ export function useNavData(): Loaded<InboxNav> {
 /** The calendar's accounts, read once for the whole shell: the lines at the menu's foot draw from them. */
 export const CalendarContext = createContext<Loaded<CalendarAccountView[]>>({ kind: 'loading' })
 
-/** The calendar's accounts, kept fresh when the calendar moves (and by the ten-minute net). */
+/** The calendar's accounts, kept fresh when the calendar moves or everything may have. */
 export function useCalendarData(enabled = true): Loaded<CalendarAccountView[]> {
   const { state, reload } = useView<CalendarAccountView[]>('calendar/accounts', {}, enabled)
   useFresh(['calendar'], reload)

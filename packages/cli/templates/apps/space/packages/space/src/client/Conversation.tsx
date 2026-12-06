@@ -826,7 +826,7 @@ export interface PaneProps {
   convKey: string
   /** The thread the reply box starts on, when the page was opened to write in it (New message's Telegram or Text): chosen once the conversation is read, as if the person had picked it. */
   startThread?: string | null
-  /** Counts up whenever the list is read again (chat said something changed, the page was shown again, a minute passed): the conversation is read again with it. */
+  /** Counts up whenever the list is read again (chat said something changed, a catch-up): the conversation is read again with it. */
   refreshes: number
   /** The row was opened from the Closed view: it offers Reopen. */
   fromClosed: boolean

@@ -2,11 +2,11 @@
 // every direct message, channel and the Phone conversation, wherever in the space they are; email's unread stays in the Unread view's own count. The Worker adds it up from meet's overview
 // (`/api/meet/unread`), so the page asks for one number.
 //
-// It is read when the page opens, when the page is shown again, when chat moves (the live connection), when something here changed (a message read or sent) and every ten minutes while it is visible as the net.
+// It is read when the page opens, when chat moves or everything may have (the live connection), and when something here changed (a message read or sent).
 import { useEffect, useRef, useState } from 'react'
 import { useLive } from './liveHub'
 import { CHANGED_EVENT } from './nav'
-import { REFRESH_EVENT, SAFETY_NET_MS } from './notify'
+import { REFRESH_EVENT } from './notify'
 import { getView } from './views'
 
 /** The title with the count in front of it when there is one; 99 and over is "99+". */
@@ -17,7 +17,7 @@ export function useChatUnread(): number {
   const [unread, setUnread] = useState(0)
   // The count is read again when chat moves; `read` is the effect's, so it is held here for the live connection to call.
   const again = useRef<() => void>(() => {})
-  useLive(['chat'], () => again.current(), { readsOnShow: true })
+  useLive(['chat'], () => again.current())
   useEffect(() => {
     let live = true
     let ctl: AbortController | null = null
@@ -31,17 +31,11 @@ export function useChatUnread(): number {
     }
     again.current = read
     read()
-    const timer = setInterval(read, SAFETY_NET_MS)
-    window.addEventListener('focus', read)
-    document.addEventListener('visibilitychange', read)
     window.addEventListener(CHANGED_EVENT, read)
     window.addEventListener(REFRESH_EVENT, read)
     return () => {
       live = false
       ctl?.abort()
-      clearInterval(timer)
-      window.removeEventListener('focus', read)
-      document.removeEventListener('visibilitychange', read)
       window.removeEventListener(CHANGED_EVENT, read)
       window.removeEventListener(REFRESH_EVENT, read)
     }

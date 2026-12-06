@@ -52,6 +52,7 @@ type LiveObject = {
   nudge(raw: unknown): number
   openPeople(): string[]
   webSocketMessage(ws: unknown, message: string): void
+  webSocketClose(ws: unknown, code: number, reason: string): void
   alarm(): Promise<void>
 }
 let LiveDO: new (ctx: unknown, env: unknown) => LiveObject
@@ -107,6 +108,22 @@ describe('the decisions', () => {
 })
 
 describe('the object', () => {
+  test('a page’s socket closing is said in the log with its code and nothing of the person, and a bridge’s is not', () => {
+    const lines: string[] = []
+    const real = console.log
+    console.log = (...a: unknown[]) => void lines.push(a.join(' '))
+    try {
+      const page = new FakeSocket({ person: TESSA, endsAt: Date.now() + HOUR })
+      const bridge = new FakeSocket({ machine: 'telegram', endsAt: Date.now() + HOUR })
+      const { object } = made([page, bridge])
+      object.webSocketClose(page, 1006, 'gone')
+      object.webSocketClose(bridge, 1006, 'gone')
+    } finally {
+      console.log = real
+    }
+    expect(lines).toEqual(["live: a page's socket closed with code 1006"])
+  })
+
   test('the page’s ping is answered by the runtime, without waking the object', () => {
     const { auto } = made([])
     expect(auto).toEqual([{ request: 'ping', response: 'pong' }])

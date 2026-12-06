@@ -50,7 +50,7 @@ import { Glyph } from './icons'
 import { type LiveStatus, readsOpen } from './live'
 import { useLive, useLiveStatus } from './liveHub'
 import { MeetViewsSheet, ViewsSheet, announceChange, setPhoneRow } from './nav'
-import { SAFETY_NET_MS, useKeepFresh } from './notify'
+import { useOnRefresh } from './notify'
 import { PhonePane } from './PhonePane'
 import { useSwitches } from './switches'
 import { callPath, conversationKey, conversationPath, draftIdAt, draftPath, follow, inboxPath, tabNameOf, tabPathOf } from './route'
@@ -615,13 +615,13 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   heldAnswer.current = answer
   const [loadingOlder, setLoadingOlder] = useState(false)
 
-  // A refresh asked for while a read is under way (`waitForRead`: a live message, the page shown again, the ten minutes) waits for it and is ONE more read after it, not a new read that
+  // A refresh asked for while a read is under way (`waitForRead`: a live message, a catch-up) waits for it and is ONE more read after it, not a new read that
   // aborts it: an aborted read still runs to the end in the inbox's store, which answers one read at a time, so every abort was a read stacked on the next (as measured: the
   // reads queued past the space's four seconds while mail arrived). A read that must not wait (another list, Load older, the page's own read after a write) still replaces the one under way,
   // and takes over what was owed: a refresh that was to read the open conversation again still does. A read out longer than READ_HELD_MS (a phone that slept with it in flight) is replaced too.
   const owed = useRef<{ again: boolean } | null>(null)
   const inflightSince = useRef(0)
-  // `again` is for the reads that mean the world changed (chat said so, the page was shown again, a minute passed): the open conversation is read
+  // `again` is for the reads that mean the world changed (chat said so, a catch-up): the open conversation is read
   // again with the list. A read the page makes itself (after it marked something read, or sent) is the list alone.
   const load = useCallback((quiet: boolean, again = true, waitForRead = false) => {
     if (waitForRead && inflight.current !== null && !inflight.current.signal.aborted && Date.now() - inflightSince.current < READ_HELD_MS) {
@@ -683,21 +683,19 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
     return () => inflight.current?.abort()
   }, [request, load])
 
-  // Read again when the page is shown again, every ten minutes while it is visible (the net for a lost live message), and when the service worker kept a
-  // notification quiet because this page shows that person (the list and the open conversation are read again).
-  useKeepFresh((quiet) => load(quiet, true, true), SAFETY_NET_MS)
+  // Read again when the service worker kept a notification quiet because this page shows that person (the list and the open conversation are read again).
+  useOnRefresh(() => load(true, true, true))
 
   // THE LIVE CONNECTION (liveHub.tsx) says which part moved. The Inbox's list draws mail; Meet's draws chat and calls. The list is read again for those, and the open conversation with it only when the message
   // named it or named none (`readsOpen`). A conversation also draws the documents sent from it (and, in the Inbox, a call's card), which are not in the list: those read the open conversation alone.
   const openKey = draftId !== null ? `draft:${draftId}` : conversationKey(pathname, scope)
   const openRef = useRef(openKey)
   openRef.current = openKey
-  useLive(mail ? ['mail', 'clients'] : ['chat', 'calls'], (e) => load(true, readsOpen(e, openRef.current), true), { readsOnShow: true })
+  useLive(mail ? ['mail', 'clients'] : ['chat', 'calls'], (e) => load(true, readsOpen(e, openRef.current), true))
   useLive(mail ? ['documents', 'calls'] : [], (e) => {
     // A reconnect (no part) is read by the list's own handler above, which reads the open conversation with it: not twice.
     if (e.part !== null && readsOpen(e, openRef.current)) setRefreshes((n) => n + 1)
-    // `readsOnShow`: on being shown the page's own read (`useKeepFresh` above) reads the open conversation and counts a refresh (`load`, `again && quiet`), so what came while hidden is not counted a second time.
-  }, { readsOnShow: true })
+  })
   const live: LiveStatus = useLiveStatus()
 
 
