@@ -1511,6 +1511,88 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   CREATE INDEX IF NOT EXISTS "conversation_telegram_pts_idx" ON "conversation" ("mailbox_id", "telegram_chat_id", "telegram_pts")
     WHERE "telegram_pts" IS NOT NULL;
   `,
+
+  // 27 ── a text index for search (ADR 0001 decision 50).
+  //
+  // ── WHAT IT ADDS ─────────────────────────────────────────────────────────
+  // Two FTS5 tables with the trigram tokenizer, contentless (the text is not kept a second time) and without positions (`detail = none`): `message_search`, a row for each message under the message's rowid (its subject and
+  // its text), and `person_search`, a row for each identity under the identity's rowid (the name of its contact and its address); and a view of how many rows each trigram is in for each (`message_search_vocab`,
+  // `person_search_vocab`: FTS5's own read of its index, which says how common a word is for a few rows, so that a common one is left to the scan, `SearchIndex.estimate`). Search (`LeadStore.searchConversations`) used to ask `LIKE` of every message and every person of
+  // every conversation, about twenty-four thousand rows a call on a store of two thousand conversations; it now asks the index which rows hold the pieces of a word and asks the same `LIKE` of those alone (src/store/search-index.ts says why that gives the
+  // same answer). Nothing stored is changed or deleted.
+  //
+  // ── HOW IT STAYS RIGHT ───────────────────────────────────────────────────
+  // Triggers write a row in the very statement that inserts a message or an identity, change a message's subject or text, change an identity's contact or address or a contact's name, and remove it in the statement that deletes it:
+  // no write path has to remember. `INSERT OR REPLACE` throughout, so a row indexed twice is indexed once. A row left behind by a statement that replaces a row without firing its delete trigger is harmless (a candidate is looked up
+  // in its table and confirmed by `LIKE`); a row MISSING is the only fault, and only a write that bypasses a trigger or a later migration that renumbers rowids can cause one (an unfinished build cannot: every search is the scan until it ends).
+  //
+  // ── BUILT IN STEPS ───────────────────────────────────────────────────────
+  // Nothing is read or indexed here beyond what the triggers do from now on: a store with anything in it is marked as to be built (`summary_meta` `search_build`) and the object builds it in steps from its first start
+  // (`SearchIndex.step`), answering every search the old way until it is done.
+  //
+  // ── A LATER MIGRATION THAT REMAKES `message`, `identity` OR `contact` ────────
+  // renumbers rowids, which this index is keyed by: it must create these triggers again, empty both tables (`INSERT INTO "message_search" ("message_search") VALUES ('delete-all')`, and the same for `person_search`) and start the build
+  // again (write the `search_build` row in `summary_meta`, as this migration does). A test asserts every trigger exists at the head version.
+  //
+  // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
+  // A build before this one refuses a store at version 28 (`migrate`, below), so never redeploy an older commit as it was; undo by a build of the new code with `READS_THE_SEARCH_INDEX` false, and take a bookmark
+  // (scripts/inbox.ts bookmark) before applying. Both tables are derived: dropping them and their triggers loses nothing a message or a contact holds.
+  `
+  CREATE VIRTUAL TABLE "message_search" USING fts5("subject", "body", content = '', contentless_delete = 1, detail = none, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE "person_search" USING fts5("name", "address", content = '', contentless_delete = 1, detail = none, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE "message_search_vocab" USING fts5vocab("message_search", 'row');
+  CREATE VIRTUAL TABLE "person_search_vocab" USING fts5vocab("person_search", 'row');
+
+  CREATE TRIGGER "message_search_insert" AFTER INSERT ON "message"
+  BEGIN
+    INSERT OR REPLACE INTO "message_search" ("rowid", "subject", "body") VALUES (NEW."rowid", NEW."subject", NEW."body");
+  END;
+
+  CREATE TRIGGER "message_search_update" AFTER UPDATE OF "subject", "body" ON "message"
+  WHEN NEW."subject" IS NOT OLD."subject" OR NEW."body" IS NOT OLD."body"
+  BEGIN
+    INSERT OR REPLACE INTO "message_search" ("rowid", "subject", "body") VALUES (NEW."rowid", NEW."subject", NEW."body");
+  END;
+
+  CREATE TRIGGER "message_search_delete" AFTER DELETE ON "message"
+  BEGIN
+    DELETE FROM "message_search" WHERE "rowid" = OLD."rowid";
+  END;
+
+  CREATE TRIGGER "identity_search_insert" AFTER INSERT ON "identity"
+  BEGIN
+    INSERT OR REPLACE INTO "person_search" ("rowid", "name", "address")
+      SELECT NEW."rowid", "name", NEW."address" FROM "contact" WHERE "id" = NEW."contact_id";
+  END;
+
+  CREATE TRIGGER "identity_search_update" AFTER UPDATE OF "contact_id", "address" ON "identity"
+  WHEN NEW."contact_id" IS NOT OLD."contact_id" OR NEW."address" IS NOT OLD."address"
+  BEGIN
+    INSERT OR REPLACE INTO "person_search" ("rowid", "name", "address")
+      SELECT NEW."rowid", "name", NEW."address" FROM "contact" WHERE "id" = NEW."contact_id";
+  END;
+
+  CREATE TRIGGER "identity_search_delete" AFTER DELETE ON "identity"
+  BEGIN
+    DELETE FROM "person_search" WHERE "rowid" = OLD."rowid";
+  END;
+
+  CREATE TRIGGER "contact_search_insert" AFTER INSERT ON "contact"
+  BEGIN
+    INSERT OR REPLACE INTO "person_search" ("rowid", "name", "address")
+      SELECT "rowid", NEW."name", "address" FROM "identity" WHERE "contact_id" = NEW."id";
+  END;
+
+  CREATE TRIGGER "contact_search_name" AFTER UPDATE OF "name" ON "contact" WHEN NEW."name" IS NOT OLD."name"
+  BEGIN
+    INSERT OR REPLACE INTO "person_search" ("rowid", "name", "address")
+      SELECT "rowid", NEW."name", "address" FROM "identity" WHERE "contact_id" = NEW."id";
+  END;
+
+  INSERT INTO "summary_meta" ("key", "value")
+    SELECT 'search_build', '{"messages":0,"people":0}'
+    WHERE EXISTS (SELECT 1 FROM "message") OR EXISTS (SELECT 1 FROM "identity");
+  `,
 ]
 
 /** The version a fully migrated inbox reports. */

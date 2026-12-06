@@ -126,6 +126,15 @@ import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } f
 import type { InboxSql } from './schema'
 import { MESSAGE_MAILBOX, scopeWhere } from './scope'
 import {
+  matchOf,
+  READS_THE_SEARCH_INDEX,
+  SEARCH_ALONGSIDE,
+  SEARCH_CANDIDATES,
+  type SearchCheck,
+  SearchIndex,
+  type SearchState,
+} from './search-index'
+import {
   envelopeOf,
   type Kept,
   type Person as KeptPerson,
@@ -169,6 +178,13 @@ export interface InboxPorts {
    * so a push that brought nothing new is not a reason for every page to read the menu, the list and the open conversation again. Left out: nothing is quiet.
    */
   quiet?: (rows: number) => void
+  /**
+   * Whether a search finds its candidates in the text index (src/store/search-index.ts) or scans every message and person with `LIKE` as it did before migration 26: the switch back (`READS_THE_SEARCH_INDEX` is the
+   * default). Left out: the default. The triggers keep indexing whichever it is.
+   */
+  readsSearchIndex?: boolean
+  /** How many candidates a word may name for the text index to be used for it (`SEARCH_CANDIDATES`, src/store/search-index.ts). Left out: that. A test lowers it to have a word be a common one. */
+  searchCandidates?: number
   /** The company's time zone (the declaration's `company.timeZone`), which the one line a calendar email without words is listed under says its time on (`summaryLine`). Left out: UTC. */
   zone?: string
 }
@@ -2047,12 +2063,27 @@ export class Inbox {
   }
 
   /** What the kept summary is doing (`SummaryState`): what the reads use and why, a build's place, the marks owed, the triggers, the clock and the last daily check. A read; it writes nothing. */
-  summaryState(): SummaryState {
-    return this.keeperOf().state(
-      this.readsSummary(),
-      this.ports.readsSummary ?? READS_THE_SUMMARY,
-      this.checking !== null,
-    )
+  summaryState(): SummaryState & { search: SearchState } {
+    return {
+      ...this.keeperOf().state(
+        this.readsSummary(),
+        this.ports.readsSummary ?? READS_THE_SUMMARY,
+        this.checking !== null,
+      ),
+      search: this.searchState(),
+    }
+  }
+
+  /** What the text index is doing: whether a search finds its candidates in it or scans, and why not when it scans; a build's place; whether the daily check is running. A read; it writes nothing. */
+  searchState(): SearchState {
+    const { building, checking } = this.searchIndexOf().state()
+    const switchedOn = this.ports.readsSearchIndex ?? READS_THE_SEARCH_INDEX
+    return {
+      reads: switchedOn && building === null ? 'index' : 'scan',
+      because: !switchedOn ? 'switched off' : building !== null ? 'building' : null,
+      building,
+      checking,
+    }
   }
 
   /** Keep the result of the daily check that has just ended, for `summaryState`. */
@@ -2322,8 +2353,9 @@ export class Inbox {
    * Each hit carries a line of the newest message whose text has one of the words, so a result says why it matched.
    *
    * A READ AND NOTHING ELSE: one SELECT per question, no stamp, no audit entry, no call to Gmail (this class has none).
-   * A plain scan with no index, as the option asks, until it is measured to be slow: at one mailbox's volume the
-   * table is a few hundred conversations. No terms finds nothing, and the words are bound, never put in the SQL.
+   * The candidates come from the text index (src/store/search-index.ts, migration 27) and each is confirmed by the same `LIKE` the scan used,
+   * so the answer is the scan's (`searchScanned`, kept for the switch back, for a store still being indexed and for words under three
+   * characters). No terms finds nothing, and the words are bound, never put in the SQL.
    */
   searchConversations(
     terms: string[],
@@ -2334,25 +2366,7 @@ export class Inbox {
   } {
     if (terms.length === 0) return { hits: [], more: false }
     // Only conversations the scope may see are searched at all, so a word in someone else's mail finds nothing, and the screen is cut from the person's own.
-    const on = scopeWhere(scope, 'c.mailbox_id', terms.length + 1)
-    const has = (n: number) => `(
-      EXISTS (SELECT 1 FROM participant p
-                JOIN identity i ON i.id = p.identity_id
-                JOIN contact ct ON ct.id = i.contact_id
-               WHERE p.conversation_id = c.id AND (ct.name LIKE ?${n} ESCAPE '\\' OR i.address LIKE ?${n} ESCAPE '\\'))
-      OR EXISTS (SELECT 1 FROM message m
-                  WHERE m.conversation_id = c.id AND (m.subject LIKE ?${n} ESCAPE '\\' OR m.body LIKE ?${n} ESCAPE '\\')))`
-    const found = this.sql
-      .exec(
-        `SELECT c.id FROM conversation c
-          WHERE ${terms.map((_, n) => has(n + 1)).join(' AND ')} AND ${on.sql}
-          ORDER BY c.last_activity_at DESC, c.rowid DESC
-          LIMIT ${QUEUE_PAGE + 1}`,
-        ...terms.map(likePattern),
-        ...on.bindings,
-      )
-      .toArray()
-      .map((r) => text(r.id))
+    const found = this.searchIndexUsable() ? this.searchFound(terms, scope) : this.searchScanned(terms, scope)
     const ids = found.slice(0, QUEUE_PAGE)
     if (ids.length === 0) return { hits: [], more: false }
 
@@ -2380,6 +2394,138 @@ export class Inbox {
       })),
       more: found.length > QUEUE_PAGE,
     }
+  }
+
+  /**
+   * THE OLD WAY, KEPT AS THE SWITCH BACK (`readsSearchIndex`) AND FOR THE WORDS THE INDEX CANNOT TAKE (under three characters): the ids of the conversations that have every word, a plain scan with `LIKE`.
+   * Newest first, one more than a screen.
+   */
+  private searchScanned(terms: string[], scope: MailScope): string[] {
+    const on = scopeWhere(scope, 'c.mailbox_id', terms.length + 1)
+    return this.sql
+      .exec(
+        `SELECT c.id FROM conversation c
+          WHERE ${terms.map((_, n) => this.searchHas(n + 1)).join(' AND ')} AND ${on.sql}
+          ORDER BY c.last_activity_at DESC, c.rowid DESC
+          LIMIT ${QUEUE_PAGE + 1}`,
+        ...terms.map(likePattern),
+        ...on.bindings,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+  }
+
+  /** Whether the conversation `c` has the word bound as `?n`, by `LIKE` over its people and its messages: the old predicate, one word of it. */
+  private searchHas(n: number): string {
+    return `(
+      EXISTS (SELECT 1 FROM participant p
+                JOIN identity i ON i.id = p.identity_id
+                JOIN contact ct ON ct.id = i.contact_id
+               WHERE p.conversation_id = c.id AND (ct.name LIKE ?${n} ESCAPE '\\' OR i.address LIKE ?${n} ESCAPE '\\'))
+      OR EXISTS (SELECT 1 FROM message m
+                  WHERE m.conversation_id = c.id AND (m.subject LIKE ?${n} ESCAPE '\\' OR m.body LIKE ?${n} ESCAPE '\\')))`
+  }
+
+  /**
+   * THE SAME ANSWER FROM THE INDEX (src/store/search-index.ts): for each word the index can take and names few enough candidates (`SEARCH_CANDIDATES`), the conversations of the messages and of the people that the index says hold
+   * its trigrams AND that the same `LIKE` confirms (the index only names candidates, so a word is never found where the scan would not find it, and never missed where the scan would find it); the conversations that are in
+   * every such set; every other word (under three characters, or common) asked of those conversations alone, by `LIKE`; then the scope, the order and the cut, as the scan has them. What it reads is the few candidates, and
+   * not every message and every person. With no word the index takes, or when every one it could take is a common one, it is the scan: a common word is found a screenful at a time by the scan, and reading all its candidates
+   * would cost more.
+   */
+  private searchFound(terms: string[], scope: MailScope): string[] {
+    const index = this.searchIndexOf()
+    const most = this.ports.searchCandidates ?? SEARCH_CANDIDATES
+    // The words whose candidates are few are asked of the index, and of those the rarest drives: a word is asked only when it names no more than four times the candidates the rarest does (or a few dozen), because past that
+    // it is cheaper to ask the rarest's conversations whether they have it than to read everything it names. What is not asked of the index is asked of the conversations the others name, by `LIKE`.
+    const sized = terms.flatMap((term, n) => {
+      const match = matchOf(term)
+      return match === null ? [] : [{ n, match, size: index.estimate(term, most) }]
+    })
+    const rarest = Math.min(...sized.map((w) => w.size))
+    const asks = sized.filter((w) => w.size <= most && w.size <= Math.max(4 * rarest, SEARCH_ALONGSIDE))
+    if (asks.length === 0) return this.searchScanned(terms, scope)
+    // ?1.. the words as `LIKE` patterns, then the index's questions, then the scope's.
+    const on = scopeWhere(scope, 'c.mailbox_id', terms.length + asks.length + 1)
+    const sets = asks.map(({ n }, k) => {
+      const like = `?${n + 1}`
+      const ask = `?${terms.length + k + 1}`
+      return `SELECT id FROM (
+          SELECT m.conversation_id AS id FROM message_search
+            CROSS JOIN message m ON m.rowid = message_search.rowid
+           WHERE message_search MATCH ${ask} AND (m.subject LIKE ${like} ESCAPE '\\' OR m.body LIKE ${like} ESCAPE '\\')
+          UNION
+          SELECT p.conversation_id AS id FROM person_search
+            CROSS JOIN identity i ON i.rowid = person_search.rowid
+            JOIN contact ct ON ct.id = i.contact_id
+            JOIN participant p ON p.identity_id = i.id
+           WHERE person_search MATCH ${ask} AND (ct.name LIKE ${like} ESCAPE '\\' OR i.address LIKE ${like} ESCAPE '\\'))`
+    })
+    const asked = new Set(asks.map((a) => a.n))
+    const rest = terms.flatMap((_, n) => (asked.has(n) ? [] : [this.searchHas(n + 1)]))
+    return this.sql
+      .exec(
+        `SELECT c.id FROM (${sets.join(' INTERSECT ')}) hit
+           CROSS JOIN conversation c ON c.id = hit.id
+          WHERE ${[...rest, on.sql].join(' AND ')}
+          ORDER BY c.last_activity_at DESC, c.rowid DESC
+          LIMIT ${QUEUE_PAGE + 1}`,
+        ...terms.map(likePattern),
+        ...asks.map((a) => a.match),
+        ...on.bindings,
+      )
+      .toArray()
+      .map((r) => text(r.id))
+  }
+
+  private searchIndex?: SearchIndex
+
+  private searchIndexOf(): SearchIndex {
+    this.searchIndex ??= new SearchIndex(this.sql, (fn) => this.ports.transaction(fn))
+    return this.searchIndex
+  }
+
+  /** Whether a search finds its candidates in the index: the switch is on and every row has been indexed (a build is not under way). */
+  protected searchIndexUsable(): boolean {
+    return (this.ports.readsSearchIndex ?? READS_THE_SEARCH_INDEX) && !this.searchIndexOf().building()
+  }
+
+  /** Whether the text index is being built, so that a search is still the scan meanwhile (`SearchIndex.step`). */
+  searchBuilding(): boolean {
+    return this.searchIndexOf().building()
+  }
+
+  /** Index up to `limit` more rows of each kind; answers whether more remain. */
+  backfillSearch(limit: number): boolean {
+    return this.searchIndexOf().step(limit)
+  }
+
+  /** Whether the text index has work for the alarm's turns: rows yet to be indexed, or a daily check begun and not done. */
+  searchWorkOwed(): boolean {
+    return this.searchIndexOf().building() || this.searchIndexOf().checkOwed()
+  }
+
+  /** Begin the daily check of the text index, to be run in steps (`stepSearch`). Nothing happens when one is already under way. */
+  startSearchCheck(): void {
+    this.searchIndexOf().startCheck()
+  }
+
+  /** Give up the daily check of the text index under way, if any. */
+  endSearchCheck(): void {
+    this.searchIndexOf().endCheck()
+  }
+
+  /**
+   * One step of the text index's work: more of its build while it is under way, and then of its daily check (every message and identity asked of the index, what it did not hold put in). Answers the counts when a check
+   * ends and null otherwise. A step writes nothing when the index is sound.
+   */
+  stepSearch(limit: number): SearchCheck | null {
+    const index = this.searchIndexOf()
+    if (index.building()) {
+      index.step(limit)
+      return null
+    }
+    return index.checkStep(limit)
   }
 
   /** What a reply on this conversation would be (see ConversationDetail.reply). */

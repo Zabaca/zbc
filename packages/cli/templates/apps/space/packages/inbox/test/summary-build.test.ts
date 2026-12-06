@@ -28,11 +28,12 @@ const TABLES = [
   'summary_clock',
 ]
 
-/** The store put back as it was before migration 24 (and the table migration 25 made) and migrated again: what the first start after the deploy finds. */
+/** The store put back as it was before migration 24 (and the tables migrations 25 and 27 made) and migrated again: what the first start after the deploy finds. */
 function justMigrated(h: H): void {
   for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
     h.db.run(`DROP TRIGGER "${t.name}"`)
-  for (const table of TABLES) h.db.run(`DROP TABLE "${table}"`)
+  for (const table of [...TABLES, 'message_search_vocab', 'person_search_vocab', 'message_search', 'person_search'])
+    h.db.run(`DROP TABLE "${table}"`)
   h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
   expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
 }
