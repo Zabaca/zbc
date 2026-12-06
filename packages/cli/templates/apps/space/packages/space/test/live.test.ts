@@ -3,7 +3,7 @@
 // which no test runtime can make.
 import { describe, expect, test } from 'bun:test'
 import type { LivePart } from '@space/workspace'
-import { CLOSE_SIGNED_OUT, DEBOUNCE_MS, KEEPALIVE_MS, LiveHub, type LiveEvent, LiveLink, type LiveStatus, type SocketLike, backoffMs, readsOpen, socketUrl } from '../src/client/live'
+import { AWAY_MS, CLOSE_SIGNED_OUT, DEBOUNCE_MS, KEEPALIVE_MS, LiveHub, type LiveEvent, LiveLink, LiveShell, OPEN_NET_MS, PONG_WAIT_MS, SAFETY_NET_MS, type LiveStatus, type SocketLike, backoffMs, readsOpen, socketUrl } from '../src/client/live'
 
 class FakeSocket implements SocketLike {
   readyState = 0
@@ -198,6 +198,252 @@ describe('the connection', () => {
   })
 })
 
+describe('a socket that has stopped answering', () => {
+  test('a ping nothing answers within the wait ends the socket and opens another, and the new one coming up is a gap, so the screens read once', () => {
+    const r = rig()
+    r.link.start()
+    r.sockets[0]!.open()
+    r.fire(KEEPALIVE_MS)
+    expect(r.sockets[0]!.sent).toEqual(['ping'])
+    r.fire(PONG_WAIT_MS)
+    expect(r.sockets[0]!.closed?.code).toBe(1000)
+    expect(r.statuses.at(-1)).toBe('reconnecting')
+    // Its own close arriving late changes nothing.
+    r.sockets[0]!.onclose?.({ code: 1006 })
+    r.fire(1000)
+    expect(r.sockets).toHaveLength(2)
+    expect(r.reconnected()).toBe(0)
+    r.sockets[1]!.open()
+    expect(r.reconnected()).toBe(1)
+  })
+
+  test('any word back is the answer: the wait is let go and the socket kept', () => {
+    const r = rig()
+    r.link.start()
+    r.sockets[0]!.open()
+    r.fire(KEEPALIVE_MS)
+    r.sockets[0]!.say('pong')
+    expect(r.timers.filter((t) => t.live && t.ms === PONG_WAIT_MS)).toHaveLength(0)
+    expect(r.sockets).toHaveLength(1)
+    expect(r.reconnected()).toBe(0)
+  })
+
+  test('the page coming back asks an open socket whether it is there (one ping, whatever the number of times it is asked), and does not open a second', () => {
+    const r = rig()
+    r.link.start()
+    r.sockets[0]!.open()
+    r.link.wake()
+    r.link.wake()
+    expect(r.sockets).toHaveLength(1)
+    expect(r.sockets[0]!.sent.filter((m) => m === 'ping')).toHaveLength(2)
+    expect(r.timers.filter((t) => t.live && t.ms === PONG_WAIT_MS)).toHaveLength(1)
+    r.fire(PONG_WAIT_MS)
+    expect(r.statuses.at(-1)).toBe('reconnecting')
+  })
+
+  test('a socket that closes by itself drops the wait, so a later one is not taken for dead by it', () => {
+    const r = rig()
+    r.link.start()
+    r.sockets[0]!.open()
+    r.fire(KEEPALIVE_MS)
+    r.sockets[0]!.drop(1006)
+    expect(r.timers.filter((t) => t.live && t.ms === PONG_WAIT_MS)).toHaveLength(0)
+  })
+})
+
+/** The page's decisions about reading everything, over a hub whose calls are counted, a clock and timers of the test's. */
+function shellRig(hidden = false) {
+  const r = rig()
+  let now = 1_000_000
+  let isHidden = hidden
+  const everything: number[] = []
+  const hub = new LiveHub({ setTimer: () => null, clearTimer: () => undefined, hidden: () => isHidden })
+  hub.everything = () => void everything.push(now)
+  let shown = 0
+  hub.shown = () => void shown++
+  const netTimers = r.timers
+  const shell = new LiveShell(hub, {
+    link: (handlers) =>
+      new LiveLink({
+        open: (url) => {
+          const s = new FakeSocket(url)
+          r.sockets.push(s)
+          return s
+        },
+        page: { protocol: 'https:', host: 'space.northfield.example' },
+        setTimer: (fn, ms) => {
+          const t = { fn, ms, live: true }
+          netTimers.push(t)
+          return t
+        },
+        clearTimer: (t) => {
+          ;(t as { live: boolean }).live = false
+        },
+        ...handlers,
+      }),
+    setTimer: (fn, ms) => {
+      const t = { fn, ms, live: true }
+      netTimers.push(t)
+      return t
+    },
+    clearTimer: (t) => {
+      ;(t as { live: boolean }).live = false
+    },
+    now: () => now,
+    hidden: () => isHidden,
+  })
+  const net = (ms: number) => netTimers.filter((t) => t.live && t.ms === ms)
+  return {
+    shell,
+    hub,
+    sockets: r.sockets,
+    everything,
+    net,
+    shown: () => shown,
+    go: (ms: number) => void (now += ms),
+    hide: (h: boolean) => void (isHidden = h),
+    fire: (ms: number) => {
+      const t = net(ms)[0]
+      if (!t) throw new Error(`no timer of ${ms}ms`)
+      t.live = false
+      t.fn()
+    },
+  }
+}
+
+describe('when the page reads everything again', () => {
+  test('a socket that is open and healthy is read once an hour, and the net with none is ten minutes', () => {
+    expect([OPEN_NET_MS, SAFETY_NET_MS]).toEqual([3_600_000, 600_000])
+    const s = shellRig()
+    s.shell.start()
+    expect(s.net(SAFETY_NET_MS)).toHaveLength(1)
+    s.sockets[0]!.open()
+    expect(s.net(SAFETY_NET_MS)).toHaveLength(0)
+    expect(s.net(OPEN_NET_MS)).toHaveLength(1)
+    expect(s.everything).toEqual([])
+    s.fire(OPEN_NET_MS)
+    expect(s.everything).toHaveLength(1)
+    // And it is asked again an hour on, not before.
+    expect(s.net(OPEN_NET_MS)).toHaveLength(1)
+  })
+
+  test('a connection that keeps failing to open does not push the ten minutes out each time it tries', () => {
+    const s = shellRig()
+    s.shell.start()
+    const first = s.net(SAFETY_NET_MS)[0]
+    for (const wait of [1000, 2000, 4000]) {
+      s.sockets.at(-1)!.drop(1006)
+      s.fire(wait)
+    }
+    expect(s.sockets).toHaveLength(4)
+    expect(first!.live).toBe(true)
+    expect(s.net(SAFETY_NET_MS)).toHaveLength(1)
+  })
+
+  test('the connection coming back after a gap is the catch-up, and starts the hour again', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    const hour = s.net(OPEN_NET_MS)[0]
+    s.sockets[0]!.drop(1006)
+    expect(s.everything).toHaveLength(0)
+    s.fire(1000)
+    s.sockets[1]!.open()
+    expect(s.everything).toHaveLength(1)
+    expect(hour!.live).toBe(false)
+    expect(s.net(OPEN_NET_MS)).toHaveLength(1)
+  })
+
+  test('the net that falls due while the tab is out of sight reads nothing, and the next is a full wait on', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    s.hide(true)
+    s.shell.visibility()
+    s.fire(OPEN_NET_MS)
+    expect(s.everything).toEqual([])
+    expect(s.net(OPEN_NET_MS)).toHaveLength(1)
+  })
+
+  test('shown after a short absence on an open socket: the screens told meanwhile are called (hub.shown), nothing more, and the socket is asked whether it is there', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    s.hide(true)
+    s.shell.visibility()
+    s.go(AWAY_MS - 1)
+    s.hide(false)
+    s.shell.visibility()
+    expect(s.shown()).toBe(1)
+    expect(s.everything).toEqual([])
+    expect(s.sockets[0]!.sent.at(-1)).toBe('ping')
+  })
+
+  test('shown after the absence of AWAY_MS: one catch-up, whatever the socket says', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    s.hide(true)
+    s.shell.visibility()
+    s.shell.visibility()
+    s.go(AWAY_MS)
+    s.hide(false)
+    s.shell.visibility()
+    expect(s.everything).toHaveLength(1)
+    // Said again by the browser (a focus too, a second visibilitychange): the absence is over, it is not another.
+    s.shell.visibility()
+    expect(s.everything).toHaveLength(1)
+  })
+
+  test('shown with no live connection at all: it reads, as nothing could have told it; shown while the connection is being opened again, it does not (the reconnect is the read)', () => {
+    const off = shellRig()
+    off.shell.start()
+    off.sockets[0]!.drop(1006)
+    off.hide(true)
+    off.shell.visibility()
+    off.hide(false)
+    off.shell.visibility()
+    expect(off.everything).toHaveLength(1)
+
+    const again = shellRig()
+    again.shell.start()
+    again.sockets[0]!.open()
+    again.sockets[0]!.drop(1006)
+    again.hide(true)
+    again.shell.visibility()
+    again.hide(false)
+    again.shell.visibility()
+    expect(again.everything).toEqual([])
+    again.sockets.at(-1)!.open()
+    expect(again.everything).toHaveLength(1)
+  })
+
+  test('the network coming back on a tab on view tries the connection and calls the screens waiting; on a hidden tab it does nothing', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    s.sockets[0]!.drop(1006)
+    s.shell.online()
+    expect(s.sockets).toHaveLength(2)
+    expect(s.shown()).toBe(1)
+    s.hide(true)
+    s.shell.online()
+    expect(s.shown()).toBe(1)
+  })
+
+  test('stopped: no net, no socket, and a late visibility change does nothing', () => {
+    const s = shellRig()
+    s.shell.start()
+    s.sockets[0]!.open()
+    s.shell.stop()
+    expect(s.net(OPEN_NET_MS)).toHaveLength(0)
+    expect(s.hub.status).toBe('off')
+    s.shell.visibility()
+    s.shell.online()
+    expect(s.everything).toEqual([])
+  })
+})
+
 describe('which screens a frame is for', () => {
   function hubRig() {
     const timers: { fn: () => void; ms: number; live: boolean }[] = []
@@ -359,50 +605,34 @@ describe('which screens a frame is for', () => {
     expect(list.got).toEqual([{ part: 'mail', named: null }])
   })
 
-  test('a screen that reads itself when the tab is shown is not called for what it was told while hidden; one that reads only through the hub still is', () => {
+  test('what a screen was told while the tab was hidden, and that everything may have moved, is one call when it is shown, and what was held is not kept for the next show', () => {
     const { hub, settle, hide } = hubRig()
-    const own: LiveEvent[] = []
-    const onlyHub: LiveEvent[] = []
-    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
-    hub.subscribe(['mail'], (e) => void onlyHub.push(e))
+    const got: LiveEvent[] = []
+    hub.subscribe(['mail'], (e) => void got.push(e))
     hide(true)
     hub.told({ part: 'mail' })
     hub.everything()
     settle()
+    expect(got).toEqual([])
     hide(false)
     hub.shown()
     settle()
-    expect(own).toEqual([])
-    expect(onlyHub).toHaveLength(1)
-    // What it was told while hidden is forgotten, not kept for the next show.
+    expect(got).toEqual([{ part: null, named: null }])
     hide(true)
     hide(false)
     hub.shown()
     settle()
-    expect(own).toEqual([])
-    expect(onlyHub).toHaveLength(1)
+    expect(got).toHaveLength(1)
   })
 
-  test('shown on a visible tab (the network came back) loses nothing: an event inside its wait is still read, whoever reads for itself', () => {
+  test('shown on a visible tab (the network came back) loses nothing: an event inside its wait is still read, once', () => {
     const { hub, settle } = hubRig()
-    const own: LiveEvent[] = []
-    const onlyHub: LiveEvent[] = []
-    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
-    hub.subscribe(['mail'], (e) => void onlyHub.push(e))
+    const got: LiveEvent[] = []
+    hub.subscribe(['mail'], (e) => void got.push(e))
     hub.told({ part: 'mail' })
     hub.shown()
     settle()
-    expect(own).toHaveLength(1)
-    expect(onlyHub).toHaveLength(1)
-  })
-
-  test('a screen that reads itself on being shown is called as ever for what it is told while visible', () => {
-    const { hub, settle } = hubRig()
-    const own: LiveEvent[] = []
-    hub.subscribe(['mail'], (e) => void own.push(e), { readsOnShow: true })
-    hub.told({ part: 'mail' })
-    settle()
-    expect(own).toHaveLength(1)
+    expect(got).toHaveLength(1)
   })
 
   test('a visible tab is read as it always was', () => {

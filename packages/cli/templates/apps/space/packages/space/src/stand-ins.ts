@@ -261,7 +261,7 @@ export interface StandInInbox extends InboxForSpace {
   views: StandInViews
 }
 
-import { dayAround } from './today'
+import { dayAround } from './today-clock'
 import { fixtureKnowledge } from './fixture-knowledge'
 import { CLIP_WEBM, DROP_OFF_FORM_PDF, SHEET_PHOTO_PNG, RECEIPT_PDF, VOICE_NOTE_OGG } from './fixture-files'
 import { fixtureViews } from './fixture-views'

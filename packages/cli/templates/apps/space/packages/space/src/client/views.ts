@@ -97,7 +97,7 @@ export function useView<T>(name: string, query: Record<string, string> = {}, ena
   const key = `${name}?${new URLSearchParams(query).toString()}`
   const held = useRef(state)
   held.current = state
-  // `reload` replaces a read under way (a write's own read: what is shown must be after the write). `follow` (a live message, the page shown again) waits for it and is one more read after
+  // `reload` replaces a read under way (a write's own read: what is shown must be after the write). `follow` (a live message, a catch-up) waits for it and is one more read after
   // it, rather than aborting it: an aborted read still runs to the end in the part that answers it (the inbox's store answers one at a time), so a burst of live messages was a stack of reads
   // (Conversations.tsx `load` says the same). A read out longer than READ_HELD_MS is not waited for. Another view (`key`) replaces the read.
   const busy = useRef(false)

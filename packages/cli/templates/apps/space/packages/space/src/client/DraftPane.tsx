@@ -173,7 +173,7 @@ export function DraftPane({ draftId, refreshes, onChanged, go, replace, zone }: 
     setState({ kind: 'loading' })
     void load(false)
   }, [load])
-  // The lists were read again (a minute passed, the page was shown again): so is the draft, unless a send is waiting on its answer.
+  // The lists were read again (a catch-up): so is the draft, unless a send is waiting on its answer.
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {

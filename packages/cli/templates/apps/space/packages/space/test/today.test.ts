@@ -8,7 +8,8 @@ import { T0, lane, northfield } from '../../workspace/test/helpers'
 import type { ConversationsAnswer } from '../src/conversations'
 import { type StandInContact, type StandInDraft, type StandInThread, standInForms, standInInbox, standInMeet } from '../src/stand-ins'
 import { type Meeting, type TodayAnswer } from '../src/today-shape'
-import { bucketMeetings, dayAround } from '../src/today'
+import { bucketMeetings } from '../src/today'
+import { dayAround } from '../src/today-clock'
 import { RIDGEWAY, LANE_TEAM, MIN, NORTHFIELD_TEAM, ago, channel, contact, dm, person, thread, world } from './world'
 
 const HOUR = 60 * MIN

@@ -29,7 +29,7 @@ import {
 import { BookingStore } from './booking-store'
 import { changesThePlan } from './plan-changes'
 import { BLOCK_EVENT_ID, cleanText, lastDay, type GoneEvent, type ParsedEvent } from './event-parse'
-import type { CalendarSql } from './schema'
+import { type CalendarSql, SHORT_EVENT_MS } from './schema'
 
 // ── The clocks the sync works to ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -959,9 +959,18 @@ export class CalendarStore {
     const accounts = new Map(this.accounts().map((a) => [a.address, a]))
     const every = this.calendars()
     const calendars = new Map(every.filter((c) => c.shown).map((c) => [c.id, c]))
+    // The events that overlap the window, or are an instant inside it, read by START so the cost is the window's and not the rest of the store's (migration 7): a short event overlaps it only if it starts less than
+    // `SHORT_EVENT_MS` before it, and a long one is found by its own small index. The numbers are written in the text, as the partial indexes' conditions are. Ties in time and title keep the order the rows were
+    // stored in, as the read by `end_ms` gave them.
     const rows = this.sql
       .exec(
-        `SELECT * FROM event WHERE block IS NULL AND ((end_ms > ?1 AND start_ms < ?2) OR (start_ms = end_ms AND start_ms >= ?1 AND start_ms < ?2)) ORDER BY start_ms, end_ms, title`,
+        `SELECT * FROM (
+           SELECT *, rowid AS seq FROM event
+            WHERE block IS NULL AND end_ms - start_ms <= ${SHORT_EVENT_MS} AND start_ms > ?1 - ${SHORT_EVENT_MS} AND start_ms < ?2 AND (end_ms > ?1 OR (start_ms = end_ms AND start_ms >= ?1))
+           UNION ALL
+           SELECT *, rowid AS seq FROM event
+            WHERE block IS NULL AND end_ms - start_ms > ${SHORT_EVENT_MS} AND start_ms < ?2 AND end_ms > ?1
+         ) ORDER BY start_ms, end_ms, title, seq`,
         from,
         to,
       )

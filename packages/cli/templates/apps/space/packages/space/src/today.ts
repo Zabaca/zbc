@@ -14,7 +14,7 @@
 // The merge that gives the Conversations list its rows is used here for one thing: the key of the conversation a contact is in, so a row
 // opens exactly the conversation the list would (conversations.ts).
 
-import { ANSWER_WITHIN_MS, type CalendarEvent, type ConversationRef, type DocumentSummary, type InboxPeople, momentAt, wallAt } from '@space/workspace'
+import { ANSWER_WITHIN_MS, type CalendarEvent, type ConversationRef, type DocumentSummary, type InboxPeople } from '@space/workspace'
 import { MAIN, type ListedConversation, type ListedPerson, isConversationRow, mergeConversations } from './conversations'
 import { type Asking, outcomeOf } from './list'
 import { isCalendarAgenda } from './calendar'
@@ -35,23 +35,7 @@ import {
   type TodayAnswer,
   type Waiting,
 } from './today-shape'
-
-// ── The company's day ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-export interface Day {
-  /** When the company's day that holds the moment began. */
-  start: number
-  /** When the next day begins: the end of today and the start of tomorrow. */
-  next: number
-  /** When the day after tomorrow begins: the end of tomorrow. */
-  after: number
-}
-
-/** The company's day around a moment: today, as `[start, next)`, and tomorrow, as `[next, after)`. A day is 23 or 25 hours long where the clocks change. */
-export function dayAround(ms: number, zone: string): Day {
-  const w = wallAt(ms, zone)
-  return { start: momentAt(w.y, w.m, w.d, 0, 0, zone), next: momentAt(w.y, w.m, w.d + 1, 0, 0, zone), after: momentAt(w.y, w.m, w.d + 2, 0, 0, zone) }
-}
+import { dayAround } from './today-clock'
 
 const DOCUMENTS_ASKED = 40
 

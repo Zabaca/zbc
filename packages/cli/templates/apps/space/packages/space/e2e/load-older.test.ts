@@ -67,8 +67,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       expect(held.length).toBeGreaterThan(first.length)
       if (shots) await page.screenshot({ path: `${shots}/list-all-${size.width}.png` })
 
-      // The page shown again reads the list again, down to where it was: every row is still there, once.
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      // The list read again (what a catch-up or a notification kept quiet does) reads down to where it was: every row is still there, once.
+      await page.evaluate(() => window.dispatchEvent(new Event('space:refresh')))
       await page.waitForTimeout(600)
       expect(await keys()).toEqual(held)
       // Nothing runs off the side of the page.

@@ -261,35 +261,17 @@ export const refreshLists = (): void => {
 }
 
 /**
- * How often a screen on view reads again with nothing to prompt it: ten minutes, the net for a live message that was lost (the screens are read at once when the part they draw moves,
- * `useLive` in liveHub.tsx). Every screen that draws live data passes this to `useKeepFresh`.
+ * Be called when the service worker kept a notification quiet because this page shows that person (`refreshLists`): the screen reads again. Nothing else wakes a screen on its own: a part moving and everything
+ * that may have moved reach it through the live connection (liveHub.tsx `useLive`). `load` may be a new function on every render: the latest is called.
  */
-export const SAFETY_NET_MS = 600_000
-
-/**
- * Keep a screen fresh, as every screen that draws live data does: `load(true)` (a quiet read, no spinner) when the page is shown again, every `everyMs` while it is
- * visible, and when the worker kept a notification quiet because this page shows that person. `load` may be a new function on every render: the latest is called, and the
- * timer is not started over by it (a timer that restarted on each render would never reach ten minutes).
- */
-export function useKeepFresh(load: (quiet: boolean) => void, everyMs: number): void {
+export function useOnRefresh(load: () => void): void {
   const latest = useRef(load)
   latest.current = load
   useEffect(() => {
-    const again = () => {
-      if (document.visibilityState === 'visible') latest.current(true)
-    }
-    const quiet = () => latest.current(true)
-    const timer = setInterval(again, everyMs)
-    window.addEventListener('focus', again)
-    document.addEventListener('visibilitychange', again)
+    const quiet = () => latest.current()
     window.addEventListener(REFRESH_EVENT, quiet)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('focus', again)
-      document.removeEventListener('visibilitychange', again)
-      window.removeEventListener(REFRESH_EVENT, quiet)
-    }
-  }, [everyMs])
+    return () => window.removeEventListener(REFRESH_EVENT, quiet)
+  }, [])
 }
 
 /** A path the worker asks the page to open: the space's own, never another site's or a protocol-relative address. */

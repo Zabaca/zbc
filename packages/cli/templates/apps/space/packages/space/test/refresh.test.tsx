@@ -1,4 +1,4 @@
-// The Inbox and Meet tabs as a browser runs them, in a stand-in DOM: when the list is read again (the page is shown again, ten minutes pass, the live connection says
+// The Inbox and Meet tabs as a browser runs them, in a stand-in DOM: when the list is read again (a notification kept quiet, the live connection says
 // a part moved) the open conversation is read again with it, and a read the page makes itself (after it marked something read) is the list alone. The last block drives the screens
 // under a hub of their own: which parts read the list, which read the open conversation, and what a reconnect reads.
 // The DOM is registered for this file only and taken away after it: the other tests drive the Worker with the runtime's own Request and Response.
@@ -10,6 +10,7 @@ import { openConversation } from '../src/conversation'
 import { standInInbox, standInMeet } from '../src/stand-ins'
 import { ago, contact, dm, person, thread } from './world'
 import { OWNER_SIGNED_IN } from './signed-in'
+import { refreshLists } from '../src/client/notify'
 
 const install = northfield()
 const ME = meOf({ address: 'tessa@northfield.example', name: 'Tessa' }, install)
@@ -70,15 +71,20 @@ describe('the open conversation and the list', () => {
     expect(calls.list).toBeGreaterThanOrEqual(2)
     const listReads = calls.list
 
-    // The page is shown again: the list is read again, and the open conversation with it.
+    // The service worker kept a notification quiet because this page shows that person: the list is read again, and the open conversation with it.
     await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
+      refreshLists()
       await sleep(60)
     })
     expect(calls.list).toBe(listReads + 1)
     expect(calls.conversation).toBe(2)
 
-    // And nothing reads it more often than that.
+    // The window gaining focus, or the tab being shown, is the shell's to decide, never a screen's own read; and nothing reads more often than that.
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+      document.dispatchEvent(new window.Event('visibilitychange'))
+      await sleep(60)
+    })
     await act(async () => {
       await sleep(60)
     })
@@ -199,7 +205,7 @@ describe('what the live connection reads again', () => {
     await tell(t, { part: 'mail' })
     await tell(t, { part: 'mail' })
     await t.act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
+      t.hub.everything()
       await sleep(20)
     })
     expect(t.calls.list).toBe(before + 1)

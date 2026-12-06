@@ -6,14 +6,16 @@
 // Today never says "Nothing needs you" while a part is missing.
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { Me } from '../me'
+import { nextBoundary, TODAY_NET_MS } from '../today-clock'
 import { type Draft, type LiveCallRow, type Meeting, type Waiting, type DocumentRow, type Section, type TodayAnswer, type TodayEvent } from '../today-shape'
 import { CopyLink } from './CallCard'
 import { joinHref } from './invite'
 import { type Fetched, type Problem, read } from './api'
 import { Glyph, TabIcon } from './icons'
 import { ago, agoWords } from './format'
+import { DEBOUNCE_MS } from './live'
 import { useLive } from './liveHub'
-import { SAFETY_NET_MS, useKeepFresh } from './notify'
+import { useOnRefresh } from './notify'
 import { draftPath, eventPath, INBOX, inboxPath, MEET, meetPath, PHONE_PATH } from './route'
 import { accountsWords, responseTag } from './calendar-words'
 import { backLine, callHref, clockIn, documentPath, draftAuthorWords, draftDocumentLine, draftTitle, noticesFor, outLine, peopleWords, summaryLine } from './day'
@@ -499,26 +501,93 @@ export function TodayScreen({ me, now, answer, loading, problem, go }: TodayProp
 
 // ── The tab: fetching, keeping fresh ──────────────────────────────────────────────────────────────────────────────────────
 
+/** How far past a boundary the page asks, so the Worker's clock has certainly passed it. */
+const BOUNDARY_SLACK_MS = 1000
+/** How often the words that count from the answer ("sent 12 minutes ago") are drawn again from times the page holds: they are in minutes. */
+const TICK_MS = 60_000
+/** How long a page shown again waits to see whether the shell's catch-up (a connection that came back, a long absence) has already read, before it reads for a boundary it passed. */
+const SHOWN_WAIT_MS = DEBOUNCE_MS + 200
+
+/**
+ * What Today's answer says by the clock, kept right on the page. The Worker splits "Later today" from "Tomorrow" by the `now` it was made at and the words ("12 minutes ago") are counted from it, and nothing tells the page
+ * when the clock moves them. So, while the page is on view and not otherwise: the words are drawn again each minute from the answer's time and the time since it came (no read); and the answer is read again at its
+ * `nextBoundary` (the next meeting or event that starts, midnight in the company's zone; the net, ten minutes, for a part that could not be read). A page shown again past a boundary reads once, unless the shell has.
+ */
+function useTodayClock(answer: TodayAnswer | null, readAt: { current: number }, asked: { current: number }, failures: number, reload: () => void, setNow: (ms: number) => void): void {
+  useEffect(() => {
+    if (!answer) return
+    const pageNow = () => answer.now + (Date.now() - readAt.current)
+    const boundary = nextBoundary(answer)
+    let tick: ReturnType<typeof setInterval> | null = null
+    let due: ReturnType<typeof setTimeout> | null = null
+    let shown: ReturnType<typeof setTimeout> | null = null
+    const stop = () => {
+      if (tick !== null) clearInterval(tick)
+      if (due !== null) clearTimeout(due)
+      if (shown !== null) clearTimeout(shown)
+      tick = due = shown = null
+    }
+    const start = () => {
+      stop()
+      if (document.visibilityState !== 'visible') return
+      setNow(pageNow())
+      tick = setInterval(() => setNow(pageNow()), TICK_MS)
+      // A boundary already gone (the read for it failed, or the page was asleep through it) is tried again by the net, not at once: a Worker that is down is not asked every second.
+      const wait = boundary.at > pageNow() ? boundary.at - pageNow() + BOUNDARY_SLACK_MS : TODAY_NET_MS
+      due = setTimeout(reload, wait)
+    }
+    const visibility = () => {
+      if (document.visibilityState !== 'visible') return stop()
+      const returned = Date.now()
+      start()
+      if (boundary.at + BOUNDARY_SLACK_MS > pageNow()) return
+      // Past a boundary while away. The shell may be catching up at this very return: let its read go first and look.
+      if (due !== null) clearTimeout(due)
+      due = null
+      shown = setTimeout(() => {
+        shown = null
+        if (asked.current < returned) reload()
+      }, SHOWN_WAIT_MS)
+    }
+    start()
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      stop()
+    }
+    // `failures` is a read that did not come back: the same answer is armed again, from now.
+  }, [answer, failures, readAt, asked, reload, setNow])
+}
+
 export function Today({ me, go }: { me: Me; pathname: string; search: string; go: Go }) {
   const [answer, setAnswer] = useState<TodayAnswer | null>(null)
   const [loading, setLoading] = useState(true)
   const [problem, setProblem] = useState<Problem | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const [failures, setFailures] = useState(0)
   const inflight = useRef<AbortController | null>(null)
+  /** When the answer shown came to the page, and when the page last asked for one: the clock's own. */
+  const readAt = useRef(Date.now())
+  const asked = useRef(0)
 
   const load = useCallback((quiet: boolean) => {
     inflight.current?.abort()
     const ctl = new AbortController()
     inflight.current = ctl
+    asked.current = Date.now()
     if (!quiet) setLoading(true)
     void read<TodayAnswer>('/api/today', ctl.signal).then((r: Fetched<TodayAnswer>) => {
       if (ctl.signal.aborted) return
       setLoading(false)
       if (r.ok) {
+        readAt.current = Date.now()
         setAnswer(r.value)
         setNow(r.value.now)
         setProblem(null)
-      } else setProblem(r.problem)
+      } else {
+        setProblem(r.problem)
+        setFailures((n) => n + 1)
+      }
     })
   }, [])
 
@@ -527,10 +596,12 @@ export function Today({ me, go }: { me: Me; pathname: string; search: string; go
     return () => inflight.current?.abort()
   }, [load])
 
-  // Read again as the Inbox's and Meet's lists are: when the page is shown again, every ten minutes while it is visible, and when a notification was kept quiet; and, at once, when a part Today draws moves
-  // (what needs the person comes from mail, chat, calls, documents and the calendar: today.ts).
-  useKeepFresh(load, SAFETY_NET_MS)
-  useLive(['mail', 'chat', 'calls', 'documents', 'calendar'], () => load(true), { readsOnShow: true })
+  // Read again as the Inbox's and Meet's lists are: when a notification was kept quiet, and, at once, when a part Today draws moves or everything may have (what needs the person comes from mail, chat, calls,
+  // documents and the calendar: today.ts). And by the clock, for what the clock moves: see `useTodayClock`.
+  const again = useCallback(() => load(true), [load])
+  useOnRefresh(again)
+  useLive(['mail', 'chat', 'calls', 'documents', 'calendar'], again)
+  useTodayClock(answer, readAt, asked, failures, again, setNow)
 
   return <TodayScreen me={me} now={now} answer={answer} loading={loading} problem={problem} go={go} />
 }

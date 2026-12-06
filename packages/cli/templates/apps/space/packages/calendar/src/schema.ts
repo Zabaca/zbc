@@ -13,6 +13,12 @@
 
 export type CalendarMigration = string
 
+/**
+ * An event no longer than this (two days) is a SHORT one. The agenda finds the short events that overlap a window by where they START (`start_ms` in the window, or at most this long before it), and the longer ones, of which a store
+ * holds a handful (a trip, a month away), by their own small index. It is written into the migration and into the agenda's query as the same number, because a partial index is used only by a query that says its condition in the same words.
+ */
+export const SHORT_EVENT_MS = 2 * 24 * 60 * 60 * 1000
+
 /** Applied in order, once each, ever. `calendar_meta` holds the count applied. */
 export const CALENDAR_MIGRATIONS: readonly CalendarMigration[] = [
   // 0 ── the calendar of an install.
@@ -234,6 +240,14 @@ export const CALENDAR_MIGRATIONS: readonly CalendarMigration[] = [
   ALTER TABLE "booking" ADD COLUMN "call_link" TEXT;
   ALTER TABLE "booking" ADD COLUMN "call_start" INTEGER;
   ALTER TABLE "booking" ADD COLUMN "call_closed" INTEGER NOT NULL DEFAULT 0;
+  `,
+
+  // 7 ── the agenda reads the window it shows. `event_time_idx` leads with `end_ms`, so a read of the events that end after the window's start visited every event from there to the end of the store (six months ahead): a fortnight's agenda
+  // cost every future event, and the busy blocks the calendar keeps (never drawn) among them. Two partial indexes of the events that are drawn (`block IS NULL`), by start: the short ones, found within `SHORT_EVENT_MS` before the window,
+  // and the long ones, which are few. Indexes only: no row changes, and an older build ignores them (but it refuses a store marked as at this version: see `migrate`, so the way back is a forward build, not an older one).
+  `
+  CREATE INDEX IF NOT EXISTS "event_short_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" <= ${SHORT_EVENT_MS};
+  CREATE INDEX IF NOT EXISTS "event_long_idx" ON "event" ("start_ms") WHERE "block" IS NULL AND "end_ms" - "start_ms" > ${SHORT_EVENT_MS};
   `,
 ]
 
