@@ -33,6 +33,8 @@ export interface MailboxChoices {
   mailboxes: readonly InboxMailbox[]
   /** The mailboxes on the mail server, when the inbox has any (ABSENT from an inbox that predates them). */
   jmap?: readonly Pick<InboxJmap, 'id' | 'name' | 'address' | 'declared' | 'state'>[]
+  /** The business mailbox the inbox says Automatic sends from for this person (where it has no Gmail account to send from); ABSENT from an inbox that predates it. */
+  automaticFrom?: { name: string; address: string } | null
   capabilities?: readonly string[]
 }
 

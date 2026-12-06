@@ -1043,8 +1043,7 @@ export class Inbox {
     if (last) return last.sender
     const id = this.defaultGmailId(scope)
     if (id !== null) return this.gmailMailboxSender(id)
-    const business = this.defaultBusinessMailboxId(scope)
-    return business === null ? null : this.cloudflareMailboxSender(business)
+    return this.automaticBusinessSender(scope)
   }
 
   /**
@@ -2999,6 +2998,15 @@ export class Inbox {
   }
 
   /**
+   * The business mailbox Automatic sends a new email from for this scope where the contact last wrote to none and there is no Gmail account to send from, or null where there is none to name (the inbox holds a Gmail account, or the person is on no business mailbox).
+   * The ONE rule: `senderOfDraft` and `newEmailSender` take it, and the space's `mailboxes` answer says it, so the New email box shows what the send will do and decides nothing.
+   */
+  automaticBusinessSender(scope: MailScope = ALL_MAIL): CloudflareSender | null {
+    const id = this.defaultBusinessMailboxId(scope)
+    return id === null ? null : this.cloudflareMailboxSender(id)
+  }
+
+  /**
    * Claude's choice of From, said as text: a mailbox's address, its name or its id, as `mailbox` and `mailboxes` list them (case does not matter). Becomes the same `InboxFrom` the compose
    * box makes, so `createDraft` checks and records it as it does that one. Refused, in words that say what to do: on a reply (it goes from its conversation's mailbox), a name that is
    * none of ours or is two (never guessed), a Gmail account that is disconnected, and one whose grant lapsed (a draft that could not be sent is not made).
@@ -3617,8 +3625,8 @@ export class Inbox {
     if (mine !== null && (!scope.unfiled || mine !== this.defaultGmailId())) return ok(this.gmailMailboxSender(mine))
     if (mine === null) {
       // No Gmail account to send from, and none in the inbox at all (an install with Gmail off): Automatic is a business mailbox, which the draft records and the send keeps to.
-      const business = this.defaultBusinessMailboxId(scope)
-      if (business !== null) return ok(this.cloudflareMailboxSender(business))
+      const business = this.automaticBusinessSender(scope)
+      if (business !== null) return ok(business)
     }
     return mine === null && !scope.unfiled ? fail(403, noMailboxToSendFrom()) : ok(null)
   }

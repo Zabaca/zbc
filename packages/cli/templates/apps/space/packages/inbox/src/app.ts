@@ -212,6 +212,7 @@ export const STORE_METHODS = [
   'listAudit',
   'mailScope',
   'mailboxPeopleList',
+  'automaticBusinessSender',
   'contactIdOfIdentity',
   'mailboxOfConversation',
   'mailboxOfMessage',

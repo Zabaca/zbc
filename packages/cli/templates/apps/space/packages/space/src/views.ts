@@ -243,7 +243,7 @@ const isNav = guard(
     each(v.gmailAccounts, (g) => isRecord(g) && isText(g.id) && isText(g.name) && isText(g.address) && isNavCount(g) && isBool(g.connected) && isText(g.state) && gmailStates.has(g.state) && (g.sendsByDefault === undefined || isBool(g.sendsByDefault)) && countOrNull(g.lastPushAt) && textOrNull(g.reason)),
 )
 const isClaudeSending = guard((v) => isRecord(v) && isBool(v.enabled) && countOrNull(v.changedAt))
-const isMailboxes = guard((v) => isRecord(v) && each(v.gmailAccounts, isGmail) && each(v.mailboxes, isBusinessMailbox) && isTelegramCard(v.telegram) && isTextsCard(v.texts) && isJmapCards(v.jmap) && isBool(v.assistantKey) && (v.capabilities === undefined || each(v.capabilities, isText)))
+const isMailboxes = guard((v) => isRecord(v) && each(v.gmailAccounts, isGmail) && each(v.mailboxes, isBusinessMailbox) && isTelegramCard(v.telegram) && isTextsCard(v.texts) && isJmapCards(v.jmap) && (v.automaticFrom === undefined || v.automaticFrom === null || (isRecord(v.automaticFrom) && isText(v.automaticFrom.name) && isText(v.automaticFrom.address))) && isBool(v.assistantKey) && (v.capabilities === undefined || each(v.capabilities, isText)))
 const isSpamCheckAnswer = guard(isSpamCheck)
 const isGmailChanged = guard((v) => isRecord(v) && (v.change === 'sync' || v.change === 'disconnect') && (v.revoked === null || isBool(v.revoked)))
 const isNotifications = guard(

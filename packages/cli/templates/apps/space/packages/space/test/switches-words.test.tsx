@@ -6,6 +6,7 @@ import { northfield, T0 } from '../../workspace/test/helpers'
 import { meOf } from '../src/app'
 import { DraftCard } from '../src/client/Conversation'
 import { ConversationsScreen } from '../src/client/Conversations'
+import { askingWords, stuckWords } from '../src/client/HandWork'
 import { fromOptions } from '../src/client/newmailRules'
 import { ClaudeSendingPanel } from '../src/client/Settings'
 import { EVERYTHING_ON, SwitchesContext, type SwitchesView } from '../src/client/switches'
@@ -55,5 +56,15 @@ describe('Gmail', () => {
     const off = panel({ ...EVERYTHING_ON, gmail: false })
     expect(off).toContain('that the mail server has already been asked for')
     expect(off).not.toContain('Gmail')
+  })
+})
+
+describe('a stuck send', () => {
+  const stuck = { sentFrom: undefined as never, to: 'priya@harbor.example' }
+  test('names Gmail and its Sent only where the install has Gmail, and the Gmail install reads as it did', () => {
+    expect(stuckWords(stuck)).toBe('Sending, or the send never finished. Gmail did not say whether this went out, so it has not been sent again. Check Gmail Sent, then say which it was.')
+    expect(askingWords(stuck, 'out')).toBe('Gmail Sent shows this message. This removes the stuck draft; Gmail’s own copy is the record.')
+    expect(askingWords(stuck, 'not')).toBe('Gmail Sent does not show this message. This makes it a draft again. If it did go out, sending it again delivers it twice.')
+    for (const words of [stuckWords(stuck, false), askingWords(stuck, 'out', false), askingWords(stuck, 'not', false)]) expect(words).not.toMatch(/gmail/i)
   })
 })

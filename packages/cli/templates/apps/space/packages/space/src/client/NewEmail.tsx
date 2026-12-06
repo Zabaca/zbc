@@ -241,7 +241,7 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
 
   const options = useMemo(() => fromOptions(mailboxes.state.kind === 'value' ? mailboxes.state.value : null, gmail), [mailboxes.state, gmail])
   const suggestions = useMemo(() => suggestionsOf(people.value), [people.value])
-  // What Automatic means for the address typed: the account that person last wrote to (the people list says), else the inbox's default Gmail account, else (an inbox with none) its first business mailbox.
+  // What Automatic means for the address typed: the account that person last wrote to (the people list says), else the inbox's default Gmail account, else the business mailbox the inbox says.
   const automaticFrom = useMemo(() => {
     const typed = addressOf(to)
     const known = typed === null ? undefined : suggestions.find((s) => s.address === typed)?.sendsFrom
@@ -249,12 +249,9 @@ export function NewEmailPane({ to: start = '', onChanged, go }: PaneProps) {
     const choices = mailboxes.state.kind === 'value' ? mailboxes.state.value : null
     const fallback = choices?.gmailAccounts.find((g) => g.sendsByDefault === true && g.connected && g.state !== 'lapsed')
     if (fallback) return { name: fallback.name, address: fallback.address }
-    // An inbox with no Gmail account at all sends from its business mailboxes: the first, a Cloudflare one before a mail-server one (the rule `defaultBusinessMailboxId` is, in the inbox).
-    if (choices === null || choices.gmailAccounts.length > 0) return null
-    const named = [...choices.mailboxes.map((m) => ({ value: `business:${m.id}`, m })), ...(choices.jmap ?? []).map((m) => ({ value: `jmap:${m.id}`, m }))]
-    const first = options.map((o) => named.find((n) => n.value === o.value)?.m).find((m) => m !== undefined)
-    return first ? { name: first.name, address: first.address } : null
-  }, [to, suggestions, mailboxes.state, options])
+    // Where the inbox has no Gmail account to send from, it says which business mailbox Automatic uses for this person (its rule, which the send follows); a missing answer is nothing to say.
+    return choices?.automaticFrom ?? null
+  }, [to, suggestions, mailboxes.state])
   // A choice the inbox no longer lists (a mailbox that went) is not kept: the box falls back to automatic rather than sending from something it cannot name.
   useEffect(() => {
     if (!options.some((o) => o.value === from)) setFrom(AUTOMATIC)
