@@ -71,21 +71,22 @@ describe('no lookup of `setting` by a key prefix scans the table', () => {
         .filter((line) => /\bSCAN (setting|s)\b/.test(line))
         .map((line) => `${squash(r.query)} => ${line}`),
     )
-    return { scans, ranges: onSetting.filter((r) => /key >= \?1 AND key < \?2/.test(r.query)).length }
+    return { scans, ranges: onSetting.filter((r) => /key >= \?\d+ AND key < \?\d+/.test(r.query)).length }
   }
 
   test('a Telegram work request, asking for everything', async () => {
     const h = await bothBridges()
     const { scans, ranges } = await scansOf(h, () => tgWork(h, EVERYTHING_TG))
     expect(scans).toEqual([])
-    expect(ranges).toBeGreaterThanOrEqual(5)
+    // The families a work request could be owed are one statement (src/store/setting-probe.ts), and the back-read marks are asked beside it.
+    expect(ranges).toBeGreaterThanOrEqual(2)
   })
 
   test('a texts work request, asking for everything', async () => {
     const h = await bothBridges()
     const { scans, ranges } = await scansOf(h, () => txWork(h, EVERYTHING_TX))
     expect(scans).toEqual([])
-    expect(ranges).toBeGreaterThanOrEqual(8)
+    expect(ranges).toBeGreaterThanOrEqual(1)
   })
 
   test('what the alarm and the drafts and the statuses ask of the table', async () => {

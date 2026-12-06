@@ -104,6 +104,7 @@ import { ArrivalStore } from './arrival'
 import { prefixRange } from './prefix-range'
 import { jsonArray, text, textOrNull } from './rows'
 import { SEND_NOTE_PREFIX } from './schedule'
+import { probeSettings, type SettingLook, type SettingProbe } from './setting-probe'
 import { CHANGED_SINCE_SHOWN, fail, ok, PENDING, type Result } from './store'
 
 /** How often the bridge's work requests may write the "checked in" stamp: at most once a minute. */
@@ -127,12 +128,24 @@ export const MEDIA_READ_PREFIX = 'telegram-media-read:'
  */
 export const READ_AGAIN_NONE_PREFIX = 'bridge-files-none:'
 
+/** The names of the looks a Telegram work request takes at the settings in one statement (`probeSettings`); `TELEGRAM_SENDS` is the one the expiry of unoffered sends and the offer of sends are both answered from (`unofferedSendLooks`). */
+const TELEGRAM_SENDS = 'telegram-sends'
+const TELEGRAM_FILES = 'telegram-files'
+const TELEGRAM_READS = 'telegram-reads'
+const VIDEO_PASS = 'video-pass'
+/** The two looks that `nothingToReadAgain` is answered from (`looksForReadAgain`). */
+const READ_AGAIN_NONE = 'read-again-none'
+const NEWEST_CONVERSATION = 'newest-conversation'
+
 /**
  * The `setting` row that says the videos left for being too large were looked at again for a video limit: `telegram-video-cap:<the limit in bytes>`. The limit went from 10 MB to 50 MB, so a video held
  * as `left` / `too-large` that is within the new limit is owed to the bridge once (`oweVideosWithinLimit`, run by the first `work` request of a bridge that says it takes videos of that size, `videoMax`: a bridge from before would refuse each for good, so its request neither runs the pass nor uses up its one run). The limit is in the key, so a later change of it
  * runs the pass once more, and the pass itself only touches what is still `left` for being too large: running it twice changes nothing. No table and no column, so no migration.
  */
 export const VIDEO_LIMIT_PASS_PREFIX = 'telegram-video-cap:'
+
+/** The row of the pass for the limit now (`VIDEO_LIMIT_PASS_PREFIX`): there once the pass has run for it. */
+const VIDEO_PASS_MARKER = `${VIDEO_LIMIT_PASS_PREFIX}${TELEGRAM_VIDEO_MAX_BYTES}`
 
 /**
  * The `setting` rows that say Telegram is owed a read mark for a chat: the value is the newest message id the owner was shown, nothing more. No table and no column, so no migration. A row is
@@ -1017,16 +1030,29 @@ export class TelegramStore extends ArrivalStore {
       const mailbox = this.telegramRow(request.account.id)
       if (!mailbox.ok) return mailbox
       const mailboxId = text(mailbox.value.id)
+      const address = text(mailbox.value.address)
       const now = this.ports.now()
-      this.sql.exec(
+      // A stamp: it is the bridge's own heartbeat, once a minute, and no page shows it (the call is not one that tells the pages, src/live.ts).
+      this.stamp(
         `UPDATE mailbox SET checked_in_at = ?2 WHERE id = ?1 AND (checked_in_at IS NULL OR checked_in_at <= ?3)`,
         mailboxId,
         now.toISOString(),
         new Date(now.getTime() - CHECK_IN_EVERY_MS).toISOString(),
       )
+      // Only a bridge that says it takes videos this large starts the pass (see `oweVideosWithinLimit`).
+      const takesBigVideos = request.media === true && (request.videoMax ?? 0) >= TELEGRAM_VIDEO_MAX_BYTES
+      const asked = `telegram:${mailboxId}:${address}`
+      // What there is to look at, in one statement (src/store/setting-probe.ts): a family with no row in it is not read again, and an empty ask is over.
+      const looked = probeSettings(this.sql, [
+        ...this.unofferedSendLooks(),
+        { name: TELEGRAM_FILES, look: 'any', prefix: MEDIA_OWED_PREFIX },
+        { name: TELEGRAM_READS, look: 'any', prefix: READ_OWED_PREFIX },
+        ...(takesBigVideos ? [{ name: VIDEO_PASS, look: 'value', key: VIDEO_PASS_MARKER } as const] : []),
+        ...(request.media === true ? this.looksForReadAgain(asked) : []),
+      ])
       // A send the bridge was not asked for in its five minutes is not offered now, whenever it came back.
-      this.expireUnofferedSends()
-      this.expireOwedMedia(now)
+      this.expireUnofferedSendsFound(looked)
+      if (looked.holds(TELEGRAM_FILES)) this.expireOwedMedia(now)
       let newest: Record<string, number> | undefined
       if (request.newest) {
         newest = {}
@@ -1052,10 +1078,10 @@ export class TelegramStore extends ArrivalStore {
         .toArray()) {
         chatPositions[text(r.chat)] = Number(r.pts)
       }
-      // Only a bridge that says it takes videos this large starts the pass (see `oweVideosWithinLimit`).
-      const takesBigVideos = request.media === true && (request.videoMax ?? 0) >= TELEGRAM_VIDEO_MAX_BYTES
-      if (takesBigVideos) this.oweVideosWithinLimit(now)
-      const mediaRead = request.media === true ? this.chatsToReadForFiles(mailboxId, text(mailbox.value.address)) : []
+      // The pass writes files owed (`oweTelegramMedia`): from here the family is not the empty one the probe found.
+      if (takesBigVideos && looked.value(VIDEO_PASS) === null && this.oweVideosWithinLimit(now) > 0)
+        looked.noteHolds(TELEGRAM_FILES)
+      const mediaRead = request.media === true ? this.chatsToReadForFiles(mailboxId, address, looked) : []
       const backRead = request.newest
         ? this.sql
             .exec(`SELECT key FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(BACK_READ_PREFIX))
@@ -1068,12 +1094,7 @@ export class TelegramStore extends ArrivalStore {
         ...(newest && { newest }),
         ...(backRead && { backRead }),
         ...(mediaRead.length > 0 && { mediaRead }),
-        owed: this.owedToTelegram(
-          text(mailbox.value.address),
-          request.media === true,
-          takesBigVideos,
-          request.pictures === true,
-        ),
+        owed: this.owedToTelegram(address, request.media === true, takesBigVideos, request.pictures === true, looked),
       })
     })
   }
@@ -1084,11 +1105,10 @@ export class TelegramStore extends ArrivalStore {
    * Once per limit (`VIDEO_LIMIT_PASS_PREFIX`): every video held as left in Telegram for being too large whose length the space holds, and which is now within `TELEGRAM_VIDEO_MAX_BYTES`, becomes `owed` again, with
    * the row that owes the bytes (written as of now, so the week it is asked for starts now, not when the message came). Nothing is re-read from Telegram: the length is the one the message came with. A video
    * the pass does not touch: one with no stated length, one still over the limit, one in a channel or a bot's chat (left for another reason), one deleted for everyone. Inside the work request's transaction, so the
-   * marker and the changes land together.
+   * marker and the changes land together. Answers how many videos it owed (the caller has found the marker absent: that is the one read of it, in the work request's one look at the settings).
    */
-  private oweVideosWithinLimit(now: Date): void {
-    const marker = `${VIDEO_LIMIT_PASS_PREFIX}${TELEGRAM_VIDEO_MAX_BYTES}`
-    if (this.sql.exec(`SELECT 1 FROM setting WHERE key = ?1`, marker).toArray()[0]) return
+  private oweVideosWithinLimit(now: Date): number {
+    const marker = VIDEO_PASS_MARKER
     const at = now.toISOString()
     let owed = 0
     for (const r of this.sql
@@ -1123,15 +1143,16 @@ export class TelegramStore extends ArrivalStore {
       at,
       TELEGRAM_ACTOR,
     )
+    return owed
   }
 
   /**
    * The chats the bridge is asked to read again for their files (`TelegramWork.mediaRead`): every chat that has a conversation and no marker yet, a few at a time, the most recently active first. Never Telegram's
    * service chat or the account's own chat (nothing of either is held). A chat with nothing to give still gets its marker from the bridge's push, so it is asked once.
    */
-  private chatsToReadForFiles(mailboxId: string, account: string): string[] {
+  private chatsToReadForFiles(mailboxId: string, account: string, looked: SettingProbe): string[] {
     const asked = `telegram:${mailboxId}:${account}`
-    if (this.nothingToReadAgain(asked)) return []
+    if (this.nothingToReadAgain(asked, looked)) return []
     const chats = this.sql
       .exec(
         `SELECT c.telegram_chat_id AS chat FROM conversation c
@@ -1157,13 +1178,26 @@ export class TelegramStore extends ArrivalStore {
    * when it has moved. It is kept in the store and not in memory because the object is evicted between the asks and starts cold: a memory kept in the object was forgotten every minute, and each cold ask read every conversation
    * of the mailbox and a marker for each. A conversation that is deleted frees its rowid for the next one made (`forgetChatsToReadAgain`).
    *
-   * True when the answer under `asked` was empty, and no conversation was added since. Two rows read, whatever the store holds.
+   * True when the answer under `asked` was empty, and no conversation was added since. Two rows read, whatever the store holds: a work request has them already, from its one look at the settings (`looksForReadAgain`), and
+   * passes it (`looked`); no step of a work request adds a conversation, so they are as true at the end of it as at the start. Asked without one, it reads them.
    */
-  protected nothingToReadAgain(asked: string): boolean {
+  protected nothingToReadAgain(asked: string, looked?: SettingProbe): boolean {
+    if (looked !== undefined) {
+      const held = looked.value(READ_AGAIN_NONE)
+      return held !== null && Number(held) === looked.newest(NEWEST_CONVERSATION)
+    }
     const held = this.sql
       .exec(`SELECT value FROM setting WHERE key = ?1`, `${READ_AGAIN_NONE_PREFIX}${asked}`)
       .toArray()[0]
     return held !== undefined && Number(held.value) === this.newestConversationRowid()
+  }
+
+  /** The two rows `nothingToReadAgain` reads, as a part of the one look a work request takes at the settings (`probeSettings`). */
+  protected looksForReadAgain(asked: string): SettingLook[] {
+    return [
+      { name: READ_AGAIN_NONE, look: 'value', key: `${READ_AGAIN_NONE_PREFIX}${asked}` },
+      { name: NEWEST_CONVERSATION, look: 'newest-conversation' },
+    ]
   }
 
   /** Keeps an empty answer (and forgets a non-empty one: the bridge is about to be told, and asked again after). Writes only when what is kept changes. */
@@ -1434,23 +1468,27 @@ export class TelegramStore extends ArrivalStore {
     takesMedia: boolean,
     takesBigVideos: boolean,
     takesPictures: boolean,
+    looked: SettingProbe,
   ): TelegramOwed[] {
-    const sends = this.owedSends(account, takesPictures)
-    const reads = this.sql
-      .exec(
-        `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key LIMIT ?3`,
-        ...prefixRange(READ_OWED_PREFIX),
-        LIMITS.owedPerWork - sends.length,
-      )
-      .toArray()
-      .flatMap((r) => {
-        const upTo = Number(r.value)
-        return Number.isSafeInteger(upTo) && upTo > 0
-          ? [{ kind: 'read' as const, chatId: text(r.key).slice(READ_OWED_PREFIX.length), upTo }]
-          : []
-      })
+    // A family the work request found empty, and nothing has written into since, holds nothing to offer.
+    const sends = looked.holds(TELEGRAM_SENDS) ? this.owedSends(account, takesPictures) : []
+    const reads = !looked.holds(TELEGRAM_READS)
+      ? []
+      : this.sql
+          .exec(
+            `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key LIMIT ?3`,
+            ...prefixRange(READ_OWED_PREFIX),
+            LIMITS.owedPerWork - sends.length,
+          )
+          .toArray()
+          .flatMap((r) => {
+            const upTo = Number(r.value)
+            return Number.isSafeInteger(upTo) && upTo > 0
+              ? [{ kind: 'read' as const, chatId: text(r.key).slice(READ_OWED_PREFIX.length), upTo }]
+              : []
+          })
     // Files are offered only to a bridge that says it takes them: an older one treats any item that is not a send as a read mark.
-    return [...sends, ...reads, ...(takesMedia ? this.owedMedia(takesBigVideos) : [])]
+    return [...sends, ...reads, ...(takesMedia && looked.holds(TELEGRAM_FILES) ? this.owedMedia(takesBigVideos) : [])]
   }
 
   // ─── sends the space owes Telegram ────────────────────────
@@ -2019,6 +2057,23 @@ export class TelegramStore extends ArrivalStore {
    * offered one past its window.
    */
   protected expireUnofferedSends(): void {
+    this.expireUnofferedTelegramSends()
+  }
+
+  /** The families `expireUnofferedSends` reads, as looks for a work request's one look at the settings (`probeSettings`): Telegram's own, and a class that expires more adds its own. */
+  protected unofferedSendLooks(): SettingLook[] {
+    return [{ name: TELEGRAM_SENDS, look: 'any', prefix: SEND_OWED_PREFIX }]
+  }
+
+  /**
+   * `expireUnofferedSends` for a work request that has looked (`unofferedSendLooks`): each family the look found no row in is not read, since it has nothing to expire. The same effect on the same store, so a work request
+   * whose families are empty (the usual) reads none of them.
+   */
+  protected expireUnofferedSendsFound(looked: SettingProbe): void {
+    if (looked.holds(TELEGRAM_SENDS)) this.expireUnofferedTelegramSends()
+  }
+
+  private expireUnofferedTelegramSends(): void {
     const now = this.ports.now().getTime()
     for (const r of this.sql
       .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(SEND_OWED_PREFIX))
