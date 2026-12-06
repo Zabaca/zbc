@@ -46,6 +46,9 @@ export const SEARCH_CANDIDATES = 1_500
 /** A word is asked of the index along with the rarest even when it names more than four times as many candidates, if it names no more than this: a few dozen rows are cheaper to read than to ask the rarest's conversations about. */
 export const SEARCH_ALONGSIDE = 64
 
+/** How many words of a query are asked of the index at once: each is a set, and the sets are joined by INTERSECT, which Cloudflare's SQLite allows five terms of (a query has up to six words). The rarest are asked; the rest are confirmed by `LIKE` on what those name. */
+export const SEARCH_ASKED_MOST = 5
+
 /** How many rows of each table one step indexes, at most. */
 export const SEARCH_STEP = 300
 

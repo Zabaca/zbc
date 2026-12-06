@@ -1,5 +1,5 @@
 import { prefixRange } from './prefix-range'
-import { text, textOrNull } from './rows'
+import { jsonArray, text } from './rows'
 import type { InboxSql } from './schema'
 
 /**
@@ -7,7 +7,7 @@ import type { InboxSql } from './schema'
  *
  * A work request is asked once a minute by each bridge, night and day, and almost always finds nothing owed: no send, no read mark, no file, no fill. It used to find that out one family of `setting` rows at a time (a
  * range read for each: the Telegram sends twice, the files twice, the read marks, and the texts side's own), which on a quiet minute was seven or eight statements to learn "nothing". This asks every family in one
- * compound statement, each branch a range of the key's own index, and answers from what came back:
+ * statement, each a column of the same SELECT over a range of the key's own index (and no compound: Cloudflare's SQLite allows only five terms of one), and answers from what came back:
  *
  *   - `any`: whether a prefix holds a row at all (one row read at most, and the row is not returned). A family that holds none is not read again by the request: a read of an empty range is `[]`, and an expiry of nothing is nothing.
  *   - `rows`: every row of a prefix, key and value, in the order `ORDER BY updated_at, key` gives. For a list the answer itself is made of (the chats left out).
@@ -68,25 +68,26 @@ export class SettingProbe {
   }
 }
 
-/** One look as a branch of the compound statement, its values bound by `bind` (which answers the placeholder). */
-function branchOf(look: SettingLook, bind: (value: unknown) => string): string {
-  const name = bind(look.name)
+/** One look as a column of the one SELECT, its values bound by `bind` (which answers the placeholder). */
+function columnOf(look: SettingLook, at: number, bind: (value: unknown) => string): string {
+  const as = `c${at}`
   if (look.look === 'any') {
     const [from, to] = prefixRange(look.prefix)
-    return `SELECT ${name} AS n, NULL AS k, NULL AS v, NULL AS u WHERE EXISTS (SELECT 1 FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)})`
+    return `EXISTS (SELECT 1 FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)}) AS ${as}`
   }
   if (look.look === 'rows') {
     const [from, to] = prefixRange(look.prefix)
-    return `SELECT ${name} AS n, key AS k, value AS v, updated_at AS u FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)}`
+    // The rows come back as one JSON text: a column holds one value, and a second SELECT joined on would be a compound statement, which Cloudflare's SQLite allows only a few terms of. An aggregate's subquery keeps its ORDER BY (SQLite does not flatten it away), so the order is the statement's own.
+    return `(SELECT json_group_array(json_array(key, value)) FROM (SELECT key, value FROM setting WHERE key >= ${bind(from)} AND key < ${bind(to)} ORDER BY updated_at, key)) AS ${as}`
   }
-  if (look.look === 'value')
-    return `SELECT ${name} AS n, key AS k, value AS v, updated_at AS u FROM setting WHERE key = ${bind(look.key)}`
-  return `SELECT ${name} AS n, NULL AS k, CAST(coalesce(max(rowid), 0) AS TEXT) AS v, NULL AS u FROM conversation`
+  if (look.look === 'value') return `(SELECT value FROM setting WHERE key = ${bind(look.key)}) AS ${as}`
+  return `(SELECT CAST(coalesce(max(rowid), 0) AS TEXT) FROM conversation) AS ${as}`
 }
 
 /**
- * Ask the looks in ONE statement. Each branch is the same range (`prefixRange`, as every lookup by a prefix is) or exact key a statement of its own would have been, so what is read is no more than before and the order of a `rows` look
- * is the same: the whole answer is sorted by `updated_at, key` and a look's rows keep their relative order.
+ * Ask the looks in ONE statement: one SELECT of one row, a column for each look, with no compound (UNION) in it, because Cloudflare's SQLite allows a compound statement only a handful of terms (test/cloudflare-limits.test.ts) and a
+ * statement of more than that fails there while the SQLite the tests run over takes hundreds. Each column is the same range (`prefixRange`, as every lookup by a prefix is) or exact key a statement of its own would have been, so what is
+ * read is no more than before, and a `rows` look keeps the order a statement of its own sorted by (`updated_at, key`).
  */
 export function probeSettings(sql: InboxSql, looks: readonly SettingLook[]): SettingProbe {
   if (looks.length === 0) return new SettingProbe([], [])
@@ -95,10 +96,20 @@ export function probeSettings(sql: InboxSql, looks: readonly SettingLook[]): Set
     bindings.push(value)
     return `?${bindings.length}`
   }
-  const rows = sql
-    .exec(`${looks.map((look) => branchOf(look, bind)).join(' UNION ALL ')} ORDER BY u, k`, ...bindings)
-    .toArray()
-    .map((r) => ({ n: text(r.n), k: textOrNull(r.k), v: textOrNull(r.v) }))
+  const columns = looks.map((look, at) => columnOf(look, at, bind))
+  const got = sql.exec(`SELECT ${columns.join(', ')}`, ...bindings).one()
+  const rows: { n: string; k: string | null; v: string | null }[] = []
+  looks.forEach((look, at) => {
+    const found = got[`c${at}`]
+    if (look.look === 'any') {
+      if (Number(found) === 1) rows.push({ n: look.name, k: null, v: null })
+    } else if (look.look === 'rows') {
+      for (const [key, value] of jsonArray<[string, string | null]>(found))
+        rows.push({ n: look.name, k: key, v: value })
+    } else if (look.look === 'value') {
+      if (found !== null && found !== undefined) rows.push({ n: look.name, k: look.key, v: text(found) })
+    } else rows.push({ n: look.name, k: null, v: text(found) })
+  })
   return new SettingProbe(
     rows,
     looks.map((l) => l.name),

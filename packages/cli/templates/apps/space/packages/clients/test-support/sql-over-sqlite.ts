@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import type { ClientsSql, SqlCursor } from '../src/schema'
+import { assertWithinCloudflare } from '../../inbox/test-support/cloudflare-limits'
 
 /**
  * Enough of Cloudflare's `SqlStorage` for the Clients store, over a real SQLite. A copy of the inbox's
@@ -15,6 +16,8 @@ import type { ClientsSql, SqlCursor } from '../src/schema'
 export function sqlOver(db: Database): ClientsSql {
   return {
     exec(query: string, ...bindings: unknown[]): SqlCursor {
+      // What Cloudflare's SQLite refuses and bun's takes (a compound of more than five terms, more than a hundred bound parameters) fails here, as it would there.
+      assertWithinCloudflare(query, bindings)
       const args = bindings as never[]
       if (countStatements(query) > 1) {
         // One transaction per `exec`, as a Durable Object's is.
