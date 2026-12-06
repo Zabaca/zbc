@@ -8,6 +8,11 @@ import { CHANGES_PAGE, type Changes } from '../src/types'
 import { AGENT, AGENT_AUD, firstGmail, harness, mint, STRANGER } from '../test-support/harness'
 import { leaveOutOfOracle, memoryDatabase, sqlOver } from '../test-support/sql-over-sqlite'
 
+/** The version a store is at before migration 24, the kept summary: rewound to it, the next `migrate` makes the summary, its totals and what came after again. */
+const BEFORE_SUMMARY = 24
+/** The version a store is at before migration 25, the index of what changed and the states of the mailboxes that can lapse. */
+const BEFORE_CHANGES = 25
+
 /**
  * WHAT CHANGED SINCE A NUMBER (migration 25, src/store/changes.ts; the inbox's ADR 0001 decision 47): the read a watcher of Claude's asks, answered from the kept summary by an index. Held here:
  *
@@ -463,7 +468,7 @@ describe('while the summary is being built', () => {
       'summary_clock',
     ])
       h.db.run(`DROP TABLE "${table}"`)
-    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
+    h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_MIGRATIONS.length)
     expect(h.inbox.summaryBuilding()).toBe(true)
     expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
@@ -549,8 +554,8 @@ describe('the migration', () => {
     sql.exec(
       `CREATE TABLE IF NOT EXISTS "inbox_meta" ("id" TEXT PRIMARY KEY CHECK ("id" = 'version'), "applied" INTEGER NOT NULL)`,
     )
-    for (let v = 0; v < INBOX_MIGRATIONS.length - 1; v++) sql.exec(INBOX_MIGRATIONS[v] as string)
-    sql.exec(`INSERT INTO inbox_meta (id, applied) VALUES ('version', ?1)`, INBOX_MIGRATIONS.length - 1)
+    for (let v = 0; v < BEFORE_CHANGES; v++) sql.exec(INBOX_MIGRATIONS[v] as string)
+    sql.exec(`INSERT INTO inbox_meta (id, applied) VALUES ('version', ?1)`, BEFORE_CHANGES)
     db.run(
       `INSERT INTO mailbox (id, kind, address, display_name, refresh_token, connected_at, connected_by) VALUES ('g1', 'gmail', 'a@x.example', 'A', 'tok', '2026-11-01T00:00:00Z', 'test')`,
     )

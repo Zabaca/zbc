@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { MailScope } from '../src/queue'
-import { INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
+import { INBOX_VERSION, migrate } from '../src/store/schema'
 import { harness } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, world } from '../test-support/summary-world'
+
+/** The version a store is at before migration 24, the kept summary: rewound to it, the next `migrate` makes the summary, its totals and what came after again. */
+const BEFORE_SUMMARY = 24
 
 /**
  * THE SUMMARY IS BUILT AND CHECKED IN BOUNDED STEPS (ADR 0001 decision 46): a start is as long as a bound and not as long as the store, the reads answer from the messages while the build goes on, and the daily check
@@ -30,7 +33,7 @@ function justMigrated(h: H): void {
   for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
     h.db.run(`DROP TRIGGER "${t.name}"`)
   for (const table of TABLES) h.db.run(`DROP TABLE "${table}"`)
-  h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
+  h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
   expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
 }
 

@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { isBulk, type MailScope } from '../src/queue'
 import { readPlace } from '../src/store/paging'
-import { INBOX_MIGRATIONS, INBOX_VERSION, migrate } from '../src/store/schema'
+import { INBOX_VERSION, migrate } from '../src/store/schema'
 import { PENDING } from '../src/store/store'
 import { SUMMARY_CONVERSATION_COLUMNS, SUMMARY_MESSAGE_COLUMNS, SUMMARY_TRIGGERS } from '../src/store/summary'
 import { asker, BRIDGE, harness } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, T, unwrap, world } from '../test-support/summary-world'
 import * as telegram from '../test-support/telegram'
+
+/** The version a store is at before migration 24, the kept summary: rewound to it, the next `migrate` makes the summary, its totals and what came after again. */
+const BEFORE_SUMMARY = 24
 
 /**
  * THE KEPT SUMMARY OF EVERY CONVERSATION (migration 24, src/store/summary.ts): what the lists, the counts and the menu read in place of the messages. Held here:
@@ -388,7 +391,7 @@ describe('the summary cannot drift', () => {
       'summary_clock',
     ])
       h.db.run(`DROP TABLE "${table}"`)
-    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
+    h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
     // The migration made nothing: no mark, no summary, no count; one row says the build is to be done.
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
