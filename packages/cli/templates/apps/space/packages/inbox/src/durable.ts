@@ -368,7 +368,8 @@ export class InboxDO extends DurableObject<Env> {
    */
   private readonly wanted: { gmail: number | null; jmap: number | null } = { gmail: null, jmap: null }
 
-  private armAlarm(ranFrom?: number): Promise<void> {
+  /** Every time the alarm is wanted for something other than the summary (the mail sides, the sends held for a time, the bridges' timers); `ranFrom` as in `armAlarm`. */
+  private wishes(ranFrom?: number): number[] {
     const owed = this.inbox.nextOwedAt()
     // The next send held for a time is a wish for the alarm as well, so no other side's setting of it can push it later. After an alarm has RUN (`ranFrom` is when its sends were read), a schedule that was already due then and
     // is still here (the run could not make it, a store error before it was spent) is asked for again in a minute and not at once: a send that cannot be made must not make the alarm spin. One that came due while the alarm
@@ -388,20 +389,29 @@ export class InboxDO extends DurableObject<Env> {
         : ranFrom !== undefined && bridgeDue <= ranFrom
           ? Date.now() + SCHEDULE_RETRY_MS
           : bridgeDue
-    // The summary's build or daily check, while one is under way, takes its next turn after a pause (`stepSummary`).
-    const summary =
-      this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()
-        ? Math.max(Date.now() + SUMMARY_PAUSE_MS, this.summaryRetryAt)
-        : null
-    const times = [
+    return [
       this.wanted.gmail,
       this.wanted.jmap,
-      summary,
       typeof owed === 'string' ? Date.parse(owed) : typeof owed === 'number' ? owed : null,
       scheduled,
       watching,
       bridges,
     ].filter((t): t is number => typeof t === 'number' && !Number.isNaN(t))
+  }
+
+  /**
+   * Set the one alarm to the earliest of everything wanted (`wishes`) and the summary's next turn while a build or the daily check is under way. When the summary's turn is the earliest, it is remembered (`summaryArmedAt`):
+   * the alarm that fires then is for the summary alone (`alarm`), and does not run the mail sides.
+   */
+  private armAlarm(ranFrom?: number): Promise<void> {
+    const times = this.wishes(ranFrom)
+    // The summary's build or daily check, while one is under way, takes its next turn after a pause (`stepSummary`).
+    const summary =
+      this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()
+        ? Math.max(Date.now() + SUMMARY_PAUSE_MS, this.summaryRetryAt)
+        : null
+    this.summaryArmedAt = summary !== null && times.every((x) => x > summary) ? summary : null
+    if (summary !== null) times.push(summary)
     return times.length === 0 ? Promise.resolve() : this.ctx.storage.setAlarm(Math.min(...times))
   }
 
@@ -493,10 +503,12 @@ export class InboxDO extends DurableObject<Env> {
 
   /** When the alarm may next work at the summary after a turn of it failed (`stepSummary`). */
   private summaryRetryAt = 0
+  /** The time the alarm was last set for, when that was the summary's turn alone and nothing else is wanted before it. */
+  private summaryArmedAt: number | null = null
 
   /**
    * One turn of the alarm's work at the kept summary: more of its build, or more of the daily check, for about `SUMMARY_TURN_MS` and at least one step, and then the alarm is set again (`armAlarm`) a pause later. The check
-   * logs its result as counts when it ends; whatever a step wrote (a repair, a build) tells the open pages through the alarm's own rule, and a step that found nothing wrote nothing and tells nobody. Never throws.
+   * logs its result as counts when it ends; a check that put something right tells the open pages once, when it ends; a build and a check that found nothing tell nobody. Never throws.
    */
   private stepSummary(): void {
     const began = Date.now()
@@ -509,7 +521,11 @@ export class InboxDO extends DurableObject<Env> {
           continue
         }
         const found = this.inbox.stepSummaryCheck(500)
-        if (found !== null) console.log(`inbox: summary check ${JSON.stringify(found)}`)
+        if (found !== null) {
+          console.log(`inbox: summary check ${JSON.stringify(found)}`)
+          // What the check put right changes what a page shows: told once, at the end of the run (a sound store writes nothing and tells nobody). A build tells nobody: what a page reads does not change when it ends.
+          if (found.missing + found.stale + found.extra + found.totals + found.holds > 0) mailMoved(this.env)
+        }
         if (!this.inbox.summaryCheckOwed()) break
       } while (Date.now() - began < SUMMARY_TURN_MS && (this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()))
     } catch (error) {
@@ -751,10 +767,19 @@ export class InboxDO extends DurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     this.restores.restartIfArmed()
+    // An alarm set for the summary's turn alone (nothing else is wanted yet) does the summary's turn and nothing else: no mail server session, no folders request, no sweep of the bridges' timers for a build or a check.
+    const now = Date.now()
+    if (this.summaryArmedAt !== null && now >= this.summaryArmedAt && !this.wishes().some((t) => t <= now + 1_000)) {
+      this.summaryArmedAt = null
+      this.stepSummary()
+      await this.armAlarm()
+      return
+    }
+    // A turn of the summary's build or daily check, first and bounded: the mail below is not made to wait for more than `SUMMARY_TURN_MS` of it. Before the marks of what this alarm writes, so a build's rows are not
+    // told to the pages as mail that moved (a build changes no answer).
+    this.stepSummary()
     const readBefore = this.rowsRead.mark()
     const wroteBefore = this.rowsRead.markWritten()
-    // A turn of the summary's build or daily check, first and bounded: the mail below is not made to wait for more than `SUMMARY_TURN_MS` of it.
-    this.stepSummary()
     try {
       await this.arrivals.runOwed()
     } catch (error) {

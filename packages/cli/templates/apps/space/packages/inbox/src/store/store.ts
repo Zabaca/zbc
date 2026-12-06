@@ -498,7 +498,6 @@ function mailboxFacts(r: Row): {
   }
 }
 
-/** A fact with its keys in a fixed order, as one string: two facts are the same when these are. */
 /** How many conversations one step of the daily check looks at (`stepSummaryCheck`). */
 export const CHECK_WINDOW = 500
 
@@ -519,6 +518,7 @@ const freshRun = (repair: boolean): SummaryRun => ({
   out: { checked: 0, missing: 0, stale: 0, extra: 0, totals: 0, holds: 0, facts: 0, menu: 0 },
 })
 
+/** A fact with its keys in a fixed order, as one string: two facts are the same when these are. */
 function canon(e: { mailboxId: string | null; fact: QueueFact }): string {
   const sort = (v: unknown): unknown =>
     Array.isArray(v)

@@ -223,3 +223,94 @@ describe('the daily check runs in steps', () => {
     expect(done).toMatchObject({ missing: 0, stale: 0, totals: 0, holds: 0 })
   })
 })
+
+/**
+ * A write lands between two turns of the build or of the daily check, as a push does in the alarm: stored, marked by its triggers, and not settled (no page is open to read, and the alarm settles nothing). Whatever turn it
+ * falls between, every count the menu and the mailbox statuses read must be what the messages say once it is settled.
+ */
+describe('a write between any two turns', () => {
+  /** Change what some open conversations show (unread, read, closed) the way a sync does: the labels of a message, with no settle after. */
+  function landWrites(h: H, n: number): void {
+    const variants = ['["INBOX","UNREAD"]', '["INBOX"]', '["UNREAD"]']
+    const picked = rows<{ id: string }>(
+      h,
+      `SELECT id FROM message WHERE gmail_id IS NOT NULL AND conversation_id IS NOT NULL ORDER BY id LIMIT 4 OFFSET ${(n * 3) % 17}`,
+    )
+    for (const [i, m] of picked.entries())
+      h.db.run(`UPDATE message SET labels = ?2 WHERE id = ?1`, [m.id, variants[(n + i) % 3] as string])
+  }
+
+  const equalToTheMessages = (h: H, what: string): void => {
+    h.inbox.settleSummary()
+    expect(h.inbox.listQueueFacts(), what).toEqual(h.inbox.foldEveryConversation().map((e) => e.fact))
+    expect(h.inbox.checkSummary({ repair: false }), what).toMatchObject({
+      missing: 0,
+      stale: 0,
+      extra: 0,
+      totals: 0,
+      holds: 0,
+      facts: 0,
+      menu: 0,
+    })
+  }
+
+  test('between any two turns of the daily check, the counts the check repairs are not left short', async () => {
+    const probe = await world()
+    leaveOutOfOracle(probe.db)
+    probe.inbox.startSummaryCheck()
+    let turns = 0
+    while (probe.inbox.stepSummaryCheck(4) === null) turns += 1
+    expect(turns).toBeGreaterThan(8)
+    for (let landing = 0; landing <= turns; landing += 1) {
+      const h = await world()
+      leaveOutOfOracle(h.db)
+      h.inbox.listQueueFacts()
+      h.inbox.spaceRowCounts(TEAM, EVERYONE)
+      h.inbox.startSummaryCheck()
+      for (let turn = 0; turn <= turns; turn += 1) {
+        if (turn === landing) landWrites(h, landing)
+        if (h.inbox.stepSummaryCheck(4) !== null) break
+      }
+      // A count the check had to put right is put right once; the settle after it must leave them equal to the messages.
+      equalToTheMessages(h, `a write before turn ${landing}`)
+    }
+  })
+
+  test('between any two turns of the build, every read and the end equal the messages', async () => {
+    const probe = await world()
+    leaveOutOfOracle(probe.db)
+    justMigrated(probe)
+    let turns = 0
+    while (probe.inbox.backfillSummary(3)) turns += 1
+    expect(turns).toBeGreaterThan(4)
+    for (let landing = 0; landing <= turns; landing += 1) {
+      const h = await world()
+      leaveOutOfOracle(h.db)
+      justMigrated(h)
+      for (let turn = 0; turn <= turns; turn += 1) {
+        if (turn === landing) landWrites(h, landing)
+        expect(h.inbox.listQueueFacts()).toEqual(h.inbox.foldEveryConversation().map((e) => e.fact))
+        if (!h.inbox.backfillSummary(3)) break
+      }
+      equalToTheMessages(h, `a write before turn ${landing}`)
+    }
+  })
+
+  test('a rule that changes while a build is under way starts it again from the first conversation', async () => {
+    const h = await world()
+    leaveOutOfOracle(h.db)
+    justMigrated(h)
+    expect(h.inbox.backfillSummary(6)).toBe(true)
+    const at = (): { level: string; after: string } =>
+      JSON.parse(
+        rows<{ value: string }>(h, `SELECT value FROM summary_meta WHERE key = 'backfill'`)[0]?.value as string,
+      )
+    expect(at().after).not.toBe('')
+    h.db.run(`UPDATE summary_meta SET value = '[0,0]' WHERE key = 'rules'`)
+    h.inbox.settleSummary()
+    h.inbox.backfillSummary(0)
+    expect(at()).toMatchObject({ level: 'all', after: '' })
+    while (h.inbox.backfillSummary(50));
+    equalToTheMessages(h, 'after the rule changed mid-build')
+  })
+})

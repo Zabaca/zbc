@@ -686,9 +686,13 @@ export class SummaryKeeper {
   /** Begin a build at `level`, or widen one already under way (stage two alone is the narrower). */
   private startBuilding(level: 'all' | 'people'): void {
     const have = this.build()
+    // One already under way starts again from the first conversation (a rule that changed makes what was made under the old one stale, behind the cursor too), at the wider of the two levels.
     if (have === null) this.meta('backfill', JSON.stringify({ level, after: '', holds: true }))
-    else if (have.level === 'people' && level === 'all')
-      this.meta('backfill', JSON.stringify({ level, after: '', holds: have.holds }))
+    else
+      this.meta(
+        'backfill',
+        JSON.stringify({ level: have.level === 'all' ? 'all' : level, after: '', holds: have.holds }),
+      )
   }
 
   /**
@@ -1358,13 +1362,12 @@ export class SummaryKeeper {
   /** Whether the counts of what each mailbox holds, and of contacts, are the tables'; the number that differ, repaired when asked. */
   checkHolds(repair: boolean): number {
     const want = this.tableHolds()
-    // What each mailbox's conversations that are open (and unread, and not Bulk) add up to, from the summaries of conversations not marked (a marked one is allowed to differ until it is settled).
+    // What each mailbox's conversations that are open (and unread, and not Bulk) add up to, from the summaries as they are kept, marked or not: the counts move when a conversation is MADE (`make` takes its kept row's part off and puts the new one on), so a marked conversation is in them as it is kept, and leaving it out here would rewrite the counts without it and have its settle take it off again.
     for (const r of this.sql
       .exec(
         `SELECT s.mailbox_id AS id, count(*) AS co, sum(s.unread) AS cu, sum(1 - s.bulk) AS cn, sum((1 - s.bulk) * s.unread) AS cnu
            FROM conversation_summary s
           WHERE s.open = 1 AND s.mailbox_id IS NOT NULL
-            AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_dirty) AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_people_dirty)
           GROUP BY s.mailbox_id`,
       )
       .toArray()) {
@@ -1380,7 +1383,6 @@ export class SummaryKeeper {
       .exec(
         `SELECT j.value AS client, count(*) AS cc, sum(s.open) AS cco
            FROM conversation_summary s, json_each(s.client_ids) j
-          WHERE s.conversation_id NOT IN (SELECT conversation_id FROM summary_dirty) AND s.conversation_id NOT IN (SELECT conversation_id FROM summary_people_dirty)
           GROUP BY j.value`,
       )
       .toArray()) {
