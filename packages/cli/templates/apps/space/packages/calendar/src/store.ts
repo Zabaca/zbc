@@ -27,6 +27,7 @@ import {
   type CalendarView,
 } from '@space/workspace'
 import { BookingStore } from './booking-store'
+import { changesThePlan } from './plan-changes'
 import { BLOCK_EVENT_ID, cleanText, lastDay, type GoneEvent, type ParsedEvent } from './event-parse'
 import type { CalendarSql } from './schema'
 
@@ -300,12 +301,30 @@ export class CalendarStore {
   /** The booking links and what they did (src/booking-store.ts), over the same storage. */
   readonly bookings: BookingStore
 
+  /** Every statement goes through the one counting port (here and in the booking store), so no write can be made that the count does not see. */
+  private readonly counted: CalendarSql
+  private changes = 0
+
   constructor(private readonly ports: StorePorts) {
-    this.bookings = new BookingStore(ports)
+    this.counted = {
+      exec: (query, ...bindings) => {
+        if (changesThePlan(query)) this.changes += 1
+        return ports.sql.exec(query, ...bindings)
+      },
+    }
+    this.bookings = new BookingStore({ ...ports, sql: this.counted })
   }
 
   private get sql(): CalendarSql {
-    return this.ports.sql
+    return this.counted
+  }
+
+  /**
+   * A number that rises whenever a statement is run that may change what the busy blocks' plan would be (src/plan-changes.ts says which are let by; every other write counts). Equal at two moments: the plan's inputs from the store are the same.
+   * Held in memory: a new object starts it again, and the first run of the blocks in an object is never skipped.
+   */
+  get planVersion(): number {
+    return this.changes
   }
 
   // ── Accounts ──────────────────────────────────────────────────────────────────────────────────────────────────────────

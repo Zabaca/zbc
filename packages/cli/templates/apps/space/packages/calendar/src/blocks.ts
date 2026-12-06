@@ -129,7 +129,15 @@ const keyOf = (step: Step): string => (step.kind === 'make' ? `make:${step.event
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300)
 
+/** The longest a run of the plan is skipped for, whatever the store says: the plan also depends on the clock (a meeting comes inside the window as time passes), which no write marks. */
+export const BLOCKS_RECHECK_MS = 3_600_000
+
 export class CalendarBlocks {
+  /**
+   * The store's `planVersion` when the plan was last worked out and found nothing owed (no step, no failure, no work left over), and the clock then. While the store's version is the same and the hour is not up, the plan would come out the same, so
+   * it is not worked out again. A run that wrote anything leaves the version behind, so the next run is made and, finding nothing, settles it. In memory only: a new object works the plan out at its first run.
+   */
+  private clean: { version: number; at: number } | null = null
   /** A run left work that its pace did not allow: the next run is owed a few seconds on. In memory only: a restarted object runs at once anyway and works the plan out again. */
   private more = false
   /** Steps Google refused with a decision (a 400, a 404) in a run that otherwise went on: they are tried last from then on, so one that cannot be done does not fill every batch and starve the rest. In memory only. */
@@ -382,8 +390,19 @@ export class CalendarBlocks {
    * One run: the plan, then as much of it as the pace allows. Answers whether the page should be told. Never throws: a failure is kept as a sentence with a backoff, and what was written before it stays written.
    */
   async run(): Promise<boolean> {
+    const at = this.d.now()
+    const version = this.store.planVersion
+    const held = this.clean
+    if (held !== null && held.version === version && !this.more && at >= held.at && at - held.at < BLOCKS_RECHECK_MS) {
+      this.d.log?.('calendar: the busy blocks were not worked out again: nothing they read has changed')
+      return false
+    }
+    this.clean = null
     try {
-      return await this.runOnce()
+      const changed = await this.runOnce()
+      const after = this.store.blocking()
+      if (!this.more && after.problem === null && after.failures === 0 && after.retryAt === null) this.clean = { version, at }
+      return changed
     } catch (error) {
       this.d.log?.(`calendar: the busy blocks could not be worked out: ${describe(error)}`)
       this.more = false

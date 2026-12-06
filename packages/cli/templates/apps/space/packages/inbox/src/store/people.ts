@@ -39,6 +39,18 @@ export function peopleOnMailbox(sql: InboxSql, mailboxId: string): string[] {
     .map((r) => String(r.person))
 }
 
+/** The people on every mailbox, each list in the order they were put there, in one read: a mailbox with nobody on it has no entry. */
+export function peopleOnEveryMailbox(sql: InboxSql): Map<string, string[]> {
+  const lists = new Map<string, string[]>()
+  for (const r of sql.exec(`SELECT mailbox_id, person FROM mailbox_person ORDER BY added_at, rowid`).toArray()) {
+    const id = String(r.mailbox_id)
+    const list = lists.get(id)
+    if (list === undefined) lists.set(id, [String(r.person)])
+    else list.push(String(r.person))
+  }
+  return lists
+}
+
 /** The ids of the mailboxes a person is on. A list naming a mailbox that has no row any more names nothing. */
 export function mailboxesOfPerson(sql: InboxSql, person: string): string[] {
   return sql
@@ -74,9 +86,16 @@ export function unseatPerson(sql: InboxSql, mailboxId: string, person: string): 
 /**
  * Make one mailbox's list exactly `people`: the ones missing are added, the ones not named are taken off. Nothing is written for a list that is already right. Answers how many rows changed.
  */
-export function putPeople(sql: InboxSql, mailboxId: string, people: readonly string[], by: string, at: string): number {
+export function putPeople(
+  sql: InboxSql,
+  mailboxId: string,
+  people: readonly string[],
+  by: string,
+  at: string,
+  /** The list as it stands, when the caller has just read it. */
+  have: readonly string[] = peopleOnMailbox(sql, mailboxId),
+): number {
   const want = [...new Set(people.map(personKey))].filter((p) => p !== '')
-  const have = peopleOnMailbox(sql, mailboxId)
   let changed = 0
   for (const person of have) if (!want.includes(person) && unseatPerson(sql, mailboxId, person)) changed += 1
   for (const person of want) if (!have.includes(person) && seatPerson(sql, mailboxId, person, by, at)) changed += 1
@@ -94,14 +113,24 @@ export const SETTLE_ACTOR = 'start'
 export function settleMailboxPeople(sql: InboxSql, source: PeopleSource, at: string): number {
   let changed = 0
   const rows = sql.exec(`SELECT id, kind, address FROM mailbox ORDER BY rowid`).toArray()
+  // Every list is read once, here: a list is read again only for a mailbox this very pass has written to (a write to one mailbox's list changes no other's). Every start of the object comes through here, and it read each list three times.
+  const lists = peopleOnEveryMailbox(sql)
   for (const r of rows) {
     const id = String(r.id)
+    let have = lists.get(id) ?? []
     const named = source.peopleOf(String(r.kind) as MailboxKind, String(r.address))
-    if (named !== null && named.length > 0) changed += putPeople(sql, id, named, SETTLE_ACTOR, at)
-    for (const person of peopleOnMailbox(sql, id)) {
-      if (!source.team.includes(person) && unseatPerson(sql, id, person)) changed += 1
+    if (named !== null && named.length > 0) {
+      const put = putPeople(sql, id, named, SETTLE_ACTOR, at, have)
+      changed += put
+      if (put > 0) have = peopleOnMailbox(sql, id)
     }
-    if (peopleOnMailbox(sql, id).length === 0 && seatPerson(sql, id, source.owner, SETTLE_ACTOR, at)) changed += 1
+    let off = 0
+    for (const person of have) {
+      if (!source.team.includes(person) && unseatPerson(sql, id, person)) off += 1
+    }
+    changed += off
+    if (off > 0) have = peopleOnMailbox(sql, id)
+    if (have.length === 0 && seatPerson(sql, id, source.owner, SETTLE_ACTOR, at)) changed += 1
   }
   return changed
 }

@@ -849,6 +849,16 @@ export const count = (h: ReturnType<typeof harness>, table: string): number =>
  * The person the space's one sign-in check named, as the inbox's part is handed them: a person of the install by their sign-in address (or, in a test that names them by it, their work address), or, for an address the install does not
  * know, a member of it who is not the inbox's owner (the check cannot name a stranger, so there is none to hand in; a teammate is the closest, and the inbox refuses a teammate).
  */
+/**
+ * What the runtime does when it makes the object again (a migration, a restore, a deploy that changes a rule): what the store kept in memory (the owner's addresses, the summary's notes) is gone. For a test that changes
+ * the database behind the store's back, which no statement of the store's own would tell it of.
+ */
+export function madeAgain(h: { inbox: unknown }): void {
+  const kept = h.inbox as { ownKept: null; metaWrites: number }
+  kept.ownKept = null
+  kept.metaWrites += 1
+}
+
 export function asker(who: Record<string, unknown> = OWNER, install: Install = bundledInstall): SignedIn {
   const address = String(who.email ?? '').toLowerCase()
   const person = install.personBySignIn(address) ??

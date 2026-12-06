@@ -4,7 +4,7 @@ import { readPlace } from '../src/store/paging'
 import { INBOX_VERSION, migrate } from '../src/store/schema'
 import { PENDING } from '../src/store/store'
 import { SUMMARY_CONVERSATION_COLUMNS, SUMMARY_MESSAGE_COLUMNS, SUMMARY_TRIGGERS } from '../src/store/summary'
-import { asker, BRIDGE, harness } from '../test-support/harness'
+import { asker, BRIDGE, harness, madeAgain } from '../test-support/harness'
 import { leaveOutOfOracle, sqlOver } from '../test-support/sql-over-sqlite'
 import { type H, rows, T, unwrap, world } from '../test-support/summary-world'
 import * as telegram from '../test-support/telegram'
@@ -399,6 +399,7 @@ describe('the summary cannot drift', () => {
       h.db.run(`DROP TABLE "${table}"`)
     h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
+    madeAgain(h)
     // The migration made nothing: no mark, no summary, no count; one row says the build is to be done.
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
     expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)

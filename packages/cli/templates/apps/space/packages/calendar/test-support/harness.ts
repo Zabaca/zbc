@@ -2,7 +2,8 @@ import { type BookingCalls, type CalendarGrant, createInstall, type Install } fr
 import declaration from '../../workspace/northfield/workspace.json'
 import { CalendarEngine, type EngineApi } from '../src/engine'
 import { createCalendarGoogle, createCalendarWriter, createRunWriter } from '../src/google'
-import { migrate } from '../src/schema'
+import type { Database } from 'bun:sqlite'
+import { type CalendarSql, migrate } from '../src/schema'
 import { CalendarStore } from '../src/store'
 import { FakeGoogle } from './fake-google'
 import { memoryDatabase } from './sql-over-sqlite'
@@ -117,6 +118,8 @@ export interface HarnessOptions {
   installId?: string
   /** Give the engine a way to tell the owner of a booking; what it was told is `h.notified`. */
   notify?: boolean
+  /** Stands between the store and its SQL: given the real one (and the database under it), answers the one the store is given. How a test counts what was read and written. */
+  wrap?: (sql: CalendarSql, db: Database) => CalendarSql
   /** Give the engine the space's Meet, to make a booking's call in (the fake above; `h.calls`). Left out, no call can be made. */
   calls?: boolean
 }
@@ -141,7 +144,8 @@ export function harness(options: HarnessOptions = {}) {
   const notified: { id: string; name: string; start: number; end: number; linkName: string }[] = []
   let ids = 0
   let tokens = 0
-  const store = new CalendarStore({ sql: mem.sql, transaction: mem.transaction, now: () => clock.t })
+  const sql = options.wrap ? options.wrap(mem.sql, mem.db) : mem.sql
+  const store = new CalendarStore({ sql, transaction: mem.transaction, now: () => clock.t })
   const engine = new CalendarEngine({
     store,
     api: createCalendarGoogle({ fetch: google.fetch, access: google.access, now: () => clock.t }),

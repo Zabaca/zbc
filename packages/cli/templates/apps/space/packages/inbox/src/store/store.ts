@@ -120,7 +120,14 @@ import {
   labelsAreTruth,
   type MailboxKind,
 } from './kinds'
-import { mailboxesOfPerson, peopleOnMailbox, personKey, putPeople, settleMailboxPeople as settlePeople } from './people'
+import {
+  mailboxesOfPerson,
+  peopleOnEveryMailbox,
+  peopleOnMailbox,
+  personKey,
+  putPeople,
+  settleMailboxPeople as settlePeople,
+} from './people'
 import { jsonArray, type Row, text, textOrNull } from './rows'
 import { parseSchedule, SCHEDULE_PREFIX, SEND_NOTE_PREFIX, SEND_WATCH_PREFIX } from './schedule'
 import { DOMAIN_OF_ADDRESS, type InboxSql } from './schema'
@@ -556,12 +563,26 @@ function canon(e: { mailboxId: string | null; fact: QueueFact }): string {
   return JSON.stringify(sort(e))
 }
 
+/** What leads a statement that is not part of it: whitespace, `-- line` and `/* block *\/` comments. */
+const LEADING = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/
+
+/** A statement's own verb and the table it writes, as `INSERT [OR x] INTO t`, `REPLACE INTO t`, `DELETE FROM t` or `UPDATE [OR x] t`; the table may be `main.`-qualified and quoted. */
+const WRITES =
+  /^(?:insert(?:\s+or\s+\w+)?\s+into|replace\s+into|delete\s+from|(update)(?:\s+or\s+\w+)?)\s+(?:main\s*\.\s*)?["`[]?(\w+)/i
+
 /**
- * A statement that changes which addresses the mailboxes hold: a row added, replaced or removed, or an address set. A mailbox's stamps and cursors (`UPDATE mailbox SET last_push_at = ...`) are not, and neither is
- * a table that only starts with the word (`mailbox_person`).
+ * Whether a statement may change which addresses the mailboxes hold: a row added, replaced or removed in `mailbox`, or an address set. Counted unless it is shown not to: a read (it begins with SELECT), a write to another table (a table that only
+ * starts with the word, `mailbox_person`, is another table), or an update of a mailbox's own columns that never names `address` (its stamps and cursors, `UPDATE mailbox SET last_push_at = ...`). A statement it cannot read as one of the write forms
+ * (it begins `WITH`, say) counts when it names the table at all. A mistake here can therefore only cost a read of `mailbox` that was not needed, never leave a stale address.
  */
-export const CHANGES_THE_MAILBOXES =
-  /^\s*(?:insert\s+(?:or\s+\w+\s+)?into|replace\s+into|delete\s+from)\s+"?mailbox(?!\w)|^\s*update\s+(?:or\s+\w+\s+)?"?mailbox(?!\w)"?\s+set\s(?:(?!\bwhere\b)[\s\S])*?\baddress\s*=/i
+export function changesTheMailboxes(query: string): boolean {
+  const text = query.replace(LEADING, '')
+  if (/^select\b/i.test(text)) return false
+  const found = WRITES.exec(text)
+  if (found === null) return /\bmailbox(?!\w)/i.test(text)
+  if ((found[2] as string).toLowerCase() !== 'mailbox') return false
+  return found[1] === undefined || /\baddress\b/i.test(text)
+}
 
 export class Inbox {
   constructor(protected readonly ports: InboxPorts) {}
@@ -610,6 +631,7 @@ export class Inbox {
   mailboxPeopleList(
     scope: MailScope = ALL_MAIL,
   ): { id: string; kind: MailboxKind; address: string; name: string; people: string[] }[] {
+    const lists = peopleOnEveryMailbox(this.sql)
     return this.sql
       .exec(`SELECT id, kind, address, display_name FROM mailbox ORDER BY rowid`)
       .toArray()
@@ -619,7 +641,7 @@ export class Inbox {
         kind: text(r.kind) as MailboxKind,
         address: text(r.address),
         name: text(r.display_name),
-        people: peopleOnMailbox(this.sql, text(r.id)),
+        people: lists.get(text(r.id)) ?? [],
       }))
   }
 
@@ -711,6 +733,11 @@ export class Inbox {
 
   /** Statements this store ran that changed a row (anything but a SELECT, and not one that wrote nothing): one half of what says the kept queue facts are still the store's state (`everyQueueFact`). */
   private written = 0
+  /**
+   * How many statements have been run that name `summary_meta` and are not a read, and transactions that ended in an error (a write in one is undone, and nothing says which): the kept summary's notes (`SummaryKeeper.meta`) are read
+   * once and kept for as long as this is the same number. Counted for any statement that names the table, so a form this does not know costs one more read, never a stale note.
+   */
+  private metaWrites = 0
   private counted: InboxSql | undefined
 
   /**
@@ -723,7 +750,8 @@ export class Inbox {
       exec: (query: string, ...bindings: unknown[]) => {
         const cursor = this.ports.sql.exec(query, ...bindings)
         if (!/^\s*select\b/i.test(query)) {
-          if (CHANGES_THE_MAILBOXES.test(query)) this.ownKept = null
+          if (changesTheMailboxes(query)) this.ownKept = null
+          if (/\bsummary_meta\b/i.test(query)) this.metaWrites += 1
           if (!(cursor.rowsWritten === 0 && !/\breturning\b/i.test(query))) this.written += 1
         }
         return cursor
@@ -2136,11 +2164,22 @@ export class Inbox {
     return keeper
   }
 
+  /** A transaction of the kept summary's or the search index's: one that ends in an error undoes its writes, so what was read from `summary_meta` since is no longer known to be right. */
+  private kept<T>(fn: () => T): T {
+    try {
+      return this.ports.transaction(fn)
+    } catch (error) {
+      this.metaWrites += 1
+      throw error
+    }
+  }
+
   protected keeperOf(): SummaryKeeper {
     this.keeper ??= new SummaryKeeper(this.sql, {
       judge: (ids) => new Set(this.senderJudgments(ids).keys()),
       ownAddresses: () => this.ownAddresses(),
-      transaction: (fn) => this.ports.transaction(fn),
+      transaction: (fn) => this.kept(fn),
+      metaVersion: () => this.metaWrites,
     })
     return this.keeper
   }
@@ -2569,7 +2608,7 @@ export class Inbox {
   private searchIndex?: SearchIndex
 
   private searchIndexOf(): SearchIndex {
-    this.searchIndex ??= new SearchIndex(this.sql, (fn) => this.ports.transaction(fn))
+    this.searchIndex ??= new SearchIndex(this.sql, (fn) => this.kept(fn))
     return this.searchIndex
   }
 
@@ -3066,7 +3105,7 @@ export class Inbox {
    * Our own addresses: the owner's and every mailbox's. Never the recipient of a reply, and never copied on one.
    *
    * Kept in memory: every settle of the kept summary asks it, and a page's read settles a dozen times, so it was read from `mailbox` that often. It changes only when a mailbox row is added, replaced or removed or
-   * its address is set, and `sql`, which every statement of the store goes through, drops it for exactly those (`CHANGES_THE_MAILBOXES`). A restore replaces the storage and a migration changes it, and the object
+   * its address is set, and `sql`, which every statement of the store goes through, drops it for exactly those (`changesTheMailboxes`). A restore replaces the storage and a migration changes it, and the object
    * is made again for both, so the memory is empty then. The set is shared: nobody may change what it hands out.
    */
   protected ownAddresses(): ReadonlySet<string> {

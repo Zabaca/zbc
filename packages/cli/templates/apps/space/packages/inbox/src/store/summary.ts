@@ -663,6 +663,8 @@ export interface KeeperPorts {
   judge: (identityIds: readonly string[]) => ReadonlySet<string>
   ownAddresses: () => ReadonlySet<string>
   transaction: <T>(fn: () => T) => T
+  /** A number that is the same at two moments only if nothing wrote `summary_meta` between them (and no transaction was undone): the notes read once are kept while it is. */
+  metaVersion: () => number
 }
 
 /** How one person stands in each count: whether they are a row in it, and whether the row is unread. */
@@ -704,10 +706,25 @@ export class SummaryKeeper {
     return jsonArray<string[]>(this.meta('team_sets') ?? '[]')
   }
 
+  /**
+   * A note of the summary's (`summary_meta`). Every settle asks for four (the rules, the team, the addresses inside and whether a build is under way) and a page's read settles a dozen times, so a menu read asked for them 40 times.
+   * A note is read once and kept while nothing has written the table (`ports.metaVersion`), so a note another part of the store wrote is read again: it is never answered from before a write.
+   */
+  private notes = new Map<string, string | null>()
+  private notesAt = Number.NaN
+
   private meta(key: string, value?: string): string | null {
     if (value === undefined) {
+      const at = this.ports.metaVersion()
+      if (at !== this.notesAt) {
+        this.notes.clear()
+        this.notesAt = at
+      }
+      if (this.notes.has(key)) return this.notes.get(key) ?? null
       const r = this.sql.exec(`SELECT value FROM summary_meta WHERE key = ?1`, key).toArray()[0]
-      return r === undefined ? null : text(r.value)
+      const found = r === undefined ? null : text(r.value)
+      this.notes.set(key, found)
+      return found
     }
     this.sql.exec(
       `INSERT INTO summary_meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`,
