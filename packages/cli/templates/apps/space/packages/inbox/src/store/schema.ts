@@ -1518,13 +1518,13 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   // Two FTS5 tables with the trigram tokenizer, contentless (the text is not kept a second time) and without positions (`detail = none`): `message_search`, a row for each message under the message's rowid (its subject and
   // its text), and `person_search`, a row for each identity under the identity's rowid (the name of its contact and its address); and a view of how many rows each trigram is in for each (`message_search_vocab`,
   // `person_search_vocab`: FTS5's own read of its index, which says how common a word is for a few rows, so that a common one is left to the scan, `SearchIndex.estimate`). Search (`LeadStore.searchConversations`) used to ask `LIKE` of every message and every person of
-  // every conversation, about twenty-one thousand rows a call on a real store; it now asks the index which rows hold the pieces of a word and asks the same `LIKE` of those alone (src/store/search-index.ts says why that gives the
+  // every conversation, about twenty-four thousand rows a call on a store of two thousand conversations; it now asks the index which rows hold the pieces of a word and asks the same `LIKE` of those alone (src/store/search-index.ts says why that gives the
   // same answer). Nothing stored is changed or deleted.
   //
   // ── HOW IT STAYS RIGHT ───────────────────────────────────────────────────
   // Triggers write a row in the very statement that inserts a message or an identity, change a message's subject or text, change an identity's contact or address or a contact's name, and remove it in the statement that deletes it:
   // no write path has to remember. `INSERT OR REPLACE` throughout, so a row indexed twice is indexed once. A row left behind by a statement that replaces a row without firing its delete trigger is harmless (a candidate is looked up
-  // in its table and confirmed by `LIKE`); a row MISSING is the only fault, and only a build that does not finish or a later migration that renumbers rowids can cause one.
+  // in its table and confirmed by `LIKE`); a row MISSING is the only fault, and only a write that bypasses a trigger or a later migration that renumbers rowids can cause one (an unfinished build cannot: every search is the scan until it ends).
   //
   // ── BUILT IN STEPS ───────────────────────────────────────────────────────
   // Nothing is read or indexed here beyond what the triggers do from now on: a store with anything in it is marked as to be built (`summary_meta` `search_build`) and the object builds it in steps from its first start
@@ -1532,7 +1532,7 @@ export const INBOX_MIGRATIONS: readonly InboxMigration[] = [
   //
   // ── A LATER MIGRATION THAT REMAKES `message`, `identity` OR `contact` ────────
   // renumbers rowids, which this index is keyed by: it must create these triggers again, empty both tables (`INSERT INTO "message_search" ("message_search") VALUES ('delete-all')`, and the same for `person_search`) and start the build
-  // again (`INSERT OR REPLACE` of `search_build` in `summary_meta`, as this migration does). A test asserts every trigger exists at the head version.
+  // again (write the `search_build` row in `summary_meta`, as this migration does). A test asserts every trigger exists at the head version.
   //
   // ── ONE-WAY, WITH A BOOKMARK ─────────────────────────────────────────────
   // A build before this one refuses a store at version 28 (`migrate`, below), so never redeploy an older commit as it was; undo by a build of the new code with `READS_THE_SEARCH_INDEX` false, and take a bookmark

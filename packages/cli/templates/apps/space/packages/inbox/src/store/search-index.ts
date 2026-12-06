@@ -2,7 +2,7 @@
  * THE TEXT INDEX THAT SEARCH FINDS ITS CANDIDATES IN (ADR 0001 decision 50, migration 27).
  *
  * Search (`LeadStore.searchConversations`, src/store/store.ts) said a conversation matches a word when the word is in the name or address of a person on it, or in the subject or text of any message, and it said it with `LIKE`
- * over every conversation's people and every message's text: about twenty-one thousand rows a call on a real store, growing with the mail. Now two tables of SQLite's own FTS5, with the trigram tokenizer, hold the same text,
+ * over every conversation's people and every message's text: about twenty-four thousand rows a call on a store of two thousand conversations, growing with the mail. Now two tables of SQLite's own FTS5, with the trigram tokenizer, hold the same text,
  * and a word is looked for there first.
  *
  * ── IT ONLY NAMES CANDIDATES ─────────────────────────────────────────────
@@ -71,6 +71,18 @@ export function matchOf(term: string): string | null {
   return grams === null ? null : grams.map((g) => `"${g.replace(/"/g, '""')}"`).join(' AND ')
 }
 
+/** What the text index is doing, as the state call tells it. */
+export interface SearchState {
+  /** What a search finds its candidates in: the index, or the scan of every message and person (the way back, or a build under way). */
+  reads: 'index' | 'scan'
+  /** Why it scans, when it does. */
+  because: 'building' | 'switched off' | null
+  /** The build, when one is under way: the last rowid indexed of each table. */
+  building: { messages: number; people: number } | null
+  /** Whether the daily check of the index is running. */
+  checking: boolean
+}
+
 /** Where a build stands: the last rowid indexed of each table. */
 interface Build {
   messages: number
@@ -91,23 +103,47 @@ export class SearchIndex {
   }
 
   /**
-   * An upper bound on how many rows (messages and people) the index can name for this word: for each table, the fewest rows any one of the word's trigrams is in (a row that holds the word holds every trigram of it), read from
-   * the vocabulary of the index for a few rows and not by walking the lists. A trigram the index has never seen is in none, so the word names nothing. A trigram with a character beyond ASCII is left out, because the
-   * index folds such a character its own way and the vocabulary is read as typed; a word with no other trigram has no bound (Infinity) and is looked for by the scan, as before. Cheap and never fewer than the truth.
+   * An upper bound on how many rows the index can name for this word, counted the way a search reads them: the messages (each is a row to confirm) and, for the people, the conversations they are on (a person on three hundred
+   * conversations is three hundred rows to read, not one). For each table the fewest rows any one of the word's trigrams is in (a row that holds the word holds every trigram of it), read from the vocabulary of the index for a few
+   * rows and not by walking the lists. The people's conversations are then counted only when the messages have left room under `cap`, and by reading at most `cap` of them, so the count itself costs no more than the cap says. A
+   * trigram with a character beyond ASCII is left out of the vocabulary read, because the index folds such a character its own way and the vocabulary is read as typed; a word with no other trigram has no bound (Infinity) and is
+   * looked for by the scan, as before. Cheap and never fewer than the truth.
    */
-  estimate(term: string): number {
+  estimate(term: string, cap: number = SEARCH_CANDIDATES): number {
+    const match = matchOf(term)
     const grams = (trigramsOf(term) ?? []).filter((g) => /^[\x20-\x7e]+$/.test(g))
-    if (grams.length === 0) return Number.POSITIVE_INFINITY
-    let total = 0
-    for (const table of ['message_search_vocab', 'person_search_vocab']) {
+    if (match === null || grams.length === 0) return Number.POSITIVE_INFINITY
+    const fewest = (table: string): number => {
       const have = new Map<string, number>()
       for (const r of this.sql
         .exec(`SELECT term, doc FROM ${table} WHERE term IN (SELECT value FROM json_each(?1))`, JSON.stringify(grams))
         .toArray())
         have.set(text(r.term), Number(r.doc))
-      total += Math.min(...grams.map((g) => have.get(g) ?? 0))
+      return Math.min(...grams.map((g) => have.get(g) ?? 0))
     }
-    return total
+    const messages = fewest('message_search_vocab')
+    const people = fewest('person_search_vocab')
+    if (people === 0 || messages + people > cap) return messages + people
+    // The identities this word names are on some conversations each: count those, up to what is left under the cap.
+    const room = Math.max(1, cap - messages)
+    const conversations = Number(
+      this.sql
+        .exec(
+          `SELECT count(*) AS n FROM (
+             SELECT 1 FROM person_search
+               CROSS JOIN identity i ON i.rowid = person_search.rowid
+               JOIN participant p ON p.identity_id = i.id
+              WHERE person_search MATCH ?1 LIMIT ${room + 1})`,
+          match,
+        )
+        .one().n,
+    )
+    return messages + Math.max(people, conversations)
+  }
+
+  /** Where the index stands, for the state call (`SearchState`): the build's cursor while one is under way, and whether the daily check is running. */
+  state(): { building: Build | null; checking: boolean } {
+    return { building: this.build(), checking: this.checkOwed() && this.build() === null }
   }
 
   /** Whether some rows are yet to be indexed, so that a search is still the scan. */
@@ -155,6 +191,7 @@ export class SearchIndex {
           people = lastPerson
         } else {
           this.sql.exec(`DELETE FROM summary_meta WHERE key = ?1`, KEY)
+          console.log(`inbox: search index built ${JSON.stringify({ messages, people })}`)
           return
         }
       }

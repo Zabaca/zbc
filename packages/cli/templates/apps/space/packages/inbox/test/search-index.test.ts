@@ -491,6 +491,34 @@ describe('the index answers what the scan answered', () => {
     sameAnswers(h, 'after the build', ['invoice', 'stepword', 'dana', 'café', 'in invoice'])
   })
 
+  test('the state call says whether a search reads the index or the scan and why, and the end of a build is logged', async () => {
+    const h = await worldOf(10)
+    expect(h.inbox.summaryState().search).toEqual({ reads: 'index', because: null, building: null, checking: false })
+    h.db.run(`INSERT OR REPLACE INTO summary_meta (key, value) VALUES ('search_build', '{"messages":0,"people":0}')`)
+    expect(h.inbox.summaryState().search).toEqual({
+      reads: 'scan',
+      because: 'building',
+      building: { messages: 0, people: 0 },
+      checking: false,
+    })
+    const logged: string[] = []
+    const real = console.log
+    console.log = (...a: unknown[]) => void logged.push(a.join(' '))
+    try {
+      while (h.inbox.backfillSearch(1_000)) {
+        /* the steps of the build */
+      }
+    } finally {
+      console.log = real
+    }
+    expect(logged.filter((l) => l.startsWith('inbox: search index built'))).toHaveLength(1)
+    expect(h.inbox.summaryState().search.reads).toBe('index')
+    expect(harness({}, { ai: null, readsSearchIndex: false }).inbox.summaryState().search).toMatchObject({
+      reads: 'scan',
+      because: 'switched off',
+    })
+  })
+
   test('a step indexes at most the bound of each kind of row, and the whole is the sum of the steps', async () => {
     const h = await worldOf(20)
     h.db.run(`INSERT INTO message_search (message_search) VALUES ('delete-all')`)
@@ -799,5 +827,43 @@ describe('what a search reads', () => {
       ;(h.inbox as unknown as { ports: { searchCandidates?: number } }).ports.searchCandidates = most
       sameAnswers(h, `a bound of ${most}`)
     }
+  })
+})
+
+describe('the estimate counts the conversations a person is on, not the identities', () => {
+  test('a sender on many conversations is as many rows as it has conversations, and a word of one conversation is one', async () => {
+    const h = await worldOf(10)
+    for (let t = 0; t < 120; t++)
+      h.google.mailbox.add({
+        id: `zb${t}`,
+        threadId: `zbt${t}`,
+        from: 'Zorbax Notifier <zorbax@notify.example>',
+        subject: `Notice ${t}`,
+        body: 'nothing to see',
+        at: T - (1000 + t) * 60_000,
+        labels: ['INBOX'],
+      })
+    h.google.mailbox.add({
+      id: 'qv1',
+      threadId: 'qvt1',
+      from: 'Quillfeather Vance <quillfeather@example.test>',
+      subject: 'Hello',
+      body: 'one thread',
+      at: T,
+      labels: ['INBOX'],
+    })
+    expect((await h.push()).status).toBe(204)
+    await h.drain()
+    const index = (
+      h.inbox as unknown as { searchIndexOf: () => { estimate: (term: string, cap?: number) => number } }
+    ).searchIndexOf()
+    expect(index.estimate('zorbax')).toBeGreaterThanOrEqual(120)
+    expect(index.estimate('quillfeather')).toBeLessThan(5)
+    // Under a cap, the count stops where the cap is passed: the word is then left to the scan, and the count read at most the cap and one more.
+    const capped = index.estimate('zorbax', 50)
+    expect(capped).toBeGreaterThan(50)
+    expect(capped).toBeLessThan(120)
+    // The answers are the scan's whichever way it goes.
+    sameAnswers(h, 'a sender on many conversations', ['zorbax', 'notifier', 'quillfeather', 'notice 7'])
   })
 })

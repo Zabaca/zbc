@@ -132,6 +132,7 @@ import {
   SEARCH_CANDIDATES,
   type SearchCheck,
   SearchIndex,
+  type SearchState,
 } from './search-index'
 import {
   envelopeOf,
@@ -2062,12 +2063,27 @@ export class Inbox {
   }
 
   /** What the kept summary is doing (`SummaryState`): what the reads use and why, a build's place, the marks owed, the triggers, the clock and the last daily check. A read; it writes nothing. */
-  summaryState(): SummaryState {
-    return this.keeperOf().state(
-      this.readsSummary(),
-      this.ports.readsSummary ?? READS_THE_SUMMARY,
-      this.checking !== null,
-    )
+  summaryState(): SummaryState & { search: SearchState } {
+    return {
+      ...this.keeperOf().state(
+        this.readsSummary(),
+        this.ports.readsSummary ?? READS_THE_SUMMARY,
+        this.checking !== null,
+      ),
+      search: this.searchState(),
+    }
+  }
+
+  /** What the text index is doing: whether a search finds its candidates in it or scans, and why not when it scans; a build's place; whether the daily check is running. A read; it writes nothing. */
+  searchState(): SearchState {
+    const { building, checking } = this.searchIndexOf().state()
+    const switchedOn = this.ports.readsSearchIndex ?? READS_THE_SEARCH_INDEX
+    return {
+      reads: switchedOn && building === null ? 'index' : 'scan',
+      because: !switchedOn ? 'switched off' : building !== null ? 'building' : null,
+      building,
+      checking,
+    }
   }
 
   /** Keep the result of the daily check that has just ended, for `summaryState`. */
@@ -2424,7 +2440,7 @@ export class Inbox {
     // it is cheaper to ask the rarest's conversations whether they have it than to read everything it names. What is not asked of the index is asked of the conversations the others name, by `LIKE`.
     const sized = terms.flatMap((term, n) => {
       const match = matchOf(term)
-      return match === null ? [] : [{ n, match, size: index.estimate(term) }]
+      return match === null ? [] : [{ n, match, size: index.estimate(term, most) }]
     })
     const rarest = Math.min(...sized.map((w) => w.size))
     const asks = sized.filter((w) => w.size <= most && w.size <= Math.max(4 * rarest, SEARCH_ALONGSIDE))
