@@ -80,6 +80,12 @@ export function sameSecret(a: string, b: string): boolean {
   return diff === 0
 }
 
+/** What a channel's secret is kept as: `h1:` and its SHA-256 in hex. Google sends the secret back with every notification and the store only has to recognise it, so the secret itself is never bound to a statement (a trace keeps what a statement binds). It is 192 random bits, so its hash cannot be worked back. */
+export async function channelSecretHash(secret: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`channel-secret\n${secret}`)))
+  return `h1:${Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
 const describe = (error: unknown): string => {
   const message = error instanceof Error ? error.message : String(error)
   return message.replace(/\s+/g, ' ').slice(0, 300)
@@ -116,11 +122,16 @@ export class CalendarSync {
   /**
    * A notification arrived. Accepted only for a channel this store made, with the secret it chose and the resource Google named when it was made, and then it only says that changes are owed (the alarm reads them).
    * `false` for anything else, which the Worker answers as it answers every unknown path: with nothing to learn from. A `sync` message (the channel's first) is accepted and owes nothing.
+   * The secret is kept as its hash (`channelSecretHash`). A channel made before that was kept with the secret itself: it is still recognised, and kept as its hash from then on (the write binds the hash and the id only).
    */
-  receivePush(h: PushHeaders): boolean {
+  async receivePush(h: PushHeaders): Promise<boolean> {
     const channel = this.store.channel(h.channelId)
     if (!channel) return false
-    if (h.token === null || !sameSecret(channel.token, h.token)) return false
+    if (h.token === null) return false
+    const hashed = channel.token.startsWith('h1:')
+    const hash = await channelSecretHash(h.token)
+    if (!sameSecret(channel.token, hashed ? hash : h.token)) return false
+    if (!hashed) this.store.keepChannelHash(channel.id, hash)
     if (h.resourceId === null || !sameSecret(channel.resourceId, h.resourceId)) return false
     this.store.recordPush(channel.id)
     if (h.state === 'sync' || channel.retire) return true
@@ -281,7 +292,7 @@ export class CalendarSync {
       const calendar = target.calendarId === null ? null : this.store.calendar(target.calendarId)
       if (target.calendarId !== null && !calendar) return
       const made = calendar ? await api.watchEvents(calendar.googleId, request) : await api.watchCalendarList(request)
-      this.store.addChannel({ id: request.id, account: target.account, calendarId: target.calendarId, resourceId: made.resourceId, token: request.token, expiresAt: made.expiration })
+      this.store.addChannel({ id: request.id, account: target.account, calendarId: target.calendarId, resourceId: made.resourceId, token: await channelSecretHash(request.token), expiresAt: made.expiration })
       // What Google actually granted (the pages state a 7 day default and no maximum): the hand test reads it here (`wrangler tail space`). Neither the channel's secret nor its resource is in the line.
       this.d.log?.(`calendar: a push channel for ${target.account} (${target.calendarId === null ? 'its calendar list' : 'one calendar'}) lasts until ${new Date(made.expiration).toISOString()}`)
       for (const old of existing) this.store.retireChannel(old.id)

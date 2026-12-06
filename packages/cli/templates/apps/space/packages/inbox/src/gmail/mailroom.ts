@@ -6,6 +6,8 @@ import {
   type CalendarAccessLevel,
   type CalendarGrant,
   type CalendarSummary,
+  CredentialError,
+  type CredentialVault,
   type FileRange,
   INBOX_FILE_PART_BYTES,
   INBOX_FILE_WHOLE_BYTES,
@@ -25,7 +27,7 @@ import {
   sentFileKey,
 } from '../cloudflare/send'
 import { MAX_OPEN_MESSAGE_BYTES, MAX_PREVIEW_BYTES, sniffImage, wantsPreview } from '../image'
-import { filesFromBusinessMailboxOnly, onlyOwnerConnects, onlyOwnerResolves } from '../owner-words'
+import { filesFromBusinessMailboxOnly, noCredentialKey, onlyOwnerConnects, onlyOwnerResolves } from '../owner-words'
 import type { AttachmentRef, GmailSendPlan, MailboxRow, MailStore, SyncJob } from '../store/mail'
 import { fail, ok, type Result } from '../store/store'
 import type { PictureFacts } from '../store/telegram'
@@ -219,8 +221,19 @@ function sniffTelegram(kind: TelegramCopiedKind, head: Uint8Array): Result<strin
   return fail(415, kind === 'photo' || kind === 'image' ? NOT_A_PICTURE : NOT_A_TELEGRAM_FILE)
 }
 
+/**
+ * What a Gmail account's refresh token is sealed FOR (the associated data of its seal, packages/workspace/src/credential-vault.ts): the kind and the address, which never change for a row, so a sealed token copied into
+ * another account's row does not open there.
+ */
+export const gmailGrantPlace = (address: string): string => `gmail-refresh-token|${address}`
+
 export interface MailroomPorts {
   store: MailStore
+  /**
+   * What an account's refresh token is sealed with before it reaches a statement, and opened with after it is read. With Workers tracing on a statement's span keeps its bound values, so the token is never bound as itself.
+   * No key: a Gmail account cannot be connected (nothing is kept, in words), a token kept before sealing is used as it was, and one that is sealed is not opened.
+   */
+  vault: CredentialVault
   /** Null when the OAuth client's id or secret is not set on this Worker. */
   google: GoogleAuth | null
   now: () => Date
@@ -260,7 +273,53 @@ export class Mailroom {
   /** When each replaced calendar conversation was last refused a close (`closeReplaced`); in memory, so a restart tries them all once more. */
   private readonly refusedAt = new Map<string, number>()
 
+  /**
+   * The tokens opened in this object's life, by the account and the sealed text they were opened from (a changed row is another text, and a moved one another account, so each misses): a call that needs a token twice, and the calendar's every asking, open it once. Memory only,
+   * and the Google port already keeps a refresh token in its own memory for as long as the object lives.
+   */
+  private readonly opened = new Map<string, string>()
+
   constructor(private readonly ports: MailroomPorts) {}
+
+  /**
+   * An account's refresh token, ready to use: opened if it is sealed; if it was kept before sealing it is used as it is and SEALED NOW (one write that binds the sealed text and the row's id, never the token: `sealStoredGrant`).
+   * Refuses, in words (`CredentialError`), a sealed token it has no key for. Never called inside a transaction: opening is async.
+   */
+  private async grantOf(row: MailboxRow): Promise<string> {
+    const stored = row.refreshToken as string
+    // By the place too: the same sealed text in another account's row is another question, and it is not answered from here.
+    const held = this.opened.get(`${row.address}\n${stored}`)
+    if (held !== undefined) return held
+    const found = await this.ports.vault.open(stored, gmailGrantPlace(row.address))
+    if (found.legacy) await this.sealStoredGrant(row, found.value)
+    else this.opened.set(`${row.address}\n${stored}`, found.value)
+    return found.value
+  }
+
+  /** Seal a token that was kept as it came and write it back, binding only the sealed text. Without a key it stays as it was (the account works); a failure is logged and the next use tries again. */
+  private async sealStoredGrant(row: MailboxRow, plain: string): Promise<void> {
+    if (!this.ports.vault.keyed) return
+    try {
+      this.store.keepSealedGrant(row.id, await this.ports.vault.seal(plain, gmailGrantPlace(row.address)))
+    } catch (error) {
+      console.error(`mailroom: could not seal ${row.address}'s credential: ${describe(error)}`)
+    }
+  }
+
+  /**
+   * Seals every account's refresh token that was kept as it came, without waiting for the account to be used: the daily pass's first step, which also reaches an account whose grant has lapsed (nothing else would use it).
+   * Opens nothing that is already sealed. A read of the old token is a result, and the write that follows binds the sealed text and the account's id.
+   */
+  async sealStoredGrants(): Promise<number> {
+    if (!this.ports.vault.keyed) return 0
+    let sealed = 0
+    for (const row of this.store.gmailMailboxes()) {
+      if (row.refreshToken === null || this.ports.vault.isSealed(row.refreshToken)) continue
+      await this.sealStoredGrant(row, row.refreshToken)
+      sealed += 1
+    }
+    return sealed
+  }
 
   private get store(): MailStore {
     return this.ports.store
@@ -303,6 +362,8 @@ export class Mailroom {
       if (!google) {
         return fail(503, 'Gmail sign-in is not set up on this Worker: the Google client id and secret are missing.')
       }
+      // Before the code is spent (it is good once): a token cannot be kept without the key it is sealed with, and a token is never kept as it came (a trace of the store would hold it).
+      if (!this.ports.vault.keyed) return fail(503, noCredentialKey('a Gmail account cannot be connected', this.ports.vault.problem))
 
       let refreshToken: string | null
       let scopes: string[]
@@ -353,10 +414,17 @@ export class Mailroom {
         return fail(502, 'Gmail did not say which account that was, so nothing was connected. Try connecting again.')
       }
 
+      let sealedToken: string
+      try {
+        sealedToken = await this.ports.vault.seal(refreshToken, gmailGrantPlace(address))
+      } catch (error) {
+        await dropNew()
+        return fail(503, `Nothing was connected: ${describe(error)}`)
+      }
       const row = this.store.connectMailbox(
         {
           address,
-          refreshToken,
+          refreshToken: sealedToken,
           scopes,
           historyId: profile.historyId,
           query: windowQuery(fillSince(this.ports.now())),
@@ -431,7 +499,7 @@ export class Mailroom {
     const google = this.ports.google
     if (!google) return { ok: false, why: 'failed', message: 'Google sign-in is not set up on this Worker.' }
     try {
-      const grant = await google.accessToken(row.refreshToken, scope, fresh === true)
+      const grant = await google.accessToken(await this.grantOf(row), scope, fresh === true)
       return { ok: true, accessToken: grant.accessToken, expiresAt: grant.expiresAt }
     } catch (error) {
       this.noteAuth(row.id, error)
@@ -452,12 +520,19 @@ export class Mailroom {
       if (!row || row.refreshToken === null) return fail(409, 'That Gmail account is not connected.')
       let revoked = false
       if (this.ports.google) {
-        try {
-          await this.ports.google.gmail(row.refreshToken).stop()
-        } catch {
-          // Best effort: revoking the grant ends the watch's access anyway.
+        // A token that cannot be opened (sealed under a key this Worker no longer holds) cannot be revoked at Google either; the account is disconnected here all the same, and the answer says it was not revoked.
+        const grant = await this.grantOf(row).catch((error) => {
+          console.warn(`mailroom: could not open ${row.address}'s credential to revoke it: ${describe(error)}`)
+          return null
+        })
+        if (grant !== null) {
+          try {
+            await this.ports.google.gmail(grant).stop()
+          } catch {
+            // Best effort: revoking the grant ends the watch's access anyway.
+          }
+          revoked = await this.ports.google.revoke(grant)
         }
-        revoked = await this.ports.google.revoke(row.refreshToken)
       }
       this.store.disconnectMailbox(row.id, actor, revoked)
       return ok({ revoked })
@@ -592,7 +667,7 @@ export class Mailroom {
           blocked = true
           continue
         }
-        const gmail = this.ports.google.gmail(row.refreshToken as string)
+        const gmail = this.ports.google.gmail(await this.grantOf(row))
         let failures = 0
         for (const c of this.store.calendarCandidates(row.id, CALENDAR_PASS_PER_RUN - looked)) {
           let raw: GmailMessage | null
@@ -683,7 +758,7 @@ export class Mailroom {
           blocked = true
           continue
         }
-        const gmail = this.ports.google.gmail(row.refreshToken as string)
+        const gmail = this.ports.google.gmail(await this.grantOf(row))
         let failures = 0
         for (const c of this.store.calendarSummaryCandidates(row.id, CALENDAR_SUMMARY_PASS_PER_RUN - looked)) {
           let found: CalendarSummary | null
@@ -795,7 +870,7 @@ export class Mailroom {
     if (!row || row.refreshToken === null) return fail(503, 'Gmail is not connected.')
 
     try {
-      const gmail = google.gmail(row.refreshToken)
+      const gmail = google.gmail(await this.grantOf(row))
       const message = await gmail.getMessage(gmailId)
       const part = message?.payload ? attachmentParts(message.payload)[index] : undefined
       // The part at that place must still be the file the store listed there: the same name and the same size.
@@ -1050,7 +1125,13 @@ export class Mailroom {
     }
     if (row.lapsedAt !== null) return fail(503, `${lapsedReason(row.address)} Nothing was changed.`)
     if (!this.ports.google) return fail(503, 'Gmail sign-in is not set up on this Worker, so nothing was changed.')
-    const gmail = this.ports.google.gmail(row.refreshToken)
+    let gmail: GmailApi
+    try {
+      gmail = this.ports.google.gmail(await this.grantOf(row))
+    } catch (error) {
+      if (error instanceof CredentialError) return fail(503, `${error.message} Nothing was changed.`)
+      throw error
+    }
     try {
       if (change !== 'reopen') {
         const thread = await gmail.getThreadLabels(threadId)
@@ -1138,7 +1219,7 @@ export class Mailroom {
     const row = this.store.mailboxRowOfConversation(conversationId)
     if (gmailId === null || !row || !grantWorks(row) || !this.ports.google) return
     try {
-      const raw = await this.ports.google.gmail(row.refreshToken).getMessage(gmailId)
+      const raw = await this.ports.google.gmail(await this.grantOf(row)).getMessage(gmailId)
       if (raw) this.store.recordReplyTo(row.id, gmailId, parseMessage(raw).replyToHeader)
     } catch (error) {
       this.noteAuth(row.id, error)
@@ -1381,7 +1462,13 @@ export class Mailroom {
         'The Gmail connection does not include permission to send. Connect Gmail again. Nothing was sent.',
       )
     }
-    const gmail = google.gmail(row.refreshToken)
+    let gmail: GmailApi
+    try {
+      gmail = google.gmail(await this.grantOf(row))
+    } catch (error) {
+      if (error instanceof CredentialError) return fail(503, `${error.message} Nothing was sent.`)
+      throw error
+    }
     if (plan.value.threadId !== null) {
       try {
         const thread = await gmail.getThreadLabels(plan.value.threadId)
@@ -1596,10 +1683,12 @@ export class Mailroom {
       const google = this.ports.google
       if (!google) return
       const renewalFailed = new Set<string>()
+      // First, the tokens kept before sealing existed: sealed here in the day's pass, whether the account works or has lapsed (`sealStoredGrants`).
+      await this.sealStoredGrants()
       for (const row of this.store.gmailMailboxes()) {
         if (!grantWorks(row)) continue
         try {
-          await this.renewWatch(row, google.gmail(row.refreshToken))
+          await this.renewWatch(row, google.gmail(await this.grantOf(row)))
         } catch (error) {
           renewalFailed.add(row.id)
           this.noteAuth(row.id, error)
@@ -1692,8 +1781,8 @@ export class Mailroom {
     keepError: boolean,
   ): Promise<number | null | undefined> {
     const google = this.ports.google as GoogleAuth
-    const gmail = google.gmail(row.refreshToken as string)
     try {
+      const gmail = google.gmail(await this.grantOf(row))
       if (row.job) await this.advanceJob(row, row.job, gmail, keepError)
       else if (row.historyId === null) await this.beginFill(row, gmail)
       else if (row.pushSeq > row.syncedSeq || source === 'daily') await this.syncOnce(row, gmail, source, keepError)

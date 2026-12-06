@@ -92,7 +92,8 @@ describe('the calendar’s own Connect (Settings, Calendars) adds the calendar p
     const done = await h.mailroom.connectMailbox('cal-code', 'tessa@northfield.example', RETURN, 'calendar')
     expect(done.ok, JSON.stringify(done)).toBe(true)
     expect(h.inbox.gmailMailboxes().length).toBe(1)
-    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ refreshToken: 'refresh-token-2', scopes: WITH_CALENDAR })
+    expect(await h.grantOf(h.inbox.gmailMailboxes()[0] as never)).toBe('refresh-token-2')
+    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ scopes: WITH_CALENDAR })
     expect(h.google.revoked).toEqual([])
     expect(await h.mailroom.calendarGrants()).toMatchObject([
       { address: 'tessa@northfield.example', connected: true, lapsed: false, calendar: true, events: true },
@@ -113,7 +114,8 @@ describe('the calendar’s own Connect (Settings, Calendars) adds the calendar p
     const done = await h.mailroom.connectMailbox('cal-code', 'tessa@northfield.example', RETURN, 'calendar')
     expect(done.ok, JSON.stringify(done)).toBe(true)
     expect(h.google.revoked).toEqual([])
-    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ refreshToken: 'refresh-token-2', scopes: READ_ONLY })
+    expect(await h.grantOf(h.inbox.gmailMailboxes()[0] as never)).toBe('refresh-token-2')
+    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ scopes: READ_ONLY })
     expect(await h.mailroom.calendarGrants()).toMatchObject([{ calendar: true, events: false }])
     expect(await h.mailroom.calendarAccess('tessa@northfield.example')).toMatchObject({ ok: true })
     // A grant that has the permission to change events but not the reading one is still not a connected calendar.
@@ -124,7 +126,8 @@ describe('the calendar’s own Connect (Settings, Calendars) adds the calendar p
         status: 422,
       },
     )
-    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ refreshToken: 'refresh-token-2', scopes: READ_ONLY })
+    expect(await h.grantOf(h.inbox.gmailMailboxes()[0] as never)).toBe('refresh-token-2')
+    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ scopes: READ_ONLY })
   })
 
   test('a grant that comes back WITHOUT mail’s permission keeps nothing and revokes nothing: the grant held is still good, and the answer says to connect mail first', async () => {
@@ -136,7 +139,8 @@ describe('the calendar’s own Connect (Settings, Calendars) adds the calendar p
     expect(done).toMatchObject({ ok: false, status: 409 })
     expect(JSON.stringify(done)).toContain('Connect the account in Mailboxes first')
     expect(h.google.revoked).toEqual([])
-    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ refreshToken: 'refresh-token-1', scopes: MAIL })
+    expect(await h.grantOf(h.inbox.gmailMailboxes()[0] as never)).toBe('refresh-token-1')
+    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ scopes: MAIL })
     expect(h.inbox.mailboxStatuses()[0]?.state).toBe('live')
   })
 
@@ -148,7 +152,8 @@ describe('the calendar’s own Connect (Settings, Calendars) adds the calendar p
     const done = await h.mailroom.connectMailbox('cal-code', 'tessa@northfield.example', RETURN, 'calendar')
     expect(done).toMatchObject({ ok: false, status: 422 })
     expect(h.google.revoked).toEqual([])
-    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ refreshToken: 'refresh-token-1', scopes: MAIL })
+    expect(await h.grantOf(h.inbox.gmailMailboxes()[0] as never)).toBe('refresh-token-1')
+    expect(h.inbox.gmailMailboxes()[0]).toMatchObject({ scopes: MAIL })
     expect(await h.mailroom.calendarGrants()).toMatchObject([{ calendar: false }])
   })
 

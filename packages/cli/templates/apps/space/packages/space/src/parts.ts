@@ -68,6 +68,8 @@ export interface PartsEnv {
   /** Forms' Worker secrets: the vault's master key and the seal certificate's key and chain. */
   FORMS_DATA_KEY?: string
   FORMS_SEAL_KEY?: string
+  /** The install's credential key (`SPACE_CREDENTIAL_KEY`, packages/workspace/src/credential-vault.ts): the guest door keys its sign-in codes' hash with it. */
+  SPACE_CREDENTIAL_KEY?: string
   FORMS_SEAL_CERT_CHAIN?: string
   ASSETS?: { fetch(request: Request): Promise<Response> }
   /** The inbox's store: its Durable Object class `InboxDO`, bound by the owning Worker's name or plainly (the Worker's settings); the same name `INBOX` as in the inbox's own Worker. */
@@ -245,6 +247,7 @@ export function guestMeetEnvOf(env: PartsEnv): MeetEnv {
     MEET_TURN_KEY_TOKEN: env.MEET_TURN_KEY_TOKEN ?? '',
     ...(env.AUTH_LIMIT !== undefined && { AUTH_LIMIT: env.AUTH_LIMIT as never }),
     ...(env.FAKE_REALTIME !== undefined && { FAKE_REALTIME: env.FAKE_REALTIME }),
+    ...(env.SPACE_CREDENTIAL_KEY !== undefined && { SPACE_CREDENTIAL_KEY: env.SPACE_CREDENTIAL_KEY }),
   }
 }
 

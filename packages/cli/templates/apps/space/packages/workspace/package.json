@@ -8,7 +8,8 @@
     "./northfield": "./northfield/index.ts",
     "./northfield/paths": "./northfield/paths.ts",
     "./northfield/*.json": "./northfield/*.json",
-    "./cloudflare-limits": "./test-support/cloudflare-limits.ts"
+    "./cloudflare-limits": "./test-support/cloudflare-limits.ts",
+    "./credential-guard": "./test-support/credential-guard.ts"
   },
   "scripts": {
     "test": "bun test test/",

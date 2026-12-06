@@ -281,6 +281,9 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     // notification is signed with, and the assistant's pay-per-use key under the name the code reads. The Gmail refresh token is NOT a Worker secret: it lives in the inbox's store only.
     ...(file.secrets.gmail ? [secret('INBOX_GOOGLE_CLIENT_SECRET', file.secrets.gmail.clientSecret)] : []),
     secret('INBOX_VAPID_KEY', file.secrets.notifications.vapidKey),
+    // The key that seals the credentials the stores keep (Gmail's refresh token, a browser's push keys), so a trace of a statement keeps only sealed text. Read by the inbox's object and by the guests' sign-in; made once by
+    // packages/workspace/scripts/credential-key.ts and never replaced: a value sealed under one key does not open under another.
+    ...(file.secrets.credentials ? [secret('SPACE_CREDENTIAL_KEY', file.secrets.credentials.key)] : []),
     ...(file.secrets.assistant ? [secret('ANTHROPIC_API_KEY', file.secrets.assistant.anthropicKey)] : []),
     // The mailboxes on the install's own mail server: each mailbox's own JMAP-only key (the secret NAME the declaration gives it) and the Access token that opens the door to the server (the superuser is never here).
     ...(file.secrets.hostedMailboxes

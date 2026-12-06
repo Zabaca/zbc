@@ -134,3 +134,10 @@ export const pictureNotNamed = (owner: string): string =>
 
 export const pictureNotTheOneNamed = (owner: string): string =>
   `The picture on this draft is not the one the send names, so nothing was sent. Read the draft again and go back to ${owner}.`
+
+/**
+ * What a refusal says where the Worker has no credential key (SPACE_CREDENTIAL_KEY), and so cannot keep a credential sealed: `doing` is what cannot be done, in the refusal's own words. A credential is never kept as it came,
+ * because a trace of the store would keep it with the statement, so the install makes its key once and applies (docs/install.md, "The credential key"). `problem` is why a key that was set is not used, when it is.
+ */
+export const noCredentialKey = (doing: string, problem: string | null): string =>
+  `${problem ?? 'This Worker holds no SPACE_CREDENTIAL_KEY.'} ${doing[0]?.toUpperCase() ?? ''}${doing.slice(1)} until the install makes its credential key and applies (docs/install.md, "The credential key"). Nothing was changed.`

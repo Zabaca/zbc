@@ -1,3 +1,4 @@
+import { watchCredential } from '@space/workspace/credential-guard'
 import type { CalendarAccess, CalendarAccessLevel, CalendarAccessRefusal } from '@space/workspace'
 
 /**
@@ -536,6 +537,8 @@ export class FakeGoogle {
       account: account.address,
       stopped: false,
     }
+    // The secret Google sends back with every notification: a statement that binds it fails the test that ran it (@space/workspace/credential-guard). The store keeps its hash.
+    watchCredential(channel.token, 'a push channel secret')
     this.channels.push(channel)
     return json({ kind: 'api#channel', id: channel.id, resourceId: channel.resourceId, resourceUri: 'x', token: channel.token, expiration: String(channel.expiration) })
   }

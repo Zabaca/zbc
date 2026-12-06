@@ -250,7 +250,7 @@ export function mountWorkspace(app: Hono, deps: (c: Context) => Deps, base: stri
     const email = normalizeEmail((await json(c)).email)
     if (!email) throw new RoomError(400, 'That does not look like an email address.')
     const code = newCode(d.randomBytes)
-    const { send } = await d.workspace().requestCode(email, await sha256Hex(`${email}:${code}`), d.now())
+    const { send } = await d.workspace().requestCode(email, await d.codeHash(email, code), d.now())
     if (send) {
       try {
         await d.mailer.send(codeEmail(email, code, d.install))
@@ -269,7 +269,7 @@ export function mountWorkspace(app: Hono, deps: (c: Context) => Deps, base: stri
     const code = readCode(b.code)
     if (!email || !code) throw new RoomError(401, 'That code did not work. Ask for a new one.')
     const token = newToken(d.randomBytes)
-    await d.workspace().verifyCode(email, await sha256Hex(`${email}:${code}`), await sha256Hex(token), deviceLabel(c.req.header('user-agent')), d.now())
+    await d.workspace().verifyCode(email, await d.codeHash(email, code), await sha256Hex(token), deviceLabel(c.req.header('user-agent')), d.now())
     setSessionCookie(c, token, base)
     c.header('cache-control', 'no-store')
     return c.json({ ok: true })

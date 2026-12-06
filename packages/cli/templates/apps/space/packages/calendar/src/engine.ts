@@ -293,7 +293,7 @@ export class CalendarEngine {
 
   /** Google's notification: one write and an alarm. `false` is "not a channel of ours", which the Worker answers with nothing to learn from. */
   async receivePush(h: PushHeaders): Promise<boolean> {
-    const accepted = this.sync.receivePush(h)
+    const accepted = await this.sync.receivePush(h)
     if (accepted) {
       // Said so that a trace of an alarm that rang can tell which kind rang it (a notification, or the end of a wait the last alarm asked for). Nothing of the notification but its state, never the channel's secret or resource.
       this.d.log?.(`calendar: a notification (${h.state ?? 'no state'}) woke the alarm`)

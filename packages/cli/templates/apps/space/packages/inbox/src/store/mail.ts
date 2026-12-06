@@ -680,6 +680,18 @@ export class MailStore extends TextsStore {
   }
 
   /**
+   * Seal the refresh token of an account that was connected before tokens were sealed: the sealed text over the token as it came. It binds only the sealed text and the row's id, so the token is never in a statement again
+   * (the read that found it is a result). A token already sealed is left alone (`NOT LIKE`), so a reconnect that landed first is never written over; the text compared is the sealed one's fixed prefix, not a token.
+   */
+  keepSealedGrant(mailboxId: string, sealed: string): void {
+    this.sql.exec(
+      `UPDATE mailbox SET refresh_token = ?2 WHERE id = ?1 AND refresh_token IS NOT NULL AND refresh_token NOT LIKE 'seal1.%'`,
+      mailboxId,
+      sealed,
+    )
+  }
+
+  /**
    * Forget one account's token and stop its work. The row stays, with its cursor, because
    * conversations point at it and because a reconnect then only has to catch up.
    */
@@ -1092,6 +1104,19 @@ export class MailStore extends TextsStore {
       this.audit(actor, held ? 'device.renew' : 'device.add', `device:${id}`, null, { label: device.label })
       return ok(device)
     })
+  }
+
+  /**
+   * Seal the two keys of a device that was added before keys were sealed: the sealed texts over the keys as they came. It binds only the sealed texts and the device's id (the read that found the keys is a result), and
+   * leaves alone a device whose keys are sealed already (`NOT LIKE`), so a browser that turned notifications on again first is never written over.
+   */
+  keepSealedDeviceKeys(deviceId: string, p256dh: string, auth: string): void {
+    this.sql.exec(
+      `UPDATE device SET p256dh = ?2, auth = ?3 WHERE id = ?1 AND (p256dh NOT LIKE 'seal1.%' OR auth NOT LIKE 'seal1.%')`,
+      deviceId,
+      p256dh,
+      auth,
+    )
   }
 
   /** The owner removes a device, from this device or any other (a lost phone). Never the agent's. Audited. */

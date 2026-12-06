@@ -11,13 +11,13 @@
 import { Database } from 'bun:sqlite'
 import { Hono } from 'hono'
 import { assertWithinCloudflare } from '@space/workspace/cloudflare-limits'
-import { type AccessDeps, type Install, type SignedIn, createInstall, identify, resetJwksCache, signedIn } from '@space/workspace'
+import { type AccessDeps, type Install, type SignedIn, createCredentialVault, createInstall, identify, resetJwksCache, signedIn } from '@space/workspace'
 import declaration from '../../workspace/northfield/workspace.json'
 import { type Deps, answerError } from '../src/app'
 import { createGuestApp } from '../src/space-guests'
 import { createSpaceApp } from '../src/space-app'
 import { makeCall } from '../src/calls'
-import { isLocal } from '../src/door'
+import { isLocal, sha256Hex } from '../src/door'
 import { PhoneCore, invokePhone, phoneClient } from '../src/phone'
 import { type PhoneRuntime, mountPhoneTeammates } from '../src/phone-routes'
 import type { E911Address } from '../src/phone-model'
@@ -366,7 +366,7 @@ async function ask(
 }
 
 export async function harness(
-  opts: { devBypass?: boolean; aud?: string; teammates?: string[]; install?: Install; phonePeople?: Record<string, { emergencyNumber: 'line' | string }>; phoneCap?: number } = {},
+  opts: { devBypass?: boolean; aud?: string; teammates?: string[]; install?: Install; phonePeople?: Record<string, { emergencyNumber: 'line' | string }>; phoneCap?: number; credentialKey?: string } = {},
 ): Promise<Harness & { access: Awaited<ReturnType<typeof accessStandIn>> }> {
   const cores = new Map<string, RoomCore>()
   const writes = new Map<string, number>()
@@ -469,6 +469,8 @@ export async function harness(
       return install().owner().signIn
     },
     devMail: null,
+    // As the guest door's wiring makes it (src/wiring.ts): keyed where the Worker holds a credential key, plain SHA-256 where it does not.
+    codeHash: async (email, code) => (await createCredentialVault(opts.credentialKey).mac('guest-code', `${email}:${code}`)) ?? sha256Hex(`${email}:${code}`),
     openSocket: async (who) => {
       sockets.push(who)
       return new Response('socket', { status: 200 })

@@ -131,7 +131,7 @@ export function takeTold(): string[] {
 let InboxDO: (new (ctx: unknown, env: unknown) => Obj) | undefined
 
 /** What the object does when the runtime makes it: its constructor, and the callbacks it asked to run before a request, which are run here as workerd runs them. */
-export async function objectOver(sql: InboxSql, db: Database) {
+export async function objectOver(sql: InboxSql, db: Database, env: Record<string, unknown> = {}) {
   InboxDO ??= ((await import('../src/durable')) as unknown as { InboxDO: new (ctx: unknown, env: unknown) => Obj })
     .InboxDO
   const start = deferredStart()
@@ -153,7 +153,7 @@ export async function objectOver(sql: InboxSql, db: Database) {
       openPeople: () => [],
     }),
   }
-  const object = new InboxDO(ctx, { LIVE: live })
+  const object = new InboxDO(ctx, { LIVE: live, ...env })
   await start.started()
   return object
 }

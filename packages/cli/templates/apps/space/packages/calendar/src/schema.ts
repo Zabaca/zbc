@@ -36,8 +36,8 @@ export const CALENDAR_MIGRATIONS: readonly CalendarMigration[] = [
   // `event` is one event of one calendar as it stands (singleEvents: repeating events are already expanded by Google, so there is no repeat arithmetic here). `start_ms` and `end_ms` are what the agenda is cut on; an
   // all-day event also keeps its first day and its day after the last (`start_date`, `end_date`, as Google gives them), because the day must not move with the reader's zone. The text is untrusted and kept as text.
   //
-  // `channel` is a Google push notification channel: one per shown calendar's events (`calendar_id` set) and one per account's list of calendars (`calendar_id` null). `token` is the secret Google sends back with
-  // every notification, `resource_id` is what Google says the channel watches (both are checked), `expires_at` is when Google ends it (a channel is replaced before then), and `retire` marks one to be stopped at Google
+  // `channel` is a Google push notification channel: one per shown calendar's events (`calendar_id` set) and one per account's list of calendars (`calendar_id` null). `token` is the HASH (`h1:`, SHA-256) of the secret Google sends back with
+  // every notification (a channel made before the hash kept the secret itself and is converted by its first notification), `resource_id` is what Google says the channel watches (both are checked), `expires_at` is when Google ends it (a channel is replaced before then), and `retire` marks one to be stopped at Google
   // and forgotten (its calendar was hidden). `push_at` is the last notification.
   `
   CREATE TABLE "account" (

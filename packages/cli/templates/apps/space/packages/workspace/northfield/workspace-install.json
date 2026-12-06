@@ -34,6 +34,7 @@
     "forms": { "dataKey": "FORMS_DATA_KEY", "sealKey": "FORMS_SEAL_KEY", "sealCertChain": "FORMS_SEAL_CERT_CHAIN" },
     "calls": { "realtimeAppSecret": "MEET_REALTIME_APP_SECRET", "turnKeyToken": "MEET_TURN_KEY_TOKEN" },
     "notifications": { "vapidKey": "INBOX_VAPID_KEY" },
+    "credentials": { "key": "SPACE_CREDENTIAL_KEY" },
     "gmail": { "clientSecret": "INBOX_GOOGLE_CLIENT_SECRET" },
     "assistant": { "anthropicKey": "INBOX_ANTHROPIC_API_KEY" },
     "hostedMailboxes": {
