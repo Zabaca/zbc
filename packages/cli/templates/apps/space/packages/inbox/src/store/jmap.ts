@@ -217,7 +217,7 @@ export class JmapStore extends MailStore {
 
   /** A push arrived for this mailbox: remember when, and that changes are owed. Not for a mailbox the server refused. */
   recordJmapPush(id: string): void {
-    this.sql.exec(
+    this.stamp(
       `UPDATE mailbox SET last_push_at = ?2, push_seq = push_seq + 1 WHERE id = ?1 AND kind = 'jmap' AND grant_lapsed_at IS NULL`,
       id,
       this.now(),
@@ -235,7 +235,13 @@ export class JmapStore extends MailStore {
 
   /** A successful step. `syncedSeq` is recorded only when the sync COMPLETED, so a budget-limited run leaves the rest owed. */
   recordJmapSuccess(id: string, syncedSeq: number | null): void {
-    this.sql.exec(
+    // As a Gmail sync (`recordSyncSuccess`): a sync with nothing to mend only stamps.
+    const mends =
+      this.sql.exec(`SELECT 1 FROM mailbox WHERE id = ?1 AND (retry_count > 0 OR last_error IS NOT NULL)`, id).toArray()
+        .length > 0
+    const write = (query: string, ...bindings: unknown[]) =>
+      mends ? void this.sql.exec(query, ...bindings) : this.stamp(query, ...bindings)
+    write(
       `UPDATE mailbox SET last_sync_at = ?2, retry_count = 0, last_error = NULL, last_error_at = NULL,
               synced_seq = CASE WHEN ?3 IS NULL THEN synced_seq ELSE max(synced_seq, ?3) END
         WHERE id = ?1`,
@@ -362,7 +368,7 @@ export class JmapStore extends MailStore {
       const counts = this.ingest(input.mailboxId, input.messages, fresh)
       const labelsChanged = this.applyServerState(input)
       if (input.cursor !== null)
-        this.sql.exec(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, input.mailboxId, JSON.stringify(input.cursor))
+        this.stamp(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, input.mailboxId, JSON.stringify(input.cursor))
       return { stored: counts.stored, owed: input.notify ? this.markOwed(fresh) : 0, labelsChanged }
     })
   }

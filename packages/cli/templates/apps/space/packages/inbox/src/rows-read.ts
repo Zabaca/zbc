@@ -70,6 +70,23 @@ export class RowsRead {
   addWritten(rows: number): void {
     this.wrote += rows
   }
+
+  private stamped = 0
+
+  /** Where the rows written, and those of them that no page shows, stand now. */
+  markShown(): { written: number; stamped: number } {
+    return { written: this.wrote, stamped: this.stamped }
+  }
+
+  /** Rows a write stored that no page shows (a stamp of when a push came, a sync's place: `Inbox.stamp`). They are written rows still, and are left out of what `shownSince` says. */
+  addStamped(rows: number): void {
+    this.stamped += rows
+  }
+
+  /** The rows written since `markShown` that a page shows: those written less the stamps. Calls that overlap see each other's, as `writtenSince` does, so it can say yes for a call that stored nothing and never no for one that did. */
+  shownSince(mark: { written: number; stamped: number }): number {
+    return this.wrote - mark.written - (this.stamped - mark.stamped)
+  }
 }
 
 /** The SQL as it is, with every cursor's rows read added to `rows` as they are read. */

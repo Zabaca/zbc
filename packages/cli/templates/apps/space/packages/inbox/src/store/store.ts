@@ -164,6 +164,11 @@ export interface InboxPorts {
    * The triggers keep marking whichever it is, so flipping it either way loses nothing.
    */
   readsSummary?: boolean
+  /**
+   * Told how many rows a write that NO PAGE SHOWS stored (`Inbox.stamp`): a stamp of when a push came, a sync's place. The object tells the open pages only when a call or an alarm stored something besides these,
+   * so a push that brought nothing new is not a reason for every page to read the menu, the list and the open conversation again. Left out: nothing is quiet.
+   */
+  quiet?: (rows: number) => void
   /** The company's time zone (the declaration's `company.timeZone`), which the one line a calendar email without words is listed under says its time on (`summaryLine`). Left out: UTC. */
   zone?: string
 }
@@ -704,6 +709,15 @@ export class Inbox {
 
   protected now(): string {
     return this.ports.now().toISOString()
+  }
+
+  /**
+   * A write that no page shows: when a push last came, how far a sync has read. Its rows are told to the port (`InboxPorts.quiet`), so the object does not tell the open pages that mail moved for them alone. Only
+   * for a statement that changes nothing a screen draws (a mailbox's own stamps and cursors, never a state, an error or a count the menu shows); a write that is not sure is a plain `sql.exec`.
+   */
+  protected stamp(query: string, ...bindings: unknown[]): void {
+    const wrote = Number(this.sql.exec(query, ...bindings).rowsWritten ?? 0)
+    this.ports.quiet?.(wrote)
   }
 
   /** Writes one audit entry and answers its id (a merge names its entry, which is what its undo reads back). */

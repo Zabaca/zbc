@@ -191,6 +191,7 @@ export class InboxDO extends DurableObject<Env> {
       content: bundledContent,
       mailboxPeople: mailboxPeopleOf(bundledInstall),
       zone: bundledInstall.company.timeZone,
+      quiet: (rows) => this.rowsRead.addStamped(rows),
     })
     // The VAPID key, checked once here. Unset or not a whole P-256 key, it is null and notifications fail closed: every
     // route says they are not set up, and nothing is sent. In `vite dev` the key is the dev one from .dev.vars, and the
@@ -589,6 +590,7 @@ export class InboxDO extends DurableObject<Env> {
   ): Promise<unknown> {
     const readBefore = this.rowsRead.markOwn()
     const wroteBefore = this.rowsRead.markWritten()
+    const shownBefore = this.rowsRead.markShown()
     // Once a restore is armed nothing may write: the store is about to be replaced, so the object restarts instead (src/restore.ts).
     // First, and before the method is looked up, so a method added later is covered.
     this.restores.restartIfArmed()
@@ -659,10 +661,12 @@ export class InboxDO extends DurableObject<Env> {
       // tell nobody (every page that is told reads the menu, the list and the open conversation again). Never before the store has the change (src/live.ts). Calls that overlap each see the other's rows, so a call
       // may tell for rows another stored; one that stored something is never left untold.
       const wrote = this.rowsRead.writtenSince(wroteBefore) > 0
+      // What a page shows: a push that brought nothing new stamps its mailbox and nothing else, and tells nobody (`Inbox.stamp`).
+      const shown = this.rowsRead.shownSince(shownBefore) > 0
       // The kept summary of every conversation is brought up to date by the call that wrote, so a page that is told and reads again (and every read after) finds it settled and writes nothing (src/store/summary.ts). A failure
       // is logged and never fails the call: the next read settles it first, as every read does.
       if (wrote) this.settleSummary()
-      if (changesMail(method) && wrote) mailMoved(this.env)
+      if (changesMail(method) && shown) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
       logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
@@ -796,7 +800,7 @@ export class InboxDO extends DurableObject<Env> {
     // told to the pages as mail that moved (a build changes no answer).
     this.stepSummary()
     const readBefore = this.rowsRead.markOwn()
-    const wroteBefore = this.rowsRead.markWritten()
+    const shownBefore = this.rowsRead.markShown()
     try {
       await this.arrivals.runOwed()
     } catch (error) {
@@ -839,7 +843,7 @@ export class InboxDO extends DurableObject<Env> {
       await this.scheduled.runDue()
     } finally {
       // The alarm is where a push's sync and a Cloudflare filing retry store mail (and where a failed account's state is written): the pages read again, if it stored anything (an alarm that found nothing owed tells nobody).
-      if (this.rowsRead.writtenSince(wroteBefore) > 0) mailMoved(this.env)
+      if (this.rowsRead.shownSince(shownBefore) > 0) mailMoved(this.env)
       // A send held for a time that was made now is owed to a bridge, which is nudged to take it (the alarm is re-set just below, so only the nudge is done here).
       for (const machine of this.inbox.takeBridgesOwed()) nudgeLive(liveOf(this.env), machine)
       // The alarm that fired is spent: whatever either side still wants (a retry that is not yet due) is set again.

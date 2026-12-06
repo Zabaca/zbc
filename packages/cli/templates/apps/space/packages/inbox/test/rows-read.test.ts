@@ -281,3 +281,16 @@ describe('a call or an alarm that waits is named for its own rows, not for the c
     expect(rows.ownSince(call)).toBe(0)
   })
 })
+
+describe('the rows written that a page shows are the rows written less the stamps', () => {
+  test('a stamp is written and not shown, and a call that wrote only stamps shows nothing', () => {
+    const rows = new RowsRead()
+    const mark = rows.markShown()
+    rows.addWritten(2)
+    rows.addStamped(2)
+    expect(rows.shownSince(mark)).toBe(0)
+    rows.addWritten(3)
+    expect(rows.shownSince(mark)).toBe(3)
+    expect(rows.writtenSince(0)).toBe(5)
+  })
+})

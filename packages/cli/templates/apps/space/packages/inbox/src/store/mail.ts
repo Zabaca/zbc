@@ -718,7 +718,7 @@ export class MailStore extends TextsStore {
 
   /** A push arrived for this account: remember when, and that changes are owed. */
   recordPush(mailboxId: string): void {
-    this.sql.exec(
+    this.stamp(
       `UPDATE mailbox SET last_push_at = ?2, push_seq = push_seq + 1
         WHERE id = ?1 AND ${workingGrantSql()}`,
       mailboxId,
@@ -746,7 +746,14 @@ export class MailStore extends TextsStore {
    * leaves the rest owed.
    */
   recordSyncSuccess(mailboxId: string, syncedSeq: number | null, keepError = false): void {
-    this.sql.exec(
+    // A sync that finds nothing amiss only stamps when it ran; one that clears an error or a count of retries changes what Settings shows.
+    const mends =
+      this.sql
+        .exec(`SELECT 1 FROM mailbox WHERE id = ?1 AND (retry_count > 0 OR last_error IS NOT NULL)`, mailboxId)
+        .toArray().length > 0
+    const write = (query: string, ...bindings: unknown[]) =>
+      mends ? void this.sql.exec(query, ...bindings) : this.stamp(query, ...bindings)
+    write(
       `UPDATE mailbox SET last_sync_at = ?2, retry_count = 0,
               last_error = CASE WHEN ?4 = 1 THEN last_error ELSE NULL END,
               last_error_at = CASE WHEN ?4 = 1 THEN last_error_at ELSE NULL END,
@@ -886,7 +893,7 @@ export class MailStore extends TextsStore {
       let labelsChanged = 0
       for (const delta of input.deltas) labelsChanged += this.applyDelta(input.mailboxId, delta)
       if (input.cursor !== null) {
-        this.sql.exec(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, input.mailboxId, input.cursor)
+        this.stamp(`UPDATE mailbox SET history_id = ?2 WHERE id = ?1`, input.mailboxId, input.cursor)
       }
       const owed = input.notify ? this.markOwed(fresh) : 0
       return { counts, labelsChanged, owed }
