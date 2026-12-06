@@ -132,6 +132,7 @@ import {
   READS_THE_SUMMARY,
   type SummaryCheck,
   SummaryKeeper,
+  type SummaryState,
 } from './summary'
 
 /** A contact's profile (migration 12): what is known of the person beyond their addresses, and the revision a write must name. */
@@ -2029,6 +2030,20 @@ export class Inbox {
   /** Bring the kept summary up to date with the writes made so far (the call that wrote does this, so the reads after it find nothing to settle). */
   settleSummary(): void {
     this.settled()
+  }
+
+  /** What the kept summary is doing (`SummaryState`): what the reads use and why, a build's place, the marks owed, the triggers, the clock and the last daily check. A read; it writes nothing. */
+  summaryState(): SummaryState {
+    return this.keeperOf().state(
+      this.readsSummary(),
+      this.ports.readsSummary ?? READS_THE_SUMMARY,
+      this.checking !== null,
+    )
+  }
+
+  /** Keep the result of the daily check that has just ended, for `summaryState`. */
+  noteSummaryCheck(found: SummaryCheck & { facts: number; menu: number }): void {
+    this.keeperOf().noteCheck(found, this.now())
   }
 
   /** Whether the summary is being built, so that reads answer from the messages meanwhile (`SummaryKeeper.backfill`). */

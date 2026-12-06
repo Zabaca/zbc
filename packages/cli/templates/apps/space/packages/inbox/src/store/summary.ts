@@ -199,6 +199,56 @@ export interface Part {
 }
 
 /** What `check` found. All zero when the invariant holds. */
+/** The triggers migrations 24 and 25 make for the summary and the counts it keeps, by name: `summaryState` reports any that is missing, and a test holds the list to what a store at the head version has. */
+export const SUMMARY_TRIGGERS = [
+  'message_summary_insert',
+  'message_summary_delete',
+  'message_summary_update',
+  'conversation_summary_insert',
+  'conversation_summary_delete',
+  'conversation_summary_update',
+  'participant_summary_insert',
+  'participant_summary_delete',
+  'identity_summary_insert',
+  'identity_summary_update',
+  'identity_summary_delete',
+  'contact_summary_update',
+  'telegram_person_summary_insert',
+  'telegram_person_summary_update',
+  'message_hold_insert',
+  'message_hold_delete',
+  'message_hold_update',
+  'conversation_hold_insert',
+  'conversation_hold_delete',
+  'conversation_hold_update',
+  'contact_count_insert',
+  'contact_count_delete',
+  'mailbox_state_insert',
+  'mailbox_state_update',
+  'mailbox_state_delete',
+] as const
+
+/** What `SummaryKeeper.state` says of the kept summary on a real store: read, never written, so an apply can be verified from outside. */
+export interface SummaryState {
+  /** What the lists, counts and menu read: the kept summary, or the messages (the way back, or a build under way). */
+  reads: 'summary' | 'messages'
+  /** Why they read the messages, when they do. */
+  because: 'building' | 'switched off' | null
+  /** The build, when one is under way: its level (everything, or stage two alone), the id it has reached and whether the counts of what each mailbox holds are set. */
+  building: { level: 'all' | 'people'; after: string; holds: boolean } | null
+  /** The rules the placement was made under, and how many addresses it ranks inside. */
+  rules: string | null
+  inside: number
+  /** Conversations marked and not yet settled (a quiet store holds none). */
+  marked: { conversations: number; people: number }
+  /** The change number the next change takes. */
+  clock: number
+  /** The triggers that keep the summary: how many a store has of the ones expected, and the names of any missing. */
+  triggers: { expected: number; found: number; missing: string[] }
+  /** The daily check: whether one is running, and the result of the last one that ended (counts only, as the log has it). */
+  check: { running: boolean; last: (SummaryCheck & { facts: number; menu: number; at: string }) | null }
+}
+
 export interface SummaryCheck {
   /** Conversations compared. */
   checked: number
@@ -672,6 +722,36 @@ export class SummaryKeeper {
   // time, in id order, with the cursor kept (`summary_meta` `backfill`). The migration itself marks nothing and reads nothing. While a build is under way the lists, the counts and the menu answer the old way, from the messages
   // (`LeadStore.readsSummary`), so no screen is ever shown a conversation that has no summary yet or a stale one; a write meanwhile is marked by its triggers and settled as ever. A step is idempotent: a conversation made
   // twice is written once.
+
+  /** What the kept summary is doing, for a person to read on a real store (`SummaryState`). Reads a few rows and writes none. */
+  state(reads: boolean, switchedOn: boolean, running: boolean): SummaryState {
+    const count = (table: string) => Number(this.sql.exec(`SELECT count(*) AS n FROM ${table}`).one().n)
+    const have = new Set(
+      this.sql
+        .exec(`SELECT name FROM sqlite_master WHERE type = 'trigger'`)
+        .toArray()
+        .map((r) => text(r.name)),
+    )
+    const missing = SUMMARY_TRIGGERS.filter((t) => !have.has(t))
+    const last = this.meta('last_check')
+    const clock = this.sql.exec(`SELECT n FROM summary_clock WHERE id = 'n'`).toArray()[0]
+    return {
+      reads: reads ? 'summary' : 'messages',
+      because: reads ? null : switchedOn ? 'building' : 'switched off',
+      building: this.build(),
+      rules: this.meta('rules'),
+      inside: jsonArray<string>(this.meta('inside') ?? '[]').length,
+      marked: { conversations: count('summary_dirty'), people: count('summary_people_dirty') },
+      clock: clock === undefined ? 0 : Number(clock.n),
+      triggers: { expected: SUMMARY_TRIGGERS.length, found: SUMMARY_TRIGGERS.length - missing.length, missing },
+      check: { running, last: last === null ? null : JSON.parse(last) },
+    }
+  }
+
+  /** Keep the result of a daily check that has ended, with when, for `state`. */
+  noteCheck(found: SummaryCheck & { facts: number; menu: number }, at: string): void {
+    this.meta('last_check', JSON.stringify({ ...found, at }))
+  }
 
   /** Whether the summary of some conversation is yet to be made (a build is under way). */
   building(): boolean {

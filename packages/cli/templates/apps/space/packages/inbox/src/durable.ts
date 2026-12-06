@@ -536,6 +536,7 @@ export class InboxDO extends DurableObject<Env> {
         const found = this.inbox.stepSummaryCheck(500)
         if (found !== null) {
           console.log(`inbox: summary check ${JSON.stringify(found)}`)
+          this.inbox.noteSummaryCheck(found)
           // What the check put right changes what a page shows: told once, at the end of the run (a sound store writes nothing and tells nobody). A build tells nobody: what a page reads does not change when it ends.
           if (found.missing + found.stale + found.extra + found.totals + found.holds > 0) mailMoved(this.env)
         }

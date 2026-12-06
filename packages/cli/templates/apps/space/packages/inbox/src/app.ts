@@ -195,6 +195,7 @@ export const STORE_METHODS = [
   'listConversations',
   'listQueueFacts',
   'changedSince',
+  'summaryState',
   'bulkReport',
   'searchConversations',
   'getConversation',
@@ -1311,6 +1312,12 @@ export function createApp(deps: Deps) {
    * records of restores. A read, open to the agent so Claude can capture a bookmark before a risky deploy, and it changes nothing.
    */
   app.get('/api/restore', async (c) => answer(c, await store(c).call('restoreBookmarks', c.req.query('time') ?? null)))
+
+  /**
+   * What the kept summary is doing, to verify an apply on a real store (ADR 0001 decision 46): whether the lists, counts and menu read the summary or the messages and why, a build's place, the conversations marked
+   * and not yet settled, the triggers that keep it (and any missing), the change clock and the last daily check's counts. Numbers and names only, no mail. A read; it writes nothing and tells no page.
+   */
+  app.get('/api/summary', async (c) => c.json(await store(c).call('summaryState')))
 
   // ─── Gmail ───────────────────────────────────────────────────────────
 

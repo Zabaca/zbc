@@ -94,6 +94,8 @@ export const UNFOLLOWED_CALLS = [
   'listConversations',
   // what changed since a number (a watcher's read): it settles the summary a call that wrote has already settled, and tells nobody
   'changedSince',
+  // what the kept summary is doing, for a person to read on a real store: numbers and names, a read
+  'summaryState',
   'listQueueFacts',
   'bulkReport',
   'searchConversations',
