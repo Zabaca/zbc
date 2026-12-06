@@ -252,3 +252,32 @@ describe('the object names what is heavy', () => {
     expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('inbox: table counts'))).toEqual([])
   })
 })
+
+describe('a call or an alarm that waits is named for its own rows, not for the calls that ran in its wait', () => {
+  test('the rows claimed by calls that returned at once are taken out of what a waiting alarm read', () => {
+    const rows = new RowsRead()
+    const alarm = rows.markOwn()
+    rows.add(285) // the alarm's own reads, before it waits
+    // While it waits on the network two reads run, each taken the moment its method returns and claimed.
+    for (const read of [17_484, 8_141]) {
+      const call = rows.markOwn()
+      rows.add(read)
+      rows.claim(rows.ownSince(call))
+    }
+    rows.add(10) // and its own again after the wait
+    expect(rows.since(0)).toBe(285 + 17_484 + 8_141 + 10)
+    expect(rows.ownSince(alarm)).toBe(295)
+  })
+
+  test('a call that returned at once is named for exactly its own rows, and claims them once', () => {
+    const rows = new RowsRead()
+    rows.add(1_000)
+    const call = rows.markOwn()
+    rows.add(40)
+    const own = rows.ownSince(call)
+    rows.claim(own)
+    expect(own).toBe(40)
+    // A later reading of the same window finds them claimed.
+    expect(rows.ownSince(call)).toBe(0)
+  })
+})

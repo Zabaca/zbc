@@ -11,8 +11,9 @@ import type { InboxSql, SqlCursor } from './store/schema'
  * or a status that did not change writes none. A statement that changed nothing (an UPDATE whose WHERE found nothing, an INSERT that was ignored) says so in its own count, so it is not a write.
  *
  * The total is the object's, not a call's. A call whose method returns at once (every store read) is counted for its own rows, taken the moment the method returns, so calls started together (the menu's nine in one
- * `Promise.all`) are each named for what they read. A call whose method returns a promise is counted to its end, and calls that overlap there (one waiting on the network while another runs) each see the rows the
- * other read in between, so a line can name a cheap call that ran beside an expensive one. An alarm is counted to its end.
+ * `Promise.all`) are each named for what they read, and CLAIMS them (`claim`). A call whose method returns a promise, and an alarm, are counted to their end less the rows claimed in between (`ownSince`): what
+ * they read, and not what the calls that ran beside them while they waited on the network read. (Before, an alarm that read 285 rows was named for 25,910, the two reads that ran in its wait.) What an async call's
+ * own awaits let another ASYNC call read in between is still counted to both.
  */
 
 /** A call or an alarm that reads more rows than this is named in the logs. */
@@ -34,6 +35,26 @@ export class RowsRead {
 
   add(rows: number): void {
     this.total += rows
+  }
+
+  private claimed = 0
+
+  /**
+   * Where the total and the rows already claimed stand now: what `ownSince` takes the rows of a call that waits (an alarm, a call whose method awaits) from. The total is the object's; a call or an alarm that
+   * waits on the network has other calls run in between, and their rows would be counted as its own (an alarm that read 285 rows was logged as reading 25,910, the two reads that ran beside it).
+   */
+  markOwn(): { read: number; claimed: number } {
+    return { read: this.total, claimed: this.claimed }
+  }
+
+  /** A call whose method returned at once names the rows it read as its own, in the same turn it read them: nothing else runs between, so they are exactly its. */
+  claim(rows: number): void {
+    this.claimed += rows
+  }
+
+  /** The rows read since `markOwn`, less those that calls which returned at once claimed in between: what this call or alarm read, and not what ran beside it while it waited. */
+  ownSince(mark: { read: number; claimed: number }): number {
+    return this.total - mark.read - (this.claimed - mark.claimed)
   }
 
   /** Where the total of rows written stands now. */

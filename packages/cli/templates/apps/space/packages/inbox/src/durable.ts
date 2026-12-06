@@ -368,6 +368,26 @@ export class InboxDO extends DurableObject<Env> {
    */
   private readonly wanted: { gmail: number | null; jmap: number | null } = { gmail: null, jmap: null }
 
+  /**
+   * A time the last alarm run could not finish (`ranFrom` says it was due then and is still here), and the minute it is put off to. Remembered, because the wish is worked out again from the tables each time the alarm
+   * is set and read again when it fires: a due time that is still in the table (a send that cannot be made, a timer that cannot be spent) would otherwise be put off by the alarm that ran it and due again at once for the
+   * next, and every turn of a summary build or check, which asks for the alarm a moment later, would be a whole alarm.
+   */
+  private readonly putOff = { scheduled: { ran: 0, until: 0 }, bridges: { ran: 0, until: 0 } }
+
+  /** `due` as the alarm is asked for it: itself, or, when the last run could not finish it, the minute it was put off to. */
+  private retried(which: keyof typeof this.putOff, due: number | null, ranFrom?: number): number | null {
+    if (due === null) return null
+    const held = this.putOff[which]
+    if (ranFrom !== undefined && due <= ranFrom) {
+      held.ran = ranFrom
+      held.until = Date.now() + SCHEDULE_RETRY_MS
+      return held.until
+    }
+    // Due no later than the run that could not finish it, and the minute not over: still put off. One that came due after that run, or after the minute, is asked for at its own time.
+    return due <= held.ran && Date.now() < held.until ? held.until : due
+  }
+
   /** Every time the alarm is wanted for something other than the summary (the mail sides, the sends held for a time, the bridges' timers); `ranFrom` as in `armAlarm`. */
   private wishes(ranFrom?: number): number[] {
     const owed = this.inbox.nextOwedAt()
@@ -375,20 +395,13 @@ export class InboxDO extends DurableObject<Env> {
     // is still here (the run could not make it, a store error before it was spent) is asked for again in a minute and not at once: a send that cannot be made must not make the alarm spin. One that came due while the alarm
     // was busy was not read by it, and is asked for at its own time, which has passed, so it runs at once. (A time missed by more than an hour is held, not sent, so none waits for ever.)
     const next = this.inbox.nextScheduledSendAt()
-    const due = next === null ? null : Date.parse(next)
-    const scheduled =
-      due === null ? null : ranFrom !== undefined && due <= ranFrom ? Date.now() + SCHEDULE_RETRY_MS : due
+    const scheduled = this.retried('scheduled', next === null ? null : Date.parse(next), ranFrom)
     // A scheduled send owed to a bridge is looked at every half minute while there is one, to tell the person if the bridge sends it back.
     const watching = this.inbox.sendWatches().length > 0 ? Date.now() + SEND_WATCH_EVERY_MS : null
     // The bridges' timers (a send never offered, a file owed for a week, a read mark owed for two minutes) wait for no ask: they are run by this alarm, at their time. One that was already due when the alarm ran and is
     // still there (a run that could not finish it) is asked for again in a minute and not at once, as a schedule is, so it cannot make the alarm spin.
     const bridgeDue = this.inbox.nextBridgeTimerAt()
-    const bridges =
-      bridgeDue === null
-        ? null
-        : ranFrom !== undefined && bridgeDue <= ranFrom
-          ? Date.now() + SCHEDULE_RETRY_MS
-          : bridgeDue
+    const bridges = this.retried('bridges', bridgeDue, ranFrom)
     return [
       this.wanted.gmail,
       this.wanted.jmap,
@@ -573,7 +586,7 @@ export class InboxDO extends DurableObject<Env> {
       | SpaceReadMethod,
     args: unknown[],
   ): Promise<unknown> {
-    const readBefore = this.rowsRead.mark()
+    const readBefore = this.rowsRead.markOwn()
     const wroteBefore = this.rowsRead.markWritten()
     // Once a restore is armed nothing may write: the store is about to be replaced, so the object restarts instead (src/restore.ts).
     // First, and before the method is looked up, so a method added later is covered.
@@ -603,7 +616,10 @@ export class InboxDO extends DurableObject<Env> {
         target,
         args,
       )
-      if (!(done instanceof Promise)) own = this.rowsRead.since(readBefore)
+      if (!(done instanceof Promise)) {
+        own = this.rowsRead.ownSince(readBefore)
+        this.rowsRead.claim(own)
+      }
       const out = await done
       // A live Telegram push may have marked messages owed (src/store/telegram.ts): hand them on as a Cloudflare arrival's are, after the push is stored. NOT awaited: a slow push service must not
       // hold the bridge's reply until it times out and sends the batch again. The object stays up for the delivery (`waitUntil`), a failure is logged and never touches the push, and an owed mark
@@ -648,7 +664,7 @@ export class InboxDO extends DurableObject<Env> {
       if (changesMail(method) && wrote) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)
-      logIfHeavy(`call ${method}`, own ?? this.rowsRead.since(readBefore))
+      logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
       if (method === 'runDaily') {
         this.logTableCounts()
         // The daily check of the kept summary is run in the alarm's turns, a bounded step at a time (`stepSummary`).
@@ -778,7 +794,7 @@ export class InboxDO extends DurableObject<Env> {
     // A turn of the summary's build or daily check, first and bounded: the mail below is not made to wait for more than `SUMMARY_TURN_MS` of it. Before the marks of what this alarm writes, so a build's rows are not
     // told to the pages as mail that moved (a build changes no answer).
     this.stepSummary()
-    const readBefore = this.rowsRead.mark()
+    const readBefore = this.rowsRead.markOwn()
     const wroteBefore = this.rowsRead.markWritten()
     try {
       await this.arrivals.runOwed()
@@ -829,7 +845,7 @@ export class InboxDO extends DurableObject<Env> {
       try {
         await this.armAlarm(ranFrom)
       } finally {
-        logIfHeavy('alarm', this.rowsRead.since(readBefore))
+        logIfHeavy('alarm', this.rowsRead.ownSince(readBefore))
       }
     }
     if (gmailFailed) throw gmailFailure
