@@ -716,8 +716,9 @@ export class InboxDO extends DurableObject<Env> {
       // What a page shows: a push that brought nothing new stamps its mailbox and nothing else, and tells nobody (`Inbox.stamp`).
       const shown = this.rowsRead.shownSince(shownBefore) > 0
       // The kept summary of every conversation is brought up to date by the call that wrote, so a page that is told and reads again (and every read after) finds it settled and writes nothing (src/store/summary.ts). A failure
-      // is logged and never fails the call: the next read settles it first, as every read does.
-      if (wrote) this.settleSummary()
+      // is logged and never fails the call: the next read settles it first, as every read does. A call that wrote only stamps (a bridge's check-in, a push that brought nothing: `Inbox.stamp`) tells no page, so no page is
+      // about to read the summary and it is not settled here: the two statements of looking for a mark cost every quiet ask of a bridge, and the next read settles whatever a stamp marked, as every read does.
+      if (wrote && shown) this.settleSummary()
       if (changesMail(method) && shown) mailMoved(this.env)
       // A bridge this call wrote work for is nudged, after the work is stored (the output gate holds the frame until it is).
       await this.bridgesWrittenFor(method)

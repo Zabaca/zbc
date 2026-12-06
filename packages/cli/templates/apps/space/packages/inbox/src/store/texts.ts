@@ -72,6 +72,7 @@ import {
 } from '../types'
 import { prefixRange } from './prefix-range'
 import { jsonArray, text, textOrNull } from './rows'
+import { probeSettings, type SettingLook, type SettingProbe } from './setting-probe'
 import { fail, ok, PENDING, type Result } from './store'
 import {
   BRIDGE_FILES_LOOKED_AT_MS,
@@ -82,6 +83,13 @@ import {
   SEND_FAILED_PREFIX,
   TelegramStore,
 } from './telegram'
+
+/** The names of the looks a texts work request takes at the settings in one statement (`probeSettings`); the Telegram side's are the base class's (`unofferedSendLooks`). */
+const TEXTS_SENDS = 'texts-sends'
+const TEXTS_FILES = 'texts-files'
+const TEXTS_READS = 'texts-reads'
+const TEXTS_FILLS = 'texts-fills'
+const TEXTS_LEFT_OUT = 'texts-left-out'
 
 /** The texts mailbox's pill. */
 export const TEXTS_MAILBOX_NAME = 'Texts'
@@ -921,16 +929,30 @@ export class TextsStore extends TelegramStore {
       if (!mailbox.ok) return mailbox
       const mailboxId = text(mailbox.value.id)
       const now = this.ports.now()
-      this.sql.exec(
+      // A stamp: it is the bridge's own heartbeat, once a minute, and no page shows it (the call is not one that tells the pages, src/live.ts).
+      this.stamp(
         `UPDATE mailbox SET checked_in_at = ?2 WHERE id = ?1 AND (checked_in_at IS NULL OR checked_in_at <= ?3)`,
         mailboxId,
         now.toISOString(),
         new Date(now.getTime() - CHECK_IN_EVERY_MS).toISOString(),
       )
+      const takesMedia = request.media === true
+      const asked = `texts:${mailboxId}`
+      // What there is to look at, in one statement (src/store/setting-probe.ts): a family with no row in it is not read again, and the chats left out (the list the answer is made of) come with it. Nothing in this request
+      // writes a row into a family it found empty, adds a chat, or changes the list, so what it found is as true at the end of the request as at the start.
+      const looked = probeSettings(this.sql, [
+        // The sends owed, Telegram's and the texts side's (`TEXTS_SENDS` is the second look of this list): those to expire, and those to offer.
+        ...this.unofferedSendLooks(),
+        { name: TEXTS_FILES, look: 'any', prefix: TEXTS_MEDIA_OWED_PREFIX },
+        { name: TEXTS_READS, look: 'any', prefix: TEXTS_READ_OWED_PREFIX },
+        { name: TEXTS_FILLS, look: 'any', prefix: FILL_PREFIX },
+        { name: TEXTS_LEFT_OUT, look: 'rows', prefix: LEFT_OUT_PREFIX },
+        ...(takesMedia ? this.looksForReadAgain(asked) : []),
+      ])
       // A send the bridge was not asked for in its five minutes is not offered now, whenever it came back.
-      this.expireUnofferedSends()
-      this.expireOwedTextsMedia(now)
-      const reads = this.owedTextsReads(mailboxId, now)
+      this.expireUnofferedSendsFound(looked)
+      if (looked.holds(TEXTS_FILES)) this.expireOwedTextsMedia(now)
+      const reads = looked.holds(TEXTS_READS) ? this.owedTextsReads(mailboxId, now) : []
       let newest: TextsWork['newest']
       if (request.newest) {
         newest = {}
@@ -949,12 +971,16 @@ export class TextsStore extends TelegramStore {
         }
       }
       // A read the phone refused is offered again after a pause, and given up after a few tries (the card says so).
-      const owed: TextsOwed[] = this.sql
-        .exec(
-          `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
-          ...prefixRange(FILL_PREFIX),
-        )
-        .toArray()
+      const owed: TextsOwed[] = (
+        looked.holds(TEXTS_FILLS)
+          ? this.sql
+              .exec(
+                `SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2 ORDER BY updated_at, key`,
+                ...prefixRange(FILL_PREFIX),
+              )
+              .toArray()
+          : []
+      )
         .filter((r) => {
           const failed = leftOutOf(r.value)?.failed
           return (
@@ -971,13 +997,16 @@ export class TextsStore extends TelegramStore {
         }
       }
       // The texts the owner sent, each offered once and only to a bridge that says it sends (one that carries a picture, only to a bridge that says it sends pictures too).
-      if (request.sends === true) owed.push(...this.textsSendsToOffer(request.pictures === true))
+      if (request.sends === true && looked.holds(TEXTS_SENDS))
+        owed.push(...this.textsSendsToOffer(request.pictures === true))
       // The files the space wants and the chats to read again for the files of what it stored before, only to a bridge that says it copies files.
-      const takesMedia = request.media === true
-      if (takesMedia) owed.push(...this.owedTextsMedia())
-      const mediaRead = takesMedia ? this.textsChatsToReadForFiles(mailboxId) : []
+      if (takesMedia && looked.holds(TEXTS_FILES)) owed.push(...this.owedTextsMedia())
+      const mediaRead = takesMedia ? this.textsChatsToReadForFiles(mailboxId, looked) : []
       return ok({
-        leftOut: this.leftOutIds().slice(0, LIMITS.leftOut),
+        leftOut: looked
+          .rows(TEXTS_LEFT_OUT)
+          .map((r) => r.key.slice(LEFT_OUT_PREFIX.length))
+          .slice(0, LIMITS.leftOut),
         ...(newest && { newest }),
         owed,
         ...(mediaRead.length > 0 && { mediaRead }),
@@ -1135,9 +1164,9 @@ export class TextsStore extends TelegramStore {
    * The chats the bridge is asked to read again for their files (`TextsWork.mediaRead`): every chat that has a conversation and no marker yet, a few at a time, the most recently active first. A chat with nothing to give still gets
    * its marker from the bridge's push, so it is asked once. A chat that was left out has no conversation and is never asked for.
    */
-  private textsChatsToReadForFiles(mailboxId: string): string[] {
+  private textsChatsToReadForFiles(mailboxId: string, looked: SettingProbe): string[] {
     const asked = `texts:${mailboxId}`
-    if (this.nothingToReadAgain(asked)) return []
+    if (this.nothingToReadAgain(asked, looked)) return []
     const chats = this.sql
       .exec(
         `SELECT c.text_chat_id AS chat FROM conversation c
@@ -1549,6 +1578,19 @@ export class TextsStore extends TelegramStore {
    */
   protected override expireUnofferedSends(): void {
     super.expireUnofferedSends()
+    this.expireUnofferedTextSends()
+  }
+
+  protected override unofferedSendLooks(): SettingLook[] {
+    return [...super.unofferedSendLooks(), { name: TEXTS_SENDS, look: 'any', prefix: TEXTS_SEND_OWED_PREFIX }]
+  }
+
+  protected override expireUnofferedSendsFound(looked: SettingProbe): void {
+    super.expireUnofferedSendsFound(looked)
+    if (looked.holds(TEXTS_SENDS)) this.expireUnofferedTextSends()
+  }
+
+  private expireUnofferedTextSends(): void {
     const now = this.ports.now().getTime()
     for (const r of this.sql
       .exec(`SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2`, ...prefixRange(TEXTS_SEND_OWED_PREFIX))
