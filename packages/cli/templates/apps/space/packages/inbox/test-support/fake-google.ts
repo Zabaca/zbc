@@ -1,3 +1,4 @@
+import { watchCredential } from '@space/workspace/credential-guard'
 import {
   type AccessGrant,
   GMAIL_SCOPE,
@@ -354,8 +355,10 @@ export class FakeGoogle implements GoogleAuth {
     this.exchanged.push({ code, redirectUri })
     if (code === 'used-code') throw new GmailAuthError('invalid_grant: Bad Request')
     const other = this.codes.get(code)
-    if (other) return { refreshToken: other.refreshToken, scopes: [...other.scopes] }
-    return { refreshToken: this.grant.refreshToken, scopes: [...this.grant.scopes] }
+    const granted = other ?? this.grant
+    // A refresh token Google hands out is a credential a trace of the store would keep if a statement bound it: every SQLite stand-in fails a statement that does (@space/workspace/credential-guard).
+    if (granted.refreshToken !== null) watchCredential(granted.refreshToken, 'a Gmail refresh token')
+    return { refreshToken: granted.refreshToken, scopes: [...granted.scopes] }
   }
 
   async accessToken(refreshToken: string, scope: string, fresh = false): Promise<AccessGrant> {

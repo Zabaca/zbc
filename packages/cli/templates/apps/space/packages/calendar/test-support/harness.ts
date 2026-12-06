@@ -1,5 +1,6 @@
 import { type BookingCalls, type CalendarGrant, createInstall, type Install } from '@space/workspace'
 import declaration from '../../workspace/northfield/workspace.json'
+import { forgetCredentials } from '@space/workspace/credential-guard'
 import { CalendarEngine, type EngineApi } from '../src/engine'
 import { createCalendarGoogle, createCalendarWriter, createRunWriter } from '../src/google'
 import type { Database } from 'bun:sqlite'
@@ -129,6 +130,8 @@ export interface HarnessOptions {
  * object was asked to do: the pages told, the alarms asked for.
  */
 export function harness(options: HarnessOptions = {}) {
+  // Each test watches only the credentials its own fakes hand out (@space/workspace/credential-guard).
+  forgetCredentials()
   const mem = memoryDatabase()
   migrate(mem.sql)
   const google = options.google ?? new FakeGoogle({ t: T0 })

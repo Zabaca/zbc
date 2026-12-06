@@ -1,5 +1,7 @@
 import {
   type ClientsForInbox,
+  createCredentialVault,
+  type CredentialVault,
   type InboxForSpace,
   type Install,
   identify,
@@ -9,6 +11,7 @@ import {
   type SignedIn,
   signedIn,
 } from '@space/workspace'
+import { forgetCredentials } from '@space/workspace/credential-guard'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { createApp, type Deps, type Env, type ServiceIdentity, type StoreApi } from '../src/app'
 import { Assistant } from '../src/assistant/assistant'
@@ -17,7 +20,7 @@ import { type DeclaredMailbox, parseDeclared } from '../src/cloudflare/declared'
 import { type Entered, type InboundEmail, receiveEmail } from '../src/cloudflare/entrance'
 import { bindingSender } from '../src/cloudflare/send'
 import { countInbox } from '../src/counts'
-import { Mailroom } from '../src/gmail/mailroom'
+import { gmailGrantPlace, Mailroom } from '../src/gmail/mailroom'
 import { type DeclaredJmap, parseJmapDeclared } from '../src/jmap/declared'
 import { JmapRoom } from '../src/jmap/room'
 import { type MailboxContent, readMailboxContent } from '../src/mailbox-content'
@@ -169,6 +172,9 @@ export const T0 = Date.parse('2026-10-20T12:00:00.000Z')
 /** The inbox's VAPID key in tests: a real P-256 JWK with both halves, as the Worker secret holds one. */
 export const TEST_VAPID = await generateVapidKey()
 
+/** The key credentials are sealed under in tests (SPACE_CREDENTIAL_KEY): 32 bytes, base64, as the Worker secret holds one. Any other key is `harness(..., { credentialKey })`, and none at all is `null`. */
+export const TEST_CREDENTIAL_KEY = btoa('t'.repeat(32))
+
 /** What Pub/Sub POSTs: the mailbox and a history id, base64 inside a message. */
 export const pushBody = (address = 'tessa@northfield.example', historyId = '123456') => ({
   message: {
@@ -185,6 +191,8 @@ export function harness(
     googleConfigured?: boolean
     topic?: string
     vapid?: string | null
+    /** The Worker's SPACE_CREDENTIAL_KEY: `TEST_CREDENTIAL_KEY` unless a test says another, or `null` for a Worker that holds none (nothing new is kept, and what was kept as it came is used as it was). */
+    credentialKey?: string | null
     /** The declared Cloudflare mailboxes (INBOX_MAILBOXES); Ridgeway's unless a test says otherwise, `[]` for none. */
     mailboxes?: { address: string; name: string; assistant?: boolean }[]
     /** False for a Worker deployed with no raw-mail bucket, which then restores nothing. */
@@ -218,8 +226,11 @@ export function harness(
     knowledgeWithinMs?: number
   } = {},
 ) {
+  // Each test watches only the credentials its own fakes hand out (@space/workspace/credential-guard).
+  forgetCredentials()
   const { db, sql, transaction } = memoryDatabase()
   migrate(sql)
+  const vault: CredentialVault = createCredentialVault(options.credentialKey === null ? undefined : (options.credentialKey ?? TEST_CREDENTIAL_KEY))
   const install = options.install ?? bundledInstall
   const owner = inboxOwnerOf(install)
   const content = options.content ?? (options.install === undefined ? bundledContent : readMailboxContent({}, install))
@@ -254,6 +265,7 @@ export function harness(
   const pushService = new FakePushService()
   const notifications = new Notifications({
     store: inbox,
+    vault,
     push: pushService,
     key: options.vapid === null ? null : parseVapidKey(options.vapid ?? TEST_VAPID),
     now: clock,
@@ -302,6 +314,7 @@ export function harness(
   })
   const mailroom = new Mailroom({
     store: inbox,
+    vault,
     google: options.googleConfigured === false ? null : fake,
     now: clock,
     scheduleAlarm: (at) => {
@@ -764,6 +777,11 @@ export function harness(
     directory,
     knowledge,
     mailroom,
+    /** What credentials are sealed with here (the Worker's SPACE_CREDENTIAL_KEY): a test opens a stored one with it, or reads that none is held. */
+    vault,
+    /** The refresh token a Gmail account's row holds, opened (null for a disconnected one): what the row keeps is sealed text, and this is what Google was given. */
+    grantOf: async (row: { address: string; refreshToken: string | null }): Promise<string | null> =>
+      row.refreshToken === null ? null : (await vault.open(row.refreshToken, gmailGrantPlace(row.address))).value,
     /** The mailboxes on the mail server (src/jmap/room.ts), over the fake server below. */
     jmapRoom,
     jmapServer,

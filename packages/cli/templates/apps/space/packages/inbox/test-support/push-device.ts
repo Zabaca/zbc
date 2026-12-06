@@ -1,3 +1,4 @@
+import { watchCredential } from '@space/workspace/credential-guard'
 import { compactVerify, importJWK } from 'jose'
 import { base64Bytes } from '../src/gmail/parse'
 
@@ -57,6 +58,9 @@ export async function newDevice(
   ])) as CryptoKeyPair
   const publicRaw = new Uint8Array((await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer)
   const auth = crypto.getRandomValues(new Uint8Array(16))
+  // What a browser hands over when notifications are turned on is a credential a trace of the store would keep if a statement bound it: the SQLite stand-ins fail a statement that does.
+  watchCredential(b64url(auth), 'a browser push auth secret')
+  watchCredential(b64url(publicRaw), 'a browser push key')
   return {
     endpoint:
       service === 'apple' ? `https://web.push.apple.com/${token}` : `https://fcm.googleapis.com/fcm/send/${token}`,

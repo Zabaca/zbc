@@ -120,6 +120,12 @@ export interface Env extends PushEnv {
    */
   INBOX_VAPID_KEY?: string
   /**
+   * The key credentials are sealed under before they reach a SQL statement (packages/workspace/src/credential-vault.ts): 32 random bytes in base64, a Worker secret that zbc pushes from the install's secrets file and that
+   * is never stored in a database. With Workers tracing on, a statement's span keeps its bound values, so the Gmail refresh token and a browser's push keys are stored sealed. Absent or malformed, nothing new is kept
+   * (connecting a Gmail account and turning notifications on are refused, in words), a credential stored before sealing is used as it was, and the store starts as it always did.
+   */
+  SPACE_CREDENTIAL_KEY?: string
+  /**
    * The Access client id of the service token Claude's script signs in as, a
    * Worker var (an id is not a credential). An agent's assertion carries it as
    * `common_name`, and exactly this one token is admitted as the agent. The

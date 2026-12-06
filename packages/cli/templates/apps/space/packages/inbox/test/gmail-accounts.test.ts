@@ -88,7 +88,7 @@ describe('connecting several accounts', () => {
     expect((await h.connect('code-h')).ok).toBe(true)
     const id = idOf(h, 'someone@fernway.example')
     expect(await h.mailroom.disconnectMailbox(id, AGENT.common_name)).toMatchObject({ ok: false, status: 403 })
-    expect(h.inbox.mailboxRow(id)?.refreshToken).toBe('refresh-h')
+    expect(await h.grantOf(h.inbox.mailboxRow(id) as never)).toBe('refresh-h')
   })
 
   test('two accounts on one domain are told apart: the second wears its address', async () => {
@@ -203,7 +203,8 @@ describe('a grant Google no longer accepts', () => {
     const back = unwrap(await h.connect('code-ashgrove-2'))
     expect(back).toMatchObject({ id, lapsedAt: null })
     expect(h.inbox.gmailMailboxes()).toHaveLength(3)
-    expect(h.inbox.mailboxRow(id)).toMatchObject({ refreshToken: 'refresh-ashgrove-2', lapsedAt: null })
+    expect(await h.grantOf(h.inbox.mailboxRow(id) as never)).toBe('refresh-ashgrove-2')
+    expect(h.inbox.mailboxRow(id)).toMatchObject({ lapsedAt: null })
     // It is owed a catch-up from the cursor it kept (no second fill), and the message it missed arrives.
     h.google.lapsed.delete(ASHGROVE.token)
     await h.drain()

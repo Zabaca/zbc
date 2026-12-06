@@ -46,6 +46,11 @@ export interface Deps {
   mailer: Mailer
   /** https://space.northfield.example, for links in an email: a cron has no request to take it from. */
   appOrigin: string
+  /**
+   * What a sign-in code is kept as (the workspace's `codes` table): a KEYED hash where the Worker holds `SPACE_CREDENTIAL_KEY`, so a trace of the statement cannot be turned back into the six digits by trying them all, and the
+   * plain SHA-256 where it does not (as it was). A code lives ten minutes and has five tries, so a change of key between asking and entering costs one new code.
+   */
+  codeHash(email: string, code: string): Promise<string>
   /** The address the development bypass signs in as, on a localhost host only. */
   devTeammate: string
   /** Local runs only: the emails "sent", for the live check to read a code from. null in production. */

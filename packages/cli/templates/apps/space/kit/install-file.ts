@@ -82,6 +82,11 @@ export interface InstallFile {
     calls?: { realtimeAppSecret: string; turnKeyToken: string }
     /** The key every notification is signed with. */
     notifications: { vapidKey: string }
+    /**
+     * The key that seals the credentials the stores keep (the Gmail refresh token, a browser's push keys; packages/workspace/src/credential-vault.ts), pushed as the Worker secret `SPACE_CREDENTIAL_KEY`. Optional so an
+     * install file written before it still reads; without it a Worker keeps nothing sealed and refuses to connect a mailbox or turn notifications on (docs/install.md, "The credential key"). Made once, never replaced.
+     */
+    credentials?: { key: string }
     /** The OAuth client's secret half. Present exactly where `gmail` is on. */
     gmail?: { clientSecret: string }
     /** The assistant's pay-per-use model key. Present exactly where `assistant` is on. */
@@ -280,10 +285,12 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   if (new Set(applications).size !== applications.length) problems.push('access: two applications have the same name')
 
   // Secrets
-  const secretsO = section('secrets', raw.secrets, true, 'for the names of the Worker\'s secrets', ['forms', 'calls', 'notifications', 'gmail', 'assistant', 'hostedMailboxes'], problems)
+  const secretsO = section('secrets', raw.secrets, true, 'for the names of the Worker\'s secrets', ['forms', 'calls', 'notifications', 'credentials', 'gmail', 'assistant', 'hostedMailboxes'], problems)
   const group = (where: string, v: unknown, wanted: boolean, why: string, keys: readonly string[]): Obj | null => section(`secrets.${where}`, v, wanted, why, keys, problems)
   const formsO = group('forms', secretsO?.forms, true, 'for forms\' keys', ['dataKey', 'sealKey', 'sealCertChain'])
   const notifO = group('notifications', secretsO?.notifications, true, 'for the notifications key', ['vapidKey'])
+  // Optional: present or not, whatever is switched on.
+  const credentialsO = secretsO?.credentials === undefined ? null : section('secrets.credentials', secretsO.credentials, true, 'for the credential key', ['key'], problems)
   const callsS = group('calls', secretsO?.calls, on('calls'), 'where the calls switch is on', ['realtimeAppSecret', 'turnKeyToken'])
   const gmailS = group('gmail', secretsO?.gmail, on('gmail'), 'where the gmail switch is on', ['clientSecret'])
   const assistantS = group('assistant', secretsO?.assistant, on('assistant'), 'where the assistant switch is on', ['anthropicKey'])
@@ -300,6 +307,7 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   const secrets: InstallFile['secrets'] = {
     forms: formsO ? { dataKey: sopsName('secrets.forms', formsO, 'dataKey', problems), sealKey: sopsName('secrets.forms', formsO, 'sealKey', problems), sealCertChain: sopsName('secrets.forms', formsO, 'sealCertChain', problems) } : { dataKey: '', sealKey: '', sealCertChain: '' },
     notifications: { vapidKey: notifO ? sopsName('secrets.notifications', notifO, 'vapidKey', problems) : '' },
+    ...(credentialsO ? { credentials: { key: sopsName('secrets.credentials', credentialsO, 'key', problems) } } : {}),
     ...(callsS ? { calls: { realtimeAppSecret: sopsName('secrets.calls', callsS, 'realtimeAppSecret', problems), turnKeyToken: sopsName('secrets.calls', callsS, 'turnKeyToken', problems) } } : {}),
     ...(gmailS ? { gmail: { clientSecret: sopsName('secrets.gmail', gmailS, 'clientSecret', problems) } } : {}),
     ...(assistantS ? { assistant: { anthropicKey: sopsName('secrets.assistant', assistantS, 'anthropicKey', problems) } } : {}),

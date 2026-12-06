@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, nudgeLive, sendLive, tellLive } from '@space/workspace'
+import { createCredentialVault, liveOf, nudgeLive, sendLive, tellLive } from '@space/workspace'
 import {
   ARRIVAL_METHODS,
   type ArrivalMethod,
@@ -234,8 +234,13 @@ export class InboxDO extends DurableObject<Env> {
     const vapid = parseVapidKey(env.INBOX_VAPID_KEY)
     if (!vapid && (env.INBOX_VAPID_KEY ?? '').trim() !== '')
       console.error('INBOX_VAPID_KEY is set but is not a P-256 JWK')
+    // The key credentials are sealed under before they reach a statement (packages/workspace/src/credential-vault.ts), checked once here. Unset or malformed, nothing new is kept sealed: connecting a Gmail account and
+    // turning notifications on are refused in words, a credential kept before sealing is used as it was, and this object starts as it always did.
+    const vault = createCredentialVault(env.SPACE_CREDENTIAL_KEY)
+    if (vault.problem !== null) console.error(`inbox: ${vault.problem}`)
     this.notifications = new Notifications({
       store: this.inbox,
+      vault,
       push: import.meta.env.DEV ? DEV_PUSH : pushOverFetch((url, init) => fetch(url, init)),
       key: vapid,
       now: () => new Date(),
@@ -360,6 +365,7 @@ export class InboxDO extends DurableObject<Env> {
     )
     this.mailroom = new Mailroom({
       store: this.inbox,
+      vault,
       // Without both halves there is no Google to talk to, and every Gmail route
       // says so rather than failing somewhere deeper. In `vite dev` (and only there) a
       // stand-in answers instead, so opening and Close work against the seeded store.
@@ -726,6 +732,10 @@ export class InboxDO extends DurableObject<Env> {
       else if (parent) logStepIfHeavy(`call ${method}`, parent.read, own ?? this.rowsRead.ownSince(readBefore))
       else logIfHeavy(`call ${method}`, own ?? this.rowsRead.ownSince(readBefore))
       if (method === 'runDaily') {
+        // The browsers' keys kept before sealing are sealed in the day's pass (the Gmail tokens are the Mailroom's first step of it). A failure is logged and never fails the pass.
+        await this.notifications
+          .sealStoredDevices()
+          .catch((error) => console.error('inbox: could not seal the stored device keys', error))
         this.logTableCounts()
         // The daily check of the kept summary is run in the alarm's turns, a bounded step at a time (`stepSummary`).
         this.beginSummaryCheck()

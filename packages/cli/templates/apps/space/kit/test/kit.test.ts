@@ -385,6 +385,21 @@ describe('an install file that does not fit its declaration is refused, with eve
     expect(() => parseInstallFile('x', createInstall(brightwater()))).toThrow('not an object')
   })
 
+  test('the credential key is pushed as SPACE_CREDENTIAL_KEY where the install file names it, and an install file without it still reads and pushes none', () => {
+    const file = brightwaterFile()
+    const config = (f: unknown) => buildSpaceInstall<SpaceInstance>({ declaration: brightwater(), installFile: f as never, sopsNames: [], modules: SPACE_MODULES, paths: BRIGHTWATER_PATHS }).instances.space.config as { workerSecrets: { name: string; secret?: string }[] }
+    expect(config(file).workerSecrets.map((s) => s.name)).not.toContain('SPACE_CREDENTIAL_KEY')
+    const keyed = structuredClone(file) as Record<string, any>
+    keyed.secrets.credentials = { key: 'BRIGHTWATER_CREDENTIAL_KEY' }
+    expect(config(keyed).workerSecrets).toContainEqual({ name: 'SPACE_CREDENTIAL_KEY', secret: 'BRIGHTWATER_CREDENTIAL_KEY' })
+    // A sops name that is not an upper-case name, or a stray field, is refused as every other secret's is.
+    const bad = structuredClone(file) as Record<string, any>
+    bad.secrets.credentials = { key: 'lower_case', extra: 1 }
+    const said = problems(bad, brightwater())
+    expect(said).toContain('secrets.credentials.key')
+    expect(said).toContain('unknown field "extra"')
+  })
+
   test('the keys held for the mail server are the declared mailboxes’ secrets and no others', () => {
     const { declaration: d, installFile: f } = brightwaterEverything()
     const wrong = structuredClone(f) as Record<string, any>

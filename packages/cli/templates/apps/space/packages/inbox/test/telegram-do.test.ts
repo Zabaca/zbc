@@ -5,6 +5,7 @@ import { Database } from 'bun:sqlite'
 import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { generateVapidKey } from '../src/notify/webpush'
 import { deferredStart } from '../test-support/deferred-start'
+import { TEST_CREDENTIAL_KEY } from '../test-support/harness'
 import { decrypt, newDevice } from '../test-support/push-device'
 import { sqlOver } from '../test-support/sql-over-sqlite'
 import { chat, message, push } from '../test-support/telegram'
@@ -48,7 +49,7 @@ async function made() {
     waitUntil: (p: Promise<unknown>) => void background.push(p),
   }
   const live = { idFromName: (n: string) => n, get: () => ({ tell: () => {}, openPeople: () => [] }) }
-  const object = new InboxDO(ctx, { LIVE: live, INBOX_VAPID_KEY: vapid }) as Obj
+  const object = new InboxDO(ctx, { LIVE: live, INBOX_VAPID_KEY: vapid, SPACE_CREDENTIAL_KEY: TEST_CREDENTIAL_KEY }) as Obj
   await start.started()
   return { object, background }
 }

@@ -1,4 +1,5 @@
-import { onlyOwnerNotifications } from '../owner-words'
+import { CredentialError, type CredentialVault } from '@space/workspace'
+import { noCredentialKey, onlyOwnerNotifications } from '../owner-words'
 import { canSee, type MailScope } from '../queue'
 import type { HeldSend } from '../scheduled-sends'
 import type { DeviceWithKeys, MailStore, OwedNotification } from '../store/mail'
@@ -100,8 +101,17 @@ function failureText(outcome: DeliveryOutcome, status: number | null): string {
   return `The push service did not take the notification (${status}).`
 }
 
+/** What a device's two keys are sealed FOR (the associated data of each seal): the push address that names the device's row, so keys copied into another device's row do not open there. */
+export const devicePlace = (endpoint: string, key: 'p256dh' | 'auth'): string => `push-device-${key}|${endpoint}`
+
 export interface NotificationsPorts {
   store: MailStore
+  /**
+   * What a device's keys are sealed with before they reach a statement and opened with after they are read (a statement's span keeps its bound values when Workers tracing is on). The push address itself is not a
+   * credential: the push service takes a notification only with a signature from the VAPID key, which is a Worker secret and in no statement. No key: a device is not added (notifications cannot be turned on), and
+   * keys kept before sealing are used as they were.
+   */
+  vault: CredentialVault
   push: PushPort
   /** Null when the Worker has no key: then every route is 503 and nothing is sent. */
   key: VapidKey | null
@@ -109,7 +119,54 @@ export interface NotificationsPorts {
 }
 
 export class Notifications {
+  /** Keys opened in this object's life, by the device and the sealed text they were opened from (a changed row is another text, and a moved one another device, so each misses): one open for each key however many notifications go to the device. Memory only. */
+  private readonly opened = new Map<string, string>()
+
   constructor(private readonly ports: NotificationsPorts) {}
+
+  /**
+   * A device's two keys, ready to encrypt to: opened if sealed. Keys kept before sealing are used as they are and SEALED NOW (`keepSealedDeviceKeys` binds the sealed text and the device's id, never a key). Refuses, in
+   * words (`CredentialError`), keys sealed under a key this Worker does not hold.
+   */
+  private async keysOf(device: DeviceWithKeys): Promise<{ p256dh: string; auth: string }> {
+    const open = async (stored: string, key: 'p256dh' | 'auth'): Promise<{ value: string; legacy: boolean }> => {
+      // By the device too: the same sealed text in another device's row is another question, and it is not answered from here.
+      const held = this.opened.get(`${device.endpoint}\n${stored}`)
+      if (held !== undefined) return { value: held, legacy: false }
+      const found = await this.ports.vault.open(stored, devicePlace(device.endpoint, key))
+      if (!found.legacy) this.opened.set(`${device.endpoint}\n${stored}`, found.value)
+      return found
+    }
+    const [p256dh, auth] = [await open(device.p256dh, 'p256dh'), await open(device.auth, 'auth')]
+    if (p256dh.legacy || auth.legacy) await this.sealStoredDevice(device, p256dh.value, auth.value)
+    return { p256dh: p256dh.value, auth: auth.value }
+  }
+
+  /** Seal a device's keys that were kept as they came and write them back. Without a key they stay as they were (the device works); a failure is logged and the next delivery tries again. */
+  private async sealStoredDevice(device: DeviceWithKeys, p256dh: string, auth: string): Promise<void> {
+    if (!this.ports.vault.keyed) return
+    try {
+      this.ports.store.keepSealedDeviceKeys(
+        device.id,
+        await this.ports.vault.seal(p256dh, devicePlace(device.endpoint, 'p256dh')),
+        await this.ports.vault.seal(auth, devicePlace(device.endpoint, 'auth')),
+      )
+    } catch (error) {
+      console.error(`notify: could not seal the keys of device ${device.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** Seals the keys of every device that was added before keys were sealed, without waiting for a notification to go to it: a step of the daily pass. Opens nothing that is already sealed. Answers how many devices. */
+  async sealStoredDevices(): Promise<number> {
+    if (!this.ports.vault.keyed) return 0
+    let sealed = 0
+    for (const device of this.ports.store.deviceKeys()) {
+      if (this.ports.vault.isSealed(device.p256dh) && this.ports.vault.isSealed(device.auth)) continue
+      await this.sealStoredDevice(device, device.p256dh, device.auth)
+      sealed += 1
+    }
+    return sealed
+  }
 
   /** Settings' Notifications section: the public key a browser turns notifications on with, and every device. */
   notificationSettings(actor: string): Result<NotificationSettings> {
@@ -125,12 +182,23 @@ export class Notifications {
   }
 
   /** A browser turned notifications on: the device as it hands it over, checked, added or updated by its push address. */
-  addDevice(body: Record<string, unknown>, userAgent: string | null, actor: string): Result<Device> {
+  async addDevice(body: Record<string, unknown>, userAgent: string | null, actor: string): Promise<Result<Device>> {
     if (isAgent(actor)) return fail(403, onlyOwnerNotifications(this.ports.store.owner.name))
     if (!this.ports.key) return fail(503, NOTIFICATIONS_NOT_SET_UP)
     const checked = checkDevice(body)
     if (!checked.ok) return fail(422, checked.error)
-    return this.ports.store.addDevice({ ...checked.value, label: deviceLabel(userAgent) }, actor)
+    // The keys are sealed BEFORE the store is asked (a transaction is synchronous and sealing is not), so what the store binds is the sealed text.
+    if (!this.ports.vault.keyed) return fail(503, noCredentialKey('notifications cannot be turned on', this.ports.vault.problem))
+    const { endpoint, p256dh, auth } = checked.value
+    return this.ports.store.addDevice(
+      {
+        endpoint,
+        p256dh: await this.ports.vault.seal(p256dh, devicePlace(endpoint, 'p256dh')),
+        auth: await this.ports.vault.seal(auth, devicePlace(endpoint, 'auth')),
+        label: deviceLabel(userAgent),
+      },
+      actor,
+    )
   }
 
   removeDevice(id: string, actor: string): Result<{ id: string }> {
@@ -335,11 +403,14 @@ export class Notifications {
   ): Promise<{ outcome: DeliveryOutcome; status: number | null }> {
     let status: number | null = null
     let detail: string
+    // What Settings says when the keys could not be opened: the key's own sentence, not "the push service did not answer".
+    let keyProblem: string | null = null
     try {
       // Checked when the device was added; checked again here, so nothing can make the Worker call another address.
       if (!isPushEndpoint(device.endpoint)) throw new Error('not a push service')
-      const uaPublic = bytesOf(device.p256dh)
-      const authSecret = bytesOf(device.auth)
+      const keys = await this.keysOf(device)
+      const uaPublic = bytesOf(keys.p256dh)
+      const authSecret = bytesOf(keys.auth)
       if (!uaPublic || !authSecret) throw new Error('the device keys are unreadable')
       const body = await encryptPayload({
         plaintext: new TextEncoder().encode(JSON.stringify(payload)),
@@ -367,6 +438,7 @@ export class Notifications {
       detail = `status ${status}`
     } catch (error) {
       detail = error instanceof Error ? error.message : String(error)
+      if (error instanceof CredentialError) keyProblem = error.message
     }
     const outcome = outcomeOf(status)
     const log = `notify: message ${payload.messageId} to device ${device.id}: ${outcome} (${detail})`
@@ -375,7 +447,7 @@ export class Notifications {
     this.ports.store.recordDelivery(
       device.id,
       outcome,
-      outcome === 'delivered' || outcome === 'gone' ? detail : failureText(outcome, status),
+      outcome === 'delivered' || outcome === 'gone' ? detail : (keyProblem ?? failureText(outcome, status)),
     )
     return { outcome, status }
   }

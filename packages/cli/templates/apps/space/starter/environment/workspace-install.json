@@ -16,6 +16,7 @@
   },
   "secrets": {
     "forms": { "dataKey": "FORMS_DATA_KEY", "sealKey": "FORMS_SEAL_KEY", "sealCertChain": "FORMS_SEAL_CERT_CHAIN" },
-    "notifications": { "vapidKey": "INBOX_VAPID_KEY" }
+    "notifications": { "vapidKey": "INBOX_VAPID_KEY" },
+    "credentials": { "key": "SPACE_CREDENTIAL_KEY" }
   }
 }

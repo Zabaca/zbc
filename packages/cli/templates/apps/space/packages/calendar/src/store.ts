@@ -823,6 +823,11 @@ export class CalendarStore {
     })
   }
 
+  /** A channel kept from before its secret was hashed: now kept as the hash (`h1:`), never the other way round. Binds the hash and the id only. */
+  keepChannelHash(id: string, hash: string): void {
+    this.sql.exec(`UPDATE channel SET token = ?2 WHERE id = ?1 AND token NOT LIKE 'h1:%'`, id, hash)
+  }
+
   /** A channel that has been replaced is stopped at Google and then forgotten; until then it still counts as a way a notification may arrive. */
   retireChannel(id: string): void {
     this.sql.exec(`UPDATE channel SET retire = 1 WHERE id = ?1`, id)

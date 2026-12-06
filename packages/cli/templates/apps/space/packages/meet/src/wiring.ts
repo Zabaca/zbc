@@ -5,11 +5,11 @@
 
 import type { RoomDO } from './do'
 import type { WorkspaceDO } from './workspace-do'
-import type { Install, MeetObject } from '@space/workspace'
+import { type Install, type MeetObject, createCredentialVault } from '@space/workspace'
 import type { Deps, MeetPartDeps } from './app'
 import { BUNDLED_INSTALL } from './company'
 import { fakeRealtime } from './dev-realtime'
-import { LOCAL_HOSTS } from './door'
+import { LOCAL_HOSTS, sha256Hex } from './door'
 import { type Mailer, type Outgoing, bindingMailer, devMailer } from './mail'
 import { phoneClient } from './phone'
 import { type PhoneEnv, phoneRuntime } from './phone-runtime'
@@ -44,6 +44,8 @@ export interface MeetEnv extends MeetPartEnv {
   MEET_TURN_KEY_TOKEN: string
   /** Local development only: the address the bypass signs in as (default: the install owner's sign-in address). */
   DEV_TEAMMATE?: string
+  /** The install's credential key (a Worker secret, `SPACE_CREDENTIAL_KEY`): what a guest's sign-in code is hashed with. Absent, the code is hashed as it always was. */
+  SPACE_CREDENTIAL_KEY?: string
   /** Local development only: an SFU that carries no media, for checks that need none. Honoured on a localhost host alone. */
   FAKE_REALTIME?: string
 }
@@ -115,11 +117,13 @@ export function partDepsFor(env: MeetPartEnv, url: string, install: Install = BU
 export function depsFor(env: MeetEnv, url: string, install: Install = BUNDLED_INSTALL): Deps {
   const local = isLocal(url)
   const dev = local && env.ALLOW_UNAUTHENTICATED === '1'
+  const vault = createCredentialVault(env.SPACE_CREDENTIAL_KEY)
   return {
     ...partDepsFor(env, url, install),
     room: (name) => roomOf(env, name),
     ledger: () => roomOf(env, LEDGER_NAME),
     authLimit: async (key) => (await env.AUTH_LIMIT?.limit({ key }))?.success !== false,
+    codeHash: async (email, code) => (await vault.mac('guest-code', `${email}:${code}`)) ?? sha256Hex(`${email}:${code}`),
     devTeammate: (env.DEV_TEAMMATE ?? install.owner().signIn).toLowerCase(),
     devMail: dev ? DEV_MAIL : null,
     realtime:

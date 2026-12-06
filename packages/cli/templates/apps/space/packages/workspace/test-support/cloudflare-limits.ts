@@ -9,6 +9,8 @@
  *
  * WHAT IT CHECKS, AND WHAT IT CANNOT: the statements the tests run, with the values they bind. A statement built only on a path no test takes is not seen, and a LIKE whose pattern is put together in the SQL (`'%' || ?1 || '%'`) is judged by its bound word, not its pattern. Every other limit of Cloudflare's SQLite (expression depth, columns in a result) is not counted.
  */
+import { assertNoCredential } from './credential-guard'
+
 export const COMPOUND_TERMS = 5
 export const BOUND_PARAMETERS = 100
 export const STATEMENT_BYTES = 100_000
@@ -125,4 +127,6 @@ export function assertWithinCloudflare(query: string, bindings: readonly unknown
       throw new Error(
         `A LIKE pattern of ${size} bytes: Cloudflare's SQLite allows ${LIKE_PATTERN_BYTES} ("LIKE or GLOB pattern too complex"), and bun's allows far more. ${query.replace(/\s+/g, ' ').slice(0, 200)}`,
       )
+  // And the third thing a stand-in guards: that no credential a fake handed out is in the statement or bound to it (credential-guard.ts), which a trace of the real object would keep.
+  assertNoCredential(query, bindings)
 }

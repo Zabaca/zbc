@@ -113,11 +113,15 @@ export function spaceWorkerSettings(install: Install, file: InstallFile): Worker
     // nothing writes no `traces` at all (the settings are then what they were before the option existed); whether Cloudflare turns traces off for a Worker whose new settings lack `traces` is not documented, so an
     // install that turned them on says `enabled: false` to turn them off.
     //
-    // WHAT TRACES KEEP, beyond the logs' request paths (Cloudflare's list of the automatic spans' attributes, which names no way to leave one out): a statement's span carries its text and its BINDINGS, the values it was given, so the traces hold a
-    // search's words, an address and a message's text, AND THE CREDENTIALS THAT PASS THROUGH A STATEMENT AS A VALUE: the Gmail refresh token when a mailbox is connected or reconnected, the calendar's push channel token and the
-    // mail server's push token when they are made or renewed, a browser's push keys when it subscribes. A request's span carries its full URL, so a signer's link, a booking's own link, a socket's ticket and the mail server's
-    // push address (which holds its token) are kept too, and an outbound call's URL (a Gmail query, calendar ids), and the email handler's from and to. Traces are billed with the logs from one shared allowance, and on a Free
-    // plan Cloudflare stops keeping all of it, logs included, when the day's allowance is used, so a sampling rate below 1 is how an install keeps the volume down. docs/install.md says all of this to the owner.
+    // WHAT TRACES KEEP, beyond the logs' request paths (Cloudflare's list of the automatic spans' attributes, which names no way to leave one out). MEASURED, on workerd 1.20260714.1 with a streaming tail worker reading every
+    // span event of a Durable Object whose store ran the connect path: a statement's span carries its TEXT, the NUMBER of its bindings and the rows it read and wrote. A literal in the text was in the span; a bound value
+    // and a result row were not (a credential bound and read back in plaintext on purpose was not found in any event). NOT MEASURED: Cloudflare's own tracing service, whose documentation lists the bindings among a span's
+    // attributes, so the stores act as though bound values were kept: a credential is SEALED before it reaches a statement and opened after it is read (`SPACE_CREDENTIAL_KEY`, packages/workspace/src/credential-vault.ts: the
+    // Gmail refresh token, a browser's push keys), or kept only as a hash (the calendar's push channel secret, a guest's emailed code), and no statement's text ever holds one. A request's span carries its full URL, so what
+    // travels in an address is kept whatever a statement does: a signer's link, a booking's own link, a socket's ticket, the mail server's push address (which holds its token), Google's one-use code on the return
+    // from connecting Gmail, and an outbound call's URL (a Gmail query, calendar ids), and the email handler's from and to. What a store holds as content (a search's words, an address, a message's text, a call's relay
+    // credentials, which last eight hours) would be kept if bindings are. Traces are billed with the logs from one shared allowance, and on a Free plan Cloudflare stops keeping all of it, logs included, when the day's
+    // allowance is used, so a sampling rate below 1 is how an install keeps the volume down. docs/install.md says all of this to the owner.
     observability: {
       enabled: true,
       head_sampling_rate: 1,
