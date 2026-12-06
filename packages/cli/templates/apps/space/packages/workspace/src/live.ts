@@ -23,10 +23,17 @@ export const LIVE_NAME = 'live'
 export const LIVE_SOCKET_PATH = '/api/live'
 
 /**
- * The machines that hold a socket on the live object beside the pages (the space's ADR 0019, amended): each bridge opens ONE, on its own door, and is nudged on it when the inbox has stored work the bridge is owed.
+ * The two bridges: each opens ONE socket on its own door and is nudged on it when the inbox has stored work the bridge is owed (`LiveBridge`).
+ */
+export const LIVE_BRIDGES = ['telegram', 'texts'] as const
+export type LiveBridge = (typeof LIVE_BRIDGES)[number]
+
+/**
+ * The machines that hold a socket on the live object beside the pages (the space's ADR 0019, amended): each bridge opens ONE, on its own door, and is nudged on it when the inbox has stored work the bridge is owed;
+ * Claude's watchers (`claude`, opened on Claude's door with Claude's token) are nudged at every mail notice, whatever it was, and read "what changed since" when they are.
  * A machine's socket never hears a page's frame and a page never hears a machine's (`machineFrame`): the object keeps them apart by what each socket is.
  */
-export const LIVE_MACHINES = ['telegram', 'texts'] as const
+export const LIVE_MACHINES = [...LIVE_BRIDGES, 'claude'] as const
 export type LiveMachine = (typeof LIVE_MACHINES)[number]
 
 /**

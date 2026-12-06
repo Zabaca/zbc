@@ -1,6 +1,6 @@
 // The words the live object and the stores that tell it share: what a message may say, what a page is sent, and that telling can never fail or wait on the change that caused it.
 import { describe, expect, test } from 'bun:test'
-import { EVERYONE, isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, LIVE_MACHINES, LIVE_NAME, MACHINE_SOCKET_LIFE_MS, openMachineSocket, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
+import { EVERYONE, isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_BRIDGES, LIVE_CLOSE_SIGNED_OUT, LIVE_MACHINES, LIVE_NAME, MACHINE_SOCKET_LIFE_MS, openMachineSocket, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
 import { northfield } from './helpers'
 
 /** A namespace that records the messages it is told and the names it was asked for. */
@@ -168,12 +168,14 @@ test('the owners and the whole team are read from the install', () => {
 })
 
 describe('a nudge to a bridge', () => {
-  test('is a frame with nothing in it, and only the two bridges are machines', () => {
+  test('is a frame with nothing in it, and only the two bridges and Claude’s watchers are machines', () => {
     expect(JSON.parse(machineFrame())).toEqual({ t: 'nudge' })
     // A page reads it as nothing: a machine's frame can never move a screen.
     expect(parseLiveFrame(machineFrame())).toBeNull()
-    expect([...LIVE_MACHINES]).toEqual(['telegram', 'texts'])
+    expect([...LIVE_BRIDGES]).toEqual(['telegram', 'texts'])
+    expect([...LIVE_MACHINES]).toEqual(['telegram', 'texts', 'claude'])
     expect(isLiveMachine('texts')).toBe(true)
+    expect(isLiveMachine('claude')).toBe(true)
     for (const other of ['mail', '', 7, null, undefined, {}]) expect([other, isLiveMachine(other)]).toEqual([other, false])
   })
 

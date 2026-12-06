@@ -136,3 +136,61 @@ for (const door of DOORS) {
     })
   })
 }
+
+describe('Claude’s watcher socket (Claude’s door, `/api/socket`)', () => {
+  const via = (h: ReturnType<typeof harness>) => h.request.bind(h)
+
+  test('Claude’s token, asking for an upgrade, is handed to the one live object as Claude’s watcher, and no end, person or cookie is carried', async () => {
+    const h = harness()
+    const live = liveRecorder()
+    h.env.LIVE = live.ns
+    const res = await via(h)(AGENT, 'GET', '/api/socket', undefined, {
+      ...UPGRADE,
+      'x-live-machine': 'telegram',
+      'x-live-ends': '99999999999999',
+      'x-live-person': 'tessa@northfield.example',
+      cookie: 'a=b',
+    })
+    expect(res.status).toBe(200)
+    expect(live.names).toEqual([LIVE_NAME])
+    expect(live.handed).toHaveLength(1)
+    const handed = live.handed[0] as { headers: Record<string, string> }
+    // What the caller sent cannot name another machine, a person or an end: the door's one header is the machine, and it is Claude's.
+    expect(handed.headers['x-live-machine']).toBe('claude')
+    expect(handed.headers.upgrade).toBe('websocket')
+    expect(handed.headers['x-live-person']).toBeUndefined()
+    expect(handed.headers['x-live-ends']).toBeUndefined()
+    expect(handed.headers.cookie).toBeUndefined()
+  })
+
+  test('a request that is not an upgrade is a 426, a write to the path is not served, and with no live object bound it is a 503 (the watcher asks on its own timer)', async () => {
+    const h = harness()
+    const live = liveRecorder()
+    h.env.LIVE = live.ns
+    expect((await via(h)(AGENT, 'GET', '/api/socket')).status).toBe(426)
+    for (const method of ['POST', 'PUT', 'DELETE'])
+      expect((await via(h)(AGENT, method, '/api/socket', {}, UPGRADE)).status, method).toBe(404)
+    expect(live.handed).toEqual([])
+    h.env.LIVE = undefined
+    expect((await via(h)(AGENT, 'GET', '/api/socket', undefined, UPGRADE)).status).toBe(503)
+  })
+
+  test('only Claude’s token: a bridge’s token, a person and no token are refused, and nothing reaches the object', async () => {
+    const h = harness()
+    const live = liveRecorder()
+    h.env.LIVE = live.ns
+    expect((await via(h)(BRIDGE, 'GET', '/api/socket', undefined, UPGRADE)).status).toBe(403)
+    expect((await via(h)(TEXTS_BRIDGE, 'GET', '/api/socket', undefined, UPGRADE)).status).toBe(403)
+    expect((await via(h)({ email: 'tessa@northfield.example' }, 'GET', '/api/socket', undefined, UPGRADE)).status).toBe(403)
+    expect((await via(h)(null, 'GET', '/api/socket', undefined, UPGRADE)).status).toBe(401)
+    expect(live.handed).toEqual([])
+  })
+
+  test('the bridges’ doors do not serve Claude’s read, and Claude’s door does not serve the bridges’ calls', async () => {
+    const h = harness()
+    h.env.LIVE = liveRecorder().ns
+    expect((await h.bridge(BRIDGE, '/api/changes', undefined, { method: 'GET' })).status).toBe(404)
+    expect((await h.texts(TEXTS_BRIDGE, '/api/changes', undefined, { method: 'GET' })).status).toBe(404)
+    for (const path of ['/api/push', '/api/work', '/api/outcomes']) expect((await via(h)(AGENT, 'POST', path, {})).status, path).toBe(404)
+  })
+})

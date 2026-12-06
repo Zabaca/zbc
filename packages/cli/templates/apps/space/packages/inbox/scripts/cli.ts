@@ -240,6 +240,24 @@ export const USAGE = `usage: inbox.ts <command>
                                        Nothing reads a proposal until the owner approves it in the Knowledge tab of the space; there is no
                                        command to approve, edit or remove. At most fifty proposals wait at once
   sync                                 ask the inbox to catch up with Gmail now (changes nothing in Gmail)
+  changes [since]                      what changed since a number, for a watcher: the conversations whose state moved (oldest change first, at most 100, with
+                                       \`more\`), the Gmail accounts and mail-server mailboxes whose state moved (lapsed, disconnected, connected), and \`number\`,
+                                       the number to ask from next time. Left out, \`since\` lists nothing and says where the store stands now. A conversation
+                                       says its mailbox, whether it is open and unread, how many drafts wait, which way the newest message went, who wrote
+                                       the newest one that came in and when, and its subject; never a message's words. What it costs the inbox is the rows
+                                       that changed, and about four rows when nothing did. Reading marks nothing read
+  watch [--state <file>] [--once]      print ONE LINE per change, for a session to be told by (hand it to anything that
+                                       delivers each line printed). Without --once it is a STREAM: it holds a connection to the inbox, reads what changed
+                                       when told and at least every ten minutes, and prints a line for each conversation (changed conversation=<id> n=<number>
+                                       mailbox=<address> state=<open|closed> unread=<0|1> drafts=<n> newest=<in|out|none>[+claude] from=<address> inbound_at=<time>
+                                       active=<time>) and each mailbox (changed mailbox=<address> n=<number> kind=<gmail|jmap> state=<lapsed|disconnected|connected>);
+                                       it never prints a message's words or a subject, and a line says only which conversation to read. With --once it is a POLL:
+                                       it reads once from the number in the file, prints the lines and exits, so something that runs it every so often is told
+                                       of each change once; a line is made only of the change, so the same change is always the same line. --state names the
+                                       file that keeps the number (needed for --once; one file for one watcher, two sharing it overwrite each other's number): a restart reads on from it and misses nothing, and a first run
+                                       starts from now and prints nothing. A restored store is a line (reset), then it starts again from where the store stands.
+                                       Lines go to stdout; what is wrong goes to stderr, and a stream that cannot reach the inbox for five minutes, or is
+                                       refused, exits 1
   calendar events <from> <to>          every event in the space's calendar store, across every connected Google account, between two times (from
                                        included, to not; ISO with an offset like 2026-11-17T09:00:00-08:00, or a day like 2026-11-17, which is
                                        that day's midnight on the company's clock; at most 62 days). Each has id, title, start and end (on the
@@ -494,12 +512,32 @@ const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i
 
 class UsageError extends Error {}
 
+/** Claude's door as this run reaches it: `INBOX_URL`, else the install's agent door, without a trailing slash. */
+export const doorBase = (io: Pick<CliIo, 'env'>): string => (io.env.INBOX_URL ?? DEFAULT_URL).replace(/\/+$/, '')
+
+/** The service token's two headers for the door at `base`: none for a local run, else the two halves from the environment or sops. Read when asked, so a command that makes no request reads no secret. */
+export function doorTokenHeaders(io: Pick<CliIo, 'env' | 'sopsKey'>, base: string): Record<string, string> {
+  if (LOCAL.test(base)) return {}
+  return {
+    'CF-Access-Client-Id': io.env.INBOX_ACCESS_CLIENT_ID ?? io.sopsKey('INBOX_ACCESS_CLIENT_ID'),
+    'CF-Access-Client-Secret': io.env.INBOX_ACCESS_CLIENT_SECRET ?? io.sopsKey('INBOX_ACCESS_CLIENT_SECRET'),
+  }
+}
+
 /** The business a knowledge command names, if it names one: the knowledge app reads all of the base when none is named. */
 const businessQuery = (id: string | undefined): string => (id ? `?business=${encodeURIComponent(id)}` : '')
 
 /** `since` and `until` of the usage report, as query parameters, for the ones that were given. */
 const usagePeriod = (args: string[]): [string, string][] =>
   (['since', 'until'] as const).flatMap((name, n): [string, string][] => (args[n] ? [[name, args[n] as string]] : []))
+
+/** `changes`' query: the number a previous answer gave, whole, or none for a first ask. */
+function sinceQuery(since: string | undefined): string {
+  if (since === undefined) return ''
+  if (!/^\d{1,15}$/.test(since))
+    throw new UsageError('since is the whole number a previous answer gave as number, or left out')
+  return `?since=${since}`
+}
 
 /** `bookmark`'s request: the plus sign of a zone offset must reach the inbox as itself, so the time is encoded. */
 const bookmarkPath = (time: string | undefined): string =>
@@ -508,15 +546,11 @@ const bookmarkPath = (time: string | undefined): string =>
 export async function runCli(argv: string[], io: CliIo): Promise<CliResult> {
   const [command, ...args] = argv
   try {
-    const base = (io.env.INBOX_URL ?? DEFAULT_URL).replace(/\/+$/, '')
-    const headers = (): Record<string, string> => {
-      if (LOCAL.test(base)) return { 'content-type': 'application/json' }
-      return {
-        'content-type': 'application/json',
-        'CF-Access-Client-Id': io.env.INBOX_ACCESS_CLIENT_ID ?? io.sopsKey('INBOX_ACCESS_CLIENT_ID'),
-        'CF-Access-Client-Secret': io.env.INBOX_ACCESS_CLIENT_SECRET ?? io.sopsKey('INBOX_ACCESS_CLIENT_SECRET'),
-      }
-    }
+    const base = doorBase(io)
+    const headers = (): Record<string, string> => ({
+      'content-type': 'application/json',
+      ...doorTokenHeaders(io, base),
+    })
 
     async function call(method: string, path: string, body?: unknown): Promise<unknown> {
       const res = await io.fetch(base + path, {
@@ -735,6 +769,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<CliResult> {
         return show(await call('POST', '/api/knowledge/propose', await json(args[0], 'the proposal')))
       case 'sync':
         return show(await call('POST', '/api/mailbox/sync', {}))
+      case 'changes':
+        return show(await call('GET', `/api/changes${sinceQuery(args[0])}`))
       case 'calendar':
         return show(await calendarCommand(args, { call, need, json, id }))
       default:

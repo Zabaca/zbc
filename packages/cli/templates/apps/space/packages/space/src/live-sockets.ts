@@ -1,9 +1,9 @@
 // What the live object remembers about each open socket, and the decisions about it that need no WebSocket: whether its sign-in has ended, when the next one will, and who a message reaches.
 // Pure, so `bun test` checks them (src/live-do.ts is the object that applies them).
 //
-// Two kinds of socket sit on the one object and never hear each other: a PAGE's (a person's open tab, told by the stores that a part of the space changed) and a BRIDGE's (the Telegram bridge's or the texts
-// bridge's one connection, nudged when the inbox has stored work that bridge is owed). A page's attachment names a person, a bridge's names the bridge; a socket from before bridges had one has only the page's
-// fields and is a page.
+// Two kinds of socket sit on the one object and never hear each other: a PAGE's (a person's open tab, told by the stores that a part of the space changed) and a MACHINE's (the Telegram bridge's or the texts
+// bridge's one connection, nudged when the inbox has stored work that bridge is owed, and a watcher of Claude's, nudged at every mail notice). A page's attachment names a person, a machine's names the machine; a socket from
+// before machines had one has only the page's fields and is a page.
 
 import { isLiveMachine, type LiveMachine, type LiveMessage, isFor, MACHINE_SOCKET_LIFE_MS } from '@space/workspace'
 
@@ -15,7 +15,7 @@ export interface LiveAttachment {
   endsAt: number
 }
 
-/** Kept on a bridge's socket: which bridge it is, and when its hour ends (`MACHINE_SOCKET_LIFE_MS` after it opened; the object sets it, not the token's assertion). */
+/** Kept on a machine's socket: which machine it is, and when its hour ends (`MACHINE_SOCKET_LIFE_MS` after it opened; the object sets it, not the token's assertion). */
 export interface MachineAttachment {
   machine: LiveMachine
   endsAt: number
@@ -36,17 +36,17 @@ export function nextExpiry(all: readonly Attached[], now: number): number | null
   return open.length === 0 ? null : Math.min(...open.map((a) => a.endsAt))
 }
 
-/** The page sockets a message reaches: those of the people it is for, whose sign-in has not ended. A bridge's socket is never among them. */
+/** The page sockets a message reaches: those of the people it is for, whose sign-in has not ended. A machine's socket is never among them. */
 export function audience<T extends Attached>(sockets: readonly T[], message: LiveMessage, now: number): T[] {
   return sockets.filter((s) => !isMachine(s) && !signInEnded(s, now) && isFor(message, s.person))
 }
 
-/** The sockets a nudge for one bridge reaches: that bridge's, whose token has not ended. */
+/** The sockets a nudge for one machine reaches: that machine's, whose hour has not ended. */
 export function machinesOf<T extends Attached>(sockets: readonly T[], machine: LiveMachine, now: number): T[] {
   return sockets.filter((s) => isMachine(s) && s.machine === machine && !signInEnded(s, now))
 }
 
-/** The people with at least one page open, once each, whose sign-in has not ended. A bridge is not a person. */
+/** The people with at least one page open, once each, whose sign-in has not ended. A machine is not a person. */
 export function peopleOpen(all: readonly Attached[], now: number): string[] {
   return [...new Set(all.filter((a): a is LiveAttachment => !isMachine(a) && !signInEnded(a, now)).map((a) => a.person))]
 }
@@ -64,9 +64,29 @@ export function attachmentOf(headers: { get(name: string): string | null }): Liv
   return { person, endsAt }
 }
 
-/** The upgrade request's header for a BRIDGE, as the inbox's door sets it after its check: which bridge. The socket ends `MACHINE_SOCKET_LIFE_MS` after `now`, whatever the token's assertion says (a service token's is minted per request and ends seconds later). Null when the bridge is missing or unknown. */
+/** The upgrade request's header for a MACHINE, as the inbox's door sets it after its check: which machine. The socket ends `MACHINE_SOCKET_LIFE_MS` after `now`, whatever the token's assertion says (a service token's is minted per request and ends seconds later). Null when the machine is missing or unknown. */
 export function machineAttachmentOf(headers: { get(name: string): string | null }, now: number): MachineAttachment | null {
   const machine = (headers.get('x-live-machine') ?? '').trim()
   if (!isLiveMachine(machine)) return null
   return { machine, endsAt: now + MACHINE_SOCKET_LIFE_MS }
+}
+
+/**
+ * How many sockets of Claude's one object keeps open at once. A bridge runs in one place, so a new socket of one replaces its older ones; Claude may be watched from several (a session's watch, another's, a test), so
+ * a new one replaces nothing, and this bound is what keeps a runaway client from filling the object: past it the oldest is let go.
+ */
+export const CLAUDE_SOCKETS_MAX = 8
+
+/** Whether a machine runs in one place (a bridge) or may be held by several watchers at once (Claude's). */
+export const runsInOnePlace = (machine: LiveMachine): boolean => machine !== 'claude'
+
+/**
+ * The sockets of a machine to let go of when a new one of it opens: a bridge's every older one, and for Claude's only the oldest ones past `CLAUDE_SOCKETS_MAX - 1` (the new socket makes the last of them), so two watchers
+ * never close each other's connection in turn.
+ */
+export function socketsToReplace<T extends Attached>(sockets: readonly T[], machine: LiveMachine, now: number): T[] {
+  const open = machinesOf(sockets, machine, now)
+  if (runsInOnePlace(machine)) return open
+  const oldestFirst = [...open].sort((a, b) => a.endsAt - b.endsAt)
+  return oldestFirst.slice(0, Math.max(0, oldestFirst.length - (CLAUDE_SOCKETS_MAX - 1)))
 }

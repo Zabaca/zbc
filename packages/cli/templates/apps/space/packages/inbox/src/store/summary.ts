@@ -1100,6 +1100,22 @@ export class SummaryKeeper {
     return out
   }
 
+  /** While a build is under way, the conversations among `ids` (`json` is the same as a JSON array) that have no mark in either table; none otherwise (outside a build a missing summary is a drift, a change like any other). */
+  private unmarkedWhileBuilding(ids: readonly string[], json: string): Set<string> {
+    if (!this.building()) return new Set()
+    const marked = new Set(
+      this.sql
+        .exec(
+          `SELECT conversation_id FROM summary_dirty WHERE conversation_id ${IDS}
+           UNION SELECT conversation_id FROM summary_people_dirty WHERE conversation_id ${IDS}`,
+          json,
+        )
+        .toArray()
+        .map((r) => text(r.conversation_id)),
+    )
+    return new Set(ids.filter((id) => !marked.has(id)))
+  }
+
   /**
    * Write what is expected of these conversations (those that differ), the parties that differ and the parts, delete what is kept of one that is gone, and remove their marks (of the level asked: `all` settles stage one and
    * two, from the messages; `people` stage two alone, from the kept stage one). The marks go last: a pass cut off before it ends leaves the conversations marked, and the next read settles them again.
@@ -1125,6 +1141,10 @@ export class SummaryKeeper {
     const moveOpen = (summary: Summary | undefined, by: 1 | -1): void => {
       if (summary !== undefined) for (const dim of openDims(summary)) opened.set(dim, (opened.get(dim) ?? 0) + by)
     }
+    // A summary the BUILD makes for a conversation that has none and no mark (in either mark table) is no change to anyone who watches (`changedSince`, ADR 0001 decision 47): it takes number 0, which no watcher asks after.
+    // A marked conversation has been written since the migration, so its first summary is a change like any other. Outside a build a missing summary is a drift that the daily check repairs: the conversation comes back
+    // into the lists, and takes a number of its own so that a watcher is told.
+    const unwatchable = this.unmarkedWhileBuilding(ids, json)
     let change: number | null = null
     for (const id of ids) {
       const w = want.get(id)
@@ -1143,12 +1163,13 @@ export class SummaryKeeper {
       if (have === undefined || !sameSummary(w.summary, have)) {
         moveOpen(have, -1)
         moveOpen(w.summary, 1)
-        change ??= this.nextChange()
+        const unwatched = have === undefined && unwatchable.has(id)
+        if (!unwatched) change ??= this.nextChange()
         this.sql.exec(
           `INSERT OR REPLACE INTO conversation_summary (${SUMMARY_COLUMNS.join(', ')}, changed_no)
            VALUES (${[...SUMMARY_COLUMNS, 'changed_no'].map((_, n) => `?${n + 1}`).join(', ')})`,
           ...values(w.summary),
-          change,
+          unwatched ? 0 : change,
         )
       }
       if (level === 'all') this.writeParties(id, w.parties, keptParties.get(id) ?? [])

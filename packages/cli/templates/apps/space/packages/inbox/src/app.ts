@@ -17,6 +17,8 @@ import {
   isoAt,
   type KnowledgeForInbox,
   type LiveBinding,
+  MACHINE_SOCKET_PATH,
+  openMachineSocket,
   type RefusalReason,
   type SpaceReply,
   safeSummaryLine,
@@ -192,6 +194,7 @@ export const STORE_METHODS = [
   'clientUsage',
   'listConversations',
   'listQueueFacts',
+  'changedSince',
   'bulkReport',
   'searchConversations',
   'getConversation',
@@ -509,6 +512,8 @@ export function createApp(deps: Deps) {
   // because one can have immutable headers. Decided by who answered, not by the path, because the router decodes a path (`/%61pi/queue` is the queue).
   app.use('*', async (c, next) => {
     await next()
+    // An accepted socket upgrade (a watcher's, `/api/socket`) is handed back as the runtime made it: copying it would drop the socket it carries.
+    if (c.res.status === 101) return
     const res = new Response(c.res.body, c.res)
     if (!res.headers.has('Content-Security-Policy'))
       res.headers.set('Content-Security-Policy', "frame-ancestors 'none'")
@@ -1308,6 +1313,34 @@ export function createApp(deps: Deps) {
   app.get('/api/restore', async (c) => answer(c, await store(c).call('restoreBookmarks', c.req.query('time') ?? null)))
 
   // ─── Gmail ───────────────────────────────────────────────────────────
+
+  /**
+   * WHAT CHANGED SINCE a number (`?since=N`; ADR 0001 decision 47): the conversations whose kept summary changed, oldest change first and at most a page with `more`, the Gmail accounts and mailboxes on the install's own mail
+   * server whose state changed, and `number`, the number to ask from next time. Without `since` it lists nothing and says where the store stands, which is how a watcher starts. A read, cut to what the owner may read; it
+   * holds no message's words (no body, no snippet), and reading marks nothing read. `since` is a whole number or it is refused.
+   */
+  app.get('/api/changes', async (c) => {
+    const raw = c.req.query('since')
+    let since: number | null = null
+    if (raw !== undefined) {
+      since = /^\d{1,15}$/.test(raw) ? Number(raw) : Number.NaN
+      if (!Number.isSafeInteger(since))
+        return c.json({ error: 'since is the whole number the last answer gave as number.' }, 400)
+    }
+    return c.json(await store(c).call('changedSince', since, c.get('scope')))
+  })
+
+  /**
+   * A WATCHER'S SOCKET (the space's ADR 0019, amended): Claude's script holds ONE, with the token it has, and the company's live object sends it a frame with nothing in it at every mail notice; the script then asks
+   * `/api/changes` from its own number. Handed to the live object as Claude's (`claude`), which holds it hibernating like a page's and ends it an hour after it opened (`MACHINE_SOCKET_LIFE_MS`: the script connects again). It
+   * carries no data and no call; several watchers may hold one at once. 426 without an upgrade, 503 where no live object is bound (the watcher then asks on its own timer).
+   */
+  app.get(MACHINE_SOCKET_PATH, (c) => {
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
+      return c.json({ error: 'A socket upgrade is needed.' }, 426)
+    if (!c.env.LIVE) return c.json({ error: 'Live updates are not connected to the space.' }, 503)
+    return openMachineSocket(c.env.LIVE, 'claude', c.req.url)
+  })
 
   /**
    * The owner's Gmail accounts as the header shows them, one object each, oldest first, in an object so that "no account was ever

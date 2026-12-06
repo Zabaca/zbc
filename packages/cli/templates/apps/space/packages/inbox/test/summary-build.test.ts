@@ -12,6 +12,7 @@ const EVERYONE = { mailboxIds: null, unfiled: true } as MailScope
 const TEAM = [['tessa@northfield.example', 'tessa.m@gmail.example']]
 
 const TABLES = [
+  'mailbox_state',
   'conversation_summary',
   'conversation_party',
   'menu_part',
@@ -23,12 +24,12 @@ const TABLES = [
   'summary_clock',
 ]
 
-/** The store put back as it was before migration 24 and migrated again: what the first start after the deploy finds. */
+/** The store put back as it was before migration 24 (and the table migration 25 made) and migrated again: what the first start after the deploy finds. */
 function justMigrated(h: H): void {
   for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
     h.db.run(`DROP TRIGGER "${t.name}"`)
   for (const table of TABLES) h.db.run(`DROP TABLE "${table}"`)
-  h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 1}`)
+  h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
   expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
 }
 
@@ -42,7 +43,11 @@ describe('the first build after the migration', () => {
     expect(conversations).toBeGreaterThan(10)
     justMigrated(h)
     // Not one summary, part, party, mark or count: a single row says the build is owed. (The same for a store of any size: the migration has no statement that reads or writes a row per conversation.)
-    for (const table of TABLES.filter((t) => t !== 'summary_meta'))
+    // (Migration 25's `mailbox_state` has a row for each Gmail account and mail-server mailbox, a handful and not one for each conversation.)
+    expect(rows(h, `SELECT 1 FROM mailbox_state`)).toHaveLength(
+      rows(h, `SELECT 1 FROM mailbox WHERE kind IN ('gmail', 'jmap')`).length,
+    )
+    for (const table of TABLES.filter((t) => t !== 'summary_meta' && t !== 'mailbox_state'))
       expect(rows(h, `SELECT 1 FROM "${table}"`), table).toHaveLength(table === 'summary_clock' ? 1 : 0)
     expect(rows<{ value: string }>(h, `SELECT value FROM summary_meta WHERE key = 'backfill'`)[0]?.value).toBe(
       '{"level":"all","after":"","holds":false}',

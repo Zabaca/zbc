@@ -374,7 +374,9 @@ describe('the summary cannot drift', () => {
     // Put the store back as it was before migration 24: none of what it made is there, and the store says it is one migration behind.
     for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
       h.db.run(`DROP TRIGGER "${t.name}"`)
+    // (migration 25's table too: the store is put back to 24, and migrations 24 and 25 are made again)
     for (const table of [
+      'mailbox_state',
       'conversation_summary',
       'conversation_party',
       'menu_part',
@@ -386,7 +388,7 @@ describe('the summary cannot drift', () => {
       'summary_clock',
     ])
       h.db.run(`DROP TABLE "${table}"`)
-    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 1}`)
+    h.db.run(`UPDATE inbox_meta SET applied = ${INBOX_MIGRATIONS.length - 2}`)
     expect(migrate(sqlOver(h.db))).toBe(INBOX_VERSION)
     // The migration made nothing: no mark, no summary, no count; one row says the build is to be done.
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
@@ -431,7 +433,10 @@ describe('the summary cannot drift', () => {
     const have = rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`).map(
       (r) => r.name,
     )
-    expect(have).toEqual([...HEAD_TRIGGERS].sort())
+    // (and the three of migration 25, on `mailbox`: what `changedSince` tells of a Gmail account's state)
+    expect(have).toEqual(
+      [...HEAD_TRIGGERS, 'mailbox_state_insert', 'mailbox_state_update', 'mailbox_state_delete'].sort(),
+    )
     // And each is on the table it is for: the one that marks a conversation when a message is stored, and the one that counts a mailbox's messages.
     const on = Object.fromEntries(
       rows<{ name: string; tbl_name: string }>(

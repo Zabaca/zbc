@@ -85,6 +85,7 @@ import {
   type CalendarWrite,
   type CalendarWriteKind,
   type CalendarWriteOutcome,
+  type Changes,
   type ClaudeSend,
   type ClaudeSending,
   type ConversationChange,
@@ -103,6 +104,7 @@ import {
   type SendRequest,
 } from '../types'
 import { classifyAddress } from './address'
+import { readChanges } from './changes'
 import {
   belongsToMailbox,
   domainIsOurs,
@@ -543,6 +545,14 @@ export class MailStore extends TextsStore {
   mailboxStatus(id: string): MailboxStatus | null {
     const row = this.mailboxRow(id)
     return row ? this.statusOf(row) : null
+  }
+
+  /**
+   * What changed after a number, cut to what the scope may read (src/store/changes.ts; ADR 0001 decision 47): the conversations whose kept summary changed, the mailboxes whose state did, and the number to ask from next.
+   * `null` is a watcher's first ask: nothing is listed and the number says where the store stands now. Reads the rows that changed and nothing else, whatever the store holds.
+   */
+  changedSince(since: number | null, scope: MailScope = ALL_MAIL): Changes {
+    return readChanges(this.sql, () => void this.settled(), since, scope)
   }
 
   /** Every Gmail account as the header shows it, oldest first. */

@@ -41,7 +41,7 @@
 import {
   INBOX_MOST_RECIPIENTS,
   type InboxFrom,
-  type LiveMachine,
+  type LiveBridge,
   parseCalendarSummary,
   safeSummaryLine,
 } from '@space/workspace'
@@ -666,15 +666,15 @@ export class Inbox {
    * The bridges this store has written work for since the object last told them (`takeBridgesOwed`): what a bridge's socket is nudged about. Held in memory only, on purpose: a nudge is a shortcut over the bridge's own
    * asking (once a minute at the slowest, every few seconds when its socket is down), so one lost to a restart is found at the next ask and nothing is lost with it.
    */
-  private readonly bridgesOwed = new Set<LiveMachine>()
+  private readonly bridgesOwed = new Set<LiveBridge>()
 
   /** Note that a bridge is now owed something it has not been asked for: a send, a read mark, a file, a chat to read, a fill. Called by the write that makes the row, never by a read. */
-  protected oweBridge(bridge: LiveMachine): void {
+  protected oweBridge(bridge: LiveBridge): void {
     this.bridgesOwed.add(bridge)
   }
 
   /** The bridges written for since the last call, each once, and forgotten: the Durable Object nudges each after the call or alarm that wrote it. */
-  takeBridgesOwed(): LiveMachine[] {
+  takeBridgesOwed(): LiveBridge[] {
     const out = [...this.bridgesOwed]
     this.bridgesOwed.clear()
     return out
