@@ -97,6 +97,31 @@ Each part is a change to the declaration and, where it needs a store or a secret
 | The assistant | A persona per mailbox in the content file, and a model key in the secrets file |
 | The phone line | `vendor/space/packages/meet/README.md` |
 
+## Watching what the Worker does: traces
+
+The Worker's logs are always on. Traces are an option of the install file, off until it says so, and an apply that turns them on changes nothing but that one setting of the Worker:
+
+```json
+"tracing": { "enabled": true, "samplingRate": 1 }
+```
+
+`samplingRate` is the share of requests traced, above 0 and at most 1, and is 1 where left out. With no `tracing` at all the Worker's settings say nothing about traces. To turn them off again, say `"enabled": false` and apply, and do not just delete the key: whether Cloudflare turns traces off for a Worker whose settings no longer mention them is not documented. Cloudflare keeps the traces in the install's own account for seven days and nothing leaves it. A trace is one request, with a span for each call to a Durable Object and for each SQL statement the objects run, and a statement's span says how many rows it read and wrote, which is where the objects' cost is found. Read them in the account's dashboard, under the Worker's Observability.
+
+**What traces keep.** The logs keep each request's path and query already; traces keep more. The spans' attributes are Cloudflare's, and its documentation names no way to leave one out. Weigh this before turning traces on:
+
+- A statement's span carries its SQL statement text and its bindings, the values the statement was given: a search's words, an address, the text of a message.
+- **Credentials that pass through a statement as a value are kept too**, for the seven days, readable by anyone in the account with access to Observability:
+  - **A Gmail account's refresh token** (the credential to that mailbox), each time a mailbox is connected or reconnected, and only then. The inbox swaps it for an access token every hour, but that token is held in memory and sent in a request's header and body, which spans do not keep, so it is never in a statement.
+  - **The calendar's push channel token**, each time a calendar's notification channel is made or renewed: about every six days for each notification channel. It only authenticates a push that makes the space read the calendar again.
+  - **The mail server's push token** (an install with a mailbox on its own mail server), each time a mailbox's push subscription is made, verified or renewed: every few days for each such mailbox. It is also in the address of every push the server sends.
+  - **A browser's notification keys** (its address and the two keys that encrypt a notification to it), each time a browser is added for notifications.
+  - **Hashes of guests' sign-in credentials.** A session or a ticket is kept as a SHA-256 of a long random value, which cannot be worked back, and its hash is in a statement on every request that uses it. A guest's emailed six-digit code is kept as a SHA-256 of the address and the code, which can be worked back to the code by trying a million: it is good for ten minutes, so a trace is dangerous for those ten minutes only.
+- A request's span carries its full address, so these are kept as they arrive: a signer's link, a booking's own link, a live connection's one-minute ticket, the mail server's push address with its token, and Google's one-use code on the return from connecting Gmail. The spans of the Worker's own outbound calls carry their addresses too (a Gmail search's words, calendar ids, which are usually addresses), and an incoming email's span carries its sender and recipient.
+
+So **connect Gmail accounts with traces off**, or, if one was connected while they were on, revoke the Worker's access to that Google account and connect it again after traces are off. Turning traces off does not remove what was kept: it ages out after seven days.
+
+Cloudflare bills traces with the logs from one shared allowance of ingestion and storage, so a lower rate keeps the volume and the bill down. On a Free plan Cloudflare stops keeping any of it, the logs included, once the day's allowance is used, so traces at a rate of 1 can use up what the logs need after a stall.
+
 ## Taking a newer version
 
 ```sh

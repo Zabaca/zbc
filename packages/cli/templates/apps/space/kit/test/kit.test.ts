@@ -239,6 +239,45 @@ describe('an invented company’s pair makes a whole install', () => {
   })
 })
 
+describe('Workers tracing is the install file’s switch, off unless it says so', () => {
+  const sops: string[] = []
+  const settingsFor = (over: Record<string, unknown>) =>
+    buildSpaceInstall<SpaceInstance>({ declaration: brightwater(), installFile: brightwaterFile(over), sopsNames: sops, modules: SPACE_MODULES, paths: BRIGHTWATER_PATHS }).settings as Record<string, any>
+  const LOGS_ONLY = { enabled: true, head_sampling_rate: 1 }
+
+  test('an install file that says nothing about it ships the Worker\'s settings exactly as before: logs, and no mention of traces', () => {
+    expect(settingsFor({}).observability).toEqual(LOGS_ONLY)
+    expect('traces' in settingsFor({}).observability).toBe(false)
+  })
+
+  test('one that says enabled: false writes traces off, so an install that turned them on can turn them off; a rate beside it is ignored', () => {
+    expect(settingsFor({ tracing: { enabled: false } }).observability).toEqual({ ...LOGS_ONLY, traces: { enabled: false } })
+    expect(settingsFor({ tracing: { enabled: false, samplingRate: 0.5 } }).observability).toEqual({ ...LOGS_ONLY, traces: { enabled: false } })
+  })
+
+  test('the option touches nothing but `observability`', () => {
+    const { observability: _a, ...before } = settingsFor({})
+    for (const tracing of [{ enabled: true }, { enabled: false }]) {
+      const { observability: _b, ...after } = settingsFor({ tracing })
+      expect(after).toEqual(before)
+    }
+  })
+
+  test('on, it adds traces beside the logs, the logs untouched, at a rate of 1 unless the install file gives one', () => {
+    expect(settingsFor({ tracing: { enabled: true } }).observability).toEqual({ ...LOGS_ONLY, traces: { enabled: true, head_sampling_rate: 1 } })
+    expect(settingsFor({ tracing: { enabled: true, samplingRate: 0.25 } }).observability).toEqual({ ...LOGS_ONLY, traces: { enabled: true, head_sampling_rate: 0.25 } })
+  })
+
+  test('a switch that is not whole is refused, with each problem named', () => {
+    expect(problems(brightwaterFile({ tracing: { enabled: true, samplingRate: 1 } }))).toBe('')
+    expect(problems(brightwaterFile({ tracing: {} }))).toContain('tracing.enabled: true or false')
+    expect(problems(brightwaterFile({ tracing: { enabled: 'yes' } }))).toContain('tracing.enabled: true or false')
+    expect(problems(brightwaterFile({ tracing: true }))).toContain('tracing: an object')
+    expect(problems(brightwaterFile({ tracing: { enabled: true, sampling: 0.5 } }))).toContain('tracing: unknown field "sampling"')
+    for (const bad of [0, -0.1, 1.5, '0.5', Number.NaN, null]) expect(problems(brightwaterFile({ tracing: { enabled: true, samplingRate: bad } })), String(bad)).toContain('tracing.samplingRate:')
+  })
+})
+
 describe('an install file that does not fit its declaration is refused, with everything wrong named at once', () => {
   test('whole, it is accepted: the bundled invented company’s and the ones made up here', () => {
     expect(problems(NORTHFIELD_INSTALL_FILE, NORTHFIELD_DECLARATION)).toBe('')

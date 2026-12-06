@@ -33,6 +33,13 @@ export interface DoorNames {
   secretHeldElsewhere?: true
 }
 
+/** Workers tracing, kept by Cloudflare in the install's own account (never exported): a span for each request, each Durable Object call and each of the object's SQL statements. Off unless the install file says `"tracing": { "enabled": true }`; what traces keep is in docs/install.md. */
+export interface TracingSettings {
+  enabled: boolean
+  /** The share of requests traced, above 0 and at most 1; 1 where the install file leaves it out. Sampling is by request, so a traced request keeps all its spans. */
+  samplingRate: number
+}
+
 export interface InstallFile {
   account: { id: string }
   /** The Worker's name in the account. A literal that other repos use (a site's own email Worker can route mail to the Worker by this name), so it is never derived. */
@@ -54,6 +61,8 @@ export interface InstallFile {
   calls?: { realtimeAppId: string; turnKeyId: string }
   /** The service account Gmail's push subscription signs its tokens as. Present exactly where the `gmail` switch is on. */
   gmail?: { pushServiceAccount: string }
+  /** Workers tracing (`TracingSettings`). Absent: the Worker's settings say nothing about traces. `enabled: false`: they say traces are off, which is how an install that turned them on turns them off. */
+  tracing?: TracingSettings
   access: {
     space: ApplicationNames
     forms: ApplicationNames
@@ -133,7 +142,7 @@ const line = (where: string, o: Obj, key: string, problems: string[]) => field(w
 export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   const problems: string[] = []
   if (!isObj(raw)) throw new InstallFileError(['the install file is not an object'])
-  knownKeys('install file', raw, ['account', 'worker', 'stores', 'deliveryReports', 'rateLimits', 'calls', 'gmail', 'access', 'secrets'], problems)
+  knownKeys('install file', raw, ['account', 'worker', 'stores', 'deliveryReports', 'rateLimits', 'calls', 'gmail', 'tracing', 'access', 'secrets'], problems)
   const d = install.declaration
   const on = (sw: Parameters<Install['has']>[0]) => install.has(sw)
   const mailboxes = install.cloudflareMailboxes()
@@ -206,6 +215,19 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   // Gmail
   const gmailO = section('gmail', raw.gmail, on('gmail'), 'where the gmail switch is on', ['pushServiceAccount'], problems)
   const gmail = gmailO ? { pushServiceAccount: field('gmail', gmailO, 'pushServiceAccount', (s) => SERVICE_ACCOUNT.test(s), 'the service account Gmail\'s push signs its tokens as, "<name>@<project>.iam.gserviceaccount.com"', problems) } : undefined
+
+  // Tracing: optional, and not tied to a switch of the declaration (it changes what Cloudflare keeps of the Worker's requests, not what the space does)
+  let tracing: TracingSettings | undefined
+  if (raw.tracing !== undefined) {
+    if (!isObj(raw.tracing)) problems.push('tracing: an object, { "enabled": true } with an optional "samplingRate"')
+    else {
+      knownKeys('tracing', raw.tracing, ['enabled', 'samplingRate'], problems)
+      const { enabled, samplingRate } = raw.tracing
+      if (typeof enabled !== 'boolean') problems.push('tracing.enabled: true or false')
+      if (samplingRate !== undefined && (typeof samplingRate !== 'number' || !Number.isFinite(samplingRate) || samplingRate <= 0 || samplingRate > 1)) problems.push('tracing.samplingRate: a number above 0 and at most 1 (the share of requests traced; 1 is all), or left out for 1')
+      if (typeof enabled === 'boolean') tracing = { enabled, samplingRate: typeof samplingRate === 'number' ? samplingRate : 1 }
+    }
+  }
 
   // Access
   const accessO = section('access', raw.access, true, 'for the Access applications', ['space', 'forms', 'agent', 'telegram', 'texts', 'clients', 'leads', 'guests'], problems)
@@ -293,6 +315,7 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     rateLimits,
     ...(calls ? { calls } : {}),
     ...(gmail ? { gmail } : {}),
+    ...(tracing ? { tracing } : {}),
     access,
     secrets,
   }
