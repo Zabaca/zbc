@@ -1200,6 +1200,7 @@ export class SummaryKeeper {
    * Write what is expected of these conversations (those that differ), the parties that differ and the parts, delete what is kept of one that is gone, and remove their marks (of the level asked: `all` settles stage one and
    * two, from the messages; `people` stage two alone, from the kept stage one). The marks go last: a pass cut off before it ends leaves the conversations marked, and the next read settles them again.
    */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one pass over the conversations that writes what differs, its parties and its parts, and takes a change number only for what a watcher decides from; split, the pass would be walked twice
   private make(ids: readonly string[], level: 'all' | 'people'): void {
     const kept = new Map(this.read(ids).map((s) => [s.conversationId, s] as const))
     if (level === 'people') {

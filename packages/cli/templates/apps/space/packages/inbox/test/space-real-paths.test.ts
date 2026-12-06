@@ -94,7 +94,8 @@ function scansOf(h: H, ran: Ran[]): string[] {
     if (!/^\s*(SELECT|WITH)/i.test(r.query)) continue
     const plan = h.db.query(`EXPLAIN QUERY PLAN ${r.query}`).all(...(r.bindings as never[])) as { detail: string }[]
     for (const p of plan) {
-      const at = /^SCAN (\w+)/.exec(p.detail)?.[1]
+      // A scan, or a search by an index on one column that most rows share (the kind of an identity): the same walk of the table.
+      const at = /^SCAN (\w+)/.exec(p.detail)?.[1] ?? /^SEARCH (\w+) USING (?:COVERING )?INDEX \w+ \(kind=\?\)$/.exec(p.detail)?.[1]
       if (at === undefined) continue
       const table =
         GROWS.includes(at) || /^(mailbox|client|lead|audit|summary_meta|menu_total)$/.test(at)

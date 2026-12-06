@@ -1307,7 +1307,7 @@ export class Inbox {
 
   /**
    * What `suggestClients` needs to answer for these contacts and no others: they, and the contacts that have a Client (whose addresses are the evidence for a domain's Client). Read by the contact's own index
-   * and the partial index on `client_id`, so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
+   * and the partial index on `client_id` (`+kind`: the plain test lets the planner walk the (kind, address) index of every email identity, which it does on Cloudflare), so what it costs is the people named and the people with a Client, and not every contact there is (a page of people asks about a page of them).
    */
   private suggestionContactsAbout(named: readonly string[]): SuggestionContact[] {
     const byId = new Map<string, { rowid: number; id: string; name: string; clientId: number | null }>()
@@ -1334,7 +1334,7 @@ export class Inbox {
     if (byId.size > 0)
       for (const r of this.sql
         .exec(
-          `SELECT contact_id, address FROM identity WHERE kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
+          `SELECT contact_id, address FROM identity WHERE +kind = 'email' AND contact_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`,
           JSON.stringify([...byId.keys()]),
         )
         .toArray()) {

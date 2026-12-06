@@ -1,7 +1,7 @@
 // A push tells the open pages only when it stored something a page shows. A bridge's or Gmail's push that brings nothing new stamps its mailbox (when it came, how far it has read) and nothing else; every page that is told
 // reads the menu, the list and the open conversation again, so a stamp told to them is a read of everything for nothing. Held through the real Durable Object over a real SQLite, with what the live object was told counted.
 import { Database } from 'bun:sqlite'
-import { beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
+import { beforeAll, describe, expect, mock, test } from 'bun:test'
 import { deferredStart } from '../test-support/deferred-start'
 import { harness } from '../test-support/harness'
 import { sqlOver } from '../test-support/sql-over-sqlite'
@@ -103,7 +103,9 @@ describe('the stamps a mailbox keeps (`Inbox.stamp`)', () => {
       h.inbox as unknown as { ports: { quiet?: (n: number) => void; sql: { exec: (...a: never[]) => unknown } } }
     ).ports
     const heard = { stamped: 0, written: 0 }
-    ports.quiet = (n) => void (heard.stamped += n)
+    ports.quiet = (n) => {
+      heard.stamped += n
+    }
     const real = ports.sql
     ports.sql = {
       exec: (...a: never[]) => {

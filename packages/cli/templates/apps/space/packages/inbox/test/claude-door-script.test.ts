@@ -345,7 +345,7 @@ describe('everything the script does at the address, it does on the path', () =>
 
 describe('summary: what the kept summary is doing, read from outside', () => {
   test('answers the state a person verifies an apply by, as numbers and names, and writes nothing', async () => {
-    const h = harness({}, { ai: null })
+    const h = harness({}, { ai: null, readsSummary: true })
     const { run } = script(h)
     const res = await run('summary')
     expect(res.exitCode).toBe(0)

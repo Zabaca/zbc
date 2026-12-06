@@ -230,13 +230,17 @@ describe('a summary build under way, with a timer that cannot be spent', () => {
     const made_ = await made()
     const { object, alarms } = made_
     const ran = { mail: 0, turns: 0 }
-    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => void (ran.mail += 1))
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {
+      ran.mail += 1
+    })
     spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
     spyOn(object.scheduled, 'runDue').mockImplementation(async () => {})
     spyOn(object.inbox, 'summaryBuilding').mockImplementation(() => true)
     spyOn(object.inbox, 'nextBridgeTimerAt').mockImplementation(() => Date.now() - 5_000)
     spyOn(object.inbox, 'expireBridgeTimers').mockImplementation(() => {})
-    spyOn(object, 'stepSummary').mockImplementation(() => void (ran.turns += 1))
+    spyOn(object, 'stepSummary').mockImplementation(() => {
+      ran.turns += 1
+    })
     return { ...made_, ran, alarms }
   }
 
