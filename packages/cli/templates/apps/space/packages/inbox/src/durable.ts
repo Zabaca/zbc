@@ -53,6 +53,7 @@ import { SPACE_READ_METHODS, type SpaceReadMethod, SpaceReads } from './space-re
 import { LeadStore } from './store/leads'
 import { SEND_WATCH_EVERY_MS } from './store/schedule'
 import { migrate } from './store/schema'
+import { SEARCH_STEP } from './store/search-index'
 import { assistantKeyFor, googleCredentialsFor, hostedMailboxesFor, spamCheckAiFor } from './switches'
 import { TelegramMediaKeeper } from './telegram/media'
 import { bundledContent, bundledInstall } from './workspace'
@@ -68,6 +69,8 @@ const SUMMARY_START_CONVERSATIONS = 2_000
 /** How long one turn of the alarm works at the summary (a build, or the daily check), and how long it waits before the next, so a page and a push are served between the turns. */
 const SUMMARY_TURN_MS = 200
 const SUMMARY_PAUSE_MS = 100
+/** How many messages the start of the object puts in the text index (`SearchIndex.step`), at most, before it serves a request; the rest is indexed in the alarm's turns, `SEARCH_STEP` at a time, with every search the scan meanwhile. */
+const SEARCH_START_ROWS = 1_000
 
 /** The install's owner, read once from the declaration this Worker was built with. */
 const owner = inboxOwnerOf(bundledInstall)
@@ -203,6 +206,12 @@ export class InboxDO extends DurableObject<Env> {
         this.inbox.backfillSummary(SUMMARY_START_CONVERSATIONS)
       } catch (error) {
         console.error('inbox: the summary could not be built at the start', error)
+      }
+      // The text index search finds its candidates in (migration 27) is built the same way: a bound here, the rest in the alarm's turns, every search the scan until it is done.
+      try {
+        this.inbox.backfillSearch(SEARCH_START_ROWS)
+      } catch (error) {
+        console.error('inbox: the search index could not be built at the start', error)
       }
     })
     // The line the move's check reads in `wrangler tail space`: a moved object keeps running its old Worker's code until it restarts, so the first start under the space's code is
@@ -449,7 +458,7 @@ export class InboxDO extends DurableObject<Env> {
     const times = this.wishes(ranFrom)
     // The summary's build or daily check, while one is under way, takes its next turn after a pause (`stepSummary`).
     const summary =
-      this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()
+      this.inbox.summaryBuilding() || this.inbox.searchWorkOwed() || this.inbox.summaryCheckOwed()
         ? Math.max(Date.now() + SUMMARY_PAUSE_MS, this.summaryRetryAt)
         : null
     this.summaryArmedAt = summary !== null && times.every((x) => x > summary) ? summary : null
@@ -536,7 +545,7 @@ export class InboxDO extends DurableObject<Env> {
   private catchUpOnSummary(ctx: DurableObjectState): void {
     ctx.blockConcurrencyWhile(async () => {
       try {
-        if (this.inbox.summaryBuilding()) await this.armNoLater(Date.now())
+        if (this.inbox.summaryBuilding() || this.inbox.searchBuilding()) await this.armNoLater(Date.now())
       } catch (error) {
         console.error('inbox: could not ask for the alarm for the summary', error)
       }
@@ -562,6 +571,19 @@ export class InboxDO extends DurableObject<Env> {
           this.inbox.backfillSummary(1_000)
           continue
         }
+        if (this.inbox.searchWorkOwed()) {
+          // Its own failure: the summary's check goes on being owed, and the index is tried again in a minute (its check is not: the next daily pass begins it again).
+          try {
+            const found = this.inbox.stepSearch(SEARCH_STEP)
+            if (found !== null) console.log(`inbox: search check ${JSON.stringify(found)}`)
+          } catch (error) {
+            console.error('inbox: the search index could not be built or checked', error)
+            this.summaryRetryAt = Date.now() + SCHEDULE_RETRY_MS
+            if (!this.inbox.searchBuilding()) this.inbox.endSearchCheck()
+            return
+          }
+          continue
+        }
         const found = this.inbox.stepSummaryCheck(500)
         if (found !== null) {
           console.log(`inbox: summary check ${JSON.stringify(found)}`)
@@ -570,7 +592,10 @@ export class InboxDO extends DurableObject<Env> {
           if (found.missing + found.stale + found.extra + found.totals + found.holds > 0) mailMoved(this.env)
         }
         if (!this.inbox.summaryCheckOwed()) break
-      } while (Date.now() - began < SUMMARY_TURN_MS && (this.inbox.summaryBuilding() || this.inbox.summaryCheckOwed()))
+      } while (
+        Date.now() - began < SUMMARY_TURN_MS &&
+        (this.inbox.summaryBuilding() || this.inbox.searchWorkOwed() || this.inbox.summaryCheckOwed())
+      )
     } catch (error) {
       console.error('inbox: the summary could not be built or checked', error)
       this.summaryRetryAt = Date.now() + SCHEDULE_RETRY_MS
@@ -723,6 +748,7 @@ export class InboxDO extends DurableObject<Env> {
   private beginSummaryCheck(): void {
     try {
       this.inbox.startSummaryCheck()
+      this.inbox.startSearchCheck()
       void this.armNoLater(Date.now()).catch((error) =>
         console.error('inbox: could not ask for the alarm for the summary check', error),
       )

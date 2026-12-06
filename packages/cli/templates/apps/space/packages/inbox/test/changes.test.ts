@@ -466,6 +466,10 @@ describe('while the summary is being built', () => {
       'summary_people_dirty',
       'summary_meta',
       'summary_clock',
+      'message_search_vocab',
+      'person_search_vocab',
+      'message_search',
+      'person_search',
     ])
       h.db.run(`DROP TABLE "${table}"`)
     h.db.run(`UPDATE inbox_meta SET applied = ${BEFORE_SUMMARY}`)

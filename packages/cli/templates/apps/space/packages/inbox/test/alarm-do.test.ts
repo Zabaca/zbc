@@ -270,3 +270,73 @@ describe('a summary build under way, with a timer that cannot be spent', () => {
     expect(ran.mail).toBe(2)
   })
 })
+
+describe("the text index's build and daily check run in the alarm's turns (migration 27)", () => {
+  const person = (object: Alarmed, n: number) => {
+    object.inbox.sql.exec(
+      `INSERT INTO contact (id, name, created_at, created_by) VALUES (?1, ?2, '2026-12-05T00:00:00.000Z', 'test')`,
+      `c${n}`,
+      `Person ${n}`,
+    )
+    object.inbox.sql.exec(
+      `INSERT INTO identity (id, contact_id, kind, address, created_at) VALUES (?1, ?2, 'email', ?3, '2026-12-05T00:00:00.000Z')`,
+      `i${n}`,
+      `c${n}`,
+      `person${n}@example.com`,
+    )
+  }
+  const held = (object: Alarmed, word: string): number =>
+    (
+      object.inbox.sql.exec(`SELECT rowid FROM person_search WHERE person_search MATCH ?1`, `"${word}"`) as {
+        toArray: () => unknown[]
+      }
+    ).toArray().length
+
+  test('a build that is owed is made by the alarm, and no mail side is run for it', async () => {
+    const { object, alarms } = await made()
+    const gmail = spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+    const jmap = spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    for (let n = 1; n <= 5; n++) person(object, n)
+    // The store as the migration finds it: the index empty, the build owed.
+    object.inbox.sql.exec(`INSERT INTO person_search (person_search) VALUES ('delete-all')`)
+    object.inbox.sql.exec(
+      `INSERT OR REPLACE INTO summary_meta (key, value) VALUES ('search_build', '{"messages":0,"people":0}')`,
+    )
+    expect(held(object, 'per')).toBe(0)
+    alarms.length = 0
+    // Asked for the turn: the object has no wish but the index's, so the alarm is set for it, soon.
+    await (object as unknown as { armAlarm: () => Promise<void> }).armAlarm()
+    expect(alarms).toHaveLength(1)
+    expect((alarms[0] as number) - Date.now()).toBeLessThan(2_000)
+    // The alarm that fires for it does the index's turn and nothing else.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await object.alarm()
+    expect(held(object, 'per')).toBe(5)
+    expect(
+      (
+        object.inbox.sql.exec(`SELECT 1 FROM summary_meta WHERE key = 'search_build'`) as { toArray: () => unknown[] }
+      ).toArray(),
+    ).toHaveLength(0)
+    expect(gmail).not.toHaveBeenCalled()
+    expect(jmap).not.toHaveBeenCalled()
+  })
+
+  test('the daily pass begins the check, the alarm runs it, a row the index does not hold is put in and counted, and the counts are logged', async () => {
+    const { object } = await made()
+    spyOn(object.mailroom, 'runAlarm').mockImplementation(async () => {})
+    spyOn(object.jmapRoom, 'runAlarm').mockImplementation(async () => {})
+    for (let n = 1; n <= 4; n++) person(object, n)
+    object.inbox.sql.exec(`DELETE FROM person_search WHERE rowid = 2`)
+    expect(held(object, 'per')).toBe(3)
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      ;(object as unknown as { beginSummaryCheck: () => void }).beginSummaryCheck()
+      await object.alarm()
+      const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.startsWith('inbox: search check '))
+      expect(line).toBe('inbox: search check {"messages":0,"people":4,"missing":1,"extra":0}')
+    } finally {
+      log.mockRestore()
+    }
+    expect(held(object, 'per')).toBe(4)
+  })
+})

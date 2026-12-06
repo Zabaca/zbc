@@ -377,8 +377,12 @@ describe('the summary cannot drift', () => {
     // Put the store back as it was before migration 24: none of what it made is there, and the store says it is one migration behind.
     for (const t of rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger'`))
       h.db.run(`DROP TRIGGER "${t.name}"`)
-    // (migration 25's table too: the store is put back to 24, and migrations 24 and 25 are made again)
+    // (migration 25's table and migration 27's too: the store is put back to 24, and migrations 24 to 27 are made again)
     for (const table of [
+      'message_search_vocab',
+      'person_search_vocab',
+      'message_search',
+      'person_search',
       'mailbox_state',
       'conversation_summary',
       'conversation_party',
@@ -397,7 +401,11 @@ describe('the summary cannot drift', () => {
     expect(rows(h, `SELECT 1 FROM summary_dirty`)).toHaveLength(0)
     expect(rows(h, `SELECT 1 FROM conversation_summary`)).toHaveLength(0)
     expect(rows(h, `SELECT 1 FROM menu_total`)).toHaveLength(0)
-    expect(rows<{ key: string }>(h, `SELECT key FROM summary_meta`)).toEqual([{ key: 'backfill' }])
+    // (and the one that says the text index is to be built: migration 27 owes it for a store with mail)
+    expect(rows<{ key: string }>(h, `SELECT key FROM summary_meta`)).toEqual([
+      { key: 'backfill' },
+      { key: 'search_build' },
+    ])
     expect(h.inbox.summaryBuilding()).toBe(true)
     // Meanwhile every read answers from the messages, and equals the fold.
     expect(h.inbox.listQueueFacts()).toEqual(want)
@@ -433,9 +441,10 @@ describe('the summary cannot drift', () => {
 
   test('every trigger of the summary exists at the head version, so a later migration that makes a table again and drops them is found', async () => {
     const h = harness({}, { readsSummary: true })
-    const have = rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`).map(
-      (r) => r.name,
-    )
+    // (migration 27's triggers keep the text index, not the summary: test/search-index.test.ts holds them)
+    const have = rows<{ name: string }>(h, `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`)
+      .map((r) => r.name)
+      .filter((name) => !name.includes('_search_'))
     // (and the three of migration 25, on `mailbox`: what `changedSince` tells of a Gmail account's state)
     expect(have).toEqual(
       [...HEAD_TRIGGERS, 'mailbox_state_insert', 'mailbox_state_update', 'mailbox_state_delete'].sort(),

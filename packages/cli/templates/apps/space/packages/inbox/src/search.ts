@@ -7,7 +7,7 @@
  * everything since), by the name and address of the people on them, by each message's subject, and by each message's
  * text. Never Gmail: older mail is Gmail's to search. A query is words, and a conversation matches when EVERY word
  * is found somewhere on it (a person's name or address, or any message's subject or text), in any order and not
- * necessarily the same message, case ignored. Nothing is stemmed, ranked or fuzzy: it is a scan with `LIKE`.
+ * necessarily the same message, case ignored. Nothing is stemmed, ranked or fuzzy: `LIKE` decides, and where the words are rare a text index (src/store/search-index.ts) only names the rows it is asked of.
  */
 
 /** The longest query read; anything past it is cut, so a pasted page cannot become a pattern. */

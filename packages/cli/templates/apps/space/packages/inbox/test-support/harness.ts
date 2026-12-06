@@ -204,6 +204,8 @@ export function harness(
     clefTimeoutMs?: number
     /** True to read the kept summary and false to fold the messages (the way back), whatever `INBOX_READS_SUMMARY` says: for a test that pins one of the two. */
     readsSummary?: boolean
+    /** True to find search's candidates in the text index and false to scan with `LIKE` (the way back), whatever `INBOX_SEARCH_INDEX` says: for a test that pins one of the two. */
+    readsSearchIndex?: boolean
     /** The install the whole Worker is built for (its owner, its people): Northfield's unless a test runs the suites on another company's. */
     install?: Install
     /** The install's mailbox content (personas and spam questions): Northfield's where the install is Northfield's, none for another install unless a test gives it. */
@@ -236,6 +238,10 @@ export function harness(
     zone: install.company.timeZone,
     // `INBOX_READS_SUMMARY=fold bun test` runs a suite over the way back: every list, count and menu answered by the fold of the messages, as before migration 24.
     ...((options.readsSummary ?? process.env.INBOX_READS_SUMMARY !== 'fold') === false && { readsSummary: false }),
+    // `INBOX_SEARCH_INDEX=scan bun test` runs a suite over the way back: every search a scan with `LIKE`, as before migration 26.
+    ...((options.readsSearchIndex ?? process.env.INBOX_SEARCH_INDEX !== 'scan') === false && {
+      readsSearchIndex: false,
+    }),
   })
 
   /** Move the clock on, so two writes never share a timestamp. */
