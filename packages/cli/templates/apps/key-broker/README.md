@@ -237,6 +237,30 @@ was a recipient of, so rotate what those versions held if a machine was lost.
 - `zbc secret broker keys` lists the keys and recipients; `zbc secret broker log`
   shows who opened what.
 
+## Taking the storage back
+
+The keys have no copy, but the Durable Object's storage keeps thirty days of its
+own history, keys and log together.
+
+```sh
+zbc secret broker bookmark                              # the point the storage is at now
+zbc secret broker restore --bookmark <bookmark> --yes   # back to exactly that point
+zbc secret broker restore --to 2026-01-31T09:00:00Z --yes
+```
+
+- A restore takes back everything: every key created since the target is gone
+  again and so is every log line, for every project the broker serves. A file
+  encrypted to a key that is gone opens with its other recipients only.
+- It prints the keys held afterwards, and a bookmark that undoes the restore.
+  The restore itself is the first line of the restored log, with that bookmark.
+- `--bookmark` is exact. `--to` goes to the nearest point the history marks,
+  and on an object that is rarely written that can be well before the time
+  asked for. Prefer a bookmark: `bookmark` prints one, and every `create-key`
+  line in the log carries the bookmark of the storage with that key in it.
+- It is for a bad write or a deploy that damaged the storage. It is not a
+  backup: nothing says the history outlives the Worker or its class, so the
+  offline key (step 6) stays.
+
 ## Routes
 
 | Route             | Who         | What                                                                                    |
@@ -245,5 +269,7 @@ was a recipient of, so rotate what those versions held if a machine was lost.
 | `GET /keys`       | person, run | the keys the caller may use, with recipients                                            |
 | `POST /keys`      | person      | `{ name }` → creates the key and returns its recipient; 409 if the name is taken        |
 | `GET /log?limit=` | person      | newest unwraps, creations and refusals                                                  |
+| `GET /bookmark`   | person      | the point the storage is at now                                                         |
+| `POST /restore`   | person      | `{ bookmark }` or `{ at }` → `{ restored, undo }`; the whole storage goes back          |
 
 Every route also answers under `/ci`.

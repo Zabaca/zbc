@@ -30,6 +30,8 @@ import { createRemoteJWKSet, type JWTPayload, type JWTVerifyGetKey, jwtVerify } 
  */
 
 const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
+/** On a response: the store must restart for the restore it arranged to happen. */
+export const RESTART_HEADER = 'x-key-broker-restart'
 const KEY_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 /** A sops file lists one wrapped copy per recipient; nothing real has this many. */
 const MAX_WRAPPED = 64
@@ -38,10 +40,15 @@ const MAX_WRAPPED_BYTES = 8192
 export interface LogEntry {
   at: string
   who: string
-  action: 'unwrap' | 'create-key' | 'refused'
+  action: 'unwrap' | 'create-key' | 'refused' | 'restore'
   key?: string
   detail?: string
+  /** On a creation: the storage as it stood once the key was in it, to restore to. */
+  bookmark?: string
 }
+
+/** Where to take the storage back to: a bookmark, exactly, or a time, roughly. */
+export type RestoreTarget = { bookmark: string } | { at: number }
 
 export interface BrokerStore {
   identity(name: string): Promise<string | undefined>
@@ -51,12 +58,38 @@ export interface BrokerStore {
   appendLog(entry: LogEntry): Promise<void>
   /** Newest first. */
   readLog(limit: number): Promise<LogEntry[]>
+  /** The storage as it stands now, as a point that can be restored to. */
+  bookmark?(): Promise<string>
+  /**
+   * Arranges for the storage to be as it was at the target once the store
+   * restarts. Answers the bookmark chosen and one for the storage as it stands,
+   * which undoes the restore.
+   */
+  restoreTo?(target: RestoreTarget): Promise<{ bookmark: string; undo: string }>
 }
 
 export function memoryStore(): BrokerStore {
-  const identities = new Map<string, string>()
-  const log: LogEntry[] = []
+  let identities = new Map<string, string>()
+  let log: LogEntry[] = []
+  const snapshots = new Map<string, { identities: Map<string, string>; log: LogEntry[] }>()
+  const snapshot = (): string => {
+    const bookmark = `memory-${snapshots.size + 1}`
+    snapshots.set(bookmark, { identities: new Map(identities), log: [...log] })
+    return bookmark
+  }
   return {
+    async bookmark() {
+      return snapshot()
+    },
+    // Memory has no restart to wait for: the restore is done when this answers.
+    async restoreTo(target) {
+      const then = 'bookmark' in target ? snapshots.get(target.bookmark) : undefined
+      if (!then || !('bookmark' in target)) throw new Error('no such point in this storage')
+      const undo = snapshot()
+      identities = new Map(then.identities)
+      log = [...then.log]
+      return { bookmark: target.bookmark, undo }
+    },
     async identity(name) {
       return identities.get(name)
     },
@@ -186,10 +219,10 @@ class Refused extends Error {
   }
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
   })
 }
 
@@ -421,6 +454,7 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
             who: caller.who,
             action: 'create-key',
             key: name,
+            bookmark: await store.bookmark?.(),
           })
           return json({ name, recipient: await age.identityToRecipient(kept) }, 201)
         }
@@ -429,6 +463,52 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
           if (caller.kind !== 'person') throw new Refused(403, 'the log is read by a person')
           const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 500)
           return json({ entries: await store.readLog(limit) })
+        }
+
+        if (route === '/bookmark' && req.method === 'GET') {
+          if (caller.kind !== 'person') throw new Refused(403, 'a bookmark is read by a person')
+          if (!store.bookmark) throw new Refused(501, 'this storage keeps no history to restore')
+          return json({ bookmark: await store.bookmark() })
+        }
+
+        // The keys have no copy anywhere, but the storage keeps its own
+        // history. A restore takes all of it back: every key made since the
+        // target is gone again, and so is every log line. What the caller is
+        // handed is the way to undo it.
+        if (route === '/restore' && req.method === 'POST') {
+          if (caller.kind !== 'person') throw new Refused(403, 'a restore is done by a person')
+          if (!store.restoreTo) throw new Refused(501, 'this storage keeps no history to restore')
+          const body = (await req.json().catch(() => null)) as {
+            bookmark?: unknown
+            at?: unknown
+          } | null
+          const at = typeof body?.at === 'string' ? Date.parse(body.at) : Number.NaN
+          const target: RestoreTarget | undefined =
+            typeof body?.bookmark === 'string' && body.bookmark !== '' && body.at === undefined
+              ? { bookmark: body.bookmark }
+              : body?.bookmark === undefined && Number.isFinite(at) && at < now().getTime()
+                ? { at }
+                : undefined
+          if (!target) {
+            throw new Refused(400, 'body is { "bookmark" } or { "at": <a past time, ISO 8601> }')
+          }
+          let done: { bookmark: string; undo: string }
+          try {
+            done = await store.restoreTo(target)
+          } catch (err) {
+            throw new Refused(400, `cannot restore to that: ${(err as Error).message}`)
+          }
+          // The line recording this is written by whoever restarts the store,
+          // after the restart: written now, the restore would take it back.
+          const entry: LogEntry = {
+            at: now().toISOString(),
+            who: caller.who,
+            action: 'restore',
+            detail: `to ${done.bookmark}; undo with ${done.undo}`,
+          }
+          return json({ restored: done.bookmark, undo: done.undo, entry }, 200, {
+            [RESTART_HEADER]: '1',
+          })
         }
 
         return json({ error: 'not found' }, 404)

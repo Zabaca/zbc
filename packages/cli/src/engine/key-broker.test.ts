@@ -370,6 +370,59 @@ describe('who is admitted at all', () => {
   })
 })
 
+describe('its storage, taken back', () => {
+  test('a restore returns to a bookmark, and hands back the way to undo it', async () => {
+    const first = await createKey('zbc-production')
+    const { body: mark } = await call('/bookmark', await person())
+    await createKey('mistake')
+
+    const done = await call('/restore', await person(), {
+      method: 'POST',
+      body: { bookmark: mark.bookmark },
+    })
+    expect(done.status).toBe(200)
+    expect(done.body.entry.action).toBe('restore')
+    expect(done.body.entry.detail).toContain(done.body.undo)
+    expect((await call('/keys', await person())).body.keys).toEqual([
+      { name: 'zbc-production', recipient: first },
+    ])
+
+    await call('/restore', await person(), { method: 'POST', body: { bookmark: done.body.undo } })
+    expect((await call('/keys', await person())).body.keys.map((k: any) => k.name)).toEqual([
+      'mistake',
+      'zbc-production',
+    ])
+  })
+
+  test('a creation is logged with the point it can be restored to', async () => {
+    await createKey('zbc-production')
+    const [entry] = await store.readLog(1)
+    expect(entry?.bookmark).toBeString()
+  })
+
+  test('is not done by a run, and not to a time that has not happened or to both at once', async () => {
+    await createKey('zbc-production')
+    const { body: mark } = await call('/bookmark', await person())
+    const asRun = `gh:${await run({})}`
+    expect(
+      (await call('/ci/restore', asRun, { method: 'POST', body: { bookmark: mark.bookmark } }))
+        .status,
+    ).toBe(403)
+    expect((await call('/ci/bookmark', asRun)).status).toBe(403)
+    for (const body of [
+      {},
+      { at: '2999-01-01T00:00:00Z' },
+      { at: 'yesterday' },
+      { bookmark: '' },
+      { bookmark: mark.bookmark, at: '2020-01-01T00:00:00Z' },
+      { bookmark: 'no-such-point' },
+    ]) {
+      expect((await call('/restore', await person(), { method: 'POST', body })).status).toBe(400)
+    }
+    expect(await store.keyNames()).toEqual(['zbc-production'])
+  })
+})
+
 describe('what it will unwrap', () => {
   test('says how many recipients of the file are not its own, so a file only it can open is seen', async () => {
     const ours = await createKey('production')
