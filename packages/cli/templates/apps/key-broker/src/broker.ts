@@ -437,6 +437,23 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
     return identity ? age.identityToRecipient(identity) : undefined
   }
 
+  let rootId: string | undefined
+  async function ownId(root: RootTokenConfig): Promise<string> {
+    const res = await (options.fetch ?? fetch)(
+      `${CLOUDFLARE_API}/accounts/${root.accountId}/tokens/verify`,
+      { headers: { authorization: `Bearer ${root.token}` } },
+    )
+    const answer = (await res.json().catch(() => null)) as { result?: { id?: unknown } } | null
+    const id = answer?.result?.id
+    if (!res.ok || typeof id !== 'string' || id === '') {
+      throw new Refused(
+        502,
+        `Cloudflare did not say which token the root is (HTTP ${res.status}), so no token is changed`,
+      )
+    }
+    return id
+  }
+
   /**
    * The root token mints every other token of the account, so a copy of it in
    * each project is the account at rest in each project, and Cloudflare lets no
@@ -452,21 +469,45 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
     if (caller.kind === 'github' && !caller.rootToken) {
       return refuse(caller, 403, `no rule mints tokens for ${caller.who}`)
     }
+    const pathname = path.split('?')[0] ?? ''
     const tokens = `/accounts/${root.accountId}/tokens`
+    // What follows the token collection: an id or a fixed word, then at most
+    // more of the same. Anything else (an encoded slash, a dot) is not one of
+    // Cloudflare's token paths, and is not sent on for Cloudflare to decide.
+    const below =
+      pathname === tokens
+        ? []
+        : pathname.startsWith(`${tokens}/`)
+          ? pathname.slice(tokens.length + 1).split('/')
+          : undefined
+    const reads = req.method === 'GET' || req.method === 'HEAD'
     const ours =
-      path === tokens ||
-      path.startsWith(`${tokens}/`) ||
-      path.startsWith(`${tokens}?`) ||
-      (req.method === 'GET' && (path === '/zones' || path.startsWith('/zones?')))
+      below?.every((segment) => /^[A-Za-z0-9_-]+$/.test(segment)) ??
+      (req.method === 'GET' && pathname === '/zones')
     if (!ours) {
       return refuse(
         caller,
         403,
-        `${req.method} ${path.split('?')[0]} is not a call made with the root token: ` +
+        `${req.method} ${pathname} is not a call made with the root token: ` +
           `only the tokens of the account held here, and a zone lookup`,
       )
     }
-    const reads = req.method === 'GET' || req.method === 'HEAD'
+    // The root is one of the account's tokens. Rolled through here, its new
+    // value would be the answer: the one thing no route returns. Changed or
+    // deleted, every project loses its minting at once. So nothing is written
+    // to it here, and if which token it is cannot be learned, nothing is
+    // written to any.
+    const target = below?.[0]
+    if (!reads && target !== undefined) {
+      rootId ??= await ownId(root)
+      if (target.toLowerCase() === rootId.toLowerCase()) {
+        return refuse(
+          caller,
+          403,
+          `${req.method} ${pathname} would change the root token itself, which is not done through the broker`,
+        )
+      }
+    }
     const res = await (options.fetch ?? fetch)(`${CLOUDFLARE_API}${path}`, {
       method: req.method,
       headers: { authorization: `Bearer ${root.token}`, 'content-type': 'application/json' },
@@ -479,7 +520,7 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
         at: now().toISOString(),
         who: caller.who,
         action: 'root-token',
-        detail: `${req.method} ${path.split('?')[0]}: ${res.status}`,
+        detail: `${req.method} ${pathname}: ${res.status}`,
       })
     }
     return new Response(await res.text(), {

@@ -531,6 +531,7 @@ function cloudflareAccount(root = 'root-value') {
       return no(401, 'Invalid API Token')
     }
     if (method === 'GET' && route === '/zones?name=example.com') return ok([{ id: 'zone-1' }])
+    if (method === 'GET' && route === '/accounts/acct/tokens/verify') return ok({ id: 'r00t' })
     if (method === 'GET' && route === '/accounts/acct/tokens?per_page=500') {
       return ok([...tokens].map(([id, token]) => ({ id, ...token })))
     }
@@ -647,6 +648,59 @@ describe('the root token, held by the broker', () => {
       expect(refused.body.error).toContain('not a call made with the root token')
     }
     expect(account.calls).toEqual(['GET /zones?name=example.com'])
+  })
+
+  test('changes any token but the root itself, whose new value it would be answering with', async () => {
+    holding()
+    const who = await person()
+    for (const [method, route] of [
+      ['PUT', '/cloudflare/accounts/acct/tokens/r00t/value'],
+      ['PUT', '/cloudflare/accounts/acct/tokens/R00T/value'],
+      ['PUT', '/cloudflare/accounts/acct/tokens/r00t'],
+      ['DELETE', '/cloudflare/accounts/acct/tokens/r00t'],
+      ['POST', '/cloudflare/accounts/acct/tokens/r00t/anything'],
+    ] as const) {
+      const refused = await call(route, who, { method, body: {} })
+      expect(`${method} ${route} ${refused.status}`).toBe(`${method} ${route} 403`)
+      expect(refused.body.error).toContain('would change the root token itself')
+    }
+    // Nothing but the question of which token the root is reached Cloudflare, once.
+    expect(account.calls).toEqual(['GET /accounts/acct/tokens/verify'])
+    // Reading it shows its policies and no value, and another token is still changed.
+    expect((await call('/cloudflare/accounts/acct/tokens/r00t', who)).status).toBe(404)
+    expect(
+      (await call('/cloudflare/accounts/acct/tokens/other', who, { method: 'DELETE' })).status,
+    ).toBe(404)
+    expect(account.calls.slice(1)).toEqual([
+      'GET /accounts/acct/tokens/r00t',
+      'DELETE /accounts/acct/tokens/other',
+    ])
+  })
+
+  test('when Cloudflare will not say which token the root is, none is changed', async () => {
+    holding('revoked')
+    const refused = await call('/cloudflare/accounts/acct/tokens/any', await person(), {
+      method: 'DELETE',
+    })
+    expect(refused.status).toBe(502)
+    expect(refused.body.error).toContain('no token is changed')
+    expect(account.calls).toEqual(['GET /accounts/acct/tokens/verify'])
+  })
+
+  test('a path that is not plainly a token path is not sent on', async () => {
+    holding()
+    const who = await person()
+    for (const route of [
+      '/cloudflare/accounts/acct/tokens/..%2F..%2Fworkers%2Fscripts',
+      '/cloudflare/accounts/acct/tokens/a%2Fb',
+      '/cloudflare/accounts/acct/tokens//x',
+      '/cloudflare/accounts/acct/tokens/a.b',
+      '/cloudflare/zones/zone-1',
+    ]) {
+      const refused = await call(route, who)
+      expect(`${route} ${refused.status}`).toBe(`${route} 403`)
+    }
+    expect(account.calls).toEqual([])
   })
 
   test('a broker that holds none says so', async () => {

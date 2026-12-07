@@ -258,7 +258,23 @@ broker makes the minting calls itself, for a caller it can name.
 
 2. In `GITHUB_ALLOW`, add `"rootToken": true` to the rule of each run that
    mints tokens. A run whose rule lacks it is refused. A signed-in person is
-   not.
+   not. Give that flag to a rule of its own that names the one workflow that
+   applies, and put it before the repository's wider rule, since the first
+   rule a run matches is the one used:
+
+   ```json
+   {
+     "claims": {
+       "repository": "your-org/your-repo",
+       "workflow_ref": "your-org/your-repo/.github/workflows/production.yml@refs/heads/main"
+     },
+     "keys": ["production"],
+     "rootToken": true
+   }
+   ```
+
+   A rule on the repository and branch alone admits every workflow that runs
+   there, and each third-party action in them.
 
 3. In each project's `zbc.config.ts`:
 
@@ -276,7 +292,10 @@ The broker makes the token calls of its own account (`/accounts/<id>/tokens…`)
 and a zone lookup (`GET /zones`), and refuses every other path. It does not
 judge what is minted: a caller admitted here can mint any token, as it could
 holding the root. What it cannot do is keep the root, and each token made,
-changed or deleted is a line in the log.
+changed or deleted is a line in the log. The root is itself one of the
+account's tokens, and nothing is written to that one here: rolled through the
+broker, its new value would be the answer. The broker asks Cloudflare which
+token the root is, and changes none if it is not told.
 
 The secret's name set in the environment (`CLOUDFLARE_ROOT_TOKEN=…`) is taken
 as the root itself and used directly, for the day the broker cannot answer. The
