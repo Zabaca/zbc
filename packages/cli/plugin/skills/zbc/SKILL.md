@@ -156,6 +156,10 @@ to paste a value into the conversation.
   without printing values.
 - `zbc secret get <env> <key>` prints one value on stdout. It exists for scripts
   (`TOKEN=$(bunx @zabaca/zbc secret get production X)`), not for you to read.
+- `zbc secret open <file> [--extract <path>]` prints a whole sops file (or one
+  value of it) decrypted, through the Key Broker when no local key opens it. It
+  is for a person or a script, not for you to read: never run it to see a file's
+  contents, and never put its output in the conversation.
 - Plaintext never touches disk: no `sops -d > file`, no unencrypted
   `secrets.yaml` once `.sops.yaml` exists.
 
