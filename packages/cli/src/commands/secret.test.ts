@@ -202,6 +202,40 @@ describe('zbc secret list', () => {
     expect(result.stdout).not.toContain('tok-secret-77')
     expect(result.stdout).not.toContain('extra-val')
   })
+  test('in a subtree project, declared keys come from the modules the instances use', async () => {
+    // No packages/infra/modules at all: a subtree project has that folder only
+    // when it wrote a module of its own.
+    const instance = (name: string, moduleName: string) =>
+      `export default { name: '${name}', moduleName: '${moduleName}', _definition: {}, imports: [] }\n`
+    const root = makeProject({
+      secrets: 'ROOT_TOKEN: tok-secret-77\n',
+      instances: { 'token.ts': instance('token', 'token') },
+    })
+    const vendor = path.join(root, 'vendor/zbc')
+    fs.mkdirSync(path.join(vendor, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(vendor, 'src/define-module.ts'), 'export {}\n')
+    const manifests: Record<string, object> = {
+      token: { name: 'token', modules: ['api'], secrets: ['ROOT_TOKEN'] },
+      api: { name: 'api', kind: 'library', secrets: ['API_ACCOUNT'] },
+      // vendored like every built-in, used by no instance
+      turso: { name: 'turso', secrets: ['TURSO_API_TOKEN'] },
+    }
+    for (const [name, manifest] of Object.entries(manifests)) {
+      fs.mkdirSync(path.join(vendor, 'modules', name), { recursive: true })
+      fs.writeFileSync(
+        path.join(vendor, 'modules', name, 'registry.json'),
+        JSON.stringify(manifest),
+      )
+    }
+
+    const result = await runCli(root, ['secret', 'list'])
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toMatch(/ROOT_TOKEN\s+set\n/)
+    expect(result.stdout).toMatch(/API_ACCOUNT\s+missing/)
+    expect(result.stdout).not.toContain('TURSO_API_TOKEN')
+    expect(result.stdout).not.toContain('tok-secret-77')
+  })
 })
 
 describe('zbc secret request', () => {

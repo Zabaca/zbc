@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import {
@@ -17,6 +18,7 @@ import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
 import { encryptToFile, loadSecrets, writeSecrets } from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
+import { isVendorMode, VENDOR_PREFIX } from '../utils/subtree'
 
 const POLL_INTERVAL_MS = 250
 
@@ -211,15 +213,49 @@ export async function collectSecrets(opts: {
   }
 }
 
-/** Registry-declared secret keys across all vendored modules/apps. */
-async function declaredSecretKeys(projectRoot: string): Promise<Set<string>> {
+interface SecretsManifest {
+  secrets?: string[]
+  modules?: string[]
+}
+
+async function readManifest(dir: string): Promise<SecretsManifest | undefined> {
+  const file = Bun.file(path.join(dir, 'registry.json'))
+  return (await file.exists()) ? ((await file.json()) as SecretsManifest) : undefined
+}
+
+/**
+ * The secret keys the project's modules declare in their `registry.json`.
+ *
+ * `packages/infra/modules/` holds what the project chose: every module there
+ * counts, as it always has. A subtree project keeps the built-ins in
+ * `vendor/zbc/modules/` instead, all of them, asked for or not, so there the
+ * ones that count are the modules the environment's instances are made from,
+ * and the siblings those name in `modules`. That folder may also be absent
+ * from a subtree project altogether (it holds only the project's own
+ * modules), which used to end the command with an ENOENT from the scan.
+ */
+async function declaredSecretKeys(projectRoot: string, envDir: string): Promise<Set<string>> {
   const declared = new Set<string>()
-  const modulesDir = path.join(projectRoot, 'packages/infra/modules')
-  for (const file of new Bun.Glob('*/registry.json').scanSync({ cwd: modulesDir })) {
-    const registry = (await Bun.file(path.join(modulesDir, file)).json()) as {
-      secrets?: string[]
+  const ownDir = path.join(projectRoot, 'packages/infra/modules')
+  if (fs.existsSync(ownDir)) {
+    for (const file of new Bun.Glob('*/registry.json').scanSync({ cwd: ownDir })) {
+      const manifest = await readManifest(path.join(ownDir, path.dirname(file)))
+      for (const key of manifest?.secrets ?? []) declared.add(key)
     }
-    for (const key of registry.secrets ?? []) declared.add(key)
+  }
+
+  if (await isVendorMode(projectRoot)) {
+    const vendorDir = path.join(projectRoot, VENDOR_PREFIX, 'modules')
+    const pending = (await discoverInstances(envDir)).map((instance) => instance.moduleName)
+    const seen = new Set<string>()
+    while (pending.length > 0) {
+      const name = pending.pop()!
+      if (seen.has(name)) continue
+      seen.add(name)
+      const manifest = await readManifest(path.join(vendorDir, name))
+      for (const key of manifest?.secrets ?? []) declared.add(key)
+      pending.push(...(manifest?.modules ?? []))
+    }
   }
   return declared
 }
@@ -305,7 +341,7 @@ const listCommand = defineCommand({
     const projectRoot = await findProjectRoot()
     const envDir = path.join(projectRoot, 'packages/infra/environments', args.env)
     const existing = await loadSecrets(envDir)
-    const declared = await declaredSecretKeys(projectRoot)
+    const declared = await declaredSecretKeys(projectRoot, envDir)
 
     const keys = [...new Set([...declared, ...Object.keys(existing)])].sort()
     for (const key of keys) {
