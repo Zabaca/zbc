@@ -371,6 +371,26 @@ describe('who is admitted at all', () => {
 })
 
 describe('what it will unwrap', () => {
+  test('says how many recipients of the file are not its own, so a file only it can open is seen', async () => {
+    const ours = await createKey('production')
+    const alone = project([ours])
+    await writeSecrets(alone.root, alone.envDir, { K: 'v' })
+    const onlyOurs = await call('/unwrap', await person(), {
+      method: 'POST',
+      body: { wrapped: wrappedOf(alone.envDir) },
+    })
+    expect(onlyOurs.body.outside).toBe(0)
+
+    const offline = await age.identityToRecipient(await age.generateIdentity())
+    const backed = project([ours, offline])
+    await writeSecrets(backed.root, backed.envDir, { K: 'v' })
+    const withOffline = await call('/unwrap', await person(), {
+      method: 'POST',
+      body: { wrapped: wrappedOf(backed.envDir) },
+    })
+    expect(withOffline.body.outside).toBe(1)
+  })
+
   test('a data key, and not whatever else was encrypted to its recipient', async () => {
     const recipient = await createKey('production')
     const encrypter = new age.Encrypter()

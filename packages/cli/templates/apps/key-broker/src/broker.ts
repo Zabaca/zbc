@@ -358,7 +358,11 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
       action: 'unwrap',
       key: mine.name,
     })
-    return json({ key: mine.name, dataKey: btoa(String.fromCharCode(...dataKey)) })
+    // How many of the file's recipients are not keys held here. Zero means
+    // this broker's storage is the only thing that can open the file, and the
+    // caller is told, because losing that storage would then lose the file.
+    const outside = wrapped.length - ours.length
+    return json({ key: mine.name, dataKey: btoa(String.fromCharCode(...dataKey)), outside })
   }
 
   async function recipientOf(name: string): Promise<string | undefined> {
