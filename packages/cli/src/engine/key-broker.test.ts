@@ -958,7 +958,9 @@ describe('zbc secret open: a sops file in a directory that is no zbc project', (
     process.env.SOPS_AGE_KEY = await age.generateIdentity() // not a recipient
     process.env.ZBC_KEY_BROKER_TOKEN = await person()
 
-    await expect(openSopsFile(file, { broker: url })).rejects.toThrow('named in the environment')
+    await expect(openSopsFile(file, { broker: url })).rejects.toThrow(
+      'unset SOPS_AGE_KEY, SOPS_AGE_KEY_FILE and SOPS_AGE_KEY_CMD to open it through the broker',
+    )
     expect((await store.readLog(10)).map((entry) => entry.action)).toEqual(['create-key'])
   })
 
@@ -1008,6 +1010,42 @@ describe('zbc secret open: a sops file in a directory that is no zbc project', (
     expect((failure as Error).message).not.toContain('plaintext-made-up')
   })
 
+  test('a dotenv, ini or malformed file is refused with a fixed message that quotes none of it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-file-'))
+    roots.push(dir)
+    const contents: Record<string, string> = {
+      'plain.env': 'TOKEN=env-secret-made-up\nOTHER=x\n',
+      'broken.yaml': 'TOKEN: [yaml-secret-made-up\n  : : {\n',
+      'sops.ini': '[default]\nTOKEN=ini-secret-made-up\n[sops]\nage__list_0__map_recipient=x\n',
+    }
+    for (const [name, text] of Object.entries(contents)) {
+      const file = path.join(dir, name)
+      fs.writeFileSync(file, text)
+
+      const failure = (await openSopsFile(file, { broker: url }).catch(
+        (err: Error) => err,
+      )) as Error
+
+      expect(failure.message).toBe(
+        `${file} is not a sops-encrypted YAML or JSON file (dotenv and ini formats are not supported)`,
+      )
+    }
+  })
+
+  test('a config that cannot be read is not guessed past: the error names --broker', async () => {
+    const file = await loose([await createKey('production')])
+    fs.writeFileSync(
+      path.join(path.dirname(file), 'zbc.config.ts'),
+      "import 'a-package-that-is-not-installed-made-up'\nexport default {}\n",
+    )
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    await expect(openSopsFile(file)).rejects.toThrow('--broker <url>')
+    expect(await store.readLog(10).then((log) => log.map((entry) => entry.action))).toEqual([
+      'create-key',
+    ])
+  })
+
   test('a sops file with no age recipient is refused by name', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-file-'))
     roots.push(dir)
@@ -1030,6 +1068,10 @@ describe('zbc secret open: a sops file in a directory that is no zbc project', (
     expect(valueAt(PLAIN, parseDocumentPath('hosts.0'))).toBe('one.example.com')
     expect(() => valueAt(PLAIN, ['db', 'nope'])).toThrow('nothing at db.nope')
     expect(() => valueAt(PLAIN, ['hosts', 2])).toThrow('nothing at hosts.2')
+    // Only digits are a list position: not blank, not negative, not a fraction.
+    for (const bad of ['hosts.', 'hosts.-1', 'hosts.1.5', 'hosts. 1', 'hosts.0x1']) {
+      expect(() => valueAt(PLAIN, parseDocumentPath(bad))).toThrow('nothing at hosts.')
+    }
   })
 
   test('the command prints the value alone on stdout, the notice on stderr', async () => {

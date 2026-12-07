@@ -223,7 +223,7 @@ export function valueAt(document: unknown, steps: PathStep[]): unknown {
   for (const step of steps) {
     walked.push(String(step))
     const present = Array.isArray(node)
-      ? Number.isInteger(Number(step)) && Number(step) < node.length
+      ? /^\d+$/.test(String(step)) && Number(step) < node.length
       : node !== null && typeof node === 'object' && Object.hasOwn(node, step)
     if (!present) throw new Error(`nothing at ${walked.join('.')} in this file`)
     node = (node as Record<string, unknown>)[String(step)]
@@ -254,12 +254,18 @@ export async function openSopsFile(
   const secretsPath = path.resolve(file)
   const source = Bun.file(secretsPath)
   if (!(await source.exists())) throw new Error(`${file} does not exist`)
-  const parsed = parseYaml(await source.text())
-  if (typeof parsed !== 'object' || parsed === null || !('sops' in parsed)) {
-    throw new Error(
-      `${file} is not a sops-encrypted YAML or JSON file (dotenv and ini formats are not supported)`,
-    )
+  // The parser's own message quotes the offending line, which in a plaintext
+  // file is a secret. What is said is fixed.
+  const notSops = new Error(
+    `${file} is not a sops-encrypted YAML or JSON file (dotenv and ini formats are not supported)`,
+  )
+  let parsed: unknown
+  try {
+    parsed = parseYaml(await source.text())
+  } catch {
+    throw notSops
   }
+  if (typeof parsed !== 'object' || parsed === null || !('sops' in parsed)) throw notSops
   const document = parsed as {
     sops?: { age?: Array<{ recipient?: string; enc?: string }> }
     [key: string]: unknown
@@ -268,7 +274,6 @@ export async function openSopsFile(
     throw new Error(`${file} has no age recipient: only age-encrypted files can be opened`)
   }
 
-  let localFailure: Error
   try {
     const { decryptSops } = await import('sops-age')
     const decrypted = await decryptSops({ path: secretsPath })
@@ -276,13 +281,14 @@ export async function openSopsFile(
       throw new Error(`${file} did not decrypt to a document`)
     }
     return { document: decrypted as Record<string, unknown>, via: 'local key' }
-  } catch (err) {
-    localFailure = err as Error
+  } catch {
+    // Not reported: sops-age's message can carry the start of a key it read.
   }
 
   if (localKeyNamed(env)) {
     throw new Error(
-      `the age key named in the environment did not open ${file}: ${localFailure.message}`,
+      `the age key named in the environment did not open ${file}; unset SOPS_AGE_KEY, ` +
+        'SOPS_AGE_KEY_FILE and SOPS_AGE_KEY_CMD to open it through the broker',
     )
   }
 
@@ -291,7 +297,19 @@ export async function openSopsFile(
     if (!/^https?:\/\//.test(opts.broker)) throw new Error('--broker must be an http(s) URL')
     broker = { url: opts.broker.replace(/\/+$/, '') }
   } else {
-    broker = (await brokerFor(path.dirname(secretsPath))) ?? { url: DEFAULT_BROKER_URL }
+    // A config that cannot be read (a fresh clone has no node_modules for it to
+    // import) is not guessed past: it may name a different broker than the
+    // default, and the request would go to one that does not hold its keys.
+    let configured: KeyBrokerConfig | undefined
+    try {
+      configured = await brokerFor(path.dirname(secretsPath))
+    } catch (err) {
+      throw new Error(
+        `cannot read the nearest zbc.config.ts to find its key broker (${(err as Error).message}); ` +
+          'run `bun install` there, or name the broker with --broker <url>',
+      )
+    }
+    broker = configured ?? { url: DEFAULT_BROKER_URL }
   }
   console.error(
     `No age key on this machine opens ${file}; asking the key broker at ${broker.url} ...`,
