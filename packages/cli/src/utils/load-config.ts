@@ -5,6 +5,8 @@ export interface KeyBrokerConfig {
   url: string
   /** The audience a GitHub Actions token is minted for. Default: the URL's origin. */
   audience?: string
+  /** The secret whose holder is the broker: calls made with it are made there. */
+  rootToken?: string
 }
 
 interface ZbcConfig {

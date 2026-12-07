@@ -24,6 +24,9 @@ interface Env {
   ACCESS_AUD?: string
   GITHUB_AUDIENCE?: string
   GITHUB_ALLOW?: string
+  CLOUDFLARE_ACCOUNT_ID?: string
+  /** A secret, not a var: `wrangler secret put CLOUDFLARE_ROOT_TOKEN`. */
+  CLOUDFLARE_ROOT_TOKEN?: string
 }
 
 export class KeyBrokerKeys {

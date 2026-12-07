@@ -45,3 +45,13 @@ sops can hand the unwrap to a cloud KMS, and that answers this. It also adds a s
 - **A signed-in person may use every key.** Who that is, is the Access policy. Per-person keys were not needed by anything surveyed.
 - **`cloudflared` is a dependency of a laptop** in a broker project: it is what holds the Access sign-in.
 - **`sops updatekeys` still needs a key that opens the file**, so adding or removing a recipient is done with the offline key.
+
+## Amendment: the broker may hold a root token
+
+The first consequence named the case: a root token in `secrets.yaml` is the account in that file, and one account's projects each kept a copy, so replacing it meant a change in every one. The broker may now hold one Cloudflare root token as a Worker secret. `keyBroker.rootToken` names the secret it stands behind, and a run has tokens minted only when its rule says `rootToken`.
+
+**No copy is handed out, because none can be made.** The first design had the broker return a copy of the root that expired within the hour. Cloudflare refuses it (`sub-token is not allowed to have permissions to manage other tokens`): a token made by a token never mints. So the broker makes the calls instead. It forwards the token routes of its own account and the zone lookup with the root, and nothing else.
+
+**The modules are not changed.** A module reads the root as a secret and calls Cloudflare with it. The CLI hands it a placeholder and sends the calls that carry the placeholder to the broker, in the process the modules run in. A new context method or a base URL in the `cloudflare-api` library would have meant a vendored-engine update in every consumer before the first could move, and a consumer's own token module would have needed the same edit. The cost is that the routing is by what a request carries, not by what a module declares, and reaches only calls made in the CLI's process.
+
+**What is minted is not judged.** A caller admitted here can mint any token, as it could holding the root. Deciding each project's policies in the broker was set aside until something needs it. What changes is that the root is at rest in one place, is in no apply's memory, and every token made or deleted is a line in the log. The root's name in the environment is still taken as the root itself, for the day the broker cannot answer.

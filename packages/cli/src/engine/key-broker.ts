@@ -142,22 +142,22 @@ export async function brokerCredential(
   return signedIn(broker, false)
 }
 
-/** One authenticated call. A refused sign-in is renewed once. */
-export async function brokerFetch(
+/** One authenticated call, answered as it came. A refused sign-in is renewed once. */
+async function brokerRequest(
   broker: KeyBrokerConfig,
   route: string,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: string } = {},
   env: Env = process.env,
-): Promise<unknown> {
+): Promise<{ res: Response; refusedSignIn: boolean }> {
   let credential = await brokerCredential(broker, env)
   for (;;) {
-    const res = await fetch(`${broker.url}${credential.prefix}${route}`, {
+    const res = await plainFetch(`${broker.url}${credential.prefix}${route}`, {
       method: init.method ?? 'GET',
       headers: {
         ...credential.headers,
         ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: init.body,
       // An Access edge answers a token it does not accept with a redirect to
       // its sign-in page. Followed, that is a 200 of HTML.
       redirect: 'manual',
@@ -167,17 +167,114 @@ export async function brokerFetch(
       credential = await credential.renew()
       continue
     }
-    const body = (await res.json().catch(() => null)) as { error?: string } | null
-    if (!res.ok) {
-      const why =
-        body?.error ??
-        (refusedSignIn
-          ? `the credential sent was not accepted (HTTP ${res.status} from the sign-in in front of it)`
-          : `HTTP ${res.status}`)
-      throw new Error(`key broker at ${broker.url}: ${why}`)
-    }
-    return body
+    return { res, refusedSignIn }
   }
+}
+
+function refusal(
+  broker: KeyBrokerConfig,
+  res: Response,
+  said: string | undefined,
+  refusedSignIn: boolean,
+) {
+  const why =
+    said ??
+    (refusedSignIn
+      ? `the credential sent was not accepted (HTTP ${res.status} from the sign-in in front of it)`
+      : `HTTP ${res.status}`)
+  return `key broker at ${broker.url}: ${why}`
+}
+
+/** One authenticated call for its JSON answer. */
+export async function brokerFetch(
+  broker: KeyBrokerConfig,
+  route: string,
+  init: { method?: string; body?: unknown } = {},
+  env: Env = process.env,
+): Promise<unknown> {
+  const { res, refusedSignIn } = await brokerRequest(
+    broker,
+    route,
+    { method: init.method, body: init.body === undefined ? undefined : JSON.stringify(init.body) },
+    env,
+  )
+  const body = (await res.json().catch(() => null)) as { error?: string } | null
+  if (!res.ok) throw new Error(refusal(broker, res, body?.error, refusedSignIn))
+  return body
+}
+
+/** What a module is handed where it asks for the root token the broker holds. */
+export const ROOT_HELD_BY_BROKER = 'held-by-the-key-broker'
+const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4'
+/** The fetch this process started with, which the broker's own calls keep using. */
+let plainFetch: (input: string, init?: RequestInit) => Promise<Response> = (input, init) =>
+  fetch(input, init)
+/** Set while calls are routed: a process routes them once. */
+let undoRouting: (() => void) | undefined
+
+/**
+ * A module mints a token by calling Cloudflare with the root token it read as
+ * a secret. With the root held by the broker there is none to read, and no
+ * lesser one can be made (Cloudflare lets no token mint another that can
+ * mint). So the module is handed a placeholder, and a call to Cloudflare that
+ * carries it is sent to the broker, which makes it with the root. The modules
+ * run in this process, so this is done where they call out, and a vendored
+ * engine of any age works unchanged. A call the broker refuses is answered in
+ * the shape Cloudflare's own refusals have, so the module reports it by name.
+ *
+ * Returns the way to undo it.
+ */
+export function routeRootCallsToBroker(
+  broker: KeyBrokerConfig,
+  env: Env = process.env,
+): () => void {
+  if (undoRouting) return undoRouting
+  const before = globalThis.fetch
+  plainFetch = before
+  const routed = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}))
+    const carriesIt = headers.get('authorization') === `Bearer ${ROOT_HELD_BY_BROKER}`
+    if (!carriesIt || !target.startsWith(`${CLOUDFLARE_API}/`)) return before(input, init)
+    const apiPath = target.slice(CLOUDFLARE_API.length)
+    const body = init?.body
+    const { res, refusedSignIn } = await brokerRequest(
+      broker,
+      `/cloudflare${apiPath}`,
+      {
+        method: init?.method ?? 'GET',
+        body: body === undefined || body === null ? undefined : String(body),
+      },
+      env,
+    )
+    const text = await res.text()
+    let answer: { success?: unknown; error?: string } | null = null
+    try {
+      answer = JSON.parse(text)
+    } catch {}
+    // Cloudflare's answer, passed on by the broker, says `success` either way.
+    if (answer && typeof answer.success === 'boolean') {
+      return new Response(text, {
+        status: res.status,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return Response.json(
+      {
+        success: false,
+        errors: [{ code: 0, message: refusal(broker, res, answer?.error, refusedSignIn) }],
+        result: null,
+      },
+      { status: res.ok ? 502 : res.status },
+    )
+  }
+  globalThis.fetch = Object.assign(routed, before) as typeof fetch
+  undoRouting = () => {
+    globalThis.fetch = before
+    plainFetch = (input, init) => fetch(input, init)
+    undoRouting = undefined
+  }
+  return undoRouting
 }
 
 interface SopsDocument {

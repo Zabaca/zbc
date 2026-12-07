@@ -16,7 +16,7 @@ import { applyImportsEagerly, withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { resolveOrder } from './resolve'
 import { createSecretOutputRegistry, redactError } from './secret-outputs'
-import { loadSecrets, writeSecrets } from './secrets'
+import { loadRunSecrets, writeSecrets } from './secrets'
 
 export interface RunActionOptions extends InstanceRunOptions {
   /** The instance to act on. Required — an action is never fanned out. */
@@ -171,7 +171,7 @@ export async function runEnvironmentAction(
   opts: { instance: string; action: string; confirmed?: boolean },
 ): Promise<void> {
   const instances = await discoverInstances(envDir)
-  const secrets = await loadSecrets(envDir)
+  const secrets = await loadRunSecrets(envDir)
   const file = path.relative(projectRoot, path.join(envDir, 'secrets.yaml'))
   await runAction(instances, {
     ...opts,
