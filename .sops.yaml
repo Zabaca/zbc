@@ -7,29 +7,20 @@
 # keyring and in no CI secret. It is what opens these files if the broker's
 # storage is ever lost, since the broker returns none of its keys and has no
 # copy of them. Keep it on every rule.
+#
+# age1mkwj... is James's Mac, kept as a direct way in beside the broker.
+# CI has no key of its own: a run is admitted by the broker.
 creation_rules:
   - path_regex: environments/production/
     age: >-
       age1hw9av3ft2hqxs6dygcre7p7c7p2jqxh33kxtjcqywewzzdax53ls2gfl6f,
       age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
-      age1aw8yfxfkug204rkcjcwsqpmlf8ne8cr645hw8pf8ur8085gru42qmns0xw,
-      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343,
-      age10j9e36excydmzmwgs7n5lpcte89s5se67842dwymrv72dncu755s8d82tt,
-      age125sdujhaks4ezxrk9p4uaxmhmqau0rwqwv0dtc6qal4vl8xuav4sgrfvdc,
-      age1dhslnakk54dn5vd7q7hjuemrchwxtka0ux8nkvm4psp9u3g9hsxsjzvsdz
+      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343
   - path_regex: environments/preview/
     age: >-
       age1pf9s80kx8dv60lmg3jw95fwvwjqd4zlf6wyp5vsmavlru2j8p5nqkjvq6k,
       age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
-      age1aw8yfxfkug204rkcjcwsqpmlf8ne8cr645hw8pf8ur8085gru42qmns0xw,
-      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343,
-      age10j9e36excydmzmwgs7n5lpcte89s5se67842dwymrv72dncu755s8d82tt,
-      age125sdujhaks4ezxrk9p4uaxmhmqau0rwqwv0dtc6qal4vl8xuav4sgrfvdc,
-      age1dhslnakk54dn5vd7q7hjuemrchwxtka0ux8nkvm4psp9u3g9hsxsjzvsdz
+      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343
   - age: >-
       age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
-      age1aw8yfxfkug204rkcjcwsqpmlf8ne8cr645hw8pf8ur8085gru42qmns0xw,
-      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343,
-      age10j9e36excydmzmwgs7n5lpcte89s5se67842dwymrv72dncu755s8d82tt,
-      age125sdujhaks4ezxrk9p4uaxmhmqau0rwqwv0dtc6qal4vl8xuav4sgrfvdc,
-      age1dhslnakk54dn5vd7q7hjuemrchwxtka0ux8nkvm4psp9u3g9hsxsjzvsdz
+      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343
