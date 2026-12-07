@@ -5,9 +5,11 @@
   "workspaces": [
     "packages/*",
     "!packages/secret-relay",
+    "!packages/key-broker",
     "!packages/warehouse",
     "!packages/walgit",
     "packages/cli/templates/apps/secret-relay",
+    "packages/cli/templates/apps/key-broker",
     "packages/cli/templates/apps/warehouse",
     "packages/cli/templates/apps/walgit",
     "packages/cli/templates/apps/space/packages/*",

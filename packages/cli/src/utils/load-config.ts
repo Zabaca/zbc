@@ -1,8 +1,16 @@
 import * as path from 'node:path'
 
+export interface KeyBrokerConfig {
+  /** Where the project's Key Broker answers, e.g. `https://keys.example.com`. */
+  url: string
+  /** The audience a GitHub Actions token is minted for. Default: the URL's origin. */
+  audience?: string
+}
+
 interface ZbcConfig {
   project: string
   environments: string[]
+  keyBroker?: KeyBrokerConfig
 }
 
 export async function loadConfig(projectRoot: string): Promise<ZbcConfig> {

@@ -57,6 +57,7 @@ zbc list <env>                              # list what an environment declares,
 zbc run <env> <instance> <action>           # run one operator-invoked module action (--yes if irreversible)
 zbc destroy <env>                           # tear down every instance that defines destroy
 zbc secret get <env> <key>                  # print one decrypted secret value on stdout
+zbc secret broker keys                      # the Key Broker's keys and recipients (also: create-key <name>, log)
 zbc update                                  # bring the vendored engine + built-in modules up to this CLI's version
 zbc add space                               # pull the space (a vendored app) into vendor/space as a git subtree
 zbc update space                            # pull a newer copy of the space over it, keeping the project's edits
@@ -278,6 +279,10 @@ All secrets are committed to the repo, encrypted with SOPS + age. Each developer
 - Secrets are encrypted to all recipients — anyone listed can decrypt
 - Each developer's **private key** stays on their machine only (never shared)
 - No secrets stored in provider dashboards, password managers, or other external systems
+
+### Without a key on the machine: the Key Broker
+
+A project may instead deploy a **Key Broker** (`zbc add key-broker`, [ADR-0024](./docs/adr/0024-the-private-key-of-a-recipient-can-live-in-a-broker.md)): a Worker that generates the age keys inside a Durable Object, returns none of them, and unwraps a file's data key for a person signed in through Cloudflare Access or a GitHub Actions run whose OIDC token matches a declared rule. With `keyBroker: { url }` in `zbc.config.ts`, every command that reads `secrets.yaml` asks the broker and reads no `keys.txt`, and CI needs `permissions: id-token: write` in place of `SOPS_AGE_KEY`. An age key named in the environment (`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_KEY_CMD`) is always used instead, which is how the one recipient kept offline opens the files when the broker cannot answer. Writes (`zbc secret request`/`edit`, `ctx.storeSecret`) re-encrypt the whole file, since encrypting needs only recipients. `zbc secret broker keys|create-key <name>|log` reads the broker's keys and its record of who opened what. The Cloudflare account is the boundary: whoever can deploy a Worker there can replace the broker. The package's README is the setup guide.
 
 ### Adding a new developer
 

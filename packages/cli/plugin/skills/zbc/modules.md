@@ -97,6 +97,7 @@ trigger a restart.
 | Name | What it scaffolds | Deploys through |
 | --- | --- | --- |
 | `secret-relay` | The project's own Secret Relay, which `zbc secret request` / `edit` need | `cloudflare` |
+| `key-broker` | The project's own Key Broker: holds the age keys so no machine does, and opens `secrets.yaml` for a signed-in person or an allowed CI run | `cloudflare`, `cloudflare-access` |
 | `warehouse` | dlt + dbt-duckdb data warehouse on a Container, with parquet marts in R2 | `cloudflare`, `r2` |
 | `walgit` | A git host whose source of truth is a write-ahead log in object storage | `cloudflare`, `r2` |
 

@@ -1,0 +1,15 @@
+{
+  "name": "key-broker",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "zbc Key Broker: holds the age keys a project's secrets are encrypted to and unwraps a file's data key for a caller it can name",
+  "dependencies": {
+    "age-encryption": "^0.2.4",
+    "jose": "^6.2.3"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0",
+    "@cloudflare/workers-types": "^4.20250620.0"
+  }
+}

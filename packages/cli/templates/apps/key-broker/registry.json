@@ -1,0 +1,16 @@
+{
+  "name": "key-broker",
+  "kind": "app",
+  "description": "Key Broker: a small permanent Cloudflare Worker that holds the age keys a project's secrets are encrypted to and unwraps a file's data key for a signed-in person or an allowed GitHub Actions run, so no machine keeps an age private key (ADR-0024).",
+  "targetDir": "packages/key-broker",
+  "modules": [
+    "cloudflare",
+    "cloudflare-access"
+  ],
+  "secrets": [
+    "CLOUDFLARE_API_TOKEN"
+  ],
+  "instanceFile": "key-broker.ts",
+  "instanceTemplate": "import { cloudflareModule } from '../../modules/cloudflare'\n\n// The Access application people sign in through goes in an instance of its\n// own (cloudflare-access), imported here so the Worker verifies assertions\n// against the application it was actually given. packages/key-broker/README.md\n// has both files in full.\nexport default cloudflareModule.instance({\n  name: 'key-broker',\n  // imports: [keyBrokerAccess],\n  config: {\n    workdir: 'packages/key-broker',\n    accountId: '{{ACCOUNT_ID}}',\n    workerName: '{{PROJECT_NAME}}-key-broker',\n    workerVars: [\n      // { name: 'ACCESS_TEAM_DOMAIN', from: 'key-broker-access', output: 'teamDomain' },\n      // { name: 'ACCESS_AUD', from: 'key-broker-access', output: 'aud' },\n      // { name: 'GITHUB_AUDIENCE', value: 'https://keys.example.com' },\n      // { name: 'GITHUB_ALLOW', value: JSON.stringify([{ claims: { repository: 'your-org/your-repo', ref: 'refs/heads/main' }, keys: ['production'] }]) },\n    ],\n  },\n})\n",
+  "instructions": "The broker is permanent, single-tenant infrastructure: deploy it once (production) and every environment's secrets can be encrypted to it. Until its vars are set it admits nobody. packages/key-broker/README.md is the order to do things in: the hostname, the Access application, the first key, the recipient in .sops.yaml, `keyBroker` in zbc.config.ts, and one age key kept offline for the day the broker is down. Deploying needs CLOUDFLARE_API_TOKEN in production/secrets.yaml (Workers Scripts: Edit; Access: Apps and Policies: Edit for the application)."
+}

@@ -160,3 +160,20 @@ zbc secret edit [env] [--relay <url>] [--timeout 600]
 
 Lets a human edit the whole `secrets.yaml` in their browser through the relay.
 `sops` decrypts and re-encrypts it.
+
+```bash
+zbc secret broker keys
+zbc secret broker create-key <name>
+zbc secret broker log [--limit 50]
+```
+
+For a project with a Key Broker (`keyBroker: { url }` in `zbc.config.ts`, from
+`zbc add key-broker`). Such a project keeps no age key on the machine: every
+command that reads `secrets.yaml` asks the broker for the file's data key, as
+the person signed in through Cloudflare Access (`cloudflared` opens a browser
+the first time) or, in GitHub Actions, as the run (the job needs
+`permissions: id-token: write`). `keys` lists the broker's keys with the
+recipients that go in `.sops.yaml`, `create-key` makes one, and `log` shows who
+opened what. An age key named in `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
+`SOPS_AGE_KEY_CMD` is used in place of the broker. Plain `sops <file>` does not
+open a file there; use `zbc secret edit`. Writes re-encrypt the whole file.

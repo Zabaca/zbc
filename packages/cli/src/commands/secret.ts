@@ -13,7 +13,8 @@ import {
 import { resolveSecret } from '../../templates/infra/src/context'
 import { applyEnvironment } from '../engine/apply'
 import { discoverInstances } from '../engine/discover'
-import { loadSecrets, writeSecrets } from '../engine/secrets'
+import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
+import { encryptToFile, loadSecrets, writeSecrets } from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 
@@ -345,6 +346,28 @@ const editCommand = defineCommand({
     }
     const relayUrl = args.relay ?? (await resolveRelayUrl(projectRoot))
 
+    // With a Key Broker there is no private key here for sops to open the file
+    // with, so the CLI does both halves itself: read through the broker, edit
+    // in the browser, and encrypt the result whole (which needs only the
+    // recipients). The plaintext is in this process and never on disk.
+    const envDir = path.dirname(secretsPath)
+    if (await activeBroker(envDir)) {
+      const { stringify, parse } = await import('yaml')
+      const edited = await editInBrowser({
+        relayUrl,
+        env,
+        plaintext: stringify(await loadSecrets(envDir)),
+        timeoutMs: Number(args.timeout) * 1000,
+      })
+      const parsed = parse(edited)
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error('the edited document is not a YAML mapping: secrets.yaml unchanged')
+      }
+      await encryptToFile(projectRoot, secretsPath, edited)
+      console.log(`✓ ${env}/secrets.yaml updated`)
+      return
+    }
+
     // sops decrypts to a temp file and invokes us back as the "editor"
     // (`secret _editor`), which ships the plaintext to the browser through the
     // relay and writes the edited result; sops then re-encrypts.
@@ -365,6 +388,54 @@ const editCommand = defineCommand({
   },
 })
 
+/**
+ * One browser edit of a document through the relay: the plaintext goes up
+ * encrypted to a key only the URL fragment carries, and the saved text comes
+ * back the same way.
+ */
+async function editInBrowser(opts: {
+  relayUrl: string
+  env: string | undefined
+  plaintext: string
+  timeoutMs: number
+}): Promise<string> {
+  const { relayUrl, timeoutMs } = opts
+  const documentKey = await generateDocumentKey()
+  const created = await fetch(`${relayUrl}/channels`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'editor',
+      env: opts.env,
+      document: await encryptWithDocumentKey(documentKey, opts.plaintext),
+      ttlSeconds: Math.ceil(timeoutMs / 1000),
+    }),
+  })
+  if (!created.ok) throw new Error(`relay refused to open a channel (${created.status})`)
+  const { id } = (await created.json()) as { id: string }
+
+  const channelUrl = `${relayUrl}/channels/${id}#${documentKey}`
+  console.log(`Editing ${opts.env}/secrets.yaml — open:`)
+  console.log(`  ${channelUrl}`)
+  console.log(`Pairing code: ${await pairingCode(documentKey)} — confirm it matches the page.`)
+  tryOpenBrowser(channelUrl)
+
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const res = await fetch(`${relayUrl}/channels/${id}/submission`)
+    if (res.ok) {
+      const { document } = (await res.json()) as { document: EncryptedDocument }
+      try {
+        return await decryptWithDocumentKey(documentKey, document)
+      } catch {
+        throw new Error('edited document failed to decrypt — nothing was written')
+      }
+    }
+    await sleep(POLL_INTERVAL_MS)
+  }
+  throw new Error('timed out waiting for the browser save — secrets.yaml unchanged')
+}
+
 /** Invoked BY sops as $SOPS_EDITOR with the decrypted temp file. Hidden. */
 const editorCommand = defineCommand({
   meta: { name: '_editor', description: 'internal: browser editor invoked by sops' },
@@ -374,59 +445,105 @@ const editorCommand = defineCommand({
   async run({ args }) {
     const relayUrl = process.env.ZBC_RELAY_URL
     if (!relayUrl) throw new Error('_editor must be invoked via `zbc secret edit`')
-    const timeoutMs = Number(process.env.ZBC_EDIT_TIMEOUT ?? '600') * 1000
-    const plaintext = await Bun.file(args.file).text()
-
-    const documentKey = await generateDocumentKey()
-    const created = await fetch(`${relayUrl}/channels`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'editor',
-        env: process.env.ZBC_EDIT_ENV,
-        document: await encryptWithDocumentKey(documentKey, plaintext),
-        ttlSeconds: Math.ceil(timeoutMs / 1000),
-      }),
+    const edited = await editInBrowser({
+      relayUrl,
+      env: process.env.ZBC_EDIT_ENV,
+      plaintext: await Bun.file(args.file).text(),
+      timeoutMs: Number(process.env.ZBC_EDIT_TIMEOUT ?? '600') * 1000,
     })
-    if (!created.ok) throw new Error(`relay refused to open a channel (${created.status})`)
-    const { id } = (await created.json()) as { id: string }
+    await Bun.write(args.file, edited)
+  },
+})
 
-    const channelUrl = `${relayUrl}/channels/${id}#${documentKey}`
-    console.log(`Editing ${process.env.ZBC_EDIT_ENV}/secrets.yaml — open:`)
-    console.log(`  ${channelUrl}`)
-    console.log(`Pairing code: ${await pairingCode(documentKey)} — confirm it matches the page.`)
-    tryOpenBrowser(channelUrl)
-
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      const res = await fetch(`${relayUrl}/channels/${id}/submission`)
-      if (res.ok) {
-        const { document } = (await res.json()) as { document: EncryptedDocument }
-        let edited: string
-        try {
-          edited = await decryptWithDocumentKey(documentKey, document)
-        } catch {
-          throw new Error('edited document failed to decrypt — nothing was written')
-        }
-        await Bun.write(args.file, edited)
-        return
-      }
-      await sleep(POLL_INTERVAL_MS)
+/**
+ * The project's Key Broker, asked as the person at this machine: which keys
+ * it holds (their public halves go in .sops.yaml), a new one, and who has
+ * opened what.
+ */
+const brokerCommand = defineCommand({
+  meta: {
+    name: 'broker',
+    description: "The Key Broker's keys and log: keys, create-key <name>, log",
+  },
+  args: {
+    action: {
+      type: 'positional',
+      description: 'keys | create-key | log',
+      required: true,
+    },
+    name: {
+      type: 'positional',
+      description: 'create-key: the name of the key to create',
+      required: false,
+    },
+    limit: {
+      type: 'string',
+      description: 'log: how many entries, newest first (default: 50)',
+      default: '50',
+    },
+  },
+  async run({ args }) {
+    const projectRoot = await findProjectRoot()
+    const broker = await brokerFor(projectRoot)
+    if (!broker) {
+      throw new Error(
+        'no key broker: set `keyBroker: { url }` in zbc.config.ts (see `zbc add key-broker`)',
+      )
     }
-    throw new Error('timed out waiting for the browser save — secrets.yaml unchanged')
+
+    if (args.action === 'keys') {
+      const { keys } = (await brokerFetch(broker, '/keys')) as {
+        keys: Array<{ name: string; recipient: string }>
+      }
+      if (keys.length === 0) console.error('no keys yet: `zbc secret broker create-key <name>`')
+      for (const key of keys) console.log(`${key.name.padEnd(20)} ${key.recipient}`)
+      return
+    }
+
+    if (args.action === 'create-key') {
+      if (!args.name) throw new Error('usage: zbc secret broker create-key <name>')
+      const key = (await brokerFetch(broker, '/keys', {
+        method: 'POST',
+        body: { name: args.name },
+      })) as { name: string; recipient: string; created: boolean }
+      console.error(
+        key.created
+          ? `created "${key.name}". Add its recipient to .sops.yaml, then \`sops updatekeys\` each secrets.yaml with a key that can still open it:`
+          : `"${key.name}" already exists. Its recipient:`,
+      )
+      console.log(key.recipient)
+      return
+    }
+
+    if (args.action === 'log') {
+      const { entries } = (await brokerFetch(broker, `/log?limit=${Number(args.limit) || 50}`)) as {
+        entries: Array<{ at: string; who: string; action: string; key?: string; detail?: string }>
+      }
+      for (const e of entries) {
+        console.log(
+          [e.at, e.action.padEnd(10), (e.key ?? '-').padEnd(12), e.who, e.detail ?? '']
+            .join('  ')
+            .trimEnd(),
+        )
+      }
+      return
+    }
+
+    throw new Error(`unknown action "${args.action}": keys, create-key or log`)
   },
 })
 
 export const secretCommand = defineCommand({
   meta: {
     name: 'secret',
-    description: 'Manage environment secrets (request, get, list, edit)',
+    description: 'Manage environment secrets (request, get, list, edit, broker)',
   },
   subCommands: {
     request: requestCommand,
     get: getCommand,
     list: listCommand,
     edit: editCommand,
+    broker: brokerCommand,
     _editor: editorCommand,
   },
 })

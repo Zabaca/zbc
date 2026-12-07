@@ -1,0 +1,399 @@
+import * as age from 'age-encryption'
+import { createRemoteJWKSet, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from 'jose'
+
+/**
+ * The Key Broker's request handler, deployment-agnostic: `createBroker()`
+ * returns a plain fetch handler over a pluggable store. The worker entrypoint
+ * wraps it in a Durable Object; tests run it directly over the in-memory store.
+ *
+ * What it holds: age identities, by name. Each is generated here and no route
+ * returns one. What it does with them: a sops file keeps its data key once per
+ * recipient, encrypted to that recipient, and `POST /unwrap` takes those
+ * encrypted copies and answers with the data key, for a caller it can name.
+ * So the private half of a recipient is on no laptop and in no CI secret, and
+ * every read of a secrets file is one line in a log.
+ *
+ * What it does not do: it cannot tell which file a data key belongs to, and a
+ * caller who has unwrapped a file's key holds that key until the file is
+ * re-encrypted. Taking a person out of the sign-in policy stops the next
+ * unwrap, not the use of what they already read.
+ *
+ * Two kinds of caller are admitted, and each proves itself with a signed
+ * token this handler verifies itself, whatever stands in front of it:
+ *
+ *  - a PERSON, by the assertion Cloudflare Access issues after a sign-in
+ *    (`cf-access-jwt-assertion`, or `cf-access-token` where no Access edge
+ *    rewrote the request). A person may use every key and may create one.
+ *  - a GITHUB ACTIONS RUN, by the OIDC token GitHub mints for that run
+ *    (`authorization: Bearer`). A run may use the keys of the first rule its
+ *    claims match, and can create none.
+ */
+
+const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
+const KEY_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+/** A sops file lists one wrapped copy per recipient; nothing real has this many. */
+const MAX_WRAPPED = 64
+const MAX_WRAPPED_BYTES = 8192
+
+export interface LogEntry {
+  at: string
+  who: string
+  action: 'unwrap' | 'create-key' | 'refused'
+  key?: string
+  detail?: string
+}
+
+export interface BrokerStore {
+  identity(name: string): Promise<string | undefined>
+  /** Keeps `identity` under `name` unless one is already there; returns the one kept. */
+  keepIdentity(name: string, identity: string): Promise<string>
+  keyNames(): Promise<string[]>
+  appendLog(entry: LogEntry): Promise<void>
+  /** Newest first. */
+  readLog(limit: number): Promise<LogEntry[]>
+}
+
+export function memoryStore(): BrokerStore {
+  const identities = new Map<string, string>()
+  const log: LogEntry[] = []
+  return {
+    async identity(name) {
+      return identities.get(name)
+    },
+    async keepIdentity(name, identity) {
+      if (!identities.has(name)) identities.set(name, identity)
+      return identities.get(name) as string
+    },
+    async keyNames() {
+      return [...identities.keys()].toSorted()
+    },
+    async appendLog(entry) {
+      log.push(entry)
+    },
+    async readLog(limit) {
+      return log.slice(-limit).toReversed()
+    },
+  }
+}
+
+/** One rule: a run whose claims all match may use `keys`. `*` matches any run of characters. */
+export interface GithubRule {
+  claims: Record<string, string>
+  keys: string[]
+}
+
+export interface BrokerConfig {
+  access?: { teamDomain: string; aud: string }
+  github?: { audience: string; allow: GithubRule[] }
+}
+
+/**
+ * Reads the Worker's vars. A half-given pair is an error and not a silent
+ * "off": a broker that quietly admits nobody looks the same from outside as
+ * one that is misconfigured, and the second should say so.
+ */
+export function configFromEnv(env: Record<string, unknown>): BrokerConfig {
+  const text = (name: string): string | undefined => {
+    const value = env[name]
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+  }
+  const config: BrokerConfig = {}
+
+  const teamDomain = text('ACCESS_TEAM_DOMAIN')
+  const aud = text('ACCESS_AUD')
+  if (teamDomain || aud) {
+    if (!teamDomain || !aud) {
+      throw new Error('ACCESS_TEAM_DOMAIN and ACCESS_AUD are set together or not at all')
+    }
+    config.access = { teamDomain: teamDomain.replace(/^https?:\/\//, '').replace(/\/+$/, ''), aud }
+  }
+
+  const audience = text('GITHUB_AUDIENCE')
+  const allow = text('GITHUB_ALLOW')
+  if (audience || allow) {
+    if (!audience || !allow) {
+      throw new Error('GITHUB_AUDIENCE and GITHUB_ALLOW are set together or not at all')
+    }
+    config.github = { audience, allow: parseGithubRules(allow) }
+  }
+  return config
+}
+
+export function parseGithubRules(text: string): GithubRule[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('GITHUB_ALLOW is not JSON')
+  }
+  if (!Array.isArray(parsed)) throw new Error('GITHUB_ALLOW is a JSON array of rules')
+  return parsed.map((raw, index) => {
+    const where = `GITHUB_ALLOW rule ${index + 1}`
+    const rule = raw as Partial<GithubRule> | null
+    const claims = rule?.claims
+    const keys = rule?.keys
+    if (!claims || typeof claims !== 'object' || Array.isArray(claims)) {
+      throw new Error(`${where} needs "claims", an object of claim name to pattern`)
+    }
+    if (!Object.values(claims).every((v) => typeof v === 'string' && v !== '')) {
+      throw new Error(`${where}: every claim pattern is a non-empty string`)
+    }
+    // GitHub signs a token for any repository on github.com with the same key.
+    // A rule that does not pin whose repository it is admits all of them.
+    const pinned = ['repository', 'repository_id', 'repository_owner', 'repository_owner_id']
+    const pin = pinned.find((name) => name in claims)
+    if (!pin || claims[pin].includes('*')) {
+      throw new Error(
+        `${where} must name a repository or an owner exactly (one of ${pinned.join(', ')}, with no "*")`,
+      )
+    }
+    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => KEY_NAME.test(k))) {
+      throw new Error(`${where} needs "keys", a list of key names`)
+    }
+    return { claims: claims as Record<string, string>, keys }
+  })
+}
+
+function globMatches(pattern: string, value: string): boolean {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*')
+  return new RegExp(`^${source}$`).test(value)
+}
+
+export function matchGithubRule(rules: GithubRule[], claims: JWTPayload): GithubRule | undefined {
+  return rules.find((rule) =>
+    Object.entries(rule.claims).every(([name, pattern]) => {
+      const value = claims[name]
+      return typeof value === 'string' && globMatches(pattern, value)
+    }),
+  )
+}
+
+type Caller = { kind: 'person'; who: string } | { kind: 'github'; who: string; keys: string[] }
+
+function mayUse(caller: Caller, key: string): boolean {
+  return caller.kind === 'person' || caller.keys.includes(key)
+}
+
+class Refused extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  })
+}
+
+export interface BrokerOptions {
+  store?: BrokerStore
+  config: BrokerConfig
+  /** Where each issuer's signing keys come from. Tests hand in local sets. */
+  jwks?: { access?: JWTVerifyGetKey; github?: JWTVerifyGetKey }
+  now?: () => Date
+}
+
+export function createBroker(options: BrokerOptions): { fetch(req: Request): Promise<Response> } {
+  const store = options.store ?? memoryStore()
+  const { config } = options
+  const now = options.now ?? (() => new Date())
+
+  const accessKeys =
+    options.jwks?.access ??
+    (config.access
+      ? createRemoteJWKSet(new URL(`https://${config.access.teamDomain}/cdn-cgi/access/certs`))
+      : undefined)
+  const githubKeys =
+    options.jwks?.github ??
+    (config.github ? createRemoteJWKSet(new URL(`${GITHUB_ISSUER}/.well-known/jwks`)) : undefined)
+
+  async function identify(req: Request): Promise<Caller> {
+    const bearer = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]
+    if (bearer) {
+      if (!config.github || !githubKeys) {
+        throw new Refused(401, 'this broker admits no GitHub Actions run')
+      }
+      let claims: JWTPayload
+      try {
+        ;({ payload: claims } = await jwtVerify(bearer, githubKeys, {
+          issuer: GITHUB_ISSUER,
+          audience: config.github.audience,
+          currentDate: now(),
+        }))
+      } catch (err) {
+        throw new Refused(401, `GitHub token refused: ${(err as Error).message}`)
+      }
+      const who = `github:${String(claims.repository)}@${String(claims.ref)} run ${String(claims.run_id)}`
+      const rule = matchGithubRule(config.github.allow, claims)
+      if (!rule) throw new Refused(403, `no rule admits ${who}`)
+      return { kind: 'github', who, keys: rule.keys }
+    }
+
+    const assertion =
+      req.headers.get('cf-access-jwt-assertion') ?? req.headers.get('cf-access-token')
+    if (assertion) {
+      if (!config.access || !accessKeys) throw new Refused(401, 'this broker admits no sign-in')
+      let claims: JWTPayload
+      try {
+        ;({ payload: claims } = await jwtVerify(assertion, accessKeys, {
+          issuer: `https://${config.access.teamDomain}`,
+          audience: config.access.aud,
+          currentDate: now(),
+        }))
+      } catch (err) {
+        throw new Refused(401, `sign-in refused: ${(err as Error).message}`)
+      }
+      // A service token's assertion carries a common name and no address. It
+      // is a stored secret standing in for a person, which is what this broker
+      // exists to remove, so it is not admitted as one.
+      if (typeof claims.email !== 'string' || claims.email === '') {
+        throw new Refused(403, 'the sign-in names no person')
+      }
+      return { kind: 'person', who: claims.email }
+    }
+
+    throw new Refused(401, 'no credential: sign in, or send a GitHub Actions token')
+  }
+
+  async function tryUnwrap(wrapped: string, identity: string): Promise<Uint8Array | undefined> {
+    try {
+      const decrypter = new age.Decrypter()
+      decrypter.addIdentity(identity)
+      return await decrypter.decrypt(age.armor.decode(wrapped), 'uint8array')
+    } catch {
+      return undefined
+    }
+  }
+
+  async function unwrap(req: Request, caller: Caller): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as { wrapped?: unknown } | null
+    const wrapped = body?.wrapped
+    if (
+      !Array.isArray(wrapped) ||
+      wrapped.length === 0 ||
+      wrapped.length > MAX_WRAPPED ||
+      !wrapped.every((w) => typeof w === 'string' && w.length <= MAX_WRAPPED_BYTES)
+    ) {
+      throw new Refused(400, 'body is { "wrapped": [<the file\'s age-encrypted data keys>] }')
+    }
+
+    const names = await store.keyNames()
+    let closed: string | undefined
+    // Keys the caller may use first, so a file encrypted to two of ours is
+    // opened by the one this caller holds.
+    for (const name of names.toSorted(
+      (a, b) => Number(mayUse(caller, b)) - Number(mayUse(caller, a)),
+    )) {
+      const identity = await store.identity(name)
+      if (!identity) continue
+      for (const candidate of wrapped as string[]) {
+        const dataKey = await tryUnwrap(candidate, identity)
+        // A sops data key is 32 bytes. Anything else encrypted to one of our
+        // recipients is not a secrets file, and this is not a way to read it.
+        if (!dataKey || dataKey.length !== 32) continue
+        if (!mayUse(caller, name)) {
+          closed = name
+          break
+        }
+        await store.appendLog({
+          at: now().toISOString(),
+          who: caller.who,
+          action: 'unwrap',
+          key: name,
+        })
+        return json({ key: name, dataKey: btoa(String.fromCharCode(...dataKey)) })
+      }
+    }
+
+    if (closed) {
+      await store.appendLog({
+        at: now().toISOString(),
+        who: caller.who,
+        action: 'refused',
+        key: closed,
+        detail: 'key not in the rule that admitted this run',
+      })
+      throw new Refused(
+        403,
+        `this file opens with the key "${closed}", which ${caller.who} may not use`,
+      )
+    }
+    throw new Refused(404, 'no key held here opens this file: is the broker a recipient of it?')
+  }
+
+  async function recipientOf(name: string): Promise<string | undefined> {
+    const identity = await store.identity(name)
+    return identity ? age.identityToRecipient(identity) : undefined
+  }
+
+  return {
+    async fetch(req) {
+      const url = new URL(req.url)
+      // `/ci/...` is the same routes under a prefix, so an Access application
+      // can bypass that path for runs that cannot sign in. The prefix decides
+      // nothing here: every route checks its caller's token either way.
+      const route = url.pathname.replace(/^\/ci(?=\/)/, '')
+
+      if (route === '/' && req.method === 'GET') {
+        return new Response('zbc key broker\n', { headers: { 'content-type': 'text/plain' } })
+      }
+
+      try {
+        const caller = await identify(req)
+
+        if (route === '/unwrap' && req.method === 'POST') return await unwrap(req, caller)
+
+        if (route === '/keys' && req.method === 'GET') {
+          const keys = []
+          for (const name of await store.keyNames()) {
+            if (mayUse(caller, name)) keys.push({ name, recipient: await recipientOf(name) })
+          }
+          return json({ keys })
+        }
+
+        if (route === '/keys' && req.method === 'POST') {
+          if (caller.kind !== 'person') throw new Refused(403, 'a key is created by a person')
+          const body = (await req.json().catch(() => null)) as { name?: unknown } | null
+          const name = body?.name
+          if (typeof name !== 'string' || !KEY_NAME.test(name)) {
+            throw new Refused(400, 'a key name is lowercase letters, digits and dashes, 32 at most')
+          }
+          const fresh = await age.generateIdentity()
+          const kept = await store.keepIdentity(name, fresh)
+          const created = kept === fresh
+          if (created) {
+            await store.appendLog({
+              at: now().toISOString(),
+              who: caller.who,
+              action: 'create-key',
+              key: name,
+            })
+          }
+          return json(
+            { name, recipient: await age.identityToRecipient(kept), created },
+            created ? 201 : 200,
+          )
+        }
+
+        if (route === '/log' && req.method === 'GET') {
+          if (caller.kind !== 'person') throw new Refused(403, 'the log is read by a person')
+          const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 500)
+          return json({ entries: await store.readLog(limit) })
+        }
+
+        return json({ error: 'not found' }, 404)
+      } catch (err) {
+        if (err instanceof Refused) return json({ error: err.message }, err.status)
+        throw err
+      }
+    },
+  }
+}
