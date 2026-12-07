@@ -165,6 +165,9 @@ Lets a human edit the whole `secrets.yaml` in their browser through the relay.
 zbc secret broker keys
 zbc secret broker create-key <name>
 zbc secret broker log [--limit 50]
+zbc secret broker bookmark
+zbc secret broker restore --bookmark <bookmark> --yes
+zbc secret broker restore --to <time> --yes
 ```
 
 For a project with a Key Broker (`keyBroker: { url }` in `zbc.config.ts`, from
@@ -178,3 +181,13 @@ broker can serve several repositories and a name that exists is refused), and
 `log` shows who opened what. An age key named in `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
 `SOPS_AGE_KEY_CMD` is used in place of the broker. Plain `sops <file>` does not
 open a file there; use `zbc secret edit`. Writes re-encrypt the whole file.
+
+The broker's keys have no copy anywhere, but its storage keeps thirty days of
+its own history. `bookmark` prints the point the storage is at now; take one
+before anything risky. `restore` takes the whole storage back to a bookmark
+(exact) or to a time (`--to`, the nearest point the history marks, which can be
+earlier than asked): every key created and every log line written since is
+removed, for every project on that broker, so it needs `--yes`. It prints the
+keys held afterwards and a bookmark that undoes it. Each `create-key` line in
+the log carries the bookmark of the storage with that key in it. This does not
+replace the offline recipient: history does not outlive the Worker.

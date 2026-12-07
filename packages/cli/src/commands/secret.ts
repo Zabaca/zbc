@@ -463,12 +463,13 @@ const editorCommand = defineCommand({
 const brokerCommand = defineCommand({
   meta: {
     name: 'broker',
-    description: "The Key Broker's keys and log: keys, create-key <name>, log",
+    description:
+      "The Key Broker's keys, log and history: keys, create-key <name>, log, bookmark, restore",
   },
   args: {
     action: {
       type: 'positional',
-      description: 'keys | create-key | log',
+      description: 'keys | create-key | log | bookmark | restore',
       required: true,
     },
     name: {
@@ -480,6 +481,21 @@ const brokerCommand = defineCommand({
       type: 'string',
       description: 'log: how many entries, newest first (default: 50)',
       default: '50',
+    },
+    to: {
+      type: 'string',
+      description:
+        'restore: a past time (ISO 8601). The broker goes back to the nearest point its history marks, which can be earlier',
+    },
+    bookmark: {
+      type: 'string',
+      description:
+        'restore: an exact point, as `bookmark`, the log or an earlier restore printed it',
+    },
+    yes: {
+      type: 'boolean',
+      description: 'restore: required. Every key and log line newer than the target is removed',
+      default: false,
     },
   },
   async run({ args }) {
@@ -515,11 +531,24 @@ const brokerCommand = defineCommand({
 
     if (args.action === 'log') {
       const { entries } = (await brokerFetch(broker, `/log?limit=${Number(args.limit) || 50}`)) as {
-        entries: Array<{ at: string; who: string; action: string; key?: string; detail?: string }>
+        entries: Array<{
+          at: string
+          who: string
+          action: string
+          key?: string
+          detail?: string
+          bookmark?: string
+        }>
       }
       for (const e of entries) {
         console.log(
-          [e.at, e.action.padEnd(10), (e.key ?? '-').padEnd(24), e.who, e.detail ?? '']
+          [
+            e.at,
+            e.action.padEnd(10),
+            (e.key ?? '-').padEnd(24),
+            e.who,
+            e.detail ?? (e.bookmark ? `bookmark ${e.bookmark}` : ''),
+          ]
             .join('  ')
             .trimEnd(),
         )
@@ -527,7 +556,40 @@ const brokerCommand = defineCommand({
       return
     }
 
-    throw new Error(`unknown action "${args.action}": keys, create-key or log`)
+    if (args.action === 'bookmark') {
+      const { bookmark } = (await brokerFetch(broker, '/bookmark')) as { bookmark: string }
+      console.log(bookmark)
+      return
+    }
+
+    if (args.action === 'restore') {
+      if (Boolean(args.to) === Boolean(args.bookmark)) {
+        throw new Error(
+          'usage: zbc secret broker restore --bookmark <bookmark> | --to <time> --yes (one of the two)',
+        )
+      }
+      if (!args.yes) {
+        throw new Error(
+          "a restore takes the broker's whole storage back: every key created and every log line " +
+            'written since the target is removed, for every project that uses this broker. ' +
+            'Pass --yes to do it. It prints a bookmark that undoes it.',
+        )
+      }
+      const done = (await brokerFetch(broker, '/restore', {
+        method: 'POST',
+        body: args.bookmark ? { bookmark: args.bookmark } : { at: args.to },
+      })) as { restored: string; undo: string }
+      console.error(`restored to ${done.restored}. The keys held now:`)
+      const { keys } = (await brokerFetch(broker, '/keys')) as {
+        keys: Array<{ name: string; recipient: string }>
+      }
+      for (const key of keys) console.error(`  ${key.name.padEnd(20)} ${key.recipient}`)
+      console.error('To undo: zbc secret broker restore --yes --bookmark <the line below>')
+      console.log(done.undo)
+      return
+    }
+
+    throw new Error(`unknown action "${args.action}": keys, create-key, log, bookmark or restore`)
   },
 })
 
