@@ -505,11 +505,9 @@ const brokerCommand = defineCommand({
       const key = (await brokerFetch(broker, '/keys', {
         method: 'POST',
         body: { name: args.name },
-      })) as { name: string; recipient: string; created: boolean }
+      })) as { name: string; recipient: string }
       console.error(
-        key.created
-          ? `created "${key.name}". Add its recipient to .sops.yaml, then \`sops updatekeys\` each secrets.yaml with a key that can still open it:`
-          : `"${key.name}" already exists. Its recipient:`,
+        `created "${key.name}". Add its recipient to .sops.yaml, then \`sops updatekeys\` each secrets.yaml with a key that can still open it:`,
       )
       console.log(key.recipient)
       return
@@ -521,7 +519,7 @@ const brokerCommand = defineCommand({
       }
       for (const e of entries) {
         console.log(
-          [e.at, e.action.padEnd(10), (e.key ?? '-').padEnd(12), e.who, e.detail ?? '']
+          [e.at, e.action.padEnd(10), (e.key ?? '-').padEnd(24), e.who, e.detail ?? '']
             .join('  ')
             .trimEnd(),
         )

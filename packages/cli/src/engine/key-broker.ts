@@ -169,7 +169,11 @@ export async function brokerFetch(
     }
     const body = (await res.json().catch(() => null)) as { error?: string } | null
     if (!res.ok) {
-      const why = body?.error ?? `HTTP ${res.status}`
+      const why =
+        body?.error ??
+        (refusedSignIn
+          ? `the credential sent was not accepted (HTTP ${res.status} from the sign-in in front of it)`
+          : `HTTP ${res.status}`)
       throw new Error(`key broker at ${broker.url}: ${why}`)
     }
     return body
@@ -189,13 +193,17 @@ export async function unwrapDataKey(
   doc: SopsDocument,
   env: Env = process.env,
 ): Promise<Buffer> {
-  const wrapped = (doc.sops?.age ?? [])
-    .map((entry) => entry.enc)
-    .filter((enc) => typeof enc === 'string')
+  const wrapped = (doc.sops?.age ?? []).filter(
+    (entry): entry is { recipient: string; enc: string } =>
+      typeof entry.recipient === 'string' && typeof entry.enc === 'string',
+  )
   if (wrapped.length === 0) {
     throw new Error('this file has no age recipient, so a key broker cannot open it')
   }
-  const cacheKey = createHash('sha256').update(broker.url).update(wrapped.join('\n')).digest('hex')
+  const cacheKey = createHash('sha256')
+    .update(broker.url)
+    .update(wrapped.map((w) => w.enc).join('\n'))
+    .digest('hex')
   const cached = dataKeys.get(cacheKey)
   if (cached) return cached
 

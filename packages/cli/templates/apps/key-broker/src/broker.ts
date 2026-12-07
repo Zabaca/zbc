@@ -142,7 +142,7 @@ export function parseGithubRules(text: string): GithubRule[] {
     // A rule that does not pin whose repository it is admits all of them.
     const pinned = ['repository', 'repository_id', 'repository_owner', 'repository_owner_id']
     const pin = pinned.find((name) => name in claims)
-    if (!pin || claims[pin].includes('*')) {
+    if (!pin || claims[pin]?.includes('*')) {
       throw new Error(
         `${where} must name a repository or an owner exactly (one of ${pinned.join(', ')}, with no "*")`,
       )
@@ -263,70 +263,102 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
     throw new Refused(401, 'no credential: sign in, or send a GitHub Actions token')
   }
 
-  async function tryUnwrap(wrapped: string, identity: string): Promise<Uint8Array | undefined> {
+  async function open(enc: string, identity: string): Promise<Uint8Array | undefined> {
     try {
       const decrypter = new age.Decrypter()
       decrypter.addIdentity(identity)
-      return await decrypter.decrypt(age.armor.decode(wrapped), 'uint8array')
+      return await decrypter.decrypt(age.armor.decode(enc), 'uint8array')
     } catch {
       return undefined
     }
   }
 
+  async function refuse(caller: Caller, status: number, why: string, key?: string): Promise<never> {
+    await store.appendLog({
+      at: now().toISOString(),
+      who: caller.who,
+      action: 'refused',
+      key,
+      detail: why,
+    })
+    throw new Refused(status, why)
+  }
+
+  /**
+   * A sops file names each recipient beside the copy of the data key encrypted
+   * to it, so the key that opens a file is looked up by its public half and
+   * nothing is tried. What the caller sends only selects: the key selected is
+   * the key the caller's rule is checked against, and a copy sent under a
+   * recipient it was not encrypted to opens with nothing.
+   */
   async function unwrap(req: Request, caller: Caller): Promise<Response> {
     const body = (await req.json().catch(() => null)) as { wrapped?: unknown } | null
     const wrapped = body?.wrapped
+    const copy = (w: unknown): w is { recipient: string; enc: string } =>
+      typeof w === 'object' &&
+      w !== null &&
+      typeof (w as { recipient?: unknown }).recipient === 'string' &&
+      typeof (w as { enc?: unknown }).enc === 'string' &&
+      (w as { enc: string }).enc.length <= MAX_WRAPPED_BYTES
     if (
       !Array.isArray(wrapped) ||
       wrapped.length === 0 ||
       wrapped.length > MAX_WRAPPED ||
-      !wrapped.every((w) => typeof w === 'string' && w.length <= MAX_WRAPPED_BYTES)
+      !wrapped.every(copy)
     ) {
-      throw new Refused(400, 'body is { "wrapped": [<the file\'s age-encrypted data keys>] }')
-    }
-
-    const names = await store.keyNames()
-    let closed: string | undefined
-    // Keys the caller may use first, so a file encrypted to two of ours is
-    // opened by the one this caller holds.
-    for (const name of names.toSorted(
-      (a, b) => Number(mayUse(caller, b)) - Number(mayUse(caller, a)),
-    )) {
-      const identity = await store.identity(name)
-      if (!identity) continue
-      for (const candidate of wrapped as string[]) {
-        const dataKey = await tryUnwrap(candidate, identity)
-        // A sops data key is 32 bytes. Anything else encrypted to one of our
-        // recipients is not a secrets file, and this is not a way to read it.
-        if (!dataKey || dataKey.length !== 32) continue
-        if (!mayUse(caller, name)) {
-          closed = name
-          break
-        }
-        await store.appendLog({
-          at: now().toISOString(),
-          who: caller.who,
-          action: 'unwrap',
-          key: name,
-        })
-        return json({ key: name, dataKey: btoa(String.fromCharCode(...dataKey)) })
-      }
-    }
-
-    if (closed) {
-      await store.appendLog({
-        at: now().toISOString(),
-        who: caller.who,
-        action: 'refused',
-        key: closed,
-        detail: 'key not in the rule that admitted this run',
-      })
       throw new Refused(
-        403,
-        `this file opens with the key "${closed}", which ${caller.who} may not use`,
+        400,
+        'body is { "wrapped": [{ "recipient", "enc" }] }: the entries under sops.age in the file',
       )
     }
-    throw new Refused(404, 'no key held here opens this file: is the broker a recipient of it?')
+
+    const held = new Map<string, string>()
+    for (const name of await store.keyNames()) {
+      const recipient = await recipientOf(name)
+      if (recipient) held.set(recipient, name)
+    }
+    const ours = (wrapped as Array<{ recipient: string; enc: string }>)
+      .map((w) => ({ name: held.get(w.recipient), enc: w.enc }))
+      .filter((w): w is { name: string; enc: string } => w.name !== undefined)
+    if (ours.length === 0) {
+      return refuse(
+        caller,
+        404,
+        'no key held here is a recipient of this file: is the broker in its .sops.yaml rule?',
+      )
+    }
+
+    // A file encrypted to two of ours is opened by the one this caller holds.
+    const mine = ours.find((w) => mayUse(caller, w.name))
+    if (!mine) {
+      const closed = ours.map((w) => `"${w.name}"`).join(', ')
+      return refuse(
+        caller,
+        403,
+        `this file opens with the key ${closed}, which ${caller.who} may not use`,
+        ours[0]?.name,
+      )
+    }
+
+    const identity = await store.identity(mine.name)
+    const dataKey = identity ? await open(mine.enc, identity) : undefined
+    // A sops data key is 32 bytes. Anything else encrypted to one of our
+    // recipients is not a secrets file, and this is not a way to read it.
+    if (!dataKey || dataKey.length !== 32) {
+      return refuse(
+        caller,
+        422,
+        `the copy sent for the key "${mine.name}" is not a sops data key encrypted to it`,
+        mine.name,
+      )
+    }
+    await store.appendLog({
+      at: now().toISOString(),
+      who: caller.who,
+      action: 'unwrap',
+      key: mine.name,
+    })
+    return json({ key: mine.name, dataKey: btoa(String.fromCharCode(...dataKey)) })
   }
 
   async function recipientOf(name: string): Promise<string | undefined> {
@@ -366,21 +398,27 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
           if (typeof name !== 'string' || !KEY_NAME.test(name)) {
             throw new Refused(400, 'a key name is lowercase letters, digits and dashes, 32 at most')
           }
+          // A name is taken once. On a broker several projects share, a second
+          // `production` handed the first one's recipient would encrypt one
+          // project's secrets to another's key, with nothing failing anywhere.
+          if (await store.identity(name)) {
+            throw new Refused(
+              409,
+              `a key named "${name}" already exists. GET /keys lists it with its recipient; a new key needs another name`,
+            )
+          }
           const fresh = await age.generateIdentity()
           const kept = await store.keepIdentity(name, fresh)
-          const created = kept === fresh
-          if (created) {
-            await store.appendLog({
-              at: now().toISOString(),
-              who: caller.who,
-              action: 'create-key',
-              key: name,
-            })
-          }
-          return json(
-            { name, recipient: await age.identityToRecipient(kept), created },
-            created ? 201 : 200,
-          )
+          // Two creations of one name at once: one identity is kept, and the
+          // caller whose identity it is not is told the name was taken.
+          if (kept !== fresh) throw new Refused(409, `a key named "${name}" already exists`)
+          await store.appendLog({
+            at: now().toISOString(),
+            who: caller.who,
+            action: 'create-key',
+            key: name,
+          })
+          return json({ name, recipient: await age.identityToRecipient(kept) }, 201)
         }
 
         if (route === '/log' && req.method === 'GET') {
