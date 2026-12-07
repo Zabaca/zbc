@@ -12,8 +12,8 @@ import {
   memoryStore,
   parseGithubRules,
 } from '../../templates/apps/key-broker/src/broker'
-import { localKeyNamed } from './key-broker'
-import { loadSecrets, writeSecrets } from './secrets'
+import { localKeyNamed, ROOT_HELD_BY_BROKER, routeRootCallsToBroker } from './key-broker'
+import { loadRunSecrets, loadSecrets, writeSecrets } from './secrets'
 
 /**
  * The real broker handler behind a local port, the real sops binary, and the
@@ -508,7 +508,257 @@ describe('what it will unwrap', () => {
   })
 })
 
+const ok = (result: unknown) => Response.json({ success: true, result })
+/** A call to Cloudflare as `cf()` in the cloudflare-api library makes it. */
+const cloudflare = (token: string, route: string, init: RequestInit = {}) =>
+  fetch(`https://api.cloudflare.com/client/v4${route}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  })
+const no = (status: number, message: string) =>
+  Response.json({ success: false, errors: [{ code: 1000, message }], result: null }, { status })
+
+/** Cloudflare's API as far as a root token is used on it: one account's tokens, and zones. */
+function cloudflareAccount(root = 'root-value') {
+  const tokens = new Map<string, { name: string }>()
+  const calls: string[] = []
+  const api = async (input: string, init?: RequestInit): Promise<Response> => {
+    const asked = new URL(input)
+    const route = asked.pathname.replace('/client/v4', '') + asked.search
+    const method = init?.method ?? 'GET'
+    calls.push(`${method} ${route}`)
+    if (new Headers(init?.headers).get('authorization') !== `Bearer ${root}`) {
+      return no(401, 'Invalid API Token')
+    }
+    if (method === 'GET' && route === '/zones?name=example.com') return ok([{ id: 'zone-1' }])
+    if (method === 'GET' && route === '/accounts/acct/tokens?per_page=500') {
+      return ok([...tokens].map(([id, token]) => ({ id, ...token })))
+    }
+    if (method === 'POST' && route === '/accounts/acct/tokens') {
+      const id = `token-${tokens.size + 1}`
+      tokens.set(id, JSON.parse(String(init?.body)))
+      return ok({ id, value: `value-of-${id}` })
+    }
+    const id = route.replace('/accounts/acct/tokens/', '')
+    if (method === 'DELETE' && tokens.delete(id)) return ok({ id })
+    return no(404, 'no such token')
+  }
+  return { api, tokens, calls }
+}
+
+describe('the root token, held by the broker', () => {
+  let account: ReturnType<typeof cloudflareAccount>
+  let undo: (() => void) | undefined
+  afterEach(() => {
+    undo?.()
+    undo = undefined
+  })
+
+  /** The broker again, this time holding a root token and minting for main's run. */
+  function holding(root = 'root-value') {
+    server.stop(true)
+    account = cloudflareAccount()
+    const broker = createBroker({
+      store,
+      config: {
+        ...CONFIG,
+        github: {
+          audience: 'https://keys.example.com',
+          allow: [
+            {
+              claims: { repository: 'acme/shop', ref: 'refs/heads/main' },
+              keys: ['production'],
+              rootToken: true,
+            },
+            { claims: { repository: 'acme/shop', ref: 'refs/pull/*' }, keys: ['preview'] },
+          ],
+        },
+        rootToken: { accountId: 'acct', token: root },
+      },
+      jwks: { access: access.jwks, github: github.jwks },
+      fetch: account.api,
+    })
+    server = Bun.serve({ port: 0, fetch: (req) => broker.fetch(req) })
+    url = `http://localhost:${server.port}`
+  }
+
+  const mint = { name: 'deploy', policies: [{ effect: 'allow' }] }
+
+  test('mints a token for a person, who is answered as Cloudflare answered', async () => {
+    holding()
+    const made = await call('/cloudflare/accounts/acct/tokens', await person(), {
+      method: 'POST',
+      body: mint,
+    })
+    expect(made.status).toBe(200)
+    expect(made.body).toEqual({
+      success: true,
+      result: { id: 'token-1', value: 'value-of-token-1' },
+    })
+    expect(account.tokens.get('token-1')).toEqual(mint)
+    const listed = await call('/cloudflare/accounts/acct/tokens?per_page=500', await person())
+    expect(listed.body.result).toEqual([{ id: 'token-1', ...mint }])
+    const gone = await call('/cloudflare/accounts/acct/tokens/nope', await person(), {
+      method: 'DELETE',
+    })
+    expect(gone.status).toBe(404)
+    expect(gone.body.errors[0].message).toBe('no such token')
+    // What changed a token is a line, what read one is not, and no value is kept.
+    const log = await store.readLog(10)
+    expect(log.map((entry) => `${entry.action} ${entry.detail}`)).toEqual([
+      'root-token DELETE /accounts/acct/tokens/nope: 404',
+      'root-token POST /accounts/acct/tokens: 200',
+    ])
+    expect(JSON.stringify(log)).not.toContain('value-of')
+  })
+
+  test('mints for a run only when its rule says so', async () => {
+    holding()
+    const main = await call('/ci/cloudflare/accounts/acct/tokens', `gh:${await run({})}`, {
+      method: 'POST',
+      body: mint,
+    })
+    expect(main.status).toBe(200)
+    const pull = await call(
+      '/ci/cloudflare/accounts/acct/tokens',
+      `gh:${await run({ ref: 'refs/pull/7/merge' })}`,
+      { method: 'POST', body: mint },
+    )
+    expect(pull.status).toBe(403)
+    expect(pull.body.error).toContain('no rule mints tokens')
+    expect(account.tokens.size).toBe(1)
+  })
+
+  test('makes the token calls of its own account and a zone lookup, and no other', async () => {
+    holding()
+    const who = await person()
+    expect((await call('/cloudflare/zones?name=example.com', who)).body.result).toEqual([
+      { id: 'zone-1' },
+    ])
+    for (const [method, route] of [
+      ['GET', '/cloudflare/accounts/other/tokens'],
+      ['GET', '/cloudflare/accounts/acct/workers/scripts'],
+      ['GET', '/cloudflare/accounts/acct/tokensandmore'],
+      ['DELETE', '/cloudflare/zones/zone-1'],
+      ['GET', '/cloudflare/user/tokens/verify'],
+    ] as const) {
+      const refused = await call(route, who, { method })
+      expect(`${route} ${refused.status}`).toBe(`${route} 403`)
+      expect(refused.body.error).toContain('not a call made with the root token')
+    }
+    expect(account.calls).toEqual(['GET /zones?name=example.com'])
+  })
+
+  test('a broker that holds none says so', async () => {
+    const none = await call('/cloudflare/accounts/acct/tokens', await person())
+    expect(none.status).toBe(501)
+  })
+
+  /** A project on this broker whose config names the root token. */
+  async function minting(): Promise<string> {
+    const { root, envDir } = project([await createKey('production')])
+    fs.writeFileSync(
+      path.join(root, 'zbc.config.ts'),
+      `export default { project: 't', environments: ['production'], keyBroker: { url: '${url}', rootToken: 'CLOUDFLARE_ROOT_TOKEN' } }\n`,
+    )
+    await writeSecrets(root, envDir, { OTHER: 'kept' })
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+    return envDir
+  }
+  test('a module that mints with the secret has the broker make the call', async () => {
+    holding()
+    const envDir = await minting()
+    const secrets = await loadRunSecrets(envDir)
+    undo = routeRootCallsToBroker({ url })
+    expect(secrets).toEqual({ OTHER: 'kept', CLOUDFLARE_ROOT_TOKEN: ROOT_HELD_BY_BROKER })
+
+    // As `cf()` in the cloudflare-api library calls it.
+    const made = await cloudflare(
+      secrets.CLOUDFLARE_ROOT_TOKEN as string,
+      '/accounts/acct/tokens',
+      {
+        method: 'POST',
+        body: JSON.stringify(mint),
+      },
+    )
+    expect(await made.json()).toEqual({
+      success: true,
+      result: { id: 'token-1', value: 'value-of-token-1' },
+    })
+    expect(account.tokens.get('token-1')).toEqual(mint)
+
+    // What the broker will not do comes back as a refusal Cloudflare could have written.
+    const refused = await cloudflare(ROOT_HELD_BY_BROKER, '/accounts/acct/workers/scripts')
+    expect(refused.status).toBe(403)
+    const body = (await refused.json()) as { success: boolean; errors: Array<{ message: string }> }
+    expect(body.success).toBe(false)
+    expect(body.errors[0]?.message).toContain('not a call made with the root token')
+  })
+
+  test('a call with any other token goes to Cloudflare untouched', async () => {
+    holding()
+    await loadRunSecrets(await minting())
+    undo = routeRootCallsToBroker({ url })
+    const seen: string[] = []
+    const routed = globalThis.fetch
+    undo()
+    const real = globalThis.fetch
+    globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+      seen.push(String(input))
+      return ok([])
+    }, real) as typeof fetch
+    try {
+      undo = routeRootCallsToBroker({ url })
+      await cloudflare('a-scoped-token', '/accounts/acct/tokens/verify')
+      expect(seen).toEqual(['https://api.cloudflare.com/client/v4/accounts/acct/tokens/verify'])
+      expect(account.calls).toEqual([])
+      expect(routed).not.toBe(real)
+    } finally {
+      undo?.()
+      undo = undefined
+      globalThis.fetch = real
+    }
+  })
+
+  test('a root in the environment is used as it always was, and nothing is routed', async () => {
+    holding()
+    const envDir = await minting()
+    const before = globalThis.fetch
+    const secrets = await loadRunSecrets(envDir, {
+      ...process.env,
+      CLOUDFLARE_ROOT_TOKEN: 'by-hand',
+    })
+    expect(secrets.CLOUDFLARE_ROOT_TOKEN).toBe('by-hand')
+    expect(globalThis.fetch).toBe(before)
+  })
+
+  test('a project that names no root token is handed none', async () => {
+    holding()
+    const { root, envDir } = project([await createKey('production')])
+    await writeSecrets(root, envDir, { OTHER: 'kept' })
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+    const before = globalThis.fetch
+    expect(await loadRunSecrets(envDir)).toEqual({ OTHER: 'kept' })
+    expect(globalThis.fetch).toBe(before)
+  })
+})
+
 describe('the rules a deployment declares', () => {
+  test('the root token needs its account, and a rule says whose tokens it mints', () => {
+    expect(() => configFromEnv({ CLOUDFLARE_ROOT_TOKEN: 't' })).toThrow('CLOUDFLARE_ACCOUNT_ID')
+    expect(
+      configFromEnv({ CLOUDFLARE_ROOT_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'a' }).rootToken,
+    ).toEqual({ accountId: 'a', token: 't' })
+    const rule = { claims: { repository: 'acme/shop' }, keys: ['production'] }
+    expect(parseGithubRules(JSON.stringify([{ ...rule, rootToken: true }]))[0]?.rootToken).toBe(
+      true,
+    )
+    expect(parseGithubRules(JSON.stringify([rule]))[0]?.rootToken).toBeUndefined()
+    expect(() => parseGithubRules(JSON.stringify([{ ...rule, rootToken: 'yes' }]))).toThrow(
+      'true or false',
+    )
+  })
+
   test('a rule that pins no repository is refused: GitHub signs for everybody', () => {
     expect(() =>
       parseGithubRules('[{"claims":{"ref":"refs/heads/main"},"keys":["production"]}]'),

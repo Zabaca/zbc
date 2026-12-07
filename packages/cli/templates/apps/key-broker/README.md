@@ -237,6 +237,52 @@ was a recipient of, so rotate what those versions held if a machine was lost.
 - `zbc secret broker keys` lists the keys and recipients; `zbc secret broker log`
   shows who opened what.
 
+## The root token, held here
+
+A project that mints its Cloudflare tokens from one root token
+(`cloudflare-token`, `cloudflare-stored-token`) keeps that root in
+`secrets.yaml`, and several projects on one account keep several copies. The
+broker can hold it instead. Nothing is handed out in its place: Cloudflare lets
+no token mint another that can mint, so there is no lesser root to give. The
+broker makes the minting calls itself, for a caller it can name.
+
+1. On the Worker: `CLOUDFLARE_ACCOUNT_ID` as a var, and the root itself as a
+   secret, which no apply and no file carries:
+
+   ```sh
+   bunx wrangler secret put CLOUDFLARE_ROOT_TOKEN --name <the worker's name>
+   ```
+
+   The root needs what it already had (Account API Tokens: Edit, and Zone:
+   Read if a token names its zones by name).
+
+2. In `GITHUB_ALLOW`, add `"rootToken": true` to the rule of each run that
+   mints tokens. A run whose rule lacks it is refused. A signed-in person is
+   not.
+
+3. In each project's `zbc.config.ts`:
+
+   ```ts
+   keyBroker: { url: 'https://keys.example.com', rootToken: 'CLOUDFLARE_ROOT_TOKEN' }
+   ```
+
+   Delete the key from `secrets.yaml`, and replace the root once every project
+   has moved: the old value is in each repository's history.
+
+During `zbc apply`, `destroy` and `run`, a module that reads that secret gets a
+placeholder, and its calls to Cloudflare that carry the placeholder are sent
+here and made with the root. The modules and the vendored engine are unchanged.
+The broker makes the token calls of its own account (`/accounts/<id>/tokens…`)
+and a zone lookup (`GET /zones`), and refuses every other path. It does not
+judge what is minted: a caller admitted here can mint any token, as it could
+holding the root. What it cannot do is keep the root, and each token made,
+changed or deleted is a line in the log.
+
+The secret's name set in the environment (`CLOUDFLARE_ROOT_TOKEN=…`) is taken
+as the root itself and used directly, for the day the broker cannot answer. The
+placeholder works only for calls made in the CLI's own process: a module that
+hands the root to a program it starts needs the real one.
+
 ## Taking the storage back
 
 The keys have no copy, but the Durable Object's storage keeps thirty days of its
@@ -271,6 +317,7 @@ zbc secret broker restore --to 2026-01-31T09:00:00Z --yes
 | `POST /unwrap`    | person, run | `{ wrapped: [{ recipient, enc }] }`, the file's `sops.age` entries → `{ key, dataKey }` |
 | `GET /keys`       | person, run | the keys the caller may use, with recipients                                            |
 | `POST /keys`      | person      | `{ name }` → creates the key and returns its recipient; 409 if the name is taken        |
+| `* /cloudflare/…` | person, run | Cloudflare's token routes and zone lookup, made with the root; a run needs `rootToken`   |
 | `GET /log?limit=` | person      | newest unwraps, creations and refusals                                                  |
 | `GET /bookmark`   | person      | the point the storage is at now                                                         |
 | `POST /restore`   | person      | `{ bookmark }` or `{ at }` → `{ restored, undo }`; the whole storage goes back          |

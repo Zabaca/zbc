@@ -179,7 +179,12 @@ the first time) or, in GitHub Actions, as the run (the job needs
 recipients that go in `.sops.yaml`, `create-key` makes one (name it for the project, `myproject-production`: a
 broker can serve several repositories and a name that exists is refused), and
 `log` shows who opened what. An age key named in `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
-`SOPS_AGE_KEY_CMD` is used in place of the broker. Plain `sops <file>` does not
+`SOPS_AGE_KEY_CMD` is used in place of the broker. With
+`keyBroker: { url, rootToken: 'CLOUDFLARE_ROOT_TOKEN' }` the broker also holds
+the Cloudflare root token, and `secrets.yaml` carries none: during `apply`,
+`destroy` and `run`, a module that mints a token with that secret has the
+broker make the call (a variable of that name in the environment is the root
+itself, used directly). Plain `sops <file>` does not
 open a file there; use `zbc secret edit`. Writes re-encrypt the whole file.
 
 The broker's keys have no copy anywhere, but its storage keeps thirty days of

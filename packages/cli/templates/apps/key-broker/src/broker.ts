@@ -13,6 +13,10 @@ import { createRemoteJWKSet, type JWTPayload, type JWTVerifyGetKey, jwtVerify } 
  * So the private half of a recipient is on no laptop and in no CI secret, and
  * every read of a secrets file is one line in a log.
  *
+ * It may also hold one Cloudflare root token, and makes the calls that mint a
+ * token with it for a caller it can name (`/cloudflare/...`). The root is
+ * returned by no route, so it is at rest here and nowhere else.
+ *
  * What it does not do: it cannot tell which file a data key belongs to, and a
  * caller who has unwrapped a file's key holds that key until the file is
  * re-encrypted. Taking a person out of the sign-in policy stops the next
@@ -26,7 +30,8 @@ import { createRemoteJWKSet, type JWTPayload, type JWTVerifyGetKey, jwtVerify } 
  *    rewrote the request). A person may use every key and may create one.
  *  - a GITHUB ACTIONS RUN, by the OIDC token GitHub mints for that run
  *    (`authorization: Bearer`). A run may use the keys of the first rule its
- *    claims match, and can create none.
+ *    claims match, and can create none. Tokens are minted for it only if
+ *    that rule says so.
  */
 
 const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
@@ -36,11 +41,12 @@ const KEY_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 /** A sops file lists one wrapped copy per recipient; nothing real has this many. */
 const MAX_WRAPPED = 64
 const MAX_WRAPPED_BYTES = 8192
+const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4'
 
 export interface LogEntry {
   at: string
   who: string
-  action: 'unwrap' | 'create-key' | 'refused' | 'restore'
+  action: 'unwrap' | 'create-key' | 'refused' | 'restore' | 'root-token'
   key?: string
   detail?: string
   /** On a creation: the storage as it stood once the key was in it, to restore to. */
@@ -113,11 +119,20 @@ export function memoryStore(): BrokerStore {
 export interface GithubRule {
   claims: Record<string, string>
   keys: string[]
+  /** The run may also have tokens minted with the root token this broker holds. */
+  rootToken?: boolean
+}
+
+/** The Cloudflare token every other token of an account is minted from. */
+export interface RootTokenConfig {
+  accountId: string
+  token: string
 }
 
 export interface BrokerConfig {
   access?: { teamDomain: string; aud: string }
   github?: { audience: string; allow: GithubRule[] }
+  rootToken?: RootTokenConfig
 }
 
 /**
@@ -148,6 +163,13 @@ export function configFromEnv(env: Record<string, unknown>): BrokerConfig {
       throw new Error('GITHUB_AUDIENCE and GITHUB_ALLOW are set together or not at all')
     }
     config.github = { audience, allow: parseGithubRules(allow) }
+  }
+
+  const accountId = text('CLOUDFLARE_ACCOUNT_ID')
+  const token = text('CLOUDFLARE_ROOT_TOKEN')
+  if (token) {
+    if (!accountId) throw new Error('CLOUDFLARE_ROOT_TOKEN needs CLOUDFLARE_ACCOUNT_ID beside it')
+    config.rootToken = { accountId, token }
   }
   return config
 }
@@ -183,7 +205,15 @@ export function parseGithubRules(text: string): GithubRule[] {
     if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => KEY_NAME.test(k))) {
       throw new Error(`${where} needs "keys", a list of key names`)
     }
-    return { claims: claims as Record<string, string>, keys }
+    const rootToken = (rule as { rootToken?: unknown }).rootToken
+    if (rootToken !== undefined && typeof rootToken !== 'boolean') {
+      throw new Error(`${where}: "rootToken" is true or false`)
+    }
+    return {
+      claims: claims as Record<string, string>,
+      keys,
+      ...(rootToken ? { rootToken: true } : {}),
+    }
   })
 }
 
@@ -204,7 +234,9 @@ export function matchGithubRule(rules: GithubRule[], claims: JWTPayload): Github
   )
 }
 
-type Caller = { kind: 'person'; who: string } | { kind: 'github'; who: string; keys: string[] }
+type Caller =
+  | { kind: 'person'; who: string }
+  | { kind: 'github'; who: string; keys: string[]; rootToken: boolean }
 
 function mayUse(caller: Caller, key: string): boolean {
   return caller.kind === 'person' || caller.keys.includes(key)
@@ -232,6 +264,8 @@ export interface BrokerOptions {
   /** Where each issuer's signing keys come from. Tests hand in local sets. */
   jwks?: { access?: JWTVerifyGetKey; github?: JWTVerifyGetKey }
   now?: () => Date
+  /** How Cloudflare's API is reached. Tests hand in a stand-in. */
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>
 }
 
 export function createBroker(options: BrokerOptions): { fetch(req: Request): Promise<Response> } {
@@ -267,7 +301,7 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
       const who = `github:${String(claims.repository)}@${String(claims.ref)} run ${String(claims.run_id)}`
       const rule = matchGithubRule(config.github.allow, claims)
       if (!rule) throw new Refused(403, `no rule admits ${who}`)
-      return { kind: 'github', who, keys: rule.keys }
+      return { kind: 'github', who, keys: rule.keys, rootToken: rule.rootToken === true }
     }
 
     const assertion =
@@ -403,6 +437,57 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
     return identity ? age.identityToRecipient(identity) : undefined
   }
 
+  /**
+   * The root token mints every other token of the account, so a copy of it in
+   * each project is the account at rest in each project, and Cloudflare lets no
+   * token mint another that can mint: there is no lesser root to hand out. So
+   * the root stays here and the caller's request is made with it: the token
+   * routes of the one account, and the zone lookup a policy on a zone needs.
+   * What is asked for is not judged. A caller admitted here may mint any token,
+   * as it could holding the root; what it cannot do is keep the root.
+   */
+  async function withRoot(req: Request, caller: Caller, path: string): Promise<Response> {
+    const root = config.rootToken
+    if (!root) throw new Refused(501, 'this broker holds no root token')
+    if (caller.kind === 'github' && !caller.rootToken) {
+      return refuse(caller, 403, `no rule mints tokens for ${caller.who}`)
+    }
+    const tokens = `/accounts/${root.accountId}/tokens`
+    const ours =
+      path === tokens ||
+      path.startsWith(`${tokens}/`) ||
+      path.startsWith(`${tokens}?`) ||
+      (req.method === 'GET' && (path === '/zones' || path.startsWith('/zones?')))
+    if (!ours) {
+      return refuse(
+        caller,
+        403,
+        `${req.method} ${path.split('?')[0]} is not a call made with the root token: ` +
+          `only the tokens of the account held here, and a zone lookup`,
+      )
+    }
+    const reads = req.method === 'GET' || req.method === 'HEAD'
+    const res = await (options.fetch ?? fetch)(`${CLOUDFLARE_API}${path}`, {
+      method: req.method,
+      headers: { authorization: `Bearer ${root.token}`, 'content-type': 'application/json' },
+      body: reads ? undefined : await req.text(),
+    })
+    // A token made, changed, rolled or deleted is a line. The paths name a
+    // token by its id and no body is kept: one of them carries a token's value.
+    if (!reads) {
+      await store.appendLog({
+        at: now().toISOString(),
+        who: caller.who,
+        action: 'root-token',
+        detail: `${req.method} ${path.split('?')[0]}: ${res.status}`,
+      })
+    }
+    return new Response(await res.text(), {
+      status: res.status,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    })
+  }
+
   return {
     async fetch(req) {
       const url = new URL(req.url)
@@ -457,6 +542,10 @@ export function createBroker(options: BrokerOptions): { fetch(req: Request): Pro
             bookmark: await store.bookmark?.(),
           })
           return json({ name, recipient: await age.identityToRecipient(kept) }, 201)
+        }
+
+        if (route.startsWith('/cloudflare/')) {
+          return await withRoot(req, caller, route.slice('/cloudflare'.length) + url.search)
         }
 
         if (route === '/log' && req.method === 'GET') {

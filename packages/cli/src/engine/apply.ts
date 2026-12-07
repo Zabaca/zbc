@@ -14,7 +14,7 @@ import {
   redactError,
   type SecretOutputRegistry,
 } from './secret-outputs'
-import { loadSecrets } from './secrets'
+import { loadRunSecrets } from './secrets'
 
 /** What one instance's apply needs, whichever path called it. */
 export interface InstanceRunOptions {
@@ -186,7 +186,7 @@ export async function applyEnvironment(
   target?: string | string[],
 ): Promise<ApplyEnvironmentResult> {
   const instances = await discoverInstances(envDir)
-  const secrets = await loadSecrets(envDir)
+  const secrets = await loadRunSecrets(envDir)
   const secretOutputs = createSecretOutputRegistry()
   const outputs = await applyInstances(instances, {
     secrets,

@@ -1,6 +1,13 @@
 import * as path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { activeBroker, decryptSopsDocument, unwrapDataKey } from './key-broker'
+import {
+  activeBroker,
+  brokerFor,
+  decryptSopsDocument,
+  ROOT_HELD_BY_BROKER,
+  routeRootCallsToBroker,
+  unwrapDataKey,
+} from './key-broker'
 
 export async function loadSecrets(envDir: string): Promise<Record<string, string>> {
   const secretsPath = path.join(envDir, 'secrets.yaml')
@@ -42,6 +49,34 @@ export async function loadSecrets(envDir: string): Promise<Record<string, string
   }
 
   return parsed as Record<string, string>
+}
+
+/**
+ * The secrets a run of modules sees: the file's, and the root token when the
+ * project's broker holds it (`keyBroker.rootToken` names the secret). The file
+ * then carries none. The modules read a placeholder under that name, and their
+ * calls to Cloudflare that carry it are made by the broker
+ * (`routeRootCallsToBroker`). A variable of that name in the environment is the
+ * root itself and is used as it always was, and with an age key named in the
+ * environment the broker is not asked at all: both are the way through when it
+ * cannot answer.
+ */
+export async function loadRunSecrets(
+  envDir: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<Record<string, string>> {
+  const secrets = await loadSecrets(envDir)
+  const name = (await brokerFor(envDir))?.rootToken
+  if (name === undefined) return secrets
+  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error('keyBroker.rootToken in zbc.config.ts is the name of a secret')
+  }
+  const given = env[name]?.trim()
+  if (given) return { ...secrets, [name]: given }
+  const broker = await activeBroker(envDir, env)
+  if (!broker) return secrets
+  routeRootCallsToBroker(broker, env)
+  return { ...secrets, [name]: ROOT_HELD_BY_BROKER }
 }
 
 /**
