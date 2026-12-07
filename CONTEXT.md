@@ -13,7 +13,7 @@ zbc is open source; consumers fork the repo or install just the CLI. Either way,
 CLI commands may automate as much as they like (vendor modules, copy templates, even generate instance files) — but everything they do must land as committed declarative files, and real-world convergence happens only via `zbc apply`. A fresh clone plus `zbc apply` must reproduce the world.
 
 **An app earns a template when most software companies would want it — or when the zbc workflow itself requires it**:
-`warehouse` and `space` are here because a data warehouse and a place for a company's mail, calls and documents are near-universal needs, not because Zabaca happened to need them. `secret-relay` is the second case: no company wants a relay for its own sake, but every zbc consumer needs one for `zbc secret request` to work at all ([ADR-0003](./docs/adr/0003-secret-request-relay.md)). Anything specific to one project belongs in that project, consuming zbc. This is the test to apply before adding a new `kind: "app"` template, the **App Template** entry below says what one *is*, not what earns one.
+`warehouse` and `space` are here because a data warehouse and a place for a company's mail, calls and documents are near-universal needs, not because Zabaca happened to need them. `secret-relay` is the second case: no company wants a relay for its own sake, but every zbc consumer needs one for `zbc secret request` to work at all ([ADR-0003](./docs/adr/0003-secret-request-relay.md)). `key-broker` is the same case for a project that wants no age key on any machine ([ADR-0024](./docs/adr/0024-the-private-key-of-a-recipient-can-live-in-a-broker.md)). Anything specific to one project belongs in that project, consuming zbc. This is the test to apply before adding a new `kind: "app"` template, the **App Template** entry below says what one *is*, not what earns one.
 
 ## Language
 
@@ -27,6 +27,10 @@ _Avoid_: secret prompt, secret ask
 
 **Secret Relay**:
 The project's own permanent worker that brokers a Secret Request between the CLI and the human's browser. One per project (single-tenant); it carries only ciphertext.
+
+**Key Broker**:
+The project's own permanent worker that holds the private half of the age recipients its secrets files are encrypted to, and unwraps a file's data key for a caller it can name: a signed-in person or an allowed CI run ([ADR-0024](./docs/adr/0024-the-private-key-of-a-recipient-can-live-in-a-broker.md)). One per project. Optional: without one, a recipient's private key is a file on the machine.
+_Avoid_: key server (it returns no key), vault, KMS
 
 **Channel**:
 A single-use, time-limited conduit on the Secret Relay created for one Secret Request. Dies on first submission or expiry.

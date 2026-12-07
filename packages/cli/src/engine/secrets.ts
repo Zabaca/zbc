@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { activeBroker, decryptSopsDocument, unwrapDataKey } from './key-broker'
 
 export async function loadSecrets(envDir: string): Promise<Record<string, string>> {
   const secretsPath = path.join(envDir, 'secrets.yaml')
@@ -14,6 +15,17 @@ export async function loadSecrets(envDir: string): Promise<Record<string, string
 
   // Check if this is a SOPS-encrypted file (has a "sops" key)
   if (parsed?.sops) {
+    // A project with a Key Broker asks it for the file's data key and reads no
+    // age key from this machine (ADR-0024). An age key named in the
+    // environment still opens the file here.
+    const broker = await activeBroker(envDir)
+    if (broker) {
+      return decryptSopsDocument(parsed, await unwrapDataKey(broker, parsed)) as Record<
+        string,
+        string
+      >
+    }
+
     const { decryptSops } = await import('sops-age')
     const decrypted = await decryptSops({ path: secretsPath })
 
@@ -58,6 +70,17 @@ export async function writeSecrets(
   }
 
   const alreadyEncrypted = exists && parseYaml(await file.text())?.sops
+
+  // `sops set` opens the file with a private key, which a project with a Key
+  // Broker does not hold. Encrypting needs only the recipients in .sops.yaml,
+  // so the file is read through the broker and written whole. Every value's
+  // ciphertext changes, and so does the data key.
+  if (alreadyEncrypted && (await activeBroker(envDir))) {
+    const merged = { ...(await loadSecrets(envDir)), ...values }
+    await encryptToFile(projectRoot, secretsPath, stringifyYaml(merged))
+    return
+  }
+
   if (alreadyEncrypted) {
     for (const [key, value] of Object.entries(values)) {
       // On stdin the value is in no process listing. `--value-stdin` is newer
@@ -84,7 +107,19 @@ export async function writeSecrets(
   // Missing (or plain, pre-sops) file: merge in memory, encrypt via stdin so
   // plaintext never touches the filesystem.
   const existing = exists ? (parseYaml(await file.text()) ?? {}) : {}
-  const plaintext = stringifyYaml({ ...existing, ...values })
+  await encryptToFile(projectRoot, secretsPath, stringifyYaml({ ...existing, ...values }))
+}
+
+/**
+ * Encrypt a whole YAML document to `secretsPath` with the recipients
+ * .sops.yaml names for it. The plaintext goes to sops on stdin and is never
+ * on disk. Needs no private key.
+ */
+export async function encryptToFile(
+  projectRoot: string,
+  secretsPath: string,
+  plaintext: string,
+): Promise<void> {
   const proc = Bun.spawnSync(
     [
       'sops',

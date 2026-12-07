@@ -1,0 +1,431 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import * as age from 'age-encryption'
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { parse as parseYaml } from 'yaml'
+import {
+  type BrokerConfig,
+  configFromEnv,
+  createBroker,
+  memoryStore,
+  parseGithubRules,
+} from '../../templates/apps/key-broker/src/broker'
+import { localKeyNamed } from './key-broker'
+import { loadSecrets, writeSecrets } from './secrets'
+
+/**
+ * The real broker handler behind a local port, the real sops binary, and the
+ * CLI's own secrets engine between them. Only the two issuers are stood in
+ * for: tokens are signed with keys made here and the broker is handed the
+ * matching public sets, where a deployment fetches Cloudflare's and GitHub's.
+ */
+
+const TEAM = 'team.example.com'
+const AUD = 'a'.repeat(64)
+const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
+
+type Signer = {
+  sign(claims: Record<string, unknown>, issuer: string, audience: string): Promise<string>
+}
+let access: Signer & { jwks: ReturnType<typeof createLocalJWKSet> }
+let github: Signer & { jwks: ReturnType<typeof createLocalJWKSet> }
+
+async function issuer(kid: string) {
+  const { publicKey, privateKey } = await generateKeyPair('RS256')
+  const jwk = { ...(await exportJWK(publicKey)), kid, alg: 'RS256' }
+  return {
+    jwks: createLocalJWKSet({ keys: [jwk] }),
+    sign: (claims: Record<string, unknown>, iss: string, audience: string) =>
+      new SignJWT(claims)
+        .setProtectedHeader({ alg: 'RS256', kid })
+        .setIssuer(iss)
+        .setAudience(audience)
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(privateKey),
+  }
+}
+
+const person = (email = 'ada@example.com') => access.sign({ email }, `https://${TEAM}`, AUD)
+const run = (claims: Record<string, unknown>, audience = 'https://keys.example.com') =>
+  github.sign(
+    { repository: 'acme/shop', ref: 'refs/heads/main', run_id: '42', ...claims },
+    GITHUB_ISSUER,
+    audience,
+  )
+
+const CONFIG: BrokerConfig = {
+  access: { teamDomain: TEAM, aud: AUD },
+  github: {
+    audience: 'https://keys.example.com',
+    allow: [
+      {
+        claims: { repository: 'acme/shop', ref: 'refs/heads/main' },
+        keys: ['production', 'preview'],
+      },
+      { claims: { repository: 'acme/shop', ref: 'refs/pull/*' }, keys: ['preview'] },
+    ],
+  },
+}
+
+let server: ReturnType<typeof Bun.serve>
+let store: ReturnType<typeof memoryStore>
+let url: string
+const saved: Record<string, string | undefined> = {}
+const ENV = [
+  'SOPS_AGE_KEY',
+  'SOPS_AGE_KEY_FILE',
+  'SOPS_AGE_KEY_CMD',
+  'ZBC_KEY_BROKER_TOKEN',
+  'ACTIONS_ID_TOKEN_REQUEST_URL',
+  'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+  'GITHUB_ACTIONS',
+]
+
+beforeAll(async () => {
+  access = await issuer('access-1')
+  github = await issuer('github-1')
+})
+
+beforeEach(() => {
+  for (const name of ENV) {
+    saved[name] = process.env[name]
+    delete process.env[name]
+  }
+  store = memoryStore()
+  const broker = createBroker({
+    store,
+    config: CONFIG,
+    jwks: { access: access.jwks, github: github.jwks },
+  })
+  server = Bun.serve({ port: 0, fetch: (req) => broker.fetch(req) })
+  url = `http://localhost:${server.port}`
+})
+
+const roots: string[] = []
+afterEach(() => {
+  server.stop(true)
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+  for (const name of ENV) {
+    if (saved[name] === undefined) delete process.env[name]
+    else process.env[name] = saved[name]
+  }
+})
+afterAll(() => server?.stop(true))
+
+async function call(route: string, token: string, init: { method?: string; body?: unknown } = {}) {
+  const headers: Record<string, string> = token.startsWith('gh:')
+    ? { authorization: `Bearer ${token.slice(3)}` }
+    : { 'cf-access-jwt-assertion': token }
+  const res = await fetch(`${url}${route}`, {
+    method: init.method ?? 'GET',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  })
+  return { status: res.status, body: (await res.json()) as Record<string, any> }
+}
+
+async function createKey(name: string): Promise<string> {
+  const { body } = await call('/keys', await person(), { method: 'POST', body: { name } })
+  return body.recipient
+}
+
+/** A project whose secrets are encrypted to `recipients` and whose config names the broker. */
+function project(recipients: string[], env = 'production'): { root: string; envDir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-broker-'))
+  roots.push(root)
+  const envDir = path.join(root, 'packages/infra/environments', env)
+  fs.mkdirSync(envDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(root, '.sops.yaml'),
+    `creation_rules:\n  - age: ${recipients.join(',')}\n`,
+  )
+  fs.writeFileSync(
+    path.join(root, 'zbc.config.ts'),
+    `export default { project: 't', environments: ['${env}'], keyBroker: { url: '${url}', audience: 'https://keys.example.com' } }\n`,
+  )
+  return { root, envDir }
+}
+
+/** The wrapped data keys of a file on disk, as the CLI would send them. */
+function wrappedOf(envDir: string): string[] {
+  const doc = parseYaml(fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8'))
+  return doc.sops.age.map((entry: { enc: string }) => entry.enc)
+}
+
+describe('a key', () => {
+  test('is made by a person, once, and only its public half is ever returned', async () => {
+    const first = await call('/keys', await person(), {
+      method: 'POST',
+      body: { name: 'production' },
+    })
+    expect(first.status).toBe(201)
+    expect(first.body.recipient).toMatch(/^age1[a-z0-9]+$/)
+
+    const again = await call('/keys', await person(), {
+      method: 'POST',
+      body: { name: 'production' },
+    })
+    expect(again.status).toBe(200)
+    expect(again.body).toEqual({
+      name: 'production',
+      recipient: first.body.recipient,
+      created: false,
+    })
+
+    const listed = await call('/keys', await person())
+    expect(JSON.stringify([first.body, again.body, listed.body])).not.toContain('AGE-SECRET-KEY')
+    expect(listed.body.keys).toEqual([{ name: 'production', recipient: first.body.recipient }])
+  })
+
+  test('is not made by a run', async () => {
+    const res = await call('/ci/keys', `gh:${await run({})}`, {
+      method: 'POST',
+      body: { name: 'x' },
+    })
+    expect(res.status).toBe(403)
+    expect(await store.keyNames()).toEqual([])
+  })
+
+  test('has a name a path and a log line can carry', async () => {
+    for (const name of ['', 'Has Space', '../up', 'x'.repeat(33)]) {
+      const res = await call('/keys', await person(), { method: 'POST', body: { name } })
+      expect(res.status).toBe(400)
+    }
+  })
+})
+
+describe('a secrets file encrypted to the broker', () => {
+  test('is read by a signed-in person with no age key on the machine', async () => {
+    const { root, envDir } = project([await createKey('production')])
+    // Writing a new file needs only the recipient.
+    await writeSecrets(root, envDir, { TOKEN: 'tok-123', MULTI: 'line one\nline: two' })
+    expect(fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')).not.toContain('tok-123')
+
+    process.env.ZBC_KEY_BROKER_TOKEN = await person('ada@example.com')
+    expect(await loadSecrets(envDir)).toEqual({ TOKEN: 'tok-123', MULTI: 'line one\nline: two' })
+
+    const [entry] = await store.readLog(10)
+    expect(entry).toMatchObject({ who: 'ada@example.com', action: 'unwrap', key: 'production' })
+  })
+
+  test('gains a key through the broker, and is still read afterwards', async () => {
+    const { root, envDir } = project([await createKey('production')])
+    await writeSecrets(root, envDir, { A: 'first' })
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    await writeSecrets(root, envDir, { B: 'second' }, { valueViaStdin: true })
+
+    const onDisk = fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
+    expect(onDisk).not.toContain('first')
+    expect(onDisk).not.toContain('second')
+    expect(await loadSecrets(envDir)).toEqual({ A: 'first', B: 'second' })
+  })
+
+  test('is read by a run GitHub vouches for, on the bypassed path, with nothing stored', async () => {
+    const { root, envDir } = project([await createKey('production')])
+    await writeSecrets(root, envDir, { TOKEN: 'ci-reads-this' })
+
+    // GitHub's token endpoint, as a runner sees it.
+    const asked: string[] = []
+    const minted = await run({})
+    const githubEndpoint = Bun.serve({
+      port: 0,
+      fetch(req) {
+        asked.push(
+          `${new URL(req.url).searchParams.get('audience')} ${req.headers.get('authorization')}`,
+        )
+        return Response.json({ value: minted })
+      },
+    })
+    try {
+      process.env.GITHUB_ACTIONS = 'true'
+      process.env.ACTIONS_ID_TOKEN_REQUEST_URL = `http://localhost:${githubEndpoint.port}/token?api-version=2`
+      process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'runner-token'
+      expect(await loadSecrets(envDir)).toEqual({ TOKEN: 'ci-reads-this' })
+    } finally {
+      githubEndpoint.stop(true)
+    }
+    expect(asked).toEqual(['https://keys.example.com Bearer runner-token'])
+    const [entry] = await store.readLog(10)
+    expect(entry.who).toBe('github:acme/shop@refs/heads/main run 42')
+  })
+
+  test('a job with no id-token permission is told so, not sent to a browser', async () => {
+    const { root, envDir } = project([await createKey('production')])
+    await writeSecrets(root, envDir, { K: 'v' })
+    process.env.GITHUB_ACTIONS = 'true'
+    await expect(loadSecrets(envDir)).rejects.toThrow('id-token: write')
+  })
+
+  test('an age key named in the environment opens it without the broker', async () => {
+    const identity = await age.generateIdentity()
+    const { root, envDir } = project([
+      await createKey('production'),
+      await age.identityToRecipient(identity),
+    ])
+    await writeSecrets(root, envDir, { K: 'offline' })
+
+    server.stop(true) // the broker is down
+    process.env.SOPS_AGE_KEY = identity
+    expect(localKeyNamed()).toBe(true)
+    expect(await loadSecrets(envDir)).toEqual({ K: 'offline' })
+  })
+})
+
+describe('what a run may open', () => {
+  async function files() {
+    const production = project([await createKey('production')], 'production')
+    await writeSecrets(production.root, production.envDir, { K: 'prod' })
+    const preview = project([await createKey('preview')], 'preview')
+    await writeSecrets(preview.root, preview.envDir, { K: 'prev' })
+    return { production: wrappedOf(production.envDir), preview: wrappedOf(preview.envDir) }
+  }
+
+  test('a pull request run opens preview and is refused production, by name', async () => {
+    const wrapped = await files()
+    const pr = `gh:${await run({ ref: 'refs/pull/7/merge' })}`
+
+    expect(
+      (await call('/ci/unwrap', pr, { method: 'POST', body: { wrapped: wrapped.preview } })).status,
+    ).toBe(200)
+
+    const refused = await call('/ci/unwrap', pr, {
+      method: 'POST',
+      body: { wrapped: wrapped.production },
+    })
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toContain('"production"')
+    expect((await store.readLog(1))[0]).toMatchObject({ action: 'refused', key: 'production' })
+
+    const keys = await call('/ci/keys', pr)
+    expect(keys.body.keys.map((k: { name: string }) => k.name)).toEqual(['preview'])
+  })
+
+  test('a run on main opens both', async () => {
+    const wrapped = await files()
+    const main = `gh:${await run({})}`
+    for (const w of [wrapped.production, wrapped.preview]) {
+      expect(
+        (await call('/ci/unwrap', main, { method: 'POST', body: { wrapped: w } })).status,
+      ).toBe(200)
+    }
+  })
+
+  test("another repository's run is refused, though GitHub signed it", async () => {
+    const wrapped = await files()
+    const other = `gh:${await run({ repository: 'someone/else' })}`
+    const res = await call('/ci/unwrap', other, {
+      method: 'POST',
+      body: { wrapped: wrapped.preview },
+    })
+    expect(res.status).toBe(403)
+    expect(res.body.error).toContain('no rule admits')
+  })
+
+  test('a token minted for another audience is refused', async () => {
+    const wrapped = await files()
+    const elsewhere = `gh:${await run({}, 'https://another.example.com')}`
+    const res = await call('/ci/unwrap', elsewhere, {
+      method: 'POST',
+      body: { wrapped: wrapped.preview },
+    })
+    expect(res.status).toBe(401)
+  })
+})
+
+describe('who is admitted at all', () => {
+  test('nobody without a credential, and nothing but the name is said to them', async () => {
+    await createKey('production')
+    const res = await fetch(`${url}/keys`)
+    expect(res.status).toBe(401)
+    expect(await (await fetch(`${url}/`)).text()).toBe('zbc key broker\n')
+  })
+
+  test('an assertion signed by somebody else, or for another application', async () => {
+    const stranger = await issuer('access-1')
+    const forged = await stranger.sign({ email: 'ada@example.com' }, `https://${TEAM}`, AUD)
+    expect((await call('/keys', forged)).status).toBe(401)
+
+    const otherApp = await access.sign(
+      { email: 'ada@example.com' },
+      `https://${TEAM}`,
+      'b'.repeat(64),
+    )
+    expect((await call('/keys', otherApp)).status).toBe(401)
+  })
+
+  test('a service token is not a person', async () => {
+    const service = await access.sign({ common_name: 'abc.access' }, `https://${TEAM}`, AUD)
+    const res = await call('/keys', service)
+    expect(res.status).toBe(403)
+  })
+
+  test('the log is read by a person only', async () => {
+    expect((await call('/log', await person())).status).toBe(200)
+    expect((await call('/ci/log', `gh:${await run({})}`)).status).toBe(403)
+  })
+})
+
+describe('what it will unwrap', () => {
+  test('a data key, and not whatever else was encrypted to its recipient', async () => {
+    const recipient = await createKey('production')
+    const encrypter = new age.Encrypter()
+    encrypter.addRecipient(recipient)
+    const letter = age.armor.encode(await encrypter.encrypt('a private letter, not a 32-byte key'))
+
+    const res = await call('/unwrap', await person(), {
+      method: 'POST',
+      body: { wrapped: [letter] },
+    })
+    expect(res.status).toBe(404)
+  })
+
+  test('a file it is no recipient of is named as that', async () => {
+    await createKey('production')
+    const encrypter = new age.Encrypter()
+    encrypter.addRecipient(await age.identityToRecipient(await age.generateIdentity()))
+    const foreign = age.armor.encode(await encrypter.encrypt(new Uint8Array(32)))
+
+    const res = await call('/unwrap', await person(), {
+      method: 'POST',
+      body: { wrapped: [foreign] },
+    })
+    expect(res.status).toBe(404)
+    expect(res.body.error).toContain('is the broker a recipient')
+  })
+
+  test('a body that is not a list of wrapped keys is refused', async () => {
+    for (const body of [{}, { wrapped: [] }, { wrapped: 'x' }, { wrapped: [1] }]) {
+      expect((await call('/unwrap', await person(), { method: 'POST', body })).status).toBe(400)
+    }
+  })
+})
+
+describe('the rules a deployment declares', () => {
+  test('a rule that pins no repository is refused: GitHub signs for everybody', () => {
+    expect(() =>
+      parseGithubRules('[{"claims":{"ref":"refs/heads/main"},"keys":["production"]}]'),
+    ).toThrow('must name a repository or an owner exactly')
+    expect(() =>
+      parseGithubRules('[{"claims":{"repository":"acme/*"},"keys":["production"]}]'),
+    ).toThrow('must name a repository or an owner exactly')
+    expect(
+      parseGithubRules('[{"claims":{"repository_owner":"acme"},"keys":["preview"]}]'),
+    ).toHaveLength(1)
+  })
+
+  test('half of a pair is an error, and neither is a broker that admits nobody', () => {
+    expect(() => configFromEnv({ ACCESS_AUD: AUD })).toThrow('set together')
+    expect(() => configFromEnv({ GITHUB_AUDIENCE: 'x' })).toThrow('set together')
+    expect(configFromEnv({})).toEqual({})
+    expect(
+      configFromEnv({ ACCESS_TEAM_DOMAIN: `https://${TEAM}/`, ACCESS_AUD: AUD }).access,
+    ).toEqual({
+      teamDomain: TEAM,
+      aud: AUD,
+    })
+  })
+})

@@ -1,0 +1,47 @@
+# The private key of a recipient can live in a broker, and the CLI asks it for the data key
+
+**Status:** accepted. Extends [ADR-0003](./0003-secret-request-relay.md) (the first permanent Worker a project deploys for its own secrets) and constrains [ADR-0023](./0023-a-credential-shown-once-is-stored-by-an-action.md) (how a secret is written).
+
+A project may deploy a **Key Broker** (`zbc add key-broker`) and name it in `zbc.config.ts`. The broker generates age keys inside a Durable Object and returns none of them. The CLI, to open a `secrets.yaml`, sends the broker the file's age-encrypted data keys and receives the data key, having proved who is asking: a person by a Cloudflare Access sign-in, a GitHub Actions run by the OIDC token GitHub mints for it. No age private key is on the machine.
+
+## What was wrong
+
+Every secret a project has is encrypted to a list of age recipients, and the private half of each is a file: `keys.txt` on a laptop, `SOPS_AGE_KEY` in a repository's Actions secrets. Those are the only long-lived credentials zbc requires that it does nothing to protect. A copied key file opens every secrets file, in every revision git keeps, with no record that it did, and stops working only when every file is re-encrypted without it.
+
+The stored secret that follows from it is the one that matters most: the root Cloudflare token, which can mint any other.
+
+sops can hand the unwrap to a cloud KMS, and that answers this. It also adds a second cloud provider to a stack that otherwise runs on one, and sops has no extension point for a provider it does not ship. Cloudflare has no KMS.
+
+## The decision
+
+- **The broker unwraps; it does not serve keys.** `POST /unwrap` takes the wrapped data keys from a file's `sops.age` list and returns the 32-byte data key. Anything else encrypted to one of its recipients is refused, so the broker is not a general way to read mail addressed to it.
+- **Keys are named, made inside, and never returned.** `POST /keys` creates a key if the name is free and answers with the recipient. A project that gives each environment its own key can write a rule that admits a pull request's run to preview and not to production, which `SOPS_AGE_KEY` as a repository secret never could.
+- **The Worker verifies every caller's token itself**, whatever stands in front of it. A person is an Access assertion with an address, for the application the Worker was deployed with. A service token is refused as a person: it is a stored secret standing in for one. A run is a GitHub OIDC token for the broker's audience whose claims match a declared rule, and a rule that pins no repository or owner is refused when the Worker starts, because GitHub signs for every repository with the same key.
+- **The broker's address is in `zbc.config.ts`**, not an instance output. Reading an output takes an apply, and an apply needs the secrets the broker is being asked to open.
+- **An age key named in the environment wins.** `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY_CMD` set means the file is opened locally and the broker is not asked. This is the way round a broker that is down, and how a project moves over one job at a time. A key that is merely present in the default `keys.txt` does not count.
+- **Writes go through `sops -e`, whole.** `sops set` and `sops <file>` open the file with a private key the machine no longer has. Encrypting needs only recipients, so with a broker the CLI reads through it, merges, and encrypts the whole document on stdin. This covers `zbc secret request`, `zbc secret edit` and `ctx.storeSecret`.
+- **Decryption with a data key is the CLI's own code.** `sops-age` takes an age identity and nothing less, so the per-value AES-GCM step is done here with the same rules: the value's key path as additional data, sops' type suffix honoured.
+
+## What was rejected
+
+**Handing the age key to an authenticated caller** (the broker as the command behind `SOPS_AGE_KEY_CMD`). It makes every sops command work unchanged, and the key is then on the machine again, for as long as that machine cares to keep it.
+
+**An age plugin, or a Vault-transit lookalike**, so the `sops` binary itself could unwrap through the broker. Either is a second program to ship and keep in step, to preserve a workflow (`sops <file>` by hand) that `zbc secret edit` already replaces.
+
+**A cloud KMS.** It works today for anyone who wants it, by putting a KMS recipient in `.sops.yaml` and teaching the engine to call it. It is not the default because it makes a second provider a requirement of having secrets at all.
+
+**Cloudflare Secrets Store for the keys.** A value in it is read only through a Worker binding, so a Worker is in the path either way, and somebody would have to have seen the key to put it there. A key generated in the Durable Object has been seen by no one.
+
+**A separate Cloudflare account as a requirement.** See the first consequence. It is the right answer for some projects and is one line in the guide, not something the template can impose.
+
+## Consequences
+
+- **The Cloudflare account is the trust boundary.** Whoever can deploy a Worker over the broker can read its storage. That is anyone with the dashboard, and any token with Workers Scripts write, which cannot be scoped to one script; in a project that keeps a root token in `secrets.yaml`, it is also whoever holds a key that opens that file. The broker removes the key file and the CI secret. It does not put the keys beyond the account they live in.
+- **A file's data key outlives a revoked sign-in.** Whoever unwrapped a file can open that revision for good. A broker-mode write issues a new data key as a side effect, and the secrets themselves still need rotating.
+- **The broker is in the path of every apply, including its own.** A project keeps one age recipient offline and names it in the environment when the broker cannot answer.
+- **A broker-mode write changes every line of the file**, not one. The diff no longer says which key changed.
+- **YAML comments in a `secrets.yaml` do not survive a broker-mode write.** The document is read to values and written from them.
+- **The file-level MAC is not checked** on the broker path, as it is not on the local path. Each value is authenticated with its key path, so a changed or moved value fails; a value removed whole does not.
+- **A signed-in person may use every key.** Who that is, is the Access policy. Per-person keys were not needed by anything surveyed.
+- **`cloudflared` is a dependency of a laptop** in a broker project: it is what holds the Access sign-in.
+- **`sops updatekeys` still needs a key that opens the file**, so adding or removing a recipient is done with the offline key.
