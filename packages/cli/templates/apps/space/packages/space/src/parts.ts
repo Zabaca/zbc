@@ -24,12 +24,14 @@ import { createInboxCalendar } from '@space/calendar/src/inbox'
 import { createSpaceCalendar } from '@space/calendar/src/space'
 import { createSpaceClients } from '@space/clients/src/space'
 import { createSourceClients } from '@space/clients/src/source'
+import { createWarehouseClients } from '@space/clients/src/warehouse'
 import { objectFor as clientsObjectFor, storeFor as clientsStoreFor } from '@space/clients/src/store-access'
 import { engineFor } from '@space/calendar/src/store-access'
 import { createSpaceKnowledge } from '@space/knowledge/src/space'
 import { objectFor, storeFor } from '@space/knowledge/src/store-access'
 import { createInboxPartFactory, type InboxPartEnv } from '@space/inbox/src/space-part'
 import type { LeadsDoorFace } from './leads-door'
+import type { ReadsDoorFace } from './reads-door'
 import { runCron } from '@space/meet/src/cron'
 import { createGuestApp } from '@space/meet/src/space-guests'
 import { createMeetPartFactory, type MeetPart } from '@space/meet/src/space-part'
@@ -131,6 +133,8 @@ export interface Parts {
   clientsDoor?: ClientsForSource | undefined
   /** The inbox part's entry for the leads door: a request from the company's site, made a lead (src/leads-door.ts). Absent where the inbox's store is not bound. */
   leadsDoor?: LeadsDoorFace | undefined
+  /** What the reads door reaches: the inbox part's sent log and the Clients part's warehouse face, each present where its store is bound (src/reads-door.ts). Absent where neither is. */
+  readsDoor?: ReadsDoorFace | undefined
   /** Meet's chat, calls and phone: its methods in-process, and `fetch` for the live socket and the dial pad (packages/meet/src/space-part.ts). Absent where its stores are not bound. */
   meet?: MeetPart | undefined
   /** Forms' operator API and its clients' logos, as the Forms tab's two prefixes ask for them (src/forms.ts). */
@@ -163,6 +167,7 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
     telegram: inbox?.telegram,
     texts: inbox?.texts,
     leadsDoor: inbox?.leadFromSource,
+    readsDoor: readsFace(env, inbox),
     formsApi:
       env.FORMS_DB && env.FORMS_FILES
         ? (req, who, wait) => {
@@ -172,6 +177,14 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
         : undefined,
     }
   }
+}
+
+/** The reads door's face: the sent log from the inbox part and the Clients list from the Clients part's warehouse face, whichever store is bound. Nothing else of either part is reachable through it. */
+function readsFace(env: PartsEnv, inbox: { sentLog: NonNullable<ReadsDoorFace['sentLog']> } | undefined): ReadsDoorFace | undefined {
+  const sentLog = inbox?.sentLog
+  const clients = env.CLIENTS_STORE ? createWarehouseClients({ store: clientsStoreFor({ CLIENTS_STORE: env.CLIENTS_STORE as never }) }) : undefined
+  if (sentLog === undefined && clients === undefined) return undefined
+  return { ...(sentLog && { sentLog: (query) => sentLog(query) }), ...(clients && { clients }) }
 }
 
 /**

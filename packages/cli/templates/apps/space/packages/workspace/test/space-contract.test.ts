@@ -29,9 +29,11 @@ import {
   CLIENTS_FOR_INBOX_METHODS,
   CLIENTS_FOR_SOURCE_METHODS,
   CLIENTS_FOR_SPACE_METHODS,
+  CLIENTS_FOR_WAREHOUSE_METHODS,
   type ClientsForInbox,
   type ClientsForSource,
   type ClientsForSpace,
+  type ClientsForWarehouse,
   CALENDAR_EVENTS_SCOPE,
   CALENDAR_READONLY_SCOPE,
   type CalendarForSpace,
@@ -142,6 +144,7 @@ holds<Equal<keyof CalendarForSpace, (typeof CALENDAR_FOR_SPACE_METHODS)[number]>
 holds<Equal<keyof ClientsForSpace, (typeof CLIENTS_FOR_SPACE_METHODS)[number]>>()
 holds<Equal<keyof ClientsForInbox, (typeof CLIENTS_FOR_INBOX_METHODS)[number]>>()
 holds<Equal<keyof ClientsForSource, (typeof CLIENTS_FOR_SOURCE_METHODS)[number]>>()
+holds<Equal<keyof ClientsForWarehouse, (typeof CLIENTS_FOR_WAREHOUSE_METHODS)[number]>>()
 
 type FirstArg<I> = { [K in keyof I]: I[K] extends (first: infer A, ...rest: never[]) => unknown ? A : never }[keyof I]
 // The parts that run inside the space's Worker (forms, the knowledge app, meet and the inbox) take the person its one sign-in check named, never an assertion and never a bare person.

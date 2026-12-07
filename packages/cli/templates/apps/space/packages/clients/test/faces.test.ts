@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { CLIENTS_FOR_INBOX_METHODS, CLIENTS_FOR_SOURCE_METHODS, CLIENTS_FOR_SPACE_METHODS } from '@space/workspace'
+import { CLIENTS_FOR_INBOX_METHODS, CLIENTS_FOR_SOURCE_METHODS, CLIENTS_FOR_SPACE_METHODS, CLIENTS_FOR_WAREHOUSE_METHODS } from '@space/workspace'
 import { createInboxClients } from '../src/inbox'
 import { createSourceClients } from '../src/source'
 import { createSpaceClients } from '../src/space'
+import { createWarehouseClients } from '../src/warehouse'
 import type { ClientsObject } from '../src/store-access'
-import { harness, must, owner, says, SOURCE, teammate, WITH_TEAMMATE } from '../test-support/harness'
+import { harness, must, OWNER, owner, says, SOURCE, teammate, WITH_TEAMMATE } from '../test-support/harness'
 
 /** The three faces over a real store: who is admitted, what each can reach, and that nothing leaves as an exception. */
 
@@ -169,5 +170,67 @@ describe('the source’s face (the Clients door)', () => {
     expect(await f.sync('no' as never)).toMatchObject({ ok: false, reason: 'bad-request' })
     const broken = createSourceClients({ store: { call: async () => Promise.reject(new Error('disk')) }, source: SOURCE })
     expect(await broken.upsert('a', says('A'))).toMatchObject({ ok: false, kind: 'failed', reason: 'broken' })
+  })
+})
+
+describe('the warehouse’s face (the reads door)', () => {
+  test('offers exactly the contract’s one method, and nothing that writes or reads one Client', () => {
+    const f = createWarehouseClients({ store: harness().api })
+    expect(Object.keys(f).sort()).toEqual([...CLIENTS_FOR_WAREHOUSE_METHODS].sort())
+    expect(CLIENTS_FOR_WAREHOUSE_METHODS).toEqual(['read'])
+  })
+
+  test('reads the whole list: archived and gone ones too, every field the source sends by the name it gave it, ISO times, the source-wide time the source last spoke', async () => {
+    const h = harness()
+    const f = createWarehouseClients({ store: h.api })
+    must(h.make('Mine', 'Mine LLC'))
+    h.tick()
+    must(h.push('s-1', says('Theirs', { preferredNumber: 7, extra: { portalAddress: 'owner@example.com', subscriptionStatus: 'active' } })))
+    must(h.push('s-2', says('Gone Co', { preferredNumber: 8 })))
+    h.tick()
+    must(h.gone('s-2'))
+    must(h.store.archive(7, OWNER))
+    const read = reply<{ source: unknown; clients: Record<string, unknown>[] }>(await f.read())
+    expect(read.source).toEqual({ name: SOURCE, lastPushAt: new Date(h.now()).toISOString(), lastSyncAt: null, syncedCount: null })
+    expect(read.clients.map((c) => c.number)).toEqual([7, 8, 1001])
+    expect(read.clients[0]).toEqual({
+      number: 7,
+      name: 'Theirs',
+      legalName: null,
+      archived: true,
+      source: SOURCE,
+      sourceId: 's-1',
+      sourceSpokeAt: new Date(h.now()).toISOString(),
+      goneSince: null,
+      updatedAt: expect.stringMatching(/^2026-11-08T12:\d\d:\d\d\.000Z$/),
+      fields: [
+        { name: 'portalAddress', value: 'owner@example.com' },
+        { name: 'subscriptionStatus', value: 'active' },
+      ],
+    })
+    expect(read.clients[1]).toMatchObject({ number: 8, archived: false, goneSince: new Date(h.now()).toISOString() })
+    // A Client made in the space has no source and no fields.
+    expect(read.clients[2]).toMatchObject({ number: 1001, name: 'Mine', legalName: 'Mine LLC', source: null, sourceId: null, sourceSpokeAt: null, goneSince: null, fields: [] })
+  })
+
+  test('says nothing of who made or changed a Client, and a field a source adds later is in the next read with no change here', async () => {
+    const h = harness()
+    const f = createWarehouseClients({ store: h.api })
+    must(h.push('s-1', says('Theirs', { preferredNumber: 7, extra: { first: 'a' } })))
+    expect(JSON.stringify(reply(await f.read()))).not.toContain(OWNER)
+    expect(JSON.stringify(reply(await f.read()))).not.toContain('createdBy')
+    must(h.push('s-1', says('Theirs', { preferredNumber: 7, extra: { first: 'a', signedAt: '2026-11-01T00:00:00Z' } })))
+    const after = reply<{ clients: { fields: { name: string }[] }[] }>(await f.read())
+    expect(after.clients[0]?.fields.map((x) => x.name)).toEqual(['first', 'signedAt'])
+  })
+
+  test('an install with no source has no source to report, and an empty list is an empty list', async () => {
+    const f = createWarehouseClients({ store: harness({ sources: [] }).api })
+    expect(reply(await f.read())).toEqual({ source: null, clients: [] })
+  })
+
+  test('a store that throws answers `broken`', async () => {
+    const f = createWarehouseClients({ store: { call: async () => Promise.reject(new Error('disk')) } })
+    expect(await f.read()).toMatchObject({ ok: false, kind: 'failed', reason: 'broken' })
   })
 })

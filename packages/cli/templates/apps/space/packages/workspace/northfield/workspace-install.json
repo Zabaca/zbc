@@ -23,6 +23,7 @@
     "texts": { "application": "space.northfield.example/agent/texts", "token": "texts bridge", "secret": "NORTHFIELD_TEXTS_DOOR_SECRET" },
     "clients": { "application": "space.northfield.example/agent/clients", "token": "northfield-web clients", "secret": "NORTHFIELD_CLIENTS_DOOR_SECRET" },
     "leads": { "application": "space.northfield.example/agent/leads", "token": "ridgeway-web leads", "secret": "NORTHFIELD_LEADS_DOOR_SECRET" },
+    "reads": { "application": "space.northfield.example/agent/reads", "token": "northfield warehouse reads", "secret": "NORTHFIELD_READS_DOOR_SECRET", "clientId": "NORTHFIELD_READS_DOOR_CLIENT_ID" },
     "guests": {
       "calls": { "application": "space.northfield.example/r/*", "policy": "space.northfield.example/r/* anyone, no sign-in (calls)" },
       "chat": { "application": "space.northfield.example/w/*", "policy": "space.northfield.example/w/* anyone, no sign-in (channel guests)" },

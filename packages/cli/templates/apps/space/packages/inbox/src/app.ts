@@ -54,7 +54,7 @@ import type { LeadStore } from './store/leads'
 import type { MailStore } from './store/mail'
 import { text } from './store/rows'
 import type { SpaceStore } from './store/space'
-import type { Result } from './store/store'
+import type { Inbox, Result } from './store/store'
 import type { TelegramStore } from './store/telegram'
 import type { TextsStore } from './store/texts'
 import type { TelegramMediaKeeper } from './telegram/media'
@@ -387,7 +387,14 @@ export const TEXTS_METHODS = [
   'bringBackTextChat',
 ] as const satisfies readonly (keyof TextsStore)[]
 
+/**
+ * What the space's reads door may ask of the store (src/store/sent-log.ts): the sent log, with no text, address or name in it. Only the space's own Worker calls it, after the door verified the reads token
+ * (packages/space/src/reads-door.ts); no route of Claude's reaches it.
+ */
+export const SENT_LOG_METHODS = ['sentLog'] as const satisfies readonly (keyof Inbox)[]
+
 export type StoreMethod = (typeof STORE_METHODS)[number]
+export type SentLogMethod = (typeof SENT_LOG_METHODS)[number]
 export type MailMethod = (typeof MAIL_METHODS)[number]
 export type NotifyMethod = (typeof NOTIFY_METHODS)[number]
 export type JmapMethod = (typeof JMAP_METHODS)[number]
@@ -405,6 +412,7 @@ export type { SpaceReadMethod } from './space-reads'
 export type Surface = Pick<MailStore, StoreMethod> &
   Pick<SpaceStore, SpaceMethod> &
   Pick<LeadStore, LeadMethod> &
+  Pick<Inbox, SentLogMethod> &
   Pick<TelegramStore, TelegramMethod> &
   Pick<TextsStore, TextsMethod> &
   Pick<TelegramMediaKeeper, TelegramMediaMethod> &

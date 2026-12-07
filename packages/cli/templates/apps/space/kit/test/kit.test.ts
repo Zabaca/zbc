@@ -77,6 +77,7 @@ function brightwaterEverything() {
       texts: { path: '/agent/texts' },
       clientsDoor: { path: '/agent/clients', source: 'brightwater.test' },
       leads: { mailbox: 'hello@brightwaterco.test', stages: [{ id: 'new', label: 'New' }, { id: 'done', label: 'Done', settled: true }], door: { path: '/agent/leads', source: 'brightwater.test' } },
+      readsDoor: { path: '/agent/reads' },
       businesses: [{ id: 'brightwater', name: 'Brightwater', mailboxes: ['hello@brightwaterco.test'] }],
       switches: { gmail: true, hostedMailboxes: true, clientDirectory: true, claudeScript: true, assistant: true, manyClients: true, calls: true, telegram: true, texts: true, leads: true },
     }),
@@ -92,6 +93,7 @@ function brightwaterEverything() {
         texts: { application: 'space.brightwater.test/agent/texts', token: 'brightwater texts bridge', secret: 'BRIGHTWATER_TEXTS_DOOR_SECRET' },
         clients: { application: 'space.brightwater.test/agent/clients', token: 'brightwater clients', secret: 'BRIGHTWATER_CLIENTS_DOOR_SECRET' },
         leads: { application: 'space.brightwater.test/agent/leads', token: 'brightwater leads', secret: 'BRIGHTWATER_LEADS_DOOR_SECRET' },
+        reads: { application: 'space.brightwater.test/agent/reads', token: 'brightwater warehouse reads', secret: 'BRIGHTWATER_READS_DOOR_SECRET', clientId: 'BRIGHTWATER_READS_DOOR_CLIENT_ID' },
         guests: { ...DOORS, booking: BOOKING },
       },
       secrets: {
@@ -162,7 +164,7 @@ describe('an invented company’s pair makes a whole install', () => {
   test('one with everything on: every door, the raw-mail bucket and queue, the push host, the senders, the mailboxes and the secrets', () => {
     const { declaration, installFile } = brightwaterEverything()
     const made = buildSpaceInstall<SpaceInstance>({ declaration, installFile, sopsNames: sops, modules: SPACE_MODULES, paths: BRIGHTWATER_PATHS })
-    expect(made.all.map((i) => i.name)).toEqual(['forms-bucket', 'forms-database', 'inbox-raw', 'inbox-delivery', 'space-access', 'space-forms-access', 'space-agent-access', 'space-telegram-access', 'space-texts-access', 'space-clients-access', 'space-leads-access', 'space-guest-calls', 'space-guest-chat', 'space-guest-signing', 'space-guest-booking', 'space'])
+    expect(made.all.map((i) => i.name)).toEqual(['forms-bucket', 'forms-database', 'inbox-raw', 'inbox-delivery', 'space-access', 'space-forms-access', 'space-agent-access', 'space-telegram-access', 'space-texts-access', 'space-clients-access', 'space-leads-access', 'space-reads-access', 'space-guest-calls', 'space-guest-chat', 'space-guest-signing', 'space-guest-booking', 'space'])
     // The booking links' open path is an Access application of its own, a bypass for everyone on `/book/*` and nothing else of the host, named as the install file names it.
     const booking = made.instances.guestBooking?.config as { name: string; domain: string; bypass: boolean; policyName: string; emails: string[]; appLauncherVisible: boolean }
     expect([booking.name, booking.domain, booking.bypass, booking.policyName, booking.emails, booking.appLauncherVisible]).toEqual(['space.brightwater.test/book/*', 'space.brightwater.test/book/*', true, 'space.brightwater.test/book/* anyone (booking links)', [], false])
@@ -183,7 +185,7 @@ describe('an invented company’s pair makes a whole install', () => {
     expect(s.vars.INBOX_MAILBOXES).toEqual([{ address: 'hello@brightwaterco.test', name: 'Brightwater Co', assistant: true }])
     expect(s.vars.INBOX_JMAP_MAILBOXES).toEqual([{ address: 'desk@brightwater.test', name: 'Desk', door: 'https://jmap.brightwater.test', secret: 'INBOX_JMAP_DESK' }])
     expect(s.vars.CALENDAR_PUSH_URL).toBe('https://inbox-push.brightwater.test/calendar/push')
-    const space = made.instances.space.config as { workerSecrets: (string | { name: string; secret: string })[]; workerVars: { name: string; value?: string; from?: string }[] }
+    const space = made.instances.space.config as { workerSecrets: (string | { name: string; secret: string })[]; workerVars: { name: string; value?: string; from?: string; output?: string }[] }
     expect(space.workerSecrets).toContainEqual({ name: 'INBOX_GOOGLE_CLIENT_SECRET', secret: 'BRIGHTWATER_GOOGLE_SECRET' })
     expect(space.workerSecrets).toContainEqual({ name: 'ANTHROPIC_API_KEY', secret: 'BRIGHTWATER_ANTHROPIC_KEY' })
     expect(space.workerSecrets).toContainEqual({ name: 'INBOX_JMAP_DESK', secret: 'BRIGHTWATER_JMAP_DESK' })
@@ -197,12 +199,19 @@ describe('an invented company’s pair makes a whole install', () => {
     // The leads door's audience and token id reach the Worker from its own application, as the Clients door's do.
     expect(JSON.stringify(space)).toContain('CF_ACCESS_AUD_LEADS')
     expect(JSON.stringify(space)).toContain('LEADS_ACCESS_CLIENT_ID')
+    // The reads door's audience and token id reach the Worker from its own application too, and the application is one of the Worker's imports, so it is applied before the Worker is served.
+    expect(space.workerVars).toContainEqual({ name: 'CF_ACCESS_AUD_READS', from: 'space-reads-access', output: 'aud' })
+    expect(space.workerVars).toContainEqual({ name: 'READS_ACCESS_CLIENT_ID', from: 'space-reads-access', output: 'clientId' })
+    expect(made.instances.space?.imports?.map((i) => i.name)).toContain('space-reads-access')
     // The doors' token names and the names their secrets are held under are the install file's, each machine its own. Nothing here rotates one: that key is gone from the instance.
-    for (const [instance, token, secret] of [['agentAccess', 'brightwater inbox agent', 'BRIGHTWATER_AGENT_DOOR_SECRET'], ['telegramAccess', 'brightwater bridge', 'BRIGHTWATER_TELEGRAM_DOOR_SECRET'], ['textsAccess', 'brightwater texts bridge', 'BRIGHTWATER_TEXTS_DOOR_SECRET'], ['clientsAccess', 'brightwater clients', 'BRIGHTWATER_CLIENTS_DOOR_SECRET'], ['leadsAccess', 'brightwater leads', 'BRIGHTWATER_LEADS_DOOR_SECRET']] as const) {
+    for (const [instance, token, secret] of [['agentAccess', 'brightwater inbox agent', 'BRIGHTWATER_AGENT_DOOR_SECRET'], ['telegramAccess', 'brightwater bridge', 'BRIGHTWATER_TELEGRAM_DOOR_SECRET'], ['textsAccess', 'brightwater texts bridge', 'BRIGHTWATER_TEXTS_DOOR_SECRET'], ['clientsAccess', 'brightwater clients', 'BRIGHTWATER_CLIENTS_DOOR_SECRET'], ['leadsAccess', 'brightwater leads', 'BRIGHTWATER_LEADS_DOOR_SECRET'], ['readsAccess', 'brightwater warehouse reads', 'BRIGHTWATER_READS_DOOR_SECRET']] as const) {
       const c = made.instances[instance]?.config as { serviceTokenName: string; serviceTokenSecret: string; rotate?: boolean; emails: string[]; sessionDuration: string }
       expect([c.serviceTokenName, c.serviceTokenSecret, c.emails, c.sessionDuration]).toEqual([token, secret, [], '0s'])
       expect(c.rotate).toBeUndefined()
     }
+    // The reads door's token is the one a warehouse's reader uses outside an apply, so its client id is stored beside its secret, under the name the install file gives it; the other doors store none.
+    expect((made.instances.readsAccess?.config as { serviceTokenClientId?: string }).serviceTokenClientId).toBe('BRIGHTWATER_READS_DOOR_CLIENT_ID')
+    expect((made.instances.leadsAccess?.config as { serviceTokenClientId?: string }).serviceTokenClientId).toBeUndefined()
     // The queue and its consumer are one name, from one file, and its subscriptions are on the mailboxes' sending domains.
     expect((made.instances.deliveryReports?.config as { queueName: string }).queueName).toBe('brightwater-delivery')
     expect((made.instances.rawMail?.config as { bucketName: string }).bucketName).toBe('brightwater-raw-mail')
@@ -301,13 +310,14 @@ describe('an install file that does not fit its declaration is refused, with eve
     delete bare.access.texts
     delete bare.access.clients
     delete bare.access.leads
+    delete bare.access.reads
     delete bare.access.guests.calls
     delete bare.access.guests.booking
     delete bare.deliveryReports
     delete bare.stores.rawMailBucket
     delete bare.stores.deliveryQueue
     const said = problems(bare, d)
-    for (const want of ['calls: required', 'gmail: required', 'secrets.calls: required', 'secrets.gmail: required', 'secrets.assistant: required', 'secrets.hostedMailboxes: required', 'access.agent: required', 'access.telegram: required', 'access.texts: required', 'access.clients: required', 'access.leads: required', 'access.guests.calls: required', 'access.guests.booking: required', 'deliveryReports: a list', 'stores.rawMailBucket', 'stores.deliveryQueue']) {
+    for (const want of ['calls: required', 'gmail: required', 'secrets.calls: required', 'secrets.gmail: required', 'secrets.assistant: required', 'secrets.hostedMailboxes: required', 'access.agent: required', 'access.telegram: required', 'access.texts: required', 'access.clients: required', 'access.leads: required', 'access.reads: required', 'access.guests.calls: required', 'access.guests.booking: required', 'deliveryReports: a list', 'stores.rawMailBucket', 'stores.deliveryQueue']) {
       expect(said, want).toContain(want)
     }
   })

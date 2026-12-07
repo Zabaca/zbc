@@ -5,6 +5,7 @@ import type {
   MailMethod,
   NotifyMethod,
   RestoreMethod,
+  SentLogMethod,
   SpaceMethod,
   SpaceReadMethod,
   StoreApi,
@@ -48,6 +49,7 @@ export interface StoreStub {
       | ArrivalMethod
       | AssistantMethod
       | RestoreMethod
+      | SentLogMethod
       | SpaceReadMethod,
     args: unknown[],
   ): Promise<unknown>

@@ -18,6 +18,8 @@ import {
   type NotifyMethod,
   RESTORE_METHODS,
   type RestoreMethod,
+  SENT_LOG_METHODS,
+  type SentLogMethod,
   SPACE_METHODS,
   type SpaceMethod,
   STORE_METHODS,
@@ -120,6 +122,7 @@ type CallName =
   | StoreMethod
   | SpaceMethod
   | LeadMethod
+  | SentLogMethod
   | TelegramMethod
   | TextsMethod
   | TelegramMediaMethod
@@ -648,6 +651,7 @@ export class InboxDO extends DurableObject<Env> {
       [STORE_METHODS, this.inbox],
       [SPACE_METHODS, this.inbox],
       [LEAD_METHODS, this.inbox],
+      [SENT_LOG_METHODS, this.inbox],
       [TELEGRAM_METHODS, this.inbox],
       [TEXTS_METHODS, this.inbox],
       [TELEGRAM_MEDIA_METHODS, this.telegramMedia],

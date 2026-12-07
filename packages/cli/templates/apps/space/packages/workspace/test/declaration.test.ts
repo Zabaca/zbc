@@ -728,3 +728,42 @@ describe('the business mailboxes fed by Cloudflare Email Routing', () => {
     expect(install.cloudflareMailbox('info@pinecrest.test')?.name).toBe('Pinecrest')
   })
 })
+
+describe('the reads door', () => {
+  const northfieldRaw = () => structuredClone(readJson(NORTHFIELD_FILE)) as Record<string, any>
+  const withPath = (path: unknown) => {
+    const raw = northfieldRaw()
+    raw.readsDoor = { path }
+    return raw
+  }
+
+  test('Northfield Works has one: a path and nothing else, read by the install as a door', () => {
+    expect(parseDeclaration(northfieldRaw()).readsDoor).toEqual({ path: '/agent/reads' })
+    expect(createInstall(parseDeclaration(northfieldRaw())).readsDoor()).toMatchObject({ path: '/agent/reads', domain: 'space.northfield.example/agent/reads' })
+  })
+
+  test('a client without one has none, and is not asked for one', () => {
+    expect(createInstall(parseDeclaration(lane())).readsDoor()).toBeNull()
+  })
+
+  test('the path is a path of the space, not a name of the space’s own, and apart from every other machine’s door', () => {
+    expect(problems(withPath('reads')).join()).toContain('readsDoor.path: a path of the space')
+    expect(problems(withPath('/agent/reads/')).join()).toContain('readsDoor.path: a path of the space')
+    expect(problems(withPath('/api/reads')).join()).toContain("is the space's own")
+    for (const other of ['/agent/clients', '/agent/clients/reads', '/agent']) {
+      expect(problems(withPath(other)).join()).toMatch(/readsDoor\.path: .* another machine's door/)
+    }
+  })
+
+  test('the leads door’s path is another machine’s too', () => {
+    const raw = northfieldRaw()
+    raw.readsDoor = { path: raw.leads.door.path }
+    expect(problems(raw).join()).toContain("readsDoor.path: /agent/leads is another machine's door")
+  })
+
+  test('no other field is known', () => {
+    const raw = northfieldRaw()
+    raw.readsDoor = { path: '/agent/reads', source: 'northfield.example' }
+    expect(problems(raw).join()).toContain('unknown field "source"')
+  })
+})

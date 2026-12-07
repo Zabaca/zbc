@@ -60,6 +60,7 @@
     "door": { "path": "/agent/leads", "source": "ridgewaycycles.example" },
     "notify": { "title": "New quote request", "field": "project" }
   },
+  "readsDoor": { "path": "/agent/reads" },
   "people": [{ "address": "tessa@northfield.example", "name": "Tessa", "mailName": "Tessa Marlow", "role": "owner" }],
   "businesses": [
     { "id": "northfield", "name": "Northfield Works", "mailboxes": ["tessa@northfield.example"] },

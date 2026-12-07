@@ -159,6 +159,8 @@ export const UNFOLLOWED_CALLS = [
   'spaceLeads',
   'openLeadCount',
   'leadsMailboxId',
+  // the sent log, for the space's reads door: a read of the audit, nothing a screen draws
+  'sentLog',
   // who may see which mail: what a person is on, and the mailbox of one conversation or message (src/queue.ts `canSee`)
   'mailScope',
   'mailboxPeopleList',

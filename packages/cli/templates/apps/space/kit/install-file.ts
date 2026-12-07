@@ -30,6 +30,11 @@ export interface DoorNames {
   secret?: string
   /** With `secret`: the name of another environment of the project whose sops file holds it (a bridge on a host of its own). The door's `mint` and `rotate` store it there. */
   secretEnvironment?: string
+  /**
+   * With `secret`: the name the token's client id is stored under too (beside the secret, in the same environment's sops file). A caller that is not an apply, such as a warehouse's reader, sends the id and the secret as
+   * the two headers Access takes, and has no apply to read the id from. The id is not a secret and does not change when the secret is rotated. Left out, only the secret is stored.
+   */
+  clientId?: string
   secretHeldElsewhere?: true
 }
 
@@ -66,12 +71,14 @@ export interface InstallFile {
   access: {
     space: ApplicationNames
     forms: ApplicationNames
-    /** Present exactly where the declaration gives the door: Claude's (`agent`), the Telegram bridge's (`telegram`), the texts bridge's (`texts`), the Clients door's (`clientsDoor`), the leads door's (`leads.door`). */
+    /** Present exactly where the declaration gives the door: Claude's (`agent`), the Telegram bridge's (`telegram`), the texts bridge's (`texts`), the Clients door's (`clientsDoor`), the leads door's (`leads.door`), the reads door's (`readsDoor`). */
     agent?: DoorNames
     telegram?: DoorNames
     texts?: DoorNames
     clients?: DoorNames
     leads?: DoorNames
+    /** The reads door's (`readsDoor`): the token a company's warehouse reads its sent log and Clients list with. */
+    reads?: DoorNames
     /** The open paths of the space: a call's guests (only where `calls` is on), a channel's guests, a document's signers, and the visitors of a booking link (only where `gmail` is on: the calendar comes with Google). */
     guests: { calls?: ApplicationNames; chat: ApplicationNames; signing: ApplicationNames; booking?: ApplicationNames }
   }
@@ -230,20 +237,23 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   }
 
   // Access
-  const accessO = section('access', raw.access, true, 'for the Access applications', ['space', 'forms', 'agent', 'telegram', 'texts', 'clients', 'leads', 'guests'], problems)
+  const accessO = section('access', raw.access, true, 'for the Access applications', ['space', 'forms', 'agent', 'telegram', 'texts', 'clients', 'leads', 'reads', 'guests'], problems)
   const people = (where: string, v: unknown): ApplicationNames => {
     const o = section(where, v, true, 'for this Access application', ['application', 'policy'], problems)
     return o ? { application: line(where, o, 'application', problems), policy: line(where, o, 'policy', problems) } : { application: '', policy: '' }
   }
   const door = (where: string, v: unknown, wanted: boolean, why: string): DoorNames | undefined => {
-    const o = section(where, v, wanted, why, ['application', 'token', 'secret', 'secretEnvironment', 'secretHeldElsewhere'], problems)
+    const o = section(where, v, wanted, why, ['application', 'token', 'secret', 'clientId', 'secretEnvironment', 'secretHeldElsewhere'], problems)
     if (!o) return undefined
     const names = { application: line(where, o, 'application', problems), token: line(where, o, 'token', problems) }
     if (o.secretHeldElsewhere === undefined) {
       const secret = sopsName(where, o, 'secret', problems)
-      if (o.secretEnvironment === undefined) return { ...names, secret }
-      return { ...names, secret, secretEnvironment: field(where, o, 'secretEnvironment', (s) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s), 'the name of another environment of this project', problems) }
+      const clientId = o.clientId === undefined ? {} : { clientId: sopsName(where, o, 'clientId', problems) }
+      if (o.clientId !== undefined && clientId.clientId === secret) problems.push(`${where}: the client id and the secret are two values and need two names`)
+      if (o.secretEnvironment === undefined) return { ...names, secret, ...clientId }
+      return { ...names, secret, ...clientId, secretEnvironment: field(where, o, 'secretEnvironment', (s) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s), 'the name of another environment of this project', problems) }
     }
+    if (o.clientId !== undefined) problems.push(`${where}.clientId: stored beside the secret, and secretHeldElsewhere says this project keeps none`)
     if (o.secretEnvironment !== undefined) problems.push(`${where}: secretEnvironment says which environment keeps the secret and secretHeldElsewhere says none of this project's does: keep one`)
     if (o.secretHeldElsewhere !== true) problems.push(`${where}.secretHeldElsewhere: true, or left out`)
     if (o.secret !== undefined) problems.push(`${where}: secret names where this environment keeps the token's secret and secretHeldElsewhere says it does not: keep one`)
@@ -257,6 +267,7 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     ...optional('texts', door('access.texts', accessO?.texts, d.texts !== undefined, 'where the declaration gives the texts bridge\'s door (texts)')),
     ...optional('clients', door('access.clients', accessO?.clients, d.clientsDoor !== undefined, 'where the declaration gives the Clients door (clientsDoor)')),
     ...optional('leads', door('access.leads', accessO?.leads, d.leads?.door !== undefined, 'where the declaration gives the leads door (leads.door)')),
+    ...optional('reads', door('access.reads', accessO?.reads, d.readsDoor !== undefined, 'where the declaration gives the reads door (readsDoor)')),
     guests: { chat: { application: '', policy: '' }, signing: { application: '', policy: '' } },
   }
   const guestsO = section('access.guests', accessO?.guests, true, 'for the open paths', ['calls', 'chat', 'signing', 'booking'], problems)
@@ -271,12 +282,12 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     if (!on('gmail') && guestsO.booking !== undefined) problems.push('access.guests.booking: only where the gmail switch is on')
   }
   // Each machine has a token of its own: one token on two doors is two doors with one key.
-  const tokens = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
+  const tokens = [access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads].filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
   if (new Set(tokens).size !== tokens.length) problems.push('access: each machine door has a token of its own, not another door\'s')
   // And each token's secret a name of its own: two doors under one name is the second mint overwriting the first.
-  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads].filter((x): x is DoorNames => x !== undefined).filter((x) => x.secret !== undefined && x.secret !== '').map((x) => `${x.secretEnvironment ?? ''}/${x.secret}`)
+  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads].filter((x): x is DoorNames => x !== undefined).filter((x) => x.secret !== undefined && x.secret !== '').flatMap((x) => [`${x.secretEnvironment ?? ''}/${x.secret}`, ...(x.clientId !== undefined ? [`${x.secretEnvironment ?? ''}/${x.clientId}`] : [])])
   if (new Set(doorSecrets).size !== doorSecrets.length) problems.push('access: each machine door keeps its token\'s secret under a name of its own')
-  const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
+  const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads, access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
   if (new Set(applications).size !== applications.length) problems.push('access: two applications have the same name')
 
   // Secrets
