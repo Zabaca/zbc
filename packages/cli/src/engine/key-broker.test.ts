@@ -12,8 +12,21 @@ import {
   memoryStore,
   parseGithubRules,
 } from '../../templates/apps/key-broker/src/broker'
-import { localKeyNamed, ROOT_HELD_BY_BROKER, routeRootCallsToBroker } from './key-broker'
-import { loadRunSecrets, loadSecrets, writeSecrets } from './secrets'
+import { runCli } from '../commands/fixtures'
+import {
+  DEFAULT_BROKER_URL,
+  localKeyNamed,
+  ROOT_HELD_BY_BROKER,
+  routeRootCallsToBroker,
+} from './key-broker'
+import {
+  loadRunSecrets,
+  loadSecrets,
+  openSopsFile,
+  parseDocumentPath,
+  valueAt,
+  writeSecrets,
+} from './secrets'
 
 /**
  * The real broker handler behind a local port, the real sops binary, and the
@@ -835,5 +848,221 @@ describe('the rules a deployment declares', () => {
       teamDomain: TEAM,
       aud: AUD,
     })
+  })
+})
+
+describe('zbc secret open: a sops file in a directory that is no zbc project', () => {
+  const PLAIN = {
+    TOKEN: 'tok-made-up',
+    db: { password: 'pw-made-up', port: 5432 },
+    hosts: ['one.example.com', 'two.example.com'],
+  }
+  const savedHome: Record<string, string | undefined> = {}
+  let emptyHome: string
+
+  beforeEach(() => {
+    // Nothing on this machine may open the file: no ~/.ssh, no default keys.txt.
+    emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-home-'))
+    roots.push(emptyHome)
+    for (const name of ['HOME', 'XDG_CONFIG_HOME']) {
+      savedHome[name] = process.env[name]
+      process.env[name] = emptyHome
+    }
+  })
+  afterEach(() => {
+    for (const name of ['HOME', 'XDG_CONFIG_HOME']) {
+      if (savedHome[name] === undefined) delete process.env[name]
+      else process.env[name] = savedHome[name]
+    }
+  })
+
+  /** A file in a bare temp directory, encrypted to the recipients given. */
+  async function loose(recipients: string[], format: 'yaml' | 'json' = 'yaml'): Promise<string> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-file-'))
+    roots.push(dir)
+    fs.writeFileSync(
+      path.join(dir, '.sops.yaml'),
+      `creation_rules:\n  - age: ${recipients.join(',')}\n`,
+    )
+    const file = path.join(dir, format === 'json' ? 'secrets.json' : 'secrets.yaml')
+    const proc = Bun.spawnSync(
+      [
+        'sops',
+        '--config',
+        path.join(dir, '.sops.yaml'),
+        '--filename-override',
+        file,
+        '-e',
+        '--input-type',
+        'json',
+        '--output-type',
+        format,
+        '/dev/stdin',
+      ],
+      { stdin: new TextEncoder().encode(JSON.stringify(PLAIN)), stderr: 'pipe' },
+    )
+    expect(proc.exitCode).toBe(0)
+    fs.writeFileSync(file, proc.stdout)
+    return file
+  }
+
+  const cliEnv = async () => ({
+    ZBC_KEY_BROKER_TOKEN: await person(),
+    HOME: emptyHome,
+    XDG_CONFIG_HOME: emptyHome,
+  })
+
+  test('is opened through the broker given, with no age key on the machine', async () => {
+    const file = await loose([await createKey('production')])
+    process.env.ZBC_KEY_BROKER_TOKEN = await person('ada@example.com')
+
+    const opened = await openSopsFile(file, { broker: url })
+
+    expect(opened.via).toBe('key broker')
+    expect(opened.document).toEqual(PLAIN)
+    const [entry] = await store.readLog(10)
+    expect(entry).toMatchObject({ who: 'ada@example.com', action: 'unwrap', key: 'production' })
+  })
+
+  test('is opened by a local age key without asking the broker', async () => {
+    const identity = await age.generateIdentity()
+    const file = await loose([
+      await createKey('production'),
+      await age.identityToRecipient(identity),
+    ])
+    process.env.SOPS_AGE_KEY = identity
+    server.stop(true) // the broker is down
+
+    const opened = await openSopsFile(file, { broker: url })
+
+    expect(opened.via).toBe('local key')
+    expect(opened.document).toEqual(PLAIN)
+  })
+
+  test('a key in the default keys.txt is used before the broker', async () => {
+    const identity = await age.generateIdentity()
+    const file = await loose([
+      await createKey('production'),
+      await age.identityToRecipient(identity),
+    ])
+    const keysDir = path.join(emptyHome, 'sops/age')
+    fs.mkdirSync(keysDir, { recursive: true })
+    fs.writeFileSync(path.join(keysDir, 'keys.txt'), `${identity}\n`)
+    server.stop(true)
+
+    expect((await openSopsFile(file, { broker: url })).via).toBe('local key')
+  })
+
+  test('a key named in the environment that does not open it is not replaced by a sign-in', async () => {
+    const file = await loose([await createKey('production')])
+    process.env.SOPS_AGE_KEY = await age.generateIdentity() // not a recipient
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    await expect(openSopsFile(file, { broker: url })).rejects.toThrow('named in the environment')
+    expect((await store.readLog(10)).map((entry) => entry.action)).toEqual(['create-key'])
+  })
+
+  test("the nearest zbc.config.ts's broker is used when none is given", async () => {
+    const { root, envDir } = project([await createKey('production')])
+    await writeSecrets(root, envDir, { K: 'configured' })
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    const opened = await openSopsFile(path.join(envDir, 'secrets.yaml'))
+
+    expect(opened.document).toEqual({ K: 'configured' })
+  })
+
+  test('with no flag and no config the default broker is asked', async () => {
+    const file = await loose([await createKey('production')])
+    process.env.ZBC_KEY_BROKER_TOKEN = 'made-up-token'
+    const asked: string[] = []
+    const before = globalThis.fetch
+    globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+      asked.push(String(input))
+      return Response.json({ error: 'stub' }, { status: 500 })
+    }, before) as typeof fetch
+    try {
+      await expect(openSopsFile(file)).rejects.toThrow(DEFAULT_BROKER_URL)
+    } finally {
+      globalThis.fetch = before
+    }
+    expect(asked).toEqual([`${DEFAULT_BROKER_URL}/unwrap`])
+  })
+
+  test('a JSON file is opened the same way', async () => {
+    const file = await loose([await createKey('production')], 'json')
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    expect((await openSopsFile(file, { broker: url })).document).toEqual(PLAIN)
+  })
+
+  test('a file that is not sops-encrypted is refused, and its content is not echoed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-file-'))
+    roots.push(dir)
+    const file = path.join(dir, 'plain.yaml')
+    fs.writeFileSync(file, 'TOKEN: plaintext-made-up\n')
+
+    const failure = await openSopsFile(file, { broker: url }).catch((err: Error) => err)
+
+    expect((failure as Error).message).toContain('not a sops-encrypted')
+    expect((failure as Error).message).not.toContain('plaintext-made-up')
+  })
+
+  test('a sops file with no age recipient is refused by name', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-open-file-'))
+    roots.push(dir)
+    const file = path.join(dir, 'kms.yaml')
+    fs.writeFileSync(file, 'A: ENC[AES256_GCM,data:x,iv:y,tag:z,type:str]\nsops:\n  kms: []\n')
+
+    await expect(openSopsFile(file, { broker: url })).rejects.toThrow('no age recipient')
+  })
+
+  test('a path into the document: sops syntax, dotted, list positions', () => {
+    expect(parseDocumentPath('["db"]["password"]')).toEqual(['db', 'password'])
+    expect(parseDocumentPath('["hosts"][1]')).toEqual(['hosts', 1])
+    expect(parseDocumentPath('["a.b"]')).toEqual(['a.b'])
+    expect(parseDocumentPath('db.password')).toEqual(['db', 'password'])
+    expect(() => parseDocumentPath('["db"]x')).toThrow('expected ["key"] or [0]')
+    expect(() => parseDocumentPath(' ')).toThrow('empty')
+
+    expect(valueAt(PLAIN, ['db', 'password'])).toBe('pw-made-up')
+    expect(valueAt(PLAIN, ['hosts', 1])).toBe('two.example.com')
+    expect(valueAt(PLAIN, parseDocumentPath('hosts.0'))).toBe('one.example.com')
+    expect(() => valueAt(PLAIN, ['db', 'nope'])).toThrow('nothing at db.nope')
+    expect(() => valueAt(PLAIN, ['hosts', 2])).toThrow('nothing at hosts.2')
+  })
+
+  test('the command prints the value alone on stdout, the notice on stderr', async () => {
+    const file = await loose([await createKey('production')])
+    const env = await cliEnv()
+    const cwd = path.dirname(file)
+
+    const one = await runCli(
+      cwd,
+      ['secret', 'open', file, '--extract', '["db"]["password"]', '--broker', url],
+      env,
+    )
+    expect(one.exitCode).toBe(0)
+    expect(one.stdout).toBe('pw-made-up\n')
+    expect(one.stderr).toContain(`asking the key broker at ${url}`)
+    expect(one.stderr).not.toContain('pw-made-up')
+
+    const whole = await runCli(cwd, ['secret', 'open', file, '--broker', url], env)
+    expect(whole.exitCode).toBe(0)
+    expect(parseYaml(whole.stdout)).toEqual(PLAIN)
+  })
+
+  test('the command fails with nothing on stdout when the path is not there', async () => {
+    const file = await loose([await createKey('production')])
+
+    const result = await runCli(
+      path.dirname(file),
+      ['secret', 'open', file, '--extract', 'db.missing', '--broker', url],
+      await cliEnv(),
+    )
+
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('nothing at db.missing')
   })
 })

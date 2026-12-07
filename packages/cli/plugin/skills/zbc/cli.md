@@ -155,6 +155,20 @@ exits non-zero with nothing on stdout. A key that is present but empty needs
 `--allow-blank`.
 
 ```bash
+zbc secret open <file> [--extract '<path>'] [--broker <url>]
+```
+
+Prints any age-encrypted sops YAML or JSON file, decrypted, to stdout, in or out
+of a zbc project (no `zbc.config.ts` needed). `--extract` prints one value:
+`'["db"]["password"]'` (sops syntax) or `db.password`. An age key on the machine
+that opens the file is used first; when none does, the Key Broker opens it as the
+person signed in through Cloudflare Access: `--broker`, else the nearest
+`zbc.config.ts`'s `keyBroker`, else `https://keys.zabaca.com`. A key named in
+`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY_CMD` that does not open the
+file fails the command rather than falling back. Dotenv and ini sops files are
+not supported. It only reads; changing such a file is `sops` with a key.
+
+```bash
 zbc secret edit [env] [--relay <url>] [--timeout 600]
 ```
 

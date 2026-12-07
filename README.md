@@ -57,6 +57,7 @@ zbc list <env>                              # list what an environment declares,
 zbc run <env> <instance> <action>           # run one operator-invoked module action (--yes if irreversible)
 zbc destroy <env>                           # tear down every instance that defines destroy
 zbc secret get <env> <key>                  # print one decrypted secret value on stdout
+zbc secret open <file> [--extract <path>]   # print any sops file (or one value) decrypted, through the Key Broker if no local key opens it
 zbc secret broker keys                      # the Key Broker's keys and recipients (also: create-key <name>, log)
 zbc update                                  # bring the vendored engine + built-in modules up to this CLI's version
 zbc add space                               # pull the space (a vendored app) into vendor/space as a git subtree
@@ -81,6 +82,16 @@ rebuilding them in shell:
   instead of `sops -d … | grep`. Absence and blankness are `ctx.secret`'s rules,
   not new ones: a missing key exits non-zero with the key named and writes
   nothing to stdout, and a present-but-empty one needs `--allow-blank`.
+- **`zbc secret open <file> [--extract <path>] [--broker <url>]`** prints any
+  age-encrypted sops YAML or JSON file, decrypted, in or out of a zbc project:
+  it needs no `zbc.config.ts`. An age key on the machine that opens the file is
+  used first. Otherwise the Key Broker opens it, as the person signed in through
+  Cloudflare Access: the `--broker` URL, else the nearest `zbc.config.ts`'s
+  `keyBroker`, else `https://keys.zabaca.com`. A key named in `SOPS_AGE_KEY`,
+  `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY_CMD` that does not open the file is an
+  error, not a reason to sign in. `--extract` takes sops' path syntax
+  (`'["db"]["password"]'`) or `db.password` and prints that value alone. Only
+  the decrypted output is on stdout; on a failure stdout is empty.
 - **`zbc apply <env> --json <path>`** writes `{ env, instances: [{ name, module,
   outputs }] }` once the apply succeeds — the preview workflow reads its deploy
   URLs from it with `jq` rather than grepping them out of the log. It takes a

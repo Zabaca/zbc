@@ -1,9 +1,12 @@
 import * as path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import type { KeyBrokerConfig } from '../utils/load-config'
 import {
   activeBroker,
   brokerFor,
+  DEFAULT_BROKER_URL,
   decryptSopsDocument,
+  localKeyNamed,
   ROOT_HELD_BY_BROKER,
   routeRootCallsToBroker,
   unwrapDataKey,
@@ -180,4 +183,121 @@ export async function encryptToFile(
     throw new Error(`sops encrypt failed: ${proc.stderr.toString()}`)
   }
   await Bun.write(secretsPath, proc.stdout)
+}
+
+/** One step into a decrypted document: a key of a mapping or a position in a list. */
+type PathStep = string | number
+
+const SOPS_PATH_STEP = /\[("(?:[^"\\]|\\.)*"|\d+)\]/y
+
+/**
+ * A path into a document, in sops' own syntax (`["db"]["password"]`,
+ * `["hosts"][0]`) or, for the plain case, dotted (`db.password`). A dotted
+ * segment is a list position where the value there is a list.
+ */
+export function parseDocumentPath(text: string): PathStep[] {
+  const trimmed = text.trim()
+  if (trimmed === '') throw new Error('the path to extract is empty')
+  if (!trimmed.startsWith('[')) return trimmed.split('.')
+  const steps: PathStep[] = []
+  let at = 0
+  while (at < trimmed.length) {
+    SOPS_PATH_STEP.lastIndex = at
+    const match = SOPS_PATH_STEP.exec(trimmed)
+    if (!match) {
+      throw new Error(
+        `cannot read the path "${text}" at "${trimmed.slice(at)}": expected ["key"] or [0]`,
+      )
+    }
+    const raw = match[1] as string
+    steps.push(raw.startsWith('"') ? (JSON.parse(raw) as string) : Number(raw))
+    at = SOPS_PATH_STEP.lastIndex
+  }
+  return steps
+}
+
+/** The value at `steps`, or an error naming the first step that is not there. */
+export function valueAt(document: unknown, steps: PathStep[]): unknown {
+  let node = document
+  const walked: string[] = []
+  for (const step of steps) {
+    walked.push(String(step))
+    const present = Array.isArray(node)
+      ? Number.isInteger(Number(step)) && Number(step) < node.length
+      : node !== null && typeof node === 'object' && Object.hasOwn(node, step)
+    if (!present) throw new Error(`nothing at ${walked.join('.')} in this file`)
+    node = (node as Record<string, unknown>)[String(step)]
+  }
+  return node
+}
+
+export interface OpenedFile {
+  document: Record<string, unknown>
+  via: 'local key' | 'key broker'
+}
+
+/**
+ * Any sops file with age recipients, opened to its decrypted document, whether
+ * or not the directory it is in is a zbc project.
+ *
+ * An age key on this machine that opens the file is used first. When none
+ * does, and none is named in the environment (a key named there is the
+ * person's choice and is not second-guessed by a browser sign-in), the Key
+ * Broker opens it: the one given, else the nearest `zbc.config.ts`'s, else
+ * Zabaca's.
+ */
+export async function openSopsFile(
+  file: string,
+  opts: { broker?: string; env?: Record<string, string | undefined> } = {},
+): Promise<OpenedFile> {
+  const env = opts.env ?? process.env
+  const secretsPath = path.resolve(file)
+  const source = Bun.file(secretsPath)
+  if (!(await source.exists())) throw new Error(`${file} does not exist`)
+  const parsed = parseYaml(await source.text())
+  if (typeof parsed !== 'object' || parsed === null || !('sops' in parsed)) {
+    throw new Error(
+      `${file} is not a sops-encrypted YAML or JSON file (dotenv and ini formats are not supported)`,
+    )
+  }
+  const document = parsed as {
+    sops?: { age?: Array<{ recipient?: string; enc?: string }> }
+    [key: string]: unknown
+  }
+  if (!Array.isArray(document.sops?.age) || document.sops.age.length === 0) {
+    throw new Error(`${file} has no age recipient: only age-encrypted files can be opened`)
+  }
+
+  let localFailure: Error
+  try {
+    const { decryptSops } = await import('sops-age')
+    const decrypted = await decryptSops({ path: secretsPath })
+    if (typeof decrypted !== 'object' || decrypted === null) {
+      throw new Error(`${file} did not decrypt to a document`)
+    }
+    return { document: decrypted as Record<string, unknown>, via: 'local key' }
+  } catch (err) {
+    localFailure = err as Error
+  }
+
+  if (localKeyNamed(env)) {
+    throw new Error(
+      `the age key named in the environment did not open ${file}: ${localFailure.message}`,
+    )
+  }
+
+  let broker: KeyBrokerConfig
+  if (opts.broker !== undefined) {
+    if (!/^https?:\/\//.test(opts.broker)) throw new Error('--broker must be an http(s) URL')
+    broker = { url: opts.broker.replace(/\/+$/, '') }
+  } else {
+    broker = (await brokerFor(path.dirname(secretsPath))) ?? { url: DEFAULT_BROKER_URL }
+  }
+  console.error(
+    `No age key on this machine opens ${file}; asking the key broker at ${broker.url} ...`,
+  )
+  return {
+    document: decryptSopsDocument(document, await unwrapDataKey(broker, document, env)),
+    via: 'key broker',
+  }
 }
