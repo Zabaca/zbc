@@ -129,18 +129,41 @@ export default {
     // it fails the call that asks, which is the restart happening. The line
     // that records the restore is written after it, into the restored storage,
     // or the restore would take the line back with everything else.
-    const body = (await res.json()) as { entry?: LogEntry }
-    await keys()
+    const body = (await res.json()) as { entry?: LogEntry; warnings?: string[] }
+    const warnings: string[] = []
+    // From here the restore is arranged and the caller must be answered
+    // whatever fails: the bookmark that undoes it is in this body and nowhere
+    // else until the log line below is written.
+    const ended = await keys()
       .fetch(new Request(`https://broker${INTERNAL_RESTART}`))
-      .catch(() => undefined)
-    if (body.entry) {
-      await keys().fetch(
-        new Request(`https://broker${INTERNAL_LOG}`, {
-          method: 'POST',
-          body: JSON.stringify(body.entry),
-        }),
+      .then(
+        () => false, // it answered, so it is still the same instance
+        () => true,
+      )
+    if (!ended) {
+      warnings.push(
+        'the object did not restart, so the restore has not happened yet: it will when Cloudflare next restarts it. Anything written until then is lost with it.',
       )
     }
+    if (body.entry) {
+      const logged = await keys()
+        .fetch(
+          new Request(`https://broker${INTERNAL_LOG}`, {
+            method: 'POST',
+            body: JSON.stringify(body.entry),
+          }),
+        )
+        .then(
+          (r) => r.ok,
+          () => false,
+        )
+      if (!logged) {
+        warnings.push(
+          'the restore could not be written to the log. Keep the undo bookmark from this answer: it is recorded nowhere else.',
+        )
+      }
+    }
+    if (warnings.length > 0) body.warnings = warnings
     return new Response(JSON.stringify(body), {
       status: res.status,
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
