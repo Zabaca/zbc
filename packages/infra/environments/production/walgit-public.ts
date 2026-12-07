@@ -48,9 +48,11 @@ import agentgitZone from './agentgit-zone'
 //
 // The log's own credentials are R2's S3-compatible pair, exposed under walgit's
 // names via `{ name, secret }` rather than copied into secrets.yaml a second
-// time. Cloudflare derives exactly one S3 credential per API token and R2's
-// permission group is account-scoped, so a second token would reach every
-// bucket this one does while adding a credential to rotate.
+// time. Cloudflare derives exactly one S3 credential per API token. Since
+// 2026-12-07 the pair is derived from a token of its own, `zbc-r2`, limited to
+// the warehouse bucket and this one (Item Read and Item Write) and not from the
+// deploy token; its value is kept nowhere, so rotating means minting a new token
+// and re-writing the two WAREHOUSE_R2_* keys in secrets.yaml.
 export default cloudflareModule.instance({
   name: 'walgit-public',
   imports: [walgitPublicWal, agentgitZone, zabacaZone],
