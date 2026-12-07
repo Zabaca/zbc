@@ -257,6 +257,9 @@ zbc secret broker restore --to 2026-01-31T09:00:00Z --yes
   and on an object that is rarely written that can be well before the time
   asked for. Prefer a bookmark: `bookmark` prints one, and every `create-key`
   line in the log carries the bookmark of the storage with that key in it.
+- A write that lands in the instant between the restore being arranged and the
+  object restarting is lost, and the undo bookmark does not bring it back. Do
+  not restore while something is creating a key.
 - It is for a bad write or a deploy that damaged the storage. It is not a
   backup: nothing says the history outlives the Worker or its class, so the
   offline key (step 6) stays.

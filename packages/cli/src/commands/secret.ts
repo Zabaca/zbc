@@ -578,14 +578,17 @@ const brokerCommand = defineCommand({
       const done = (await brokerFetch(broker, '/restore', {
         method: 'POST',
         body: args.bookmark ? { bookmark: args.bookmark } : { at: args.to },
-      })) as { restored: string; undo: string }
+      })) as { restored: string; undo: string; warnings?: string[] }
+      for (const warning of done.warnings ?? []) console.error(`warning: ${warning}`)
+      // The undo bookmark is printed before anything else is asked of the
+      // broker: a failed read of the keys must not be what loses it.
+      console.error('To undo: zbc secret broker restore --yes --bookmark <the line below>')
+      console.log(done.undo)
       console.error(`restored to ${done.restored}. The keys held now:`)
       const { keys } = (await brokerFetch(broker, '/keys')) as {
         keys: Array<{ name: string; recipient: string }>
       }
       for (const key of keys) console.error(`  ${key.name.padEnd(20)} ${key.recipient}`)
-      console.error('To undo: zbc secret broker restore --yes --bookmark <the line below>')
-      console.log(done.undo)
       return
     }
 
