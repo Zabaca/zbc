@@ -205,11 +205,12 @@ describe('zbc secret list', () => {
   test('in a subtree project, declared keys come from the modules the instances use', async () => {
     // No packages/infra/modules at all: a subtree project has that folder only
     // when it wrote a module of its own.
-    const instance = (name: string, moduleName: string) =>
-      `export default { name: '${name}', moduleName: '${moduleName}', _definition: {}, imports: [] }\n`
     const root = makeProject({
       secrets: 'ROOT_TOKEN: tok-secret-77\n',
-      instances: { 'token.ts': instance('token', 'token') },
+      instances: {
+        'token.ts':
+          "export default { name: 'token', moduleName: 'token', _definition: {}, imports: [] }\n",
+      },
     })
     const vendor = path.join(root, 'vendor/zbc')
     fs.mkdirSync(path.join(vendor, 'src'), { recursive: true })
