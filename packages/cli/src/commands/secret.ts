@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
+import { stringify as stringifyYaml } from 'yaml'
 import {
   decryptSubmission,
   decryptWithDocumentKey,
@@ -15,7 +16,14 @@ import { resolveSecret } from '../../templates/infra/src/context'
 import { applyEnvironment } from '../engine/apply'
 import { discoverInstances } from '../engine/discover'
 import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
-import { encryptToFile, loadSecrets, writeSecrets } from '../engine/secrets'
+import {
+  encryptToFile,
+  loadSecrets,
+  openSopsFile,
+  parseDocumentPath,
+  valueAt,
+  writeSecrets,
+} from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 import { isVendorMode, VENDOR_PREFIX } from '../utils/subtree'
@@ -322,6 +330,56 @@ const getCommand = defineCommand({
     // `write`, not `console.log`: the value is data, and nothing may be
     // appended to it but the newline a shell substitution strips.
     process.stdout.write(`${value}\n`)
+  },
+})
+
+/**
+ * Any sops file, decrypted to stdout, in or out of a zbc project. The path is
+ * the argument, so nothing here looks for a project: the broker is the
+ * `--broker` URL, else the nearest `zbc.config.ts`'s, else the default
+ * (`openSopsFile`). Only what was asked for goes to stdout; the note that the
+ * broker is being asked goes to stderr.
+ */
+const openCommand = defineCommand({
+  meta: {
+    name: 'open',
+    description:
+      'Print any sops file (or one value of it) decrypted, through the Key Broker when no local age key opens it',
+  },
+  args: {
+    file: {
+      type: 'positional',
+      description: 'The sops-encrypted YAML or JSON file',
+      required: true,
+    },
+    extract: {
+      type: 'string',
+      description: 'Print only the value at this path: sops syntax (\'["db"]["pass"]\') or db.pass',
+    },
+    broker: {
+      type: 'string',
+      description: "Key Broker URL (default: the nearest zbc.config.ts keyBroker, else Zabaca's)",
+    },
+  },
+  async run({ args }) {
+    let output: string
+    try {
+      const { document } = await openSopsFile(args.file, { broker: args.broker })
+      const asJson = args.file.toLowerCase().endsWith('.json')
+      const render = (value: unknown): string =>
+        asJson ? `${JSON.stringify(value, null, 2)}\n` : stringifyYaml(value)
+      if (args.extract === undefined) {
+        output = render(document)
+      } else {
+        const value = valueAt(document, parseDocumentPath(args.extract))
+        output = typeof value === 'object' && value !== null ? render(value) : `${value}\n`
+      }
+    } catch (err) {
+      // stdout stays empty on failure, as in `secret get`.
+      console.error((err as Error).message)
+      process.exit(1)
+    }
+    process.stdout.write(output)
   },
 })
 
@@ -635,11 +693,12 @@ const brokerCommand = defineCommand({
 export const secretCommand = defineCommand({
   meta: {
     name: 'secret',
-    description: 'Manage environment secrets (request, get, list, edit, broker)',
+    description: 'Manage environment secrets (request, get, open, list, edit, broker)',
   },
   subCommands: {
     request: requestCommand,
     get: getCommand,
+    open: openCommand,
     list: listCommand,
     edit: editCommand,
     broker: brokerCommand,

@@ -15,6 +15,13 @@ import type { KeyBrokerConfig } from '../utils/load-config'
 type Env = Record<string, string | undefined>
 
 /**
+ * The broker `zbc secret open` asks for a file outside any zbc project, or in
+ * one whose config names none. It is Zabaca's own; a project of anyone else's
+ * names its broker in `zbc.config.ts` or with `--broker`.
+ */
+export const DEFAULT_BROKER_URL = 'https://keys.zabaca.com'
+
+/**
  * An age key named in the environment is used instead of the broker. It is how
  * a broker that is down is worked around (the offline recipient, exported for
  * one command), and how a CI job that still carries `SOPS_AGE_KEY` keeps
