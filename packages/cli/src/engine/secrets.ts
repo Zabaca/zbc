@@ -307,6 +307,7 @@ export async function openSopsFile(
       throw new Error(
         `cannot read the nearest zbc.config.ts to find its key broker (${(err as Error).message}); ` +
           'run `bun install` there, or name the broker with --broker <url>',
+        { cause: err },
       )
     }
     broker = configured ?? { url: DEFAULT_BROKER_URL }
