@@ -31,6 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # No SOPS_AGE_KEY: the run asks the Key Broker at keys.zabaca.com for the
+      # data key, as itself, by the OIDC token this permission lets it request.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +53,6 @@ jobs:
 
       - name: Decrypt secrets & deploy
         env:
-          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
           INSTANCES: ${{ inputs.instances }}
         run: |
           set -euo pipefail

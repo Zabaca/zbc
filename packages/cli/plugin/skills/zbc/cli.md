@@ -173,7 +173,8 @@ command that reads `secrets.yaml` asks the broker for the file's data key, as
 the person signed in through Cloudflare Access (`cloudflared` opens a browser
 the first time) or, in GitHub Actions, as the run (the job needs
 `permissions: id-token: write`). `keys` lists the broker's keys with the
-recipients that go in `.sops.yaml`, `create-key` makes one, and `log` shows who
-opened what. An age key named in `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
+recipients that go in `.sops.yaml`, `create-key` makes one (name it for the project, `myproject-production`: a
+broker can serve several repositories and a name that exists is refused), and
+`log` shows who opened what. An age key named in `SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
 `SOPS_AGE_KEY_CMD` is used in place of the broker. Plain `sops <file>` does not
 open a file there; use `zbc secret edit`. Writes re-encrypt the whole file.

@@ -113,8 +113,11 @@ export default cloudflareModule.instance({
       {
         name: 'GITHUB_ALLOW',
         value: JSON.stringify([
-          { claims: { repository: 'your-org/your-repo', ref: 'refs/heads/main' }, keys: ['production', 'preview'] },
-          { claims: { repository: 'your-org/your-repo' }, keys: ['preview'] },
+          {
+            claims: { repository: 'your-org/your-repo', ref: 'refs/heads/main' },
+            keys: ['myproject-production', 'myproject-preview'],
+          },
+          { claims: { repository: 'your-org/your-repo' }, keys: ['myproject-preview'] },
         ]),
       },
     ],
@@ -147,9 +150,16 @@ export default defineConfig({
 Create a key per environment and put each recipient in `.sops.yaml`:
 
 ```sh
-zbc secret broker create-key production   # prints age1…
-zbc secret broker create-key preview
+zbc secret broker create-key myproject-production   # prints age1…
+zbc secret broker create-key myproject-preview
 ```
+
+A key's name is the broker's own label for it. It is what a `GITHUB_ALLOW` rule
+grants and what the log records, and it appears nowhere in your repository: a
+file is opened by whichever key its recipients name. Put the project in the
+name, because one broker can serve several repositories and a name is taken
+once. Creating a name that exists is refused, so a second project is never
+handed the first one's key.
 
 ```yaml
 creation_rules:
@@ -160,7 +170,9 @@ creation_rules:
 ```
 
 One key for everything works too. Separate keys are what let a rule give a pull
-request's run the preview secrets and not production's.
+request's run the preview secrets and not production's. A person who may sign
+in may use every key: the sign-in policy is the list of people, and it is not
+divided by key.
 
 ### 5. Re-encrypt, with the key you still have
 
@@ -221,11 +233,11 @@ was a recipient of, so rotate what those versions held if a machine was lost.
 
 ## Routes
 
-| Route | Who | What |
-| --- | --- | --- |
-| `POST /unwrap` | person, run | `{ wrapped: [...] }` → `{ key, dataKey }` |
-| `GET /keys` | person, run | the keys the caller may use, with recipients |
-| `POST /keys` | person | `{ name }` → creates the key if absent, returns its recipient |
-| `GET /log?limit=` | person | newest unwraps, creations and refusals |
+| Route             | Who         | What                                                                                    |
+| ----------------- | ----------- | --------------------------------------------------------------------------------------- |
+| `POST /unwrap`    | person, run | `{ wrapped: [{ recipient, enc }] }`, the file's `sops.age` entries → `{ key, dataKey }` |
+| `GET /keys`       | person, run | the keys the caller may use, with recipients                                            |
+| `POST /keys`      | person      | `{ name }` → creates the key and returns its recipient; 409 if the name is taken        |
+| `GET /log?limit=` | person      | newest unwraps, creations and refusals                                                  |
 
 Every route also answers under `/ci`.

@@ -150,9 +150,12 @@ function project(recipients: string[], env = 'production'): { root: string; envD
 }
 
 /** The wrapped data keys of a file on disk, as the CLI would send them. */
-function wrappedOf(envDir: string): string[] {
+function wrappedOf(envDir: string): Array<{ recipient: string; enc: string }> {
   const doc = parseYaml(fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8'))
-  return doc.sops.age.map((entry: { enc: string }) => entry.enc)
+  return doc.sops.age.map((entry: { recipient: string; enc: string }) => ({
+    recipient: entry.recipient,
+    enc: entry.enc,
+  }))
 }
 
 describe('a key', () => {
@@ -168,12 +171,10 @@ describe('a key', () => {
       method: 'POST',
       body: { name: 'production' },
     })
-    expect(again.status).toBe(200)
-    expect(again.body).toEqual({
-      name: 'production',
-      recipient: first.body.recipient,
-      created: false,
-    })
+    // A second project asking for the same name is not handed the first one's key.
+    expect(again.status).toBe(409)
+    expect(again.body.error).toContain('"production" already exists')
+    expect(again.body.recipient).toBeUndefined()
 
     const listed = await call('/keys', await person())
     expect(JSON.stringify([first.body, again.body, listed.body])).not.toContain('AGE-SECRET-KEY')
@@ -250,7 +251,7 @@ describe('a secrets file encrypted to the broker', () => {
     }
     expect(asked).toEqual(['https://keys.example.com Bearer runner-token'])
     const [entry] = await store.readLog(10)
-    expect(entry.who).toBe('github:acme/shop@refs/heads/main run 42')
+    expect(entry?.who).toBe('github:acme/shop@refs/heads/main run 42')
   })
 
   test('a job with no id-token permission is told so, not sent to a browser', async () => {
@@ -378,27 +379,57 @@ describe('what it will unwrap', () => {
 
     const res = await call('/unwrap', await person(), {
       method: 'POST',
-      body: { wrapped: [letter] },
+      body: { wrapped: [{ recipient, enc: letter }] },
     })
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(422)
   })
 
   test('a file it is no recipient of is named as that', async () => {
     await createKey('production')
     const encrypter = new age.Encrypter()
-    encrypter.addRecipient(await age.identityToRecipient(await age.generateIdentity()))
+    const stranger = await age.identityToRecipient(await age.generateIdentity())
+    encrypter.addRecipient(stranger)
     const foreign = age.armor.encode(await encrypter.encrypt(new Uint8Array(32)))
 
     const res = await call('/unwrap', await person(), {
       method: 'POST',
-      body: { wrapped: [foreign] },
+      body: { wrapped: [{ recipient: stranger, enc: foreign }] },
     })
     expect(res.status).toBe(404)
-    expect(res.body.error).toContain('is the broker a recipient')
+    expect(res.body.error).toContain('no key held here is a recipient')
+    expect((await store.readLog(5)).map((e) => e.action)).toContain('refused')
+  })
+
+  test('a copy sent under a recipient it was not encrypted to opens nothing', async () => {
+    const production = await createKey('production')
+    const preview = project([await createKey('preview')], 'preview')
+    await writeSecrets(preview.root, preview.envDir, { K: 'prev' })
+    const [copy] = wrappedOf(preview.envDir)
+
+    // A run that may use `preview` cannot have the production key tried on its behalf,
+    // and naming production's recipient on preview's copy opens nothing either.
+    const pr = `gh:${await run({ ref: 'refs/pull/7/merge' })}`
+    const asProduction = await call('/ci/unwrap', pr, {
+      method: 'POST',
+      body: { wrapped: [{ recipient: production, enc: copy?.enc }] },
+    })
+    expect(asProduction.status).toBe(403)
+
+    const person1 = await call('/unwrap', await person(), {
+      method: 'POST',
+      body: { wrapped: [{ recipient: production, enc: copy?.enc }] },
+    })
+    expect(person1.status).toBe(422)
   })
 
   test('a body that is not a list of wrapped keys is refused', async () => {
-    for (const body of [{}, { wrapped: [] }, { wrapped: 'x' }, { wrapped: [1] }]) {
+    for (const body of [
+      {},
+      { wrapped: [] },
+      { wrapped: 'x' },
+      { wrapped: [1] },
+      { wrapped: ['x'] },
+    ]) {
       expect((await call('/unwrap', await person(), { method: 'POST', body })).status).toBe(400)
     }
   })
