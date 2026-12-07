@@ -1,6 +1,6 @@
 {
   "name": "@zabaca/zbc",
-  "version": "0.30.2",
+  "version": "0.31.0",
   "description": "Zabaca stack CLI — scaffold and deploy infrastructure",
   "license": "MIT",
   "repository": {
