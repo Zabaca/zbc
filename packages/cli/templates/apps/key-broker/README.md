@@ -204,6 +204,12 @@ SOPS_AGE_KEY=<the offline key> zbc apply production key-broker
 An age key named in the environment (`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE`,
 `SOPS_AGE_KEY_CMD`) is always used in place of the broker.
 
+The offline key is also the only backup there is. The broker returns none of
+its keys and keeps no copy of them: if its Durable Object is lost (the Worker
+deleted or renamed, a migration that drops the class), its keys are gone, and a
+file is then opened by another recipient or not at all. `zbc` prints a warning
+whenever it opens a file whose every recipient is a broker key.
+
 ### 7. CI
 
 Give the job `permissions: id-token: write` and remove `SOPS_AGE_KEY` from the

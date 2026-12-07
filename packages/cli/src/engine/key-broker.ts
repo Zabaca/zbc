@@ -213,10 +213,21 @@ export async function unwrapDataKey(
     { method: 'POST', body: { wrapped } },
     env,
   )) as {
+    key?: string
     dataKey?: string
+    outside?: number
   }
   const dataKey = Buffer.from(answer.dataKey ?? '', 'base64')
   if (dataKey.length !== 32) throw new Error(`key broker at ${broker.url} returned no data key`)
+  // A broker returns none of its keys and has no backup of them. A file whose
+  // every recipient is a broker key is lost with the broker's storage.
+  if (answer.outside === 0) {
+    console.error(
+      `warning: every recipient of this secrets file is a key held by the broker at ${broker.url} ` +
+        `("${answer.key}"). If the broker's storage is lost, so is the file. Add one recipient whose ` +
+        'private key is kept offline to its .sops.yaml rule and run `sops updatekeys`.',
+    )
+  }
   dataKeys.set(cacheKey, dataKey)
   return dataKey
 }
