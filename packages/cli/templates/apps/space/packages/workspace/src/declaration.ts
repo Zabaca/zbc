@@ -231,6 +231,14 @@ export interface ClientsDoorDeclaration extends AgentDeclaration {
 }
 
 /**
+ * The reads door on the space: the one path where a company's own warehouse (the place it keeps its numbers) READS two things and nothing else: the sent log (when each message the space sent went, on what channel,
+ * at a set time or at once, first in its chat; never the words, an address or a name) and the Clients list. Its own Access application sits on exactly the space's host and this path, admitting one service token of
+ * its own and no person, and the space answers the path before its person check. No switch turns it on: an install that declares the path has it, and each of the two reads says it is not connected where its part is
+ * not (no inbox, no Clients store). It is the sixth machine door, held apart from the others as they are from each other.
+ */
+export type ReadsDoorDeclaration = AgentDeclaration
+
+/**
  * The company's leads: people who asked for something, each a request on a contact moving through the company's own stages (the inbox's `lead`). Present exactly where the `leads` switch is on.
  * Whoever is on `mailbox` sees and works the leads (the owner always), the same rule its mail follows; the stages and the fields are the company's words, never the space's.
  */
@@ -382,6 +390,8 @@ export interface Declaration {
   clientsDoor?: ClientsDoorDeclaration
   /** Present exactly where the `leads` switch is on. */
   leads?: LeadsDeclaration
+  /** Present where the install lets a warehouse read its sent log and Clients list. */
+  readsDoor?: ReadsDoorDeclaration
   people: Person[]
   /** The public shared addresses (info@, estimates@) on the company's domain. */
   sharedAddresses: string[]
@@ -453,7 +463,7 @@ function readMailboxPeople(where: string, given: unknown, people: readonly Perso
 export function parseDeclaration(raw: unknown): Declaration {
   const problems: string[] = []
   if (!isObj(raw)) throw new DeclarationError(['the declaration is not an object'])
-  knownKeys('declaration', raw, ['company', 'access', 'space', 'forms', 'senders', 'formsService', 'gmailPush', 'googleApp', 'hostedMailboxes', 'cloudflareMailboxes', 'phone', 'agent', 'telegram', 'texts', 'clientsDoor', 'leads', 'people', 'sharedAddresses', 'businesses', 'switches'], problems)
+  knownKeys('declaration', raw, ['company', 'access', 'space', 'forms', 'senders', 'formsService', 'gmailPush', 'googleApp', 'hostedMailboxes', 'cloudflareMailboxes', 'phone', 'agent', 'telegram', 'texts', 'clientsDoor', 'leads', 'readsDoor', 'people', 'sharedAddresses', 'businesses', 'switches'], problems)
 
   // Company
   let company: Company = { id: '', name: '', domain: '', timeZone: '' }
@@ -1029,6 +1039,24 @@ export function parseDeclaration(raw: unknown): Declaration {
     problems.push('leads: the leads switch is on, so the mailbox the leads belong to and their stages are required')
   }
 
+  // The reads door: a path of its own, held apart from every other machine's door (the leads door's included), and never a path of the space's own. No switch gates it.
+  let readsDoor: ReadsDoorDeclaration | undefined
+  if (raw.readsDoor !== undefined) {
+    if (!isObj(raw.readsDoor)) problems.push('readsDoor: an object')
+    else {
+      knownKeys('readsDoor', raw.readsDoor, ['path'], problems)
+      const path = typeof raw.readsDoor.path === 'string' ? raw.readsDoor.path : null
+      const others = [agent, telegram, texts, clientsDoor, leads?.door].filter((d): d is AgentDeclaration => d !== undefined)
+      if (path === null || !DOOR.test(path)) {
+        problems.push('readsDoor.path: a path of the space such as "/agent/reads" with no trailing slash')
+      } else if (RESERVED_PATHS.some((r) => path === r || path.startsWith(`${r}/`))) {
+        problems.push(`readsDoor.path: ${path} is the space's own (its API or a tab), and no machine may be let in there`)
+      } else if (others.some((d) => path === d.path || path.startsWith(`${d.path}/`) || d.path.startsWith(`${path}/`))) {
+        problems.push(`readsDoor.path: ${path} is another machine's door or inside it (or contains it); each machine has a path of its own`)
+      } else readsDoor = { path }
+    }
+  }
+
   if (problems.length > 0) throw new DeclarationError(problems)
   return {
     company,
@@ -1047,6 +1075,7 @@ export function parseDeclaration(raw: unknown): Declaration {
     ...(texts ? { texts } : {}),
     ...(clientsDoor ? { clientsDoor } : {}),
     ...(leads ? { leads } : {}),
+    ...(readsDoor ? { readsDoor } : {}),
     people,
     sharedAddresses,
     businesses,

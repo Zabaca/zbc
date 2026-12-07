@@ -44,6 +44,11 @@ export function leadsRoute(install: Install, pathname: string): AgentRoute {
   return doorRoute(install.leadsDoor(), pathname)
 }
 
+/** The reads door, by the same rule again (`Install.readsDoor`). `forward` is the `/api/...` path under the door, which the space itself answers (packages/space/src/reads-door.ts). */
+export function readsRoute(install: Install, pathname: string): AgentRoute {
+  return doorRoute(install.readsDoor(), pathname)
+}
+
 function doorRoute(door: AgentDoor | null, pathname: string): AgentRoute {
   if (door === null) return { on: false }
   const at = door.path.length

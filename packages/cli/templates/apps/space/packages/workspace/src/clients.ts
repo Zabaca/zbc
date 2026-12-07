@@ -1,4 +1,4 @@
-// What the Clients part answers: the shape of a Client and the interfaces of its three faces, method by method (the package is packages/clients; the space's ADR 0021).
+// What the Clients part answers: the shape of a Client and the interfaces of its four faces (the space's, the inbox's, the source's and the warehouse's read-only one), method by method (the package is packages/clients; the space's ADR 0021).
 //
 // THE SPACE OWNS ITS CLIENTS. A Client is a business the company serves and groups people, mail and documents under. The Clients part holds the one list of them in a store of its own, made and edited in the
 // space and, where the install has an outside system that keeps Clients of its own, PUSHED in by that system. The space never asks it: it depends on no source, calls none and binds none: the space never
@@ -239,6 +239,48 @@ export interface ClientsForSource {
   sync(clients: ExternalClient[]): Promise<SpaceReply<ClientsSynced>>
 }
 
+/** One extra field a source sends for a Client, as the source names it: the name is the sender's, the value is text. */
+export interface ClientReadField {
+  name: string
+  value: string
+}
+
+/**
+ * One Client as a warehouse reads it: whole, with every field its source sends, and with the times as ISO text (UTC). Nothing of how the space made it (who created it, its revision) and nothing a person types into the
+ * space about it: only what the space holds of the Client itself and of its source.
+ */
+export interface ClientRead {
+  number: number
+  name: string
+  legalName: string | null
+  archived: boolean
+  /** The source's name and its id for the Client; both null for a Client made in the space. */
+  source: string | null
+  sourceId: string | null
+  /** When the Client's source last spoke (the source as a whole: the space keeps no time for one Client of it), or null for a Client made in the space or a source never heard from. */
+  sourceSpokeAt: string | null
+  /** Since when the source says the Client is gone, or null. */
+  goneSince: string | null
+  /** When the Client's own fields last changed. */
+  updatedAt: string
+  /** Every key of the source's `extra`, by the name the source gave it. Empty for a Client made in the space. */
+  fields: ClientReadField[]
+}
+
+/** The whole list a warehouse reads, and when the source was last heard from (null where the install has no source). */
+export interface ClientsRead {
+  source: { name: string; lastPushAt: string | null; lastSyncAt: string | null; syncedCount: number | null } | null
+  clients: ClientRead[]
+}
+
+/**
+ * The Clients part's face for the reads door: the whole list, read only. No assertion (the door verified the warehouse's service token) and one method, so a warehouse's token reaches nothing else of the Clients: not a
+ * write, not one Client by number, not the operator's three.
+ */
+export interface ClientsForWarehouse {
+  read(): Promise<SpaceReply<ClientsRead>>
+}
+
 /** The method names, so a stub, a test and the object agree on exactly these and no others. */
 export const CLIENTS_FOR_SPACE_METHODS = [
   'clients',
@@ -253,6 +295,7 @@ export const CLIENTS_FOR_SPACE_METHODS = [
 ] as const satisfies readonly (keyof ClientsForSpace)[]
 export const CLIENTS_FOR_INBOX_METHODS = ['list', 'get'] as const satisfies readonly (keyof ClientsForInbox)[]
 export const CLIENTS_FOR_SOURCE_METHODS = ['list', 'upsert', 'gone', 'sync'] as const satisfies readonly (keyof ClientsForSource)[]
+export const CLIENTS_FOR_WAREHOUSE_METHODS = ['read'] as const satisfies readonly (keyof ClientsForWarehouse)[]
 
 /** What a bookmark looks like (`00000000-00000006-00005118-0123456789abcdef0123456789abcdef`). */
 export const CLIENTS_BOOKMARK = /^[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}$/

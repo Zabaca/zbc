@@ -142,6 +142,7 @@ import {
   SearchIndex,
   type SearchState,
 } from './search-index'
+import { readSentLog, type SentLogPage, type SentLogQuery } from './sent-log'
 import {
   envelopeOf,
   type Kept,
@@ -4007,6 +4008,14 @@ export class Inbox {
   }
 
   // ─── audit ───────────────────────────────────────────────────────────
+
+  /**
+   * The sent log: one entry for every message the space sent, with when, the channel, whether it went out at a set time and whether it opened its chat, and nothing of what it said or who it went to (src/store/sent-log.ts
+   * says what each field rests on). Read only, for the space's reads door; no screen and no route of Claude's calls it.
+   */
+  sentLog(query: SentLogQuery): SentLogPage {
+    return readSentLog(this.sql, query)
+  }
 
   /**
    * The latest writes, newest first, that the scope may see: an entry is about a message, a conversation, a mailbox, a contact or the install's own settings, and it is shown when what it is about is in a mailbox the scope

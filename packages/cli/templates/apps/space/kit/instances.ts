@@ -42,6 +42,7 @@ export const INSTANCE_NAMES = {
   textsAccess: 'space-texts-access',
   clientsAccess: 'space-clients-access',
   leadsAccess: 'space-leads-access',
+  readsAccess: 'space-reads-access',
   guestCalls: 'space-guest-calls',
   guestChat: 'space-guest-chat',
   guestSigning: 'space-guest-signing',
@@ -94,12 +95,14 @@ export interface SpaceInstances<Instance extends KitInstance = KitInstance> {
   space: Instance
   spaceAccess: Instance
   formsAccess: Instance
-  /** The doors a machine uses, only where the declaration gives them (Claude's, the Telegram bridge's, the texts bridge's, the Clients door's, the leads door's). */
+  /** The doors a machine uses, only where the declaration gives them (Claude's, the Telegram bridge's, the texts bridge's, the Clients door's, the leads door's, the reads door's). */
   agentAccess?: Instance
   telegramAccess?: Instance
   textsAccess?: Instance
   clientsAccess?: Instance
   leadsAccess?: Instance
+  /** The reads door's (a company's warehouse reads its sent log and Clients list through it). */
+  readsAccess?: Instance
   guestCalls?: Instance
   guestChat: Instance
   guestSigning: Instance
@@ -183,7 +186,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
   })
 
   // A machine's door: no people, a token found by name, no cookie. The token is made by the instance's `mint` action, which stores its secret in the sops file under the install file's name for it; an apply neither makes nor rotates it. A door whose token's secret is another environment's says so, and the token is made there.
-  const machineDoor = (instance: string, door: { domain: string } | null, names: { application: string; token: string; secret?: string; secretEnvironment?: string; secretHeldElsewhere?: true } | undefined): Instance | undefined => {
+  const machineDoor = (instance: string, door: { domain: string } | null, names: { application: string; token: string; secret?: string; clientId?: string; secretEnvironment?: string; secretHeldElsewhere?: true } | undefined): Instance | undefined => {
     if (door === null || names === undefined) return undefined
     return make(modules.access, {
       name: instance,
@@ -196,6 +199,8 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
         emails: [],
         serviceTokenName: names.token,
         ...(names.secretHeldElsewhere ? { serviceTokenHeldElsewhere: true } : { serviceTokenSecret: names.secretEnvironment ? { environment: names.secretEnvironment, key: names.secret } : names.secret }),
+        // The id is stored beside the secret for a caller that is no apply (a warehouse's reader sends both as headers), when the install file names a key for it.
+        ...(names.clientId !== undefined && { serviceTokenClientId: names.clientId }),
         sessionDuration: '0s',
       },
     })
@@ -205,6 +210,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
   const textsAccess = machineDoor(INSTANCE_NAMES.textsAccess, install.textsDoor(), file.access.texts)
   const clientsAccess = machineDoor(INSTANCE_NAMES.clientsAccess, install.clientsDoor(), file.access.clients)
   const leadsAccess = machineDoor(INSTANCE_NAMES.leadsAccess, install.leadsDoor(), file.access.leads)
+  const readsAccess = machineDoor(INSTANCE_NAMES.readsAccess, install.readsDoor(), file.access.reads)
 
   // ONE OF THE SPACE'S OPEN PATHS, as an Access application (the space's ADR 0018, and 0025 for the booking path). The whole host is behind the sign-in; a call's guests, a
   // channel's guests, a document's signers and the visitors of a booking link have no account, so their paths are taken out of that gate by a more specific application with Cloudflare's Bypass policy for everyone, and Access serves a request with the
@@ -332,6 +338,13 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
           { name: 'LEADS_ACCESS_CLIENT_ID', from: INSTANCE_NAMES.leadsAccess, output: 'clientId' },
         ]
       : []),
+    ...(readsAccess
+      ? [
+          // The reads door (src/reads-door.ts): the audience of the application on its path and the token's id, which the Worker checks the assertion against.
+          { name: 'CF_ACCESS_AUD_READS', from: INSTANCE_NAMES.readsAccess, output: 'aud' },
+          { name: 'READS_ACCESS_CLIENT_ID', from: INSTANCE_NAMES.readsAccess, output: 'clientId' },
+        ]
+      : []),
     ...(googleApp !== null && pushHost !== null && file.gmail
       ? [
           // The Google app's client id (public: it is in the sign-in address Connect Gmail sends the browser to) and the topic Gmail's watch publishes to are the declaration's; the push endpoint is the push URL and the
@@ -358,7 +371,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     },
     // A real dependency AND the thing that orders the apply: the gates go up before the door is served. The buckets are imports so each exists before this Worker binds it, the database so it is migrated before
     // this Worker reads it, and the delivery-report queue so it exists before this Worker is attached as its consumer.
-    imports: [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, guestCalls, guestChat, guestSigning, guestBooking].filter((i): i is Instance => i !== undefined),
+    imports: [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, guestCalls, guestChat, guestSigning, guestBooking].filter((i): i is Instance => i !== undefined),
     // Its Durable Objects are the install's stores: a destroy of this Worker would delete every one.
     retain: true,
   })
@@ -372,6 +385,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     ...(textsAccess ? { textsAccess } : {}),
     ...(clientsAccess ? { clientsAccess } : {}),
     ...(leadsAccess ? { leadsAccess } : {}),
+    ...(readsAccess ? { readsAccess } : {}),
     ...(guestCalls ? { guestCalls } : {}),
     guestChat,
     guestSigning,
@@ -381,6 +395,6 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     ...(rawMail ? { rawMail } : {}),
     ...(deliveryReports ? { deliveryReports } : {}),
   }
-  const all = [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, guestCalls, guestChat, guestSigning, guestBooking, space].filter((i): i is Instance => i !== undefined)
+  const all = [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, guestCalls, guestChat, guestSigning, guestBooking, space].filter((i): i is Instance => i !== undefined)
   return { install, file, settings: spaceWorkerSettings(install, file), instances, all }
 }

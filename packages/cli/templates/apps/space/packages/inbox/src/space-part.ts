@@ -10,6 +10,7 @@ import {
   answered,
   type CalendarForInbox,
   type ClientsForInbox,
+  failed,
   type InboxForSpace,
   type KnowledgeForInbox,
   type LiveBinding,
@@ -20,6 +21,7 @@ import { type Env as AppEnv, createApp, type ServiceIdentity } from './app'
 import { createSpaceInbox } from './space'
 import { receiveLeadFromSource } from './space-leads'
 import type { LeadReceived, LeadRequest } from './store/leads'
+import type { SentLogPage, SentLogQuery } from './store/sent-log'
 import { type InboxEnv, objectFor, storeFor } from './store-access'
 import { createTelegramApp } from './telegram/app'
 import { createTextsApp } from './texts/app'
@@ -75,6 +77,11 @@ export interface InboxPart extends InboxForSpace {
    * `receiveLeadFromSource`) and, when it is a new lead or one more request on an open one, told to the devices of the leads' people. A repeat changes nothing and tells nobody.
    */
   leadFromSource(request: LeadFromSource): Promise<SpaceReply<{ leadId: string; outcome: LeadReceived['outcome'] }>>
+  /**
+   * The sent log for the space's reads door (packages/space/src/reads-door.ts), after the door verified the reads token: one entry per message the space sent, with when, the channel, whether it went at a set time and
+   * whether it opened its chat, and no text, address, name or id of a person (src/store/sent-log.ts). Reads the audit and changes nothing.
+   */
+  sentLog(query: SentLogQuery): Promise<SpaceReply<SentLogPage>>
 }
 
 /** What the leads door hands the part: the site's request, its fields not yet checked. */
@@ -155,6 +162,15 @@ export function createInboxPartFactory(install: Install = bundledInstall): (env:
           }
         }
         return answered({ leadId: lead.id, outcome })
+      },
+      sentLog: async (query) => {
+        try {
+          return answered(await store.call('sentLog', query))
+        } catch (error) {
+          // A fault is told as one and never shown: the reads door answers a sentence, and the Worker's tail has the rest.
+          console.error('sent log: could not be read', error)
+          return failed('The sent log could not be read.')
+        }
       },
       texts: (request, who) => {
         // The texts bridge is a switch of its own: an install without it has no bridge, whatever token reaches here.

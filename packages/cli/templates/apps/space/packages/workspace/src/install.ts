@@ -156,6 +156,11 @@ export interface Install {
    */
   leadsDoor(): LeadsDoor | null
   /**
+   * The reads door on the space, or null while the declaration gives no `readsDoor`: a machine path answered before the person check, behind an Access application of its own that admits one service token (a
+   * company's warehouse) and no person. It reads the sent log and the Clients list and nothing else. Never the same path or token as another machine's.
+   */
+  readsDoor(): AgentDoor | null
+  /**
    * The address an app's mail goes out from: Forms' signing mail or Meet's invitations and notices. On the company's own domain, declared (`senders`) or the company's `forms@` and `meet@`; the Worker's send
    * binding allows exactly these two.
    */
@@ -295,6 +300,11 @@ export function createInstall(input: unknown): Install {
         fields: Object.entries(leads.fields ?? {}).map(([key, f]) => ({ key, label: f.label, board: f.board === true })),
         notify: { title: leads.notify?.title ?? 'New lead', field: leads.notify?.field ?? null },
       }
+    },
+    readsDoor: () => {
+      const door = declaration.readsDoor
+      if (door === undefined) return null
+      return { path: door.path, domain: `${space.host}${door.path}`, url: `https://${space.host}${door.path}` }
     },
     leadsDoor: () => {
       const door = declaration.leads?.door

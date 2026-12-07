@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRoute, clientsRoute, createInstall, DeclarationError, parseDeclaration, refusalStatus, telegramRoute, textsRoute } from '../src'
+import { agentRoute, clientsRoute, createInstall, DeclarationError, parseDeclaration, readsRoute, refusalStatus, telegramRoute, textsRoute } from '../src'
 import { lane, PINECREST_FILE, readJson, NORTHFIELD_FILE, northfield } from './helpers'
 
 const raw = () => structuredClone(readJson(NORTHFIELD_FILE)) as Record<string, any>
@@ -286,5 +286,28 @@ describe('which requests are on the Clients door', () => {
 
   test('a client has no such door', () => {
     expect(clientsRoute(lane(), '/agent/clients/api/clients')).toEqual({ on: false })
+  })
+})
+
+describe('which requests are on the reads door', () => {
+  const route = (path: string) => readsRoute(northfield(), path)
+
+  test('only its own path, and only its /api/ is forwarded', () => {
+    expect(route('/agent/reads/api/sent-log')).toEqual({ on: true, forward: '/api/sent-log' })
+    expect(route('/AGENT/Reads/api/clients')).toEqual({ on: true, forward: '/api/clients' })
+    expect(route('/agent/reads')).toEqual({ on: true, forward: null })
+    expect(route('/agent/readsx/api/clients')).toEqual({ on: false })
+    expect(route('/api/clients')).toEqual({ on: false })
+  })
+
+  test('no other door answers for it, and it does not answer for theirs', () => {
+    expect(clientsRoute(northfield(), '/agent/reads/api/clients')).toEqual({ on: false })
+    expect(agentRoute(northfield(), '/agent/reads/api/sent-log')).toEqual({ on: false })
+    expect(route('/agent/clients/api/clients')).toEqual({ on: false })
+    expect(route('/agent/texts/api/push')).toEqual({ on: false })
+  })
+
+  test('a client with no reads door has none', () => {
+    expect(readsRoute(lane(), '/agent/reads/api/sent-log')).toEqual({ on: false })
   })
 })
