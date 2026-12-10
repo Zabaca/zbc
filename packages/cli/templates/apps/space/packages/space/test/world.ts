@@ -28,6 +28,10 @@ export const LEADS_TOKEN = 'leads123.access'
 export const READS_AUD = '7'.repeat(64)
 export const READS_TOKEN = 'reads123.access'
 
+/** The audience of the connected chat `harbor-chat`'s door application (`CF_ACCESS_AUD_CHAT_HARBOR_CHAT`) and the client id of the one token it admits (`CHAT_ACCESS_CLIENT_ID_HARBOR_CHAT`). */
+export const CHAT_AUD = '5'.repeat(64)
+export const CHAT_TOKEN = 'harborchat123.access'
+
 interface Forwarded {
   method: string
   url: string
@@ -143,7 +147,7 @@ export async function world(install: Install, teamDomain: string, worldEnv: Worl
     if (init.jwt) headers.set('cf-access-jwt-assertion', init.jwt)
     if (init.cookieJwt) headers.set('cookie', `CF_Authorization=${init.cookieJwt}`)
     const url = `https://${init.host ?? install.declaration.space.host}${path}`
-    return app.fetch(new Request(url, { ...init, headers, redirect: 'manual' }), { ASSETS: a.binding, CF_ACCESS_AUD: AUD, CF_ACCESS_AUD_FORMS: FORMS_AUD, CF_ACCESS_AUD_AGENT: AGENT_AUD, CF_ACCESS_AUD_TELEGRAM: TELEGRAM_AUD, CF_ACCESS_AUD_TEXTS: TEXTS_AUD, CF_ACCESS_AUD_CLIENTS: CLIENTS_AUD, CLIENTS_ACCESS_CLIENT_ID: CLIENTS_TOKEN, CF_ACCESS_AUD_LEADS: LEADS_AUD, LEADS_ACCESS_CLIENT_ID: LEADS_TOKEN, CF_ACCESS_AUD_READS: READS_AUD, READS_ACCESS_CLIENT_ID: READS_TOKEN, ...env })
+    return app.fetch(new Request(url, { ...init, headers, redirect: 'manual' }), { ASSETS: a.binding, CF_ACCESS_AUD: AUD, CF_ACCESS_AUD_FORMS: FORMS_AUD, CF_ACCESS_AUD_AGENT: AGENT_AUD, CF_ACCESS_AUD_TELEGRAM: TELEGRAM_AUD, CF_ACCESS_AUD_TEXTS: TEXTS_AUD, CF_ACCESS_AUD_CLIENTS: CLIENTS_AUD, CLIENTS_ACCESS_CLIENT_ID: CLIENTS_TOKEN, CF_ACCESS_AUD_LEADS: LEADS_AUD, LEADS_ACCESS_CLIENT_ID: LEADS_TOKEN, CF_ACCESS_AUD_READS: READS_AUD, READS_ACCESS_CLIENT_ID: READS_TOKEN, CF_ACCESS_AUD_CHAT_HARBOR_CHAT: CHAT_AUD, CHAT_ACCESS_CLIENT_ID_HARBOR_CHAT: CHAT_TOKEN, ...env })
   }
   /** An assertion for the space's application (every path but /forms), and for the Forms application (the Forms tab). */
   const signIn = (email: string) => access.sign({ email })
@@ -158,8 +162,10 @@ export async function world(install: Install, teamDomain: string, worldEnv: Worl
   const signInClients = (claims: Record<string, unknown> = { common_name: CLIENTS_TOKEN }, aud: string = CLIENTS_AUD) => access.sign({ ...claims, aud: [aud] })
   const signInLeads = (claims: Record<string, unknown> = { common_name: LEADS_TOKEN }, aud: string = LEADS_AUD) => access.sign({ ...claims, aud: [aud] })
   /** An assertion for the reads door's application: a service token's, as Access mints it for the door's token, unless the test names other claims. */
+  /** An assertion for a connected chat's door application: a service token's, as Access mints it for that chat's token, unless the test names other claims. */
+  const signInChat = (claims: Record<string, unknown> = { common_name: CHAT_TOKEN }, aud: string = CHAT_AUD) => access.sign({ ...claims, aud: [aud] })
   const signInReads = (claims: Record<string, unknown> = { common_name: READS_TOKEN }, aud: string = READS_AUD) => access.sign({ ...claims, aud: [aud] })
-  return { access, asked: a.asked, forwarded: f.asked, handedToClaude: c.asked, handedToBridge: b.asked, handedToTexts: t.asked, call, signIn, signInForms, signInAgent, signInBridge, signInTexts, signInClients, signInLeads, signInReads }
+  return { access, asked: a.asked, forwarded: f.asked, handedToClaude: c.asked, handedToBridge: b.asked, handedToTexts: t.asked, call, signIn, signInForms, signInAgent, signInBridge, signInTexts, signInClients, signInLeads, signInReads, signInChat }
 }
 
 

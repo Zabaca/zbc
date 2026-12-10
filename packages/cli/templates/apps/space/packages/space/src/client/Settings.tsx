@@ -10,6 +10,7 @@ import { CalendarsSection } from './CalendarsSettings'
 import { CallsSection, PhoneSection } from './CallsSettings'
 import { ChatSection } from './ChatSettings'
 import { Clients } from './ClientsView'
+import { ConnectedChatsSection } from './ConnectedChatsSettings'
 import { NotificationsSection } from './Notifications'
 import { Restore } from './Restore'
 import { Glyph } from './icons'
@@ -616,6 +617,8 @@ function Section({ id, me, pathname, go }: { id: SectionId; me: Me; pathname: st
       return <Clients pathname={pathname} go={go} />
     case 'chat':
       return <ChatSection />
+    case 'connected-chats':
+      return <ConnectedChatsSection />
     case 'calls':
       return <CallsSection />
     case 'phone':

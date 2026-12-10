@@ -20,6 +20,7 @@
 // is not. Every method that needs the time takes `now`.
 
 import { CHAT_MAX, CHAT_RATE, normalizeRoomName } from './model'
+import type { ChatsDesk } from './chats'
 import type { PhoneDesk } from './phone'
 import type { PhoneMessage } from './phone-model'
 import { RoomError, type Sql, cleanMessage, cleanName } from './room'
@@ -85,7 +86,7 @@ import {
 
 /** What the operator's counts read of the Workspace object (WorkspaceDO.counts): its tables and the phone's, and the three told apart by a column. Constants, never a caller's. */
 export const WORKSPACE_COUNTED = {
-  tables: ['people', 'conversations', 'conv_members', 'messages', 'changes', 'guest_sessions', 'compose_keys', 'space_calls', 'phone_profiles', 'phone_calls', 'phone_voicemails', 'phone_legs'],
+  tables: ['people', 'conversations', 'conv_members', 'messages', 'changes', 'guest_sessions', 'compose_keys', 'space_calls', 'phone_profiles', 'phone_calls', 'phone_voicemails', 'phone_legs', 'chat_state', 'chat_members', 'chat_drafts', 'chat_sends', 'chat_audit'],
   grouped: [
     { table: 'people', by: 'kind' },
     { table: 'people', by: 'status' },
@@ -225,6 +226,55 @@ export const WS_ADDED_TABLES: string[] = [
   `CREATE INDEX IF NOT EXISTS space_calls_conv ON space_calls (conv_id, at)`,
   `CREATE INDEX IF NOT EXISTS space_calls_home ON space_calls (home, at)`,
   `CREATE INDEX IF NOT EXISTS space_calls_person ON space_calls (person_id, at)`,
+  // CONNECTED CHATS (docs/adr/0010). One row per declared chat once a bridge has spoken for it: the account it listens as (held for the life of its rows), the heartbeat, what the bridge says of itself and whether the
+  // chat is paused. `named_key` is the declared people the channels were last brought in step with.
+  `CREATE TABLE IF NOT EXISTS chat_state (
+    chat_id TEXT PRIMARY KEY,
+    account_id TEXT,
+    checked_in_at INTEGER,
+    state TEXT NOT NULL DEFAULT 'live',
+    since INTEGER,
+    reason TEXT,
+    paused_at INTEGER,
+    paused_by TEXT,
+    named_key TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  // Who is in a connected conversation, and how far each has read. It is NOT conv_members: a version of the space that does not know the kind then finds no member in a connected conversation and shows nothing of it.
+  `CREATE TABLE IF NOT EXISTS chat_members (
+    conv_id INTEGER NOT NULL,
+    person_id TEXT NOT NULL,
+    added_by TEXT,
+    added_at INTEGER NOT NULL,
+    last_read INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (conv_id, person_id)
+  )`,
+  // The words a person is writing to send into a connected conversation, and the sends claimed by the bridge. Made now, used when sending is built; nothing writes them in this version.
+  `CREATE TABLE IF NOT EXISTS chat_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conv_id INTEGER NOT NULL,
+    person_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    thread_ext TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS chat_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    send_key TEXT NOT NULL UNIQUE,
+    claimed_at INTEGER,
+    settled_at INTEGER,
+    reason TEXT
+  )`,
+  // What was done to a chat by a person: pausing it, resuming it. Never a message's words.
+  `CREATE TABLE IF NOT EXISTS chat_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    chat_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT
+  )`,
 ]
 
 /** Columns added to WS_SCHEMA's tables. Append only; a column is added on the next boot of an instance that lacks it. */
@@ -235,6 +285,31 @@ export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; defini
   // booking was cancelled. Both are null or 0 for every other call.
   { table: 'space_calls', column: 'booking', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'space_calls', column: 'cancelled_at', definition: 'INTEGER' },
+  // CONNECTED CHATS (docs/adr/0010): a connected conversation is a row of kind 'connected' made for one room of a declared chat (`source`, the chat's id, and `room_id`, the bridge's id for the room), and a message that came
+  // from the service carries the service's id for it, its author (a name and a kind, since the author is often not a person of the space), the first message of its thread, and whether it is a copy of the past (`history`).
+  { table: 'conversations', column: 'source', definition: 'TEXT' },
+  { table: 'conversations', column: 'room_id', definition: 'TEXT' },
+  { table: 'conversations', column: 'room_kind', definition: 'TEXT' },
+  { table: 'conversations', column: 'link', definition: 'TEXT' },
+  { table: 'conversations', column: 'left_at', definition: 'INTEGER' },
+  { table: 'conversations', column: 'service_private', definition: 'INTEGER' },
+  { table: 'messages', column: 'ext_id', definition: 'TEXT' },
+  { table: 'messages', column: 'author_id', definition: 'TEXT' },
+  { table: 'messages', column: 'author_name', definition: 'TEXT' },
+  { table: 'messages', column: 'author_kind', definition: 'TEXT' },
+  { table: 'messages', column: 'author_external', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'messages', column: 'reply_to', definition: 'INTEGER' },
+  { table: 'messages', column: 'thread_ext', definition: 'TEXT' },
+  { table: 'messages', column: 'also_in_channel', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'messages', column: 'deleted_at', definition: 'INTEGER' },
+  { table: 'messages', column: 'history', definition: 'INTEGER NOT NULL DEFAULT 0' },
+]
+
+/** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). Append only. */
+export const WS_ADDED_INDEXES: string[] = [
+  // A message of a connected chat is found by the service's id for it, and a room by its chat and the bridge's id for it. Unique, so a push repeated after a timeout can never store a message twice.
+  `CREATE UNIQUE INDEX IF NOT EXISTS messages_ext ON messages (conv_id, ext_id) WHERE ext_id IS NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS conversations_room ON conversations (source, room_id) WHERE source IS NOT NULL`,
 ]
 
 /**
@@ -278,7 +353,7 @@ interface PersonRow {
 
 interface ConvRow {
   id: number
-  kind: 'channel' | 'dm' | 'phone'
+  kind: 'channel' | 'dm' | 'phone' | 'connected'
   name: string | null
   privacy: Privacy | null
   created_by: string | null
@@ -296,6 +371,14 @@ interface MessageRow {
   at: number
   edited_at: number | null
   extra: string | null
+  /** A connected chat's message only (the columns are null or 0 for every other). */
+  ext_id?: string | null
+  author_name?: string | null
+  author_kind?: 'person' | 'bot' | 'service' | null
+  author_external?: number
+  reply_to?: number | null
+  also_in_channel?: number
+  deleted_at?: number | null
 }
 
 interface CallRow {
@@ -358,6 +441,7 @@ export class WorkspaceCore {
       if (!have.has(table)) have.set(table, new Set(this.sql.all<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name)))
       if (!have.get(table)?.has(column)) this.sql.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
     }
+    for (const stmt of WS_ADDED_INDEXES) this.sql.run(stmt)
   }
 
   takeOutbox(): Effect[] {
@@ -549,6 +633,32 @@ export class WorkspaceCore {
     }
   }
 
+  /**
+   * What the connected chats' rules may do here, and nothing else: find or make the person of an address on the list, record a change, show a message and nudge a bridge. Handed to the chats core by whoever builds both (the
+   * Workspace object, or a test), and deliberately not among the methods the router can call by name (WS_METHODS).
+   */
+  chatsDesk(nudge: (chat: string) => void = () => {}): ChatsDesk {
+    return {
+      teammate: (address, now) => {
+        const email = normalizeEmail(address)
+        const known = email ? this.install().person(email) : null
+        if (!email || !known) return null
+        let row = this.personByEmail(email)
+        if (!row) {
+          const id = newId()
+          this.sql.run(`INSERT INTO people (id, email, name, kind, status, created_at) VALUES (?, ?, ?, 'teammate', 'active', ?)`, id, email, known.name, now)
+          row = this.personById(id) as PersonRow
+        }
+        // A guest, a person who left or a removed one is not a teammate: nothing is filed under them.
+        return row.kind === 'teammate' && row.status === 'active' ? { id: row.id, name: row.name, email: row.email } : null
+      },
+      change: (kind, now, o) => this.change(kind, now, o),
+      messageView: (row) => this.message(row),
+      nudge,
+      teammates: () => this.sql.all<{ id: string }>(`SELECT id FROM people WHERE kind = 'teammate' AND status = 'active'`).map((r) => r.id),
+    }
+  }
+
   // --- Conversations: reading what exists -------------------------------------
 
   private conv(id: number): ConvRow | null {
@@ -685,15 +795,21 @@ export class WorkspaceCore {
     }
     const who = this.personById(row.person_id)
     const huddle = row.extra ? (JSON.parse(row.extra) as { huddle?: unknown }).huddle : undefined
+    // A message of a connected chat: from someone outside the space's people it is the chat's own sender, named as the service names the author.
+    const outside = row.person_id.startsWith('chat:')
     return {
       id: row.id,
       conv: row.conv_id,
       person: row.person_id,
-      name: who?.name ?? 'Deleted person',
+      name: outside ? (row.author_name ?? 'Someone') : (who?.name ?? 'Deleted person'),
       text: row.text,
       at: row.at,
       editedAt: row.edited_at,
       ...(typeof huddle === 'string' ? { huddle } : {}),
+      ...(outside && row.author_kind ? { from: { kind: row.author_kind, external: row.author_external === 1 } } : {}),
+      ...(row.deleted_at ? { deleted: true as const } : {}),
+      ...(row.reply_to ? { replyTo: row.reply_to } : {}),
+      ...(row.also_in_channel === 1 ? { alsoInRoom: true as const } : {}),
     }
   }
 
@@ -1748,6 +1864,7 @@ export class WorkspaceCore {
     }
     // The people left in each conversation are told after the person is out of it.
     this.sql.run('DELETE FROM conv_members WHERE person_id = ?', target.id)
+    this.sql.run('DELETE FROM chat_members WHERE person_id = ?', target.id)
     this.sql.run('DELETE FROM compose_keys WHERE person_id = ?', target.id)
     this.sql.run('DELETE FROM guest_sessions WHERE person_id = ?', target.id)
     this.sql.run('DELETE FROM tickets WHERE person_id = ?', target.id)

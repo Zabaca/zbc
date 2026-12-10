@@ -1,13 +1,14 @@
 // The install kit: one function from an install's declaration and install file to what zbc applies for the space.
 //
 // `buildSpaceInstall` makes the zbc instances of one install of the space (packages/space): the Access applications for the whole host, for Forms and for the open guest paths, the doors a
-// machine uses where the install has them (Claude's script, the Telegram bridge, the Clients door), Forms' bucket and database, the raw-mail bucket and the delivery-report queue where the install has business mailboxes, and the
+// machine uses where the install has them (Claude's script, the Telegram bridge, the Clients door, one for each connected chat), Forms' bucket and database, the raw-mail bucket and the delivery-report queue where the install has business mailboxes, and the
 // Worker itself with its secrets and vars. The Worker's own settings (hostnames, bindings, senders, mailboxes, crons) are `spaceWorkerSettings` (worker-settings.ts), which the space's build writes for the
 // install; this file is the half zbc applies. An environment's instance files are one line each, exporting what this returns (the install's own file in its environment), so that
 // a new company is a new pair of files in a new environment and not new code.
 //
 // AN EXISTING INSTALL'S OUTPUT IS ITS INSTANCES AS THEY WERE: every name, id and list is the one it had when it was written by hand, and the project that holds the install pins it value for value beside its files.
-// Instance names are zbc's state keys and never derived from anything in an install (`space`, `space-access`, ...): another environment's apply keeps its own state under the same names.
+// Instance names are zbc's state keys and are never derived from an install's content (`space`, `space-access`, ...): another environment's apply keeps its own state under the same names. The one exception is a connected chat's door,
+// `space-chat-<id>-access`, named from the chat's id, which is stable for the life of the chat (a declaration that lists none has no such instance, and its instances are what they were).
 //
 // THE KIT IS GIVEN WHAT IT BUILDS WITH. It imports no zbc module and no file of the project's: the project hands it its own zbc modules (`modules`) and says where the space's code and the install's
 // declaration are, from the project's root (`paths`). So the same kit serves every project that holds an install, whatever version of each module it has.
@@ -26,6 +27,7 @@
 // Teardown: delete the environment's files for the install and packages/space in one change, so the Custom Domain does not outlive its Worker. An Access application is never removed on teardown; delete it in Zero Trust.
 
 import { posix } from 'node:path'
+import { chatEnvNames, chatInstanceName } from '../packages/workspace/src/chats'
 import { guestAccessDomain, type GuestPrefix } from '../packages/workspace/src/guests'
 import { createInstall, type Install } from '../packages/workspace/src/install'
 import { phoneSecretsToPush } from '../packages/meet/src/phone-line'
@@ -103,6 +105,8 @@ export interface SpaceInstances<Instance extends KitInstance = KitInstance> {
   leadsAccess?: Instance
   /** The reads door's (a company's warehouse reads its sent log and Clients list through it). */
   readsAccess?: Instance
+  /** The connected chats' doors, by chat id: one Access application and token each. Absent where the declaration lists no chat. */
+  chatAccess?: Record<string, Instance>
   guestCalls?: Instance
   guestChat: Instance
   guestSigning: Instance
@@ -211,6 +215,12 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
   const clientsAccess = machineDoor(INSTANCE_NAMES.clientsAccess, install.clientsDoor(), file.access.clients)
   const leadsAccess = machineDoor(INSTANCE_NAMES.leadsAccess, install.leadsDoor(), file.access.leads)
   const readsAccess = machineDoor(INSTANCE_NAMES.readsAccess, install.readsDoor(), file.access.reads)
+  // One door for each connected chat, named from its id (`chatInstanceName`): a token of its own reaches that chat alone.
+  const chats = install.connectedChats().flatMap((chat) => {
+    const made = machineDoor(chatInstanceName(chat.id), chat, file.access.chats?.[chat.id])
+    return made ? [{ id: chat.id, instance: made }] : []
+  })
+  const chatAccess = chats.length > 0 ? Object.fromEntries(chats.map((c) => [c.id, c.instance])) : undefined
 
   // ONE OF THE SPACE'S OPEN PATHS, as an Access application (the space's ADR 0018, and 0025 for the booking path). The whole host is behind the sign-in; a call's guests, a
   // channel's guests, a document's signers and the visitors of a booking link have no account, so their paths are taken out of that gate by a more specific application with Cloudflare's Bypass policy for everyone, and Access serves a request with the
@@ -345,6 +355,14 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
           { name: 'READS_ACCESS_CLIENT_ID', from: INSTANCE_NAMES.readsAccess, output: 'clientId' },
         ]
       : []),
+    ...chats.flatMap(({ id }) => {
+      // A chat's door (src/chat-door.ts): the audience of the application on its path and its token's id, named from the chat's id, which the Worker checks the assertion against.
+      const names = chatEnvNames(id)
+      return [
+        { name: names.aud, from: chatInstanceName(id), output: 'aud' },
+        { name: names.clientId, from: chatInstanceName(id), output: 'clientId' },
+      ]
+    }),
     ...(googleApp !== null && pushHost !== null && file.gmail
       ? [
           // The Google app's client id (public: it is in the sign-in address Connect Gmail sends the browser to) and the topic Gmail's watch publishes to are the declaration's; the push endpoint is the push URL and the
@@ -371,7 +389,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     },
     // A real dependency AND the thing that orders the apply: the gates go up before the door is served. The buckets are imports so each exists before this Worker binds it, the database so it is migrated before
     // this Worker reads it, and the delivery-report queue so it exists before this Worker is attached as its consumer.
-    imports: [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, guestCalls, guestChat, guestSigning, guestBooking].filter((i): i is Instance => i !== undefined),
+    imports: [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, ...chats.map((c) => c.instance), guestCalls, guestChat, guestSigning, guestBooking].filter((i): i is Instance => i !== undefined),
     // Its Durable Objects are the install's stores: a destroy of this Worker would delete every one.
     retain: true,
   })
@@ -386,6 +404,7 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     ...(clientsAccess ? { clientsAccess } : {}),
     ...(leadsAccess ? { leadsAccess } : {}),
     ...(readsAccess ? { readsAccess } : {}),
+    ...(chatAccess ? { chatAccess } : {}),
     ...(guestCalls ? { guestCalls } : {}),
     guestChat,
     guestSigning,
@@ -395,6 +414,6 @@ export function buildSpaceInstall<Instance extends KitInstance = KitInstance>(in
     ...(rawMail ? { rawMail } : {}),
     ...(deliveryReports ? { deliveryReports } : {}),
   }
-  const all = [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, guestCalls, guestChat, guestSigning, guestBooking, space].filter((i): i is Instance => i !== undefined)
+  const all = [formsBucket, formsDatabase, rawMail, deliveryReports, spaceAccess, formsAccess, agentAccess, telegramAccess, textsAccess, clientsAccess, leadsAccess, readsAccess, ...chats.map((c) => c.instance), guestCalls, guestChat, guestSigning, guestBooking, space].filter((i): i is Instance => i !== undefined)
   return { install, file, settings: spaceWorkerSettings(install, file), instances, all }
 }

@@ -5,6 +5,7 @@
 // feature the install does not have. A path that no switch owns (a tab's page, mail, chat, Forms, Knowledge, Clients) is never refused here.
 import { GMAIL_RETURN_PATH, GMAIL_START_PATH, type Install, type Switch } from '@space/workspace'
 import { meetName } from './calls'
+import { CHAT_NAMES } from './connected-chats'
 import { isPhonePath } from './phone'
 
 /** The names under `/api/meet/` that are about calls: making one, reading the past ones and one's saved chat, and the meter. (`cards` is a conversation's, drawn whatever a call is, and stays.) */
@@ -21,6 +22,7 @@ export function switchOf(pathname: string): Switch | null {
   if (name !== null) {
     if (PHONE_NAMES.includes(name)) return 'phone'
     if (CALL_NAMES.includes(name)) return 'calls'
+    if ((CHAT_NAMES as readonly string[]).includes(name)) return 'connectedChats'
   }
   return null
 }

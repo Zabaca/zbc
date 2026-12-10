@@ -26,6 +26,7 @@ import { type Context, Hono } from 'hono'
 import { GMAIL_RETURN_PATH, GMAIL_START_PATH, guestPrefixOf, HOME_TAB, type Http, identify, type InboxFile, type Install, LIVE_NAME, LIVE_SOCKET_PATH, parseByteRange, refusalStatus, type SignedIn, signedIn, type WaitUntil } from '@space/workspace'
 import { MEET_READS, bookMeeting, callChat, cards, deleteChat, isMeetWrite, meetName, parseAfter, parseCall, parseCards, parseHuddle, parseMeeting, parseName, pastCalls, phone, phoneRead, startCall, startHuddle, usage } from './calls'
 import { acknowledgePrivacy, deleteMessage, editMessage, isChatWrite, me as chatMe, parseDelete, parseEdit, parseMeUpdate, people as chatPeople, unread as chatUnread, updateMe } from './chat'
+import { chats as connectedChats, isChatPauseWrite, parseChatPause, pauseChat } from './connected-chats'
 import { browse as browseChannels, changeChannel, channelOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
 import { isPhonePath, phoneAnswer, phoneRequest } from './phone'
 import { closeConversations, earlier, markRead, openConversation, parseChat, parseClose, parseEarlier, parseEmail, parseRead, parseReopen, postChat, reopenConversations, sendEmail, signingFrom } from './conversation'
@@ -41,6 +42,7 @@ import { FORM_MAX, fileResponse, openFile, parseFileQuery, readFiles } from './f
 import { agentAnswer, type AgentEnv } from './agent'
 import { telegramAnswer, type TelegramEnv } from './telegram'
 import { textsAnswer, type TextsEnv } from './texts'
+import { chatAnswer } from './chat-door'
 import { clientsAnswer, type ClientsDoorEnv } from './clients-door'
 import { leadsAnswer, type LeadsDoorEnv } from './leads-door'
 import { readsAnswer, type ReadsDoorEnv } from './reads-door'
@@ -224,7 +226,7 @@ const WRITE_PATHS = new Set(['/api/email', '/api/email/files', '/api/draft-pictu
 /** The inbox's other views: `/api/inbox/<name>`, a read by GET and a write by POST, each name a short list (views.ts). */
 const VIEW_PATH = /^\/api\/inbox\/([a-z-]+)$/
 const viewName = (pathname: string): string | null => VIEW_PATH.exec(pathname)?.[1] ?? null
-const isWritePath = (pathname: string): boolean => WRITE_PATHS.has(pathname) || WRITE_NAMES.includes(viewName(pathname) as WriteName) || isMeetWrite(pathname) || isChannelWrite(pathname) || isChatWrite(pathname)
+const isWritePath = (pathname: string): boolean => WRITE_PATHS.has(pathname) || WRITE_NAMES.includes(viewName(pathname) as WriteName) || isMeetWrite(pathname) || isChannelWrite(pathname) || isChatWrite(pathname) || isChatPauseWrite(pathname)
 
 /** The methods the phone's requests use (the dial pad's: its settings are a PUT, a deleted voicemail a DELETE), on `/api/phone` and under it alone. */
 const PHONE_METHODS = new Set(['POST', 'PUT', 'DELETE'])
@@ -283,6 +285,12 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
   // The Clients door (clients-door.ts): a third path, the same way, with an Access application, an audience and a token of its own. A source of Clients pushes through it; the space asks no one.
   app.use('*', async (c, next) => {
     const answer = await clientsAnswer(c.req.raw, c.env, deps, partsFor(c.env).clientsDoor)
+    return answer ?? next()
+  })
+
+  // A connected chat's door (chat-door.ts): one path per declared chat, the same way, with an Access application, an audience and a token of its own for each. The chat's bridge copies its account's rooms in; the space asks no one.
+  app.use('*', async (c, next) => {
+    const answer = await chatAnswer(c.req.raw, c.env, deps, partsFor(c.env).chatDoor)
     return answer ?? next()
   })
 
@@ -602,6 +610,15 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
   app.get('/api/meet/people', async (c) => c.json(await chatPeople(await asking(c)), 200, NO_STORE))
   app.get('/api/meet/me', async (c) => c.json(await chatMe(await asking(c)), 200, NO_STORE))
   app.get('/api/meet/unread', async (c) => c.json(await chatUnread(await asking(c)), 200, NO_STORE))
+
+  // ── Connected chats' cards and Pause in Settings (connected-chats.ts): one read and one write, each one call to meet with the person this request's check named, of the connectedChats switch. ───────────
+  app.get('/api/meet/chats', async (c) => c.json(await connectedChats(await asking(c)), 200, NO_STORE))
+  app.post('/api/meet/chat-pause', async (c) => {
+    const raw = await bodyOf(c)
+    if (!raw.ok) return c.json({ error: 'Too large' }, raw.status)
+    const body = parseChatPause(raw.value)
+    return body.ok ? c.json(await pauseChat(await asking(c), body.value), 200, NO_STORE) : c.json({ error: body.message }, 400)
+  })
   app.post('/api/meet/:name{(message-edit|message-delete|me-update|privacy-ack)}', async (c) => {
     const name = meetName(new URL(c.req.url).pathname)
     if (!isChatWrite(new URL(c.req.url).pathname)) return c.json({ error: 'Not found' }, 404)

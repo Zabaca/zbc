@@ -42,6 +42,7 @@
 // NOT HERE: open channels the person is not in (reading one means joining it); a guest the person shares no channel with.
 
 import type { ComposeKey, SignedIn, SpaceReply, WriteReply } from './asking'
+import type { MeetChatsForSpace } from './chats'
 
 /** A person of meet's workspace, as the signed-in teammate is shown them. */
 export interface MeetPerson {
@@ -465,7 +466,7 @@ export interface MeetMePatch {
  * meet's part of the space, called in-process (the space's ADR 0016): `spaceMeet` in packages/meet/src/space-meet.ts.
  * (The meet Worker once also exported `SpaceMeet`, the old entrypoint a separately deployed space bound, with the same method names taking the Access assertion first; it is deleted.)
  */
-export interface MeetForSpace {
+export interface MeetForSpace extends MeetChatsForSpace {
   /** Per person, the direct message with them; each channel the person is in; each with its newest message and unread. */
   conversations(asker: SignedIn): Promise<SpaceReply<MeetOverview>>
   /** A direct message's or channel's history. `not-found` for one the person is not in. */
@@ -620,5 +621,7 @@ export const MEET_FOR_SPACE_METHODS = [
   'me',
   'updateMe',
   'acknowledgePrivacy',
+  'connectedChats',
+  'pauseConnectedChat',
   ...MEET_OPERATOR_METHODS,
 ] as const satisfies readonly (keyof MeetForSpace)[]

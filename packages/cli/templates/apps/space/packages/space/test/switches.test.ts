@@ -20,7 +20,8 @@ const ON = createInstall({
   googleApp: { clientId: '123456789-abcdefghij.apps.googleusercontent.com', pushTopic: 'projects/pinecrest-mail/topics/gmail-push' },
   phone: { people: { 'lane@pinecrest.test': { emergencyNumber: 'line' } } },
   telegram: { path: '/agent/telegram' },
-  switches: { gmail: true, calls: true, phone: true, telegram: true },
+  connectedChats: [{ id: 'pine-chat', name: 'Pine Chat', path: '/agent/chat-pine' }],
+  switches: { gmail: true, calls: true, phone: true, telegram: true, connectedChats: true },
 })
 
 const OWNER = 'lane@pinecrest.test'
@@ -69,6 +70,8 @@ describe('a part whose switch is off is not reached, and where it is on it is', 
     { path: '/api/meet/meeting', method: 'POST', sw: 'calls' },
     { path: '/api/meet/calls', sw: 'calls' },
     { path: '/api/meet/usage', sw: 'calls' },
+    { path: '/api/meet/chats', sw: 'connectedChats' },
+    { path: '/api/meet/chat-pause', method: 'POST', sw: 'connectedChats' },
   ]
 
   test('each path is a path that is not there with the switch off, answered before any part is asked', async () => {

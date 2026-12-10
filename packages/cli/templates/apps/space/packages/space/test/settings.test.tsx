@@ -22,7 +22,7 @@ const html = (node: React.ReactNode) => renderToStaticMarkup(<OwnerContext.Provi
 
 describe('the Settings menu', () => {
   test('the sections, in order, with the first current at /settings and the one the path names current beneath it', () => {
-    expect(SECTIONS.map((s) => s.label)).toEqual(['Notifications', 'Claude’s sending', 'Mailboxes and spam check', 'Calendars', 'Clients', 'Chat', 'Calls', 'Phone', 'Restore'])
+    expect(SECTIONS.map((s) => s.label)).toEqual(['Notifications', 'Claude’s sending', 'Mailboxes and spam check', 'Calendars', 'Clients', 'Chat', 'Connected chats', 'Calls', 'Phone', 'Restore'])
     const at = (pathname: string) => {
       const markup = renderToStaticMarkup(<Settings me={ME} pathname={pathname} go={noop} />)
       return [...markup.matchAll(/<a href="([^"]+)" class="on"/g)].map((m) => m[1])

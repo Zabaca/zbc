@@ -43,6 +43,10 @@ import {
   type MeetCallPage,
   type MeetCallRef,
   type MeetCallStart,
+  type MeetChatPause,
+  type MeetConnectedChat,
+  type ChatDoorFace,
+  CHAT_CALLS,
   type MeetCardsWant,
   type MeetBooking,
   type MeetBrowsable,
@@ -90,6 +94,7 @@ import {
   repeated,
 } from '@space/workspace'
 import { type CallSpec, callLink, makeKeyedCall, meterOf } from './calls'
+import type { ChatsClient } from './chats'
 import { type Mailer, inviteEmail } from './mail'
 import { displayName, normalizeRoomName } from './model'
 import { RoomError, type RoomClient } from './room'
@@ -124,6 +129,8 @@ export interface SpaceMeetDeps {
   /** The company this Worker serves (packages/workspace): who the people are. */
   install: Install
   workspace(): WorkspaceClient
+  /** The connected chats' core, over the same object (docs/adr/0010). Absent where nothing is wired to it: the cards answer none and a bridge's call is a 503. */
+  chats?(): ChatsClient
   /** A call's own Room, and the ledger instance that indexes the calls (`liveCalls`). */
   room(name: string): RoomClient
   ledger(): RoomClient
@@ -655,6 +662,22 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
 
     // Not keyed (repeating a change does the same again or is refused), but still a WRITE: a fault after the Workspace committed (a guest deleted, a channel archived) is thrown, not
     // answered `broken`, so the space says "outcome unknown" and never reports a committed change as not done.
+    // The connected chats' cards: a read of the chats the asker listens as, and the one write on a card, Pause. Meet decides who may (the person a chat listens as, by the address that names them).
+    connectedChats: (asker): Promise<SpaceReply<MeetConnectedChat[]>> =>
+      asAsker(d, asker, async (_actor, _endsAt, person) => (d.chats ? d.chats().cardsFor(person.address, d.now()) : [])),
+    pauseConnectedChat: (asker, pause): Promise<SpaceReply<MeetConnectedChat>> =>
+      asAsker(
+        d,
+        asker,
+        async (_actor, _endsAt, person) => {
+          const asked = (pause ?? {}) as Partial<MeetChatPause>
+          if (!d.chats) throw new RoomError(404, 'There is no such chat.')
+          if (typeof asked.chat !== 'string' || typeof asked.paused !== 'boolean') throw new RoomError(400, 'bad request')
+          return d.chats().pauseBy(person.address, asked.chat, asked.paused, d.now())
+        },
+        { unknownIsThrown: true },
+      ),
+
     changeChannel: (asker, change) =>
       asAsker(
         d,
@@ -670,6 +693,22 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
 }
 
 type CallDepsOf = Parameters<typeof makeKeyedCall>[0]
+
+// ── A connected chat's door ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Meet's face for a chat's door in the space's Worker: what a bridge may do for ITS chat, and nothing else of meet's. The Worker has checked the token before it asks; a chat the install does not declare is a 404 here
+ * as well (the declaration is read at every call), and every other answer is the core's, a status and a body. A fault on the hop to the object is not answered: it is thrown, and the Worker says 503.
+ */
+export function chatDoor(d: Pick<SpaceMeetDeps, 'install' | 'chats' | 'now'>): ChatDoorFace {
+  return {
+    admits: (chat) => d.install.has('connectedChats') && d.install.connectedChat(chat) !== null,
+    async call(chat, call, body) {
+      if (!d.install.has('connectedChats') || d.install.connectedChat(chat) === null || !d.chats || !(CHAT_CALLS as readonly string[]).includes(call)) return { status: 404, body: { error: 'Not found.' } }
+      return (await d.chats().door(chat, call, body, d.now())) as { status: number; body: unknown }
+    },
+  }
+}
 
 // ── The phone's requests ─────────────────────────────────────────────────────────────────────────────────────────────────
 

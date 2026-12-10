@@ -6,9 +6,9 @@
 //
 // Nothing here imports the Workers runtime, so `bun test` drives it.
 
-import type { Install, MeetForSpace, SignedIn } from '@space/workspace'
+import type { ChatDoorFace, Install, MeetForSpace, SignedIn } from '@space/workspace'
 import { createSpaceApp } from './space-app'
-import { serveForSpace, spaceMeet } from './space-meet'
+import { chatDoor, serveForSpace, spaceMeet } from './space-meet'
 import { type MeetPartEnv, partDepsFor, spaceMeetDepsFor } from './wiring'
 
 export interface MeetPart extends MeetForSpace {
@@ -17,6 +17,8 @@ export interface MeetPart extends MeetForSpace {
    * Any other path is a 404: this reaches none of meet's other routes.
    */
   fetch(request: Request, who: SignedIn): Promise<Response>
+  /** What a connected chat's bridge may do at its door, for the chat the Worker's door named (docs/adr/0010). Reaches nothing else of meet's. Absent in a stand-in (no chat door then). */
+  chatDoor?: ChatDoorFace
 }
 
 /**
@@ -29,6 +31,7 @@ export function createMeetPartFactory(install?: Install): (env: MeetPartEnv) => 
   const routes = () => (app ??= createSpaceApp<{ Bindings: MeetPartEnv }>((c) => partDepsFor(c.env, c.req.url, install), (req) => named.get(req) ?? null))
   return (env) => ({
     ...spaceMeet(spaceMeetDepsFor(env, install)),
+    chatDoor: chatDoor(spaceMeetDepsFor(env, install)),
     fetch: (request, who) =>
       serveForSpace(request, (r) => {
         named.set(r, who.person.address)

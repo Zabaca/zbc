@@ -11,7 +11,8 @@
 // change finds the sockets it is for and how a removal finds the ones to cut off.
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, openPeople, tellLive } from '@space/workspace'
+import { liveOf, nudgeLive, openPeople, tellLive } from '@space/workspace'
+import { ChatsCore, type ChatsInvokeResult, invokeChats } from './chats'
 import { PhoneCore, type PhoneInvokeResult, invokePhone } from './phone'
 import { RoomError, type Sql, countRows } from './room'
 import { BUNDLED_INSTALL } from './company'
@@ -25,6 +26,8 @@ export class WorkspaceDO extends DurableObject {
   private readonly sql: Sql
   /** The phone's rules, over the same storage (docs/adr/0004). */
   private readonly phone: PhoneCore
+  /** The connected chats' rules, over the same storage (docs/adr/0010). */
+  private readonly chats: ChatsCore
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never)
@@ -38,6 +41,7 @@ export class WorkspaceDO extends DurableObject {
     // Every table is IF NOT EXISTS, so constructing on every boot (and every wake) is safe.
     this.core = new WorkspaceCore(sql, () => BUNDLED_INSTALL)
     this.phone = new PhoneCore(sql, () => BUNDLED_INSTALL, undefined, undefined, this.core.phoneDesk())
+    this.chats = new ChatsCore(sql, () => BUNDLED_INSTALL, this.core.chatsDesk((chat) => nudgeLive(liveOf(this.env), `chat:${chat}`)))
     // An idle socket is kept open by the runtime answering a ping for us, without waking this object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
     // The line the move's check reads in `wrangler tail space` (the space's ADR 0016): a moved object keeps running its old Worker's code until it
@@ -89,6 +93,15 @@ export class WorkspaceDO extends DurableObject {
       return invokePhone(this.phone, method, args)
     } finally {
       // A voicemail or a missed call posted to the Phone conversation is a change like any other: pushed to the sockets now.
+      this.flush()
+    }
+  }
+
+  /** The same door for the connected chats' core: the bridge's calls and the Settings card's, by name, a refusal as data. Changes a call stored are pushed now. */
+  invokeChats(method: string, args: unknown[]): ChatsInvokeResult {
+    try {
+      return invokeChats(this.chats, method, args)
+    } finally {
       this.flush()
     }
   }
