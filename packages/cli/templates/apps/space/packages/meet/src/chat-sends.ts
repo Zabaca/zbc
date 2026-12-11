@@ -23,6 +23,11 @@ export const SEND_CHECK_AFTER_MS = 10 * 60_000
 /** A bridge that has said it makes sends within this long is one the composer is offered for. It asks about once a minute. */
 export const SENDS_FRESH_MS = 5 * 60_000
 
+/** What a draft and an audit entry of Claude's are marked with where a person's id would be: Claude acts for the owner through the inbox's door and is never a person of the workspace (docs/adr/0013). */
+export const CLAUDE_ACTOR = 'claude'
+/** The most drafts Claude may leave waiting in one conversation, so a runaway cannot fill the person's composer. */
+export const CLAUDE_DRAFTS_MAX = 10
+
 export type SendState = 'sending' | 'check' | 'failed'
 
 /** A row of `chat_sends`. */

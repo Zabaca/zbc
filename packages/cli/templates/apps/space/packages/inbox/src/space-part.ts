@@ -14,6 +14,7 @@ import {
   type InboxForSpace,
   type KnowledgeForInbox,
   type LiveBinding,
+  type MeetForClaude,
   refused,
   type SpaceReply,
 } from '@space/workspace'
@@ -54,6 +55,12 @@ export interface InboxPartEnv extends InboxEnv {
    * answer that the calendar is not connected.
    */
   calendar?: CalendarForInbox
+  /**
+   * Meet as Claude's script is handed on to it (src/app.ts, the routes under `/api/meet/`): in the space, meet's face for Claude's door over its Workspace object, asked in-process (packages/space/src/parts.ts). It names the owner itself, so
+   * no caller can name another person; it reads what the owner may read and leaves and sends a draft in a connected chat that listens as the owner, and it is reached from nowhere but Claude's door, after the router has checked the owner's
+   * switch and instruction for a send (the space's ADR 0027). Absent, those routes answer that chat is not connected.
+   */
+  meet?: MeetForClaude
 }
 
 export interface InboxPart extends InboxForSpace {
@@ -134,6 +141,7 @@ export function createInboxPartFactory(install: Install = bundledInstall): (env:
           ...(env.INBOX_ACCESS_CLIENT_ID !== undefined && { INBOX_ACCESS_CLIENT_ID: env.INBOX_ACCESS_CLIENT_ID }),
           ...(env.knowledge && { KNOWLEDGE: env.knowledge }),
           ...(env.calendar && { CALENDAR: env.calendar }),
+          ...(env.meet && { MEET: env.meet }),
         }
         return Promise.resolve(claudeRouter().fetch(request, routerEnv))
       },

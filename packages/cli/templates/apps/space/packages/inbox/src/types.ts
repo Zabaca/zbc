@@ -763,6 +763,25 @@ export interface CalendarWrite {
 }
 
 /**
+ * How Claude's send in a connected chat ended, as the router tells the store: the chat took it (`result` is what it answered: the line, as sending), the chat refused it (`error`, nothing was sent, the draft stays) or nobody can say
+ * (`unknown`: the call did not end cleanly, and it may have been sent). The same three states as a calendar write.
+ */
+export type ChatSendOutcome = CalendarWriteOutcome
+
+/**
+ * One send of Claude's into a connected chat, as `chat-sends` lists it: the audit entry that recorded the owner's instruction before the chat was asked, and what came of it. It holds ids and the revision, never the words
+ * (the sent line is in its conversation). `subject` is the draft's id.
+ */
+export interface ChatSend {
+  id: number
+  at: string
+  subject: string
+  instruction: SendInstruction
+  request: Record<string, unknown>
+  outcome: (ChatSendOutcome & { at: string }) | null
+}
+
+/**
  * One of Claude's sends, as the list behind Claude's script gives it (there is no page of them: each is
  * marked in its own conversation): a message Claude sent on an instruction, with that instruction.
  * `proof` says how the inbox knows it went out:

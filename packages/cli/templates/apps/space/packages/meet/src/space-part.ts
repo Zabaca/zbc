@@ -6,9 +6,9 @@
 //
 // Nothing here imports the Workers runtime, so `bun test` drives it.
 
-import type { ChatDoorFace, Install, MeetForSpace, SignedIn } from '@space/workspace'
+import type { ChatDoorFace, Install, MeetForSpace, MeetSentLogPage, MeetSentLogQuery, SignedIn, SpaceReply } from '@space/workspace'
 import { createSpaceApp } from './space-app'
-import { chatDoor, serveForSpace, spaceMeet } from './space-meet'
+import { chatDoor, chatSentLog, serveForSpace, spaceMeet } from './space-meet'
 import { type MeetPartEnv, partDepsFor, spaceMeetDepsFor } from './wiring'
 
 export interface MeetPart extends MeetForSpace {
@@ -19,6 +19,8 @@ export interface MeetPart extends MeetForSpace {
   fetch(request: Request, who: SignedIn): Promise<Response>
   /** What a connected chat's bridge may do at its door, for the chat the Worker's door named (docs/adr/0010). Reaches nothing else of meet's. Absent in a stand-in (no chat door then). */
   chatDoor?: ChatDoorFace
+  /** The connected chats' part of the reads door's sent log: the sends the space knows went out, with no words and no person (docs/adr/0013). Handed to the reads door alone. Absent in a stand-in. */
+  sentLog?: (query: MeetSentLogQuery) => Promise<SpaceReply<MeetSentLogPage>>
 }
 
 /**
@@ -32,6 +34,7 @@ export function createMeetPartFactory(install?: Install): (env: MeetPartEnv) => 
   return (env) => ({
     ...spaceMeet(spaceMeetDepsFor(env, install)),
     chatDoor: chatDoor(spaceMeetDepsFor(env, install)),
+    sentLog: chatSentLog(spaceMeetDepsFor(env, install)),
     fetch: (request, who) =>
       serveForSpace(request, (r) => {
         named.set(r, who.person.address)

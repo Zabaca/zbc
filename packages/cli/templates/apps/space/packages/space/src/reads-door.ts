@@ -5,7 +5,7 @@
 // answers the path before its person check (app.ts). Two calls, both GET, and every other path or method is refused:
 //
 //   GET {door}/api/sent-log?since=<ISO UTC>&limit=<1..5000>   one entry per message the space sent: when, the channel, whether it went at a set time, whether it opened its chat. Never the words, an address, a name or an id of
-//                                                              a person or a conversation (the inbox's `sentLog`: packages/inbox/src/store/sent-log.ts). Oldest first; `since` is inclusive, `more` says to read again.
+//                                                              a person or a conversation (the inbox's `sentLog`: packages/inbox/src/store/sent-log.ts, merged with the connected chats' sends from meet's, channel `chat`: parts.ts `mergedSentLog`). Oldest first; `since` is inclusive, `more` says to read again.
 //   GET {door}/api/clients                                     the whole Clients list: each Client's number, names, whether archived, its source and the source's id, when the source last spoke, and every field the source
 //                                                              sends, by the name the source gave it (the Clients part's `ClientsForWarehouse`: packages/clients/src/warehouse.ts).
 //
