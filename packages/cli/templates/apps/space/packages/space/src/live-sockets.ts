@@ -5,7 +5,7 @@
 // bridge's one connection, nudged when the inbox has stored work that bridge is owed, and a watcher of Claude's, nudged at every mail notice). A page's attachment names a person, a machine's names the machine; a socket from
 // before machines had one has only the page's fields and is a page.
 
-import { isLiveMachine, type LiveMachine, type LiveMessage, isFor, MACHINE_SOCKET_LIFE_MS } from '@space/workspace'
+import { isLiveMachine, type LiveMachine, type LiveMessage, isFor, MACHINE_SOCKET_LIFE_MS, MACHINE_TOPICS_HEADER, MEET_TOPIC } from '@space/workspace'
 
 /** Kept on a page's socket itself (serializeAttachment), so it survives the object hibernating. */
 export interface LiveAttachment {
@@ -15,10 +15,14 @@ export interface LiveAttachment {
   endsAt: number
 }
 
-/** Kept on a machine's socket: which machine it is, and when its hour ends (`MACHINE_SOCKET_LIFE_MS` after it opened; the object sets it, not the token's assertion). */
+/**
+ * Kept on a machine's socket: which machine it is, and when its hour ends (`MACHINE_SOCKET_LIFE_MS` after it opened; the object sets it, not the token's assertion). `meet` is set on a Claude watcher's socket that asked to be nudged
+ * for Meet as well as mail (`MEET_TOPIC`); a socket opened before the field existed, or that did not ask, has none and is nudged for mail alone.
+ */
 export interface MachineAttachment {
   machine: LiveMachine
   endsAt: number
+  meet?: true
 }
 
 export type Attached = LiveAttachment | MachineAttachment
@@ -46,6 +50,11 @@ export function machinesOf<T extends Attached>(sockets: readonly T[], machine: L
   return sockets.filter((s) => isMachine(s) && s.machine === machine && !signInEnded(s, now))
 }
 
+/** The sockets a Meet nudge reaches: Claude's watchers' that asked for Meet, whose hour has not ended. A bridge's and a page's never are, and neither is a watcher that asked for mail alone. */
+export function meetWatchers<T extends Attached>(sockets: readonly T[], now: number): T[] {
+  return machinesOf(sockets, 'claude', now).filter((s) => isMachine(s) && s.meet === true)
+}
+
 /** The people with at least one page open, once each, whose sign-in has not ended. A machine is not a person. */
 export function peopleOpen(all: readonly Attached[], now: number): string[] {
   return [...new Set(all.filter((a): a is LiveAttachment => !isMachine(a) && !signInEnded(a, now)).map((a) => a.person))]
@@ -68,7 +77,9 @@ export function attachmentOf(headers: { get(name: string): string | null }): Liv
 export function machineAttachmentOf(headers: { get(name: string): string | null }, now: number): MachineAttachment | null {
   const machine = (headers.get('x-live-machine') ?? '').trim()
   if (!isLiveMachine(machine)) return null
-  return { machine, endsAt: now + MACHINE_SOCKET_LIFE_MS }
+  // The topics are Claude's watchers' alone: a bridge that somehow named one is nudged as a bridge always was.
+  const meet = machine === 'claude' && (headers.get(MACHINE_TOPICS_HEADER) ?? '').split(',').some((t) => t.trim() === MEET_TOPIC)
+  return { machine, endsAt: now + MACHINE_SOCKET_LIFE_MS, ...(meet && { meet: true as const }) }
 }
 
 /**

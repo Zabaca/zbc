@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { LIVE_NAME } from '@space/workspace'
+import { LIVE_NAME, MACHINE_TOPICS_HEADER, MEET_TOPIC } from '@space/workspace'
 import { AGENT, BRIDGE, harness, TEXTS_BRIDGE } from '../test-support/harness'
 
 /**
@@ -161,6 +161,19 @@ describe('Claude’s watcher socket (Claude’s door, `/api/socket`)', () => {
     expect(handed.headers['x-live-person']).toBeUndefined()
     expect(handed.headers['x-live-ends']).toBeUndefined()
     expect(handed.headers.cookie).toBeUndefined()
+  })
+
+  test('a watcher that asks for Meet (`?meet=1`) is handed on with the one topic, set by the door; one that does not, or asks for anything else, carries none', async () => {
+    const h = harness()
+    const live = liveRecorder()
+    h.env.LIVE = live.ns
+    // Nothing the caller sends can name a topic: only the query the door reads, and only the one value.
+    expect((await via(h)(AGENT, 'GET', '/api/socket?meet=1', undefined, { ...UPGRADE, [MACHINE_TOPICS_HEADER]: 'mail' })).status).toBe(200)
+    expect((await via(h)(AGENT, 'GET', '/api/socket', undefined, { ...UPGRADE, [MACHINE_TOPICS_HEADER]: MEET_TOPIC })).status).toBe(200)
+    expect((await via(h)(AGENT, 'GET', '/api/socket?meet=yes', undefined, UPGRADE)).status).toBe(200)
+    expect((await via(h)(AGENT, 'GET', '/api/socket?other=1', undefined, UPGRADE)).status).toBe(200)
+    expect(live.handed.map((x) => x.headers[MACHINE_TOPICS_HEADER])).toEqual([MEET_TOPIC, undefined, undefined, undefined])
+    for (const x of live.handed) expect(x.headers['x-live-machine']).toBe('claude')
   })
 
   test('a request that is not an upgrade is a 426, a write to the path is not served, and with no live object bound it is a 503 (the watcher asks on its own timer)', async () => {

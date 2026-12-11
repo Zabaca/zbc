@@ -11,14 +11,14 @@
 // change finds the sockets it is for and how a removal finds the ones to cut off.
 
 import { DurableObject } from 'cloudflare:workers'
-import { liveOf, nudgeLive, openPeople, tellLive } from '@space/workspace'
+import { liveOf, nudgeLive, nudgeMeetWatchers, openPeople, tellLive } from '@space/workspace'
 import { ChatsCore, type ChatsInvokeResult, invokeChats } from './chats'
 import { PhoneCore, type PhoneInvokeResult, invokePhone } from './phone'
 import { RoomError, type Sql, countRows } from './room'
 import { BUNDLED_INSTALL } from './company'
 import { type Effect, WORKSPACE_COUNTED, WorkspaceCore, type WsInvokeResult, invokeWorkspace } from './workspace'
 import { CLOSE_SIGNED_OUT, type ServerFrame } from './workspace-model'
-import { chatMessages } from './workspace-live'
+import { chatMessages, watchedMessage } from './workspace-live'
 import { type SocketAttachment, nextExpiry, parseFrame, signInEnded } from './workspace-sockets'
 
 export class WorkspaceDO extends DurableObject {
@@ -41,7 +41,14 @@ export class WorkspaceDO extends DurableObject {
     // Every table is IF NOT EXISTS, so constructing on every boot (and every wake) is safe.
     this.core = new WorkspaceCore(sql, () => BUNDLED_INSTALL)
     this.phone = new PhoneCore(sql, () => BUNDLED_INSTALL, undefined, undefined, this.core.phoneDesk())
-    this.chats = new ChatsCore(sql, () => BUNDLED_INSTALL, this.core.chatsDesk((chat) => nudgeLive(liveOf(this.env), `chat:${chat}`)))
+    this.chats = new ChatsCore(
+      sql,
+      () => BUNDLED_INSTALL,
+      this.core.chatsDesk(
+        (chat) => nudgeLive(liveOf(this.env), `chat:${chat}`),
+        () => nudgeMeetWatchers(liveOf(this.env)),
+      ),
+    )
     // The chats' rooms are brought in step with the declaration on each start (the first after an apply) and each sweep (`invoke`).
     this.syncChats()
     // An idle socket is kept open by the runtime answering a ping for us, without waking this object.
@@ -215,6 +222,8 @@ export class WorkspaceDO extends DurableObject {
     // The changes are stored: tell the space's live object, for the teammates' pages (src/workspace-live.ts). Guests are pushed to below, on their own sockets.
     try {
       for (const message of chatMessages(effects, (people, conv) => this.core.liveTargets(people, conv))) tellLive(liveOf(this.env), message)
+      // Claude's watch (`watch --meet`) is nudged, once, when a stored message is one it reports for the owner: it then reads Meet's feed at once instead of at its next minute. After the store, like the pages' messages.
+      if (watchedMessage(effects, (people, conv) => this.core.liveTargets(people, conv), BUNDLED_INSTALL.owner().address)) nudgeMeetWatchers(liveOf(this.env))
     } catch (err) {
       console.warn('live: the workspace could not name who to tell:', err instanceof Error ? err.message : String(err))
     }

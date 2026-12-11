@@ -1,12 +1,13 @@
 // The words the live object and the stores that tell it share: what a message may say, what a page is sent, and that telling can never fail or wait on the change that caused it.
 import { describe, expect, test } from 'bun:test'
-import { EVERYONE, isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_BRIDGES, LIVE_CLOSE_SIGNED_OUT, LIVE_MACHINES, LIVE_NAME, MACHINE_SOCKET_LIFE_MS, openMachineSocket, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
+import { EVERYONE, isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_BRIDGES, LIVE_CLOSE_SIGNED_OUT, LIVE_MACHINES, LIVE_NAME, MACHINE_SOCKET_LIFE_MS, MACHINE_TOPICS_HEADER, MEET_TOPIC, nudgeMeetWatchers, openMachineSocket, type LiveMachine, type LiveMessage, isFor, liveFrame, machineFrame, nudgeLive, openPeople, ownersOf, parseLiveFrame, parseLiveMessage, sendLive, teamOf, tellLive } from '../src'
 import { northfield } from './helpers'
 
 /** A namespace that records the messages it is told and the names it was asked for. */
-function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unknown; nudge?: (m: LiveMachine) => unknown } = {}) {
+function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unknown; nudge?: (m: LiveMachine) => unknown; meet?: () => unknown } = {}) {
   const told: LiveMessage[] = []
   const nudged: LiveMachine[] = []
+  const meetNudges: number[] = []
   const names: string[] = []
   const ns = {
     idFromName: (name: string) => {
@@ -23,9 +24,13 @@ function recorder(opts: { tell?: (m: LiveMessage) => unknown; open?: () => unkno
         nudged.push(m)
         return opts.nudge?.(m)
       },
+      nudgeMeetWatchers: () => {
+        meetNudges.push(meetNudges.length + 1)
+        return opts.meet?.()
+      },
     }),
   }
-  return { ns, told, names, nudged }
+  return { ns, told, names, nudged, meetNudges }
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -231,5 +236,47 @@ describe('a bridge’s socket', () => {
     expect(seen[0]?.get('x-live-ends')).toBeNull()
     expect(MACHINE_SOCKET_LIFE_MS).toBe(3_600_000)
     expect(LIVE_CLOSE_PROVE_AGAIN).not.toBe(LIVE_CLOSE_SIGNED_OUT)
+  })
+})
+
+describe('telling Claude’s watchers of Meet', () => {
+  test('asks the one object to nudge the watchers that asked, once, and a Worker request is kept alive until it is out', async () => {
+    const r = recorder()
+    const kept: Promise<unknown>[] = []
+    nudgeMeetWatchers(r.ns, (p) => void kept.push(p))
+    expect(kept).toHaveLength(1)
+    await kept[0]
+    expect(r.meetNudges).toHaveLength(1)
+    expect(r.names).toEqual([LIVE_NAME])
+    // It is not a nudge of a machine and not a page's message.
+    expect(r.nudged).toEqual([])
+    expect(r.told).toEqual([])
+  })
+
+  test('is never an error: nothing bound, an object that refuses (or has no such method, as an older one), or a namespace that is not one', async () => {
+    const quiet = console.warn
+    console.warn = () => {}
+    try {
+      expect(() => nudgeMeetWatchers(undefined)).not.toThrow()
+      expect(() => nudgeMeetWatchers(null)).not.toThrow()
+      expect(() => nudgeMeetWatchers({})).not.toThrow()
+      const kept: Promise<unknown>[] = []
+      nudgeMeetWatchers(recorder({ meet: () => Promise.reject(new Error('refused')) }).ns, (p) => void kept.push(p))
+      await expect(kept[0]).resolves.toBeUndefined()
+      const older = { idFromName: (n: string) => n, get: () => ({}) }
+      nudgeMeetWatchers(older, (p) => void kept.push(p))
+      await expect(kept[1]).resolves.toBeUndefined()
+    } finally {
+      console.warn = quiet
+    }
+  })
+
+  test('a watcher’s socket carries its topic in one header the door sets, only when the door was given a topic', async () => {
+    const seen: Headers[] = []
+    const ns = { idFromName: (n: string) => n, get: () => ({ fetch: async (r: Request) => (seen.push(r.headers), new Response('ok')) }) }
+    await openMachineSocket(ns as never, 'claude', 'https://space.northfield.example/agent/inbox/api/socket?meet=1', [MEET_TOPIC])
+    await openMachineSocket(ns as never, 'claude', 'https://space.northfield.example/agent/inbox/api/socket')
+    expect(seen[0]?.get(MACHINE_TOPICS_HEADER)).toBe(MEET_TOPIC)
+    expect(seen[1]?.get(MACHINE_TOPICS_HEADER)).toBeNull()
   })
 })

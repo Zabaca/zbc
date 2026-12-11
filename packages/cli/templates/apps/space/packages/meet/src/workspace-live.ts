@@ -28,3 +28,12 @@ export function chatMessages(effects: readonly Effect[], targets: LiveTargets): 
   }
   return [...byKey].map(([key, people]) => ({ part: 'chat', people: [...people], ...(key !== '' && { conversation: key }) }))
 }
+
+/**
+ * Whether the changes a call just made include one Claude's watch reports for the owner (the space's ADR 0027): a stored message, or the update of one (a send that did not go), delivered to the owner. Edits, deletions, read marks and
+ * structure changes are not what the watch tells of, and a message for other people alone is not the owner's. `owner` is the owner's address; `targets` names the teammates among the people a change is for (the same answer the pages' messages are made from).
+ */
+export function watchedMessage(effects: readonly Effect[], targets: LiveTargets, owner: string): boolean {
+  const mine = owner.trim().toLowerCase()
+  return effects.some((e) => e.t === 'deliver' && e.change.kind === 'message' && targets(e.people, convOf(e.change)).some((t) => t.email.trim().toLowerCase() === mine))
+}

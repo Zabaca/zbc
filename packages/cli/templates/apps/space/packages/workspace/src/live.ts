@@ -31,7 +31,7 @@ export type LiveBridge = (typeof LIVE_BRIDGES)[number]
 
 /**
  * The machines that hold a socket on the live object beside the pages (the space's ADR 0019, amended): each bridge opens ONE, on its own door, and is nudged on it when the inbox has stored work the bridge is owed;
- * Claude's watchers (`claude`, opened on Claude's door with Claude's token) are nudged at every mail notice, whatever it was, and read "what changed since" when they are.
+ * Claude's watchers (`claude`, opened on Claude's door with Claude's token) are nudged at every mail notice, whatever it was, and read "what changed since" when they are; one that asked for Meet (`MEET_TOPIC`) is nudged, by `nudgeMeetWatchers`, when Meet stores a change the watch reports.
  * A machine's socket never hears a page's frame and a page never hears a machine's (`machineFrame`): the object keeps them apart by what each socket is.
  */
 export const LIVE_MACHINES = [...LIVE_BRIDGES, 'claude'] as const
@@ -55,6 +55,16 @@ export const MACHINE_SOCKET_LIFE_MS = 60 * 60_000
 
 /** The inbox's own path of a bridge's socket, under the bridge's door (`<door>/api/socket`), as `/api/work` is its heartbeat's. */
 export const MACHINE_SOCKET_PATH = '/api/socket'
+
+/**
+ * What a Claude watcher may ask to be nudged for besides mail: `meet`, a change in Meet or in a connected chat the owner's watch reports (the space's ADR 0027, ADR 0019's addendum). The script says so by opening its socket as
+ * `/api/socket?meet=1` (`watch --meet`); the inbox's door turns that into this topic and the header below, and the object keeps it on the socket's attachment. A socket that asked for nothing is nudged for mail alone, as every
+ * socket was before, so a watcher of an older script, or one that does not pass `--meet`, sees no new frame.
+ */
+export const MEET_TOPIC = 'meet'
+export type MachineTopic = typeof MEET_TOPIC
+/** The one header the door sets on a machine's upgrade to say which topics it asked for (comma separated). Only the door's own request carries it: `openMachineSocket` makes the request afresh. */
+export const MACHINE_TOPICS_HEADER = 'x-live-topics'
 
 /** The frame a machine is sent: nothing in it but that something is owed. The bridge asks for its work as it always did; the frame carries no work, so it cannot be wrong about the store or leak from it. */
 export const machineFrame = (): string => JSON.stringify({ t: 'nudge' })
@@ -136,6 +146,7 @@ interface LiveNamespace {
     tell(message: LiveMessage): unknown
     openPeople(): unknown
     nudge(machine: LiveMachine): unknown
+    nudgeMeetWatchers(): unknown
     fetch(request: Request): Promise<Response>
   }
 }
@@ -208,13 +219,32 @@ export function nudgeLive(live: LiveBinding, machine: LiveMachine, wait?: WaitUn
 }
 
 /**
+ * Tell the watchers of Claude's that asked to hear of Meet (`MEET_TOPIC`) that something they report has changed in Meet or in a connected chat, so each is sent one frame with nothing in it and reads Meet's own feed at
+ * once. Called AFTER the store has the change; returns at once; nothing it does can throw into the caller. A nudge that is lost (no object bound, the object down, no watcher with the socket open) costs a watcher a late
+ * read: it also reads Meet on its own every minute, and so does a watcher of an older script, which never asked and is never sent one.
+ */
+export function nudgeMeetWatchers(live: LiveBinding, wait?: WaitUntil): void {
+  if (live === undefined || live === null) return
+  try {
+    const told = Promise.resolve()
+      .then(() => objectOf(live).nudgeMeetWatchers())
+      .catch((err: unknown) => console.warn('live: a nudge was not delivered:', err instanceof Error ? err.message : String(err)))
+    wait?.(told)
+  } catch (err) {
+    console.warn('live: a nudge was not delivered:', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/**
  * A bridge's upgrade request, handed to the company's one live object. The caller (the inbox's router for that bridge's door) has checked the bridge's token; the one header set here is the only thing the object trusts
  * it for: which bridge. WHEN the socket ends is the object's own (`MACHINE_SOCKET_LIFE_MS` from when it opens), not the token's assertion's. Nothing a caller sent rides along: the request the object gets is made here,
  * with the upgrade header and that one and nothing else.
  */
-export function openMachineSocket(live: LiveBinding, machine: LiveMachine, url: string): Promise<Response> {
+export function openMachineSocket(live: LiveBinding, machine: LiveMachine, url: string, topics: readonly MachineTopic[] = []): Promise<Response> {
   const ns = live as LiveNamespace
   const headers = new Headers({ upgrade: 'websocket', 'x-live-machine': machine })
+  // What a watcher asked to hear of beyond mail (`MEET_TOPIC`), set here from a list the caller checked, never copied from the request.
+  if (topics.length > 0) headers.set(MACHINE_TOPICS_HEADER, topics.join(','))
   return ns.get(ns.idFromName(LIVE_NAME) as never).fetch(new Request(url, { headers }))
 }
 

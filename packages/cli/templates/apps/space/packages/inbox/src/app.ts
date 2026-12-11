@@ -19,6 +19,7 @@ import {
   type LiveBinding,
   MACHINE_SOCKET_PATH,
   type MeetForClaude,
+  MEET_TOPIC,
   openMachineSocket,
   type RefusalReason,
   type SpaceReply,
@@ -1643,14 +1644,15 @@ export function createApp(deps: Deps) {
 
   /**
    * A WATCHER'S SOCKET (the space's ADR 0019, amended): Claude's script holds ONE, with the token it has, and the company's live object sends it a frame with nothing in it at every mail notice; the script then asks
-   * `/api/changes` from its own number. Handed to the live object as Claude's (`claude`), which holds it hibernating like a page's and ends it an hour after it opened (`MACHINE_SOCKET_LIFE_MS`: the script connects again). It
+   * `/api/changes` from its own number; one opened as `?meet=1` (`watch --meet`) is also told when Meet has something the watch reports, and then asks Meet's feed too. Handed to the live object as Claude's (`claude`), which holds it hibernating like a page's and ends it an hour after it opened (`MACHINE_SOCKET_LIFE_MS`: the script connects again). It
    * carries no data and no call; several watchers may hold one at once. 426 without an upgrade, 503 where no live object is bound (the watcher then asks on its own timer).
    */
   app.get(MACHINE_SOCKET_PATH, (c) => {
     if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
       return c.json({ error: 'A socket upgrade is needed.' }, 426)
     if (!c.env.LIVE) return c.json({ error: 'Live updates are not connected to the space.' }, 503)
-    return openMachineSocket(c.env.LIVE, 'claude', c.req.url)
+    // `?meet=1` (`watch --meet`) asks to be nudged for Meet too; without it the watcher is nudged for mail alone, as it always was.
+    return openMachineSocket(c.env.LIVE, 'claude', c.req.url, c.req.query('meet') === '1' ? [MEET_TOPIC] : [])
   })
 
   /**

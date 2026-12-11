@@ -21,11 +21,14 @@
 // and the watcher then reads "what changed since" on its own number (the inbox's ADR 0001 decision 47). There may be several (a session's watch, another's, a test): a new one replaces none, and past
 // `CLAUDE_SOCKETS_MAX` the oldest is let go.
 //
+// Claude's watchers that ran with `--meet` opened their socket asking to hear of Meet too (`MEET_TOPIC`, on the attachment): Meet's Workspace object calls `nudgeMeetWatchers` after it stores a change the watch reports (a message
+// for the owner, a send that did not go, a connected chat's state), and those sockets alone are sent the same empty frame. A watcher that did not ask hears nothing new.
+//
 // Channel guests are not here: they keep their own connection on meet's workspace object, unchanged.
 
 import { DurableObject } from 'cloudflare:workers'
 import { isLiveMachine, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, liveFrame, machineFrame, parseLiveMessage } from '@space/workspace'
-import { type Attached, attachmentOf, audience, isMachine, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from './live-sockets'
+import { type Attached, attachmentOf, audience, isMachine, machineAttachmentOf, machinesOf, meetWatchers, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from './live-sockets'
 
 export class LiveDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
@@ -91,6 +94,25 @@ export class LiveDO extends DurableObject {
         told++
       } catch {
         // Closing or closed: the bridge asks again when it reconnects.
+      }
+    }
+    return told
+  }
+
+  /**
+   * Something Claude's watch reports has changed in Meet or in a connected chat (an RPC method, like `nudge`, called by Meet's Workspace object after the change is stored): each watcher of Claude's that asked for Meet
+   * (`MEET_TOPIC`, `watch --meet`) is sent one frame with nothing in it and reads Meet's own feed on it. Watchers that asked for mail alone, and every bridge and page, hear nothing. The answer is how many were sent it. It never throws:
+   * a nudge nobody hears costs a watcher a late read (it reads Meet on its own every minute as well).
+   */
+  nudgeMeetWatchers(): number {
+    const frame = machineFrame()
+    let told = 0
+    for (const ws of meetWatchers(this.sockets(), Date.now())) {
+      try {
+        ws.socket.send(frame)
+        told++
+      } catch {
+        // Closing or closed: the watcher reads again when it reconnects.
       }
     }
     return told
