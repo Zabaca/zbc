@@ -270,12 +270,13 @@ export const USAGE = `usage: inbox.ts <command>
                                        refused, exits 1
                                        --meet also watches the owner's Meet and connected chats and prints, after the inbox's lines, one line each for: a new
                                        message from someone else in a room the owner is in, a mention of the owner, a new reply in a thread the owner took
-                                       part in, a send of the owner's that did not go or may not have, and a connected chat going paused or stale:
-                                         meet kind=<message|mention|reply|send-failed|send-check> room=<id> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>
-                                         meet kind=<chat-paused|chat-stale> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-
+                                       part in, a send of the owner's that did not go or may not have, and a connected chat going paused or stale (and back to live):
+                                         meet kind=<message|mention|reply|send-failed|send-check> room=<id> source=<chat id|-> room_kind=<channel|group|direct> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>
+                                         meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-
                                        never the words of a message, and none for the owner's own messages or for history. Left off, the lines are exactly the
                                        inbox's. Meet's own number and each chat's last look are kept in the --state file; Meet is read every minute while the
-                                       socket is up (it is nudged for mail only), and a space with no Meet to ask is said once on stderr
+                                       socket is up (it is nudged for mail only). A space with no Meet feed (404) is said once on stderr; one that does not answer
+                                       (5xx) is asked again after a growing wait. Meet's restore is meet-reset n=..., never reset
   calendar events <from> <to>          every event in the space's calendar store, across every connected Google account, between two times (from
                                        included, to not; ISO with an offset like 2026-11-17T09:00:00-08:00, or a day like 2026-11-17, which is
                                        that day's midnight on the company's clock; at most 62 days). Each has id, title, start and end (on the

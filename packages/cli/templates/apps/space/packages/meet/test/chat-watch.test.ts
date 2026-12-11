@@ -89,7 +89,7 @@ describe('a new message from someone else in a room the owner is in', () => {
     s.push([s.room('C1')], [s.msg('C1', { id: 'm-new', text: 'a secret sentence' })])
     const got = await changes(since)
     expect(got.items).toHaveLength(1)
-    expect(got.items[0]).toMatchObject({ kind: 'message', conversationId: conv, mention: false, thread: null })
+    expect(got.items[0]).toMatchObject({ kind: 'message', conversationId: conv, mention: false, thread: null, source: CHAT, roomKind: 'channel' })
     expect(got.items[0]?.messageId).toBeGreaterThan(0)
     expect(got.items[0]?.at).toBeGreaterThan(0)
     expect(got.number).toBeGreaterThan(since)
@@ -115,6 +115,8 @@ describe('a new message from someone else in a room the owner is in', () => {
     ok(await s.meet.post(await s.as(OWNER), { key: 'compose-key-dddddddd', target: { conversationId: dm.conversationId }, text: 'hi back' }))
     const got = await changes(since)
     expect(got.items.map((i) => [i.kind, i.conversationId])).toEqual([['message', dm.conversationId]])
+    // Meet's own direct message: no connected chat, and a direct room.
+    expect(got.items[0]).toMatchObject({ source: null, roomKind: 'direct' })
   })
 
   test('is not made for a call’s or the phone’s conversation', async () => {
@@ -244,6 +246,16 @@ describe('the chats the owner listens as', () => {
     s.chats.pauseBy(OWNER, CHAT, false, s.h.clock.now)
     s.h.clock.now += CHAT_SILENT_AFTER_MS + MIN
     expect((await changes(null)).chats[0]).toMatchObject({ chat: CHAT, state: 'silent' })
+  })
+})
+
+describe('the per-minute read of the chats’ states', () => {
+  test('leaves out what a card counts: the watch reads the state and when it began, and does not count every message of a chat', async () => {
+    const full = s.chats.cardsFor(OWNER, s.h.clock.now)[0]
+    const lean = s.chats.cardsFor(OWNER, s.h.clock.now, false)[0]
+    expect(full?.messages).toBeGreaterThan(0)
+    expect([lean?.rooms, lean?.messages]).toEqual([0, 0])
+    expect([lean?.state, lean?.since]).toEqual([full?.state, full?.since])
   })
 })
 

@@ -150,6 +150,8 @@ describe('what changed, for the watch', () => {
           at: Date.parse('2026-12-05T10:00:00.000Z'),
           mention: true,
           thread: 9,
+          source: 'harbor-chat',
+          roomKind: 'group',
         },
       ],
       chats: [{ chat: 'harbor-chat', state: 'paused', since: Date.parse('2026-12-05T09:00:00.000Z') }],
@@ -161,7 +163,17 @@ describe('what changed, for the watch', () => {
       more: false,
       reset: false,
       items: [
-        { n: 11, kind: 'mention', room: 3, message: 40, at: '2026-12-05T10:00:00.000Z', mention: true, thread: 9 },
+        {
+          n: 11,
+          kind: 'mention',
+          room: 3,
+          source: 'harbor-chat',
+          room_kind: 'group',
+          message: 40,
+          at: '2026-12-05T10:00:00.000Z',
+          mention: true,
+          thread: 9,
+        },
       ],
       chats: [{ chat: 'harbor-chat', state: 'paused', since: '2026-12-05T09:00:00.000Z' }],
     })

@@ -925,12 +925,12 @@ export function claudeMeet(d: SpaceMeetDeps): MeetForClaude {
         const raw = await d.workspace().spaceClaudeChanges(actor, since ?? null, d.now())
         // The chats the owner listens as, with their state now: the watch tells one going paused or silent by comparing it with what it read last.
         const owner = d.install.owner()
-        const cards = d.install.has('connectedChats') && d.chats ? await d.chats().cardsFor(owner.address, d.now()) : []
+        const cards = d.install.has('connectedChats') && d.chats ? await d.chats().cardsFor(owner.address, d.now(), false) : []
         return {
           number: raw.number,
           more: raw.more,
           reset: raw.reset,
-          items: raw.items.map((i) => ({ n: i.n, kind: i.kind, conversationId: i.conv, messageId: i.message, at: i.at, mention: i.mention, thread: i.thread })),
+          items: raw.items.map((i) => ({ n: i.n, kind: i.kind, conversationId: i.conv, messageId: i.message, at: i.at, mention: i.mention, thread: i.thread, source: i.source, roomKind: i.roomKind })),
           chats: cards.map((c) => ({ chat: c.id, state: c.state, since: c.since })),
         }
       }),

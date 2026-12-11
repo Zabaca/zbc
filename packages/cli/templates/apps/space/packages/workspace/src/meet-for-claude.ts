@@ -56,6 +56,10 @@ export interface MeetWatchItem {
   mention: boolean
   /** The first message of the thread it belongs to; null for a message that is in no thread. */
   thread: number | null
+  /** The id of the connected chat the room is in (the install's own id for it, no name), or null for Meet's own channels and direct messages. */
+  source: string | null
+  /** What kind of room it is, and never its name. */
+  roomKind: 'channel' | 'group' | 'direct'
 }
 
 /** A connected chat the owner listens as, and the state its card shows: the watch tells a chat going paused or silent by comparing this with the last time it read. */

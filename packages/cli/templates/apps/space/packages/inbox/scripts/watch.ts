@@ -13,11 +13,11 @@
  * printed that comes from outside (an address) is cut to plain characters and a length, so a line cannot be made to hold a sentence.
  *
  * MEET AND THE CONNECTED CHATS (`--meet`; the space's ADR 0027). With `--meet` the watch also reads Meet's own feed (`/api/meet/changes`, the owner's: their rooms, their connected chats) and prints one line for each change worth a session's
- * attention, after the inbox's lines (`meetLine`): `meet kind=<message|mention|reply|send-failed|send-check> room=<id> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>`, and for a connected chat the owner listens as that goes
- * paused or stale `meet kind=<chat-paused|chat-stale> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-`. NEVER the words of a message, a name or a room's title, for the same reason as above. None is made for the owner's own
+ * attention, after the inbox's lines (`meetLine`): `meet kind=<message|mention|reply|send-failed|send-check> room=<id> source=<chat id|-> room_kind=<channel|group|direct> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>`, and for a connected chat the owner listens as that goes
+ * paused or stale (and back to live) `meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-`. NEVER the words of a message, a name or a room's title, for the same reason as above. None is made for the owner's own
  * messages or for a history push. It is OFF unless asked for, so the lines a consumer already reads are the lines it always read: one that does not pass `--meet` is told nothing new. Meet's number is kept beside the inbox's in the state
  * file (`meet`), and so is what each chat last looked like (`chats`), because a chat going paused or silent is not a stored change but a difference between two reads. The socket nudges for mail only, so Meet is read on its own every minute
- * (`MEET_NET_EVERY_MS`). A space that has no Meet to ask is said once on stderr and the inbox is watched as ever.
+ * (`MEET_NET_EVERY_MS`). A space whose Meet feed is not there (404) is said once on stderr and not asked again; one that does not answer (5xx) is said on stderr and asked again after a wait that grows to ten minutes; either way the inbox is watched as ever. Meet's reset is `meet-reset n=...`, never a line that starts with `reset`, which a consumer reads as the inbox's.
  *
  * THE NUMBER. The state file (`--state`) keeps the number to ask from, written after the lines it covers are printed, so a restart misses nothing (a crash between the two prints a line once more: the same line, which a
  * poll's runner drops). With no file a stream keeps its number in memory only. A first run, with no number, reads where the store stands and prints nothing: it starts from now.
@@ -32,6 +32,8 @@ import { type CliIo, doorBase, doorTokenHeaders } from './cli'
 
 /** How often a stream with `--meet` reads Meet on its own: the socket is nudged for mail only, so a message in a chat is heard of within this. */
 export const MEET_NET_EVERY_MS = 60_000
+/** The longest wait between asks of a Meet that is not answering. */
+export const MEET_BACKOFF_MAX_MS = 10 * 60_000
 /** How often a stream reads on its own while its socket is up, and while it is down. */
 export const NET_EVERY_MS = 10 * 60_000
 export const DOWN_NET_EVERY_MS = 60_000
@@ -120,6 +122,8 @@ export interface MeetChanges {
     n: number
     kind: string
     room: number
+    source: string | null
+    room_kind: string
     message: number
     at: string | null
     mention: boolean
@@ -134,6 +138,8 @@ export function meetLine(i: MeetChanges['items'][number]): string {
     'meet',
     `kind=${plain(i.kind, 24)}`,
     `room=${plain(String(i.room), 20)}`,
+    `source=${i.source === null || i.source === undefined ? '-' : plain(i.source, 64)}`,
+    `room_kind=${plain(i.room_kind, 12)}`,
     `message=${plain(String(i.message), 20)}`,
     `at=${plain(i.at, 40)}`,
     `mention=${i.mention ? 1 : 0}`,
@@ -160,7 +166,17 @@ export function chatLines(
     const key = `${plain(c.state, 24)}|${c.since ?? ''}`
     now[plain(c.chat, 64)] = key
     if (seen[plain(c.chat, 64)] === key || first) continue
-    const kind = c.state === 'paused' ? 'chat-paused' : CHAT_STALE.has(c.state) ? 'chat-stale' : null
+    // Back to live after it was paused or stale is told too, so a session that was told of the one is told it is over.
+    const wasWorrying = (before: string | undefined) =>
+      before !== undefined && (before.startsWith('paused|') || CHAT_STALE.has(before.split('|')[0] ?? ''))
+    const kind =
+      c.state === 'paused'
+        ? 'chat-paused'
+        : CHAT_STALE.has(c.state)
+          ? 'chat-stale'
+          : c.state === 'live' && wasWorrying(seen[plain(c.chat, 64)])
+            ? 'chat-live'
+            : null
     if (kind === null) continue
     lines.push(
       [
@@ -170,7 +186,7 @@ export function chatLines(
         `state=${plain(c.state, 24)}`,
         'room=-',
         'message=-',
-        `at=${plain(c.since, 40)}`,
+        `at=${plain(c.since ?? '-', 40)}`,
         'mention=0',
         'thread=-',
         'n=-',
@@ -239,8 +255,11 @@ class Watcher {
   private meetNumber: number | null = null
   /** What each of the owner's chats looked like at the last read (`state|since`), so a chat going paused or silent is told when it begins and not on every read. */
   private chatSeen: Record<string, string> = {}
-  /** Meet could not be asked (not connected here, or the space predates it): said once, and not asked again by this process. */
+  /** The space has no Meet feed to ask (a 404: it predates the route): said once, and not asked again by this process. */
   private meetOff = false
+  /** Meet did not answer (a 5xx: not connected right now, or a fault): not asked again before this time, the wait growing from a minute to ten, and ended by an answer. */
+  private meetRetryAt = 0
+  private meetBackoff = 0
   private pending = true
   private up = false
   private stopped = false
@@ -353,7 +372,7 @@ class Watcher {
       this.keep(changes.number)
       if (!changes.more) break
     }
-    if (this.options.meet && !this.meetOff) await this.drainMeet()
+    if (this.options.meet && !this.meetOff && this.io.now() >= this.meetRetryAt) await this.drainMeet()
   }
 
   /** Meet's feed, read the same way: each page's lines are written before its number is kept, and the chats' states are compared once the last page is read. */
@@ -364,7 +383,7 @@ class Watcher {
       if (changes === null) return
       if (changes.reset)
         this.print(
-          `reset meet n=${changes.number} the Meet store was restored to an earlier point; changes since may have been missed`,
+          `meet-reset n=${changes.number} the Meet store was restored to an earlier point; changes since may have been missed`,
         )
       for (const item of changes.items) this.print(meetLine(item))
       if (changes.more) {
@@ -394,14 +413,23 @@ class Watcher {
     }
     const body = await res.text()
     if (res.status === 401 || res.status === 403) throw new Fatal(`the inbox refused the token (${res.status})`)
-    if (res.status === 404 || res.status === 503) {
+    if (res.status === 404) {
       this.meetOff = true
+      this.io.err('watch: this space has no Meet feed to watch (404: it predates it), so only the inbox is watched')
+      return null
+    }
+    if (res.status >= 500) {
+      // Not connected right now, or a fault: the inbox is watched as ever, and Meet is asked again after a wait that grows, so a restart of Meet never switches its watch off for good.
+      this.meetBackoff = Math.min(Math.max(this.meetBackoff * 2, MEET_NET_EVERY_MS), MEET_BACKOFF_MAX_MS)
+      this.meetRetryAt = this.io.now() + this.meetBackoff
       this.io.err(
-        `watch: Meet is not there to watch (${res.status}: it is not connected to this space, or the space predates it), so only the inbox is watched`,
+        `watch: Meet did not answer (${res.status}), so only the inbox is watched for now; asking again in ${Math.round(this.meetBackoff / 1000)}s`,
       )
       return null
     }
     if (!res.ok) throw new Error(`GET ${path} -> ${res.status}`)
+    this.meetBackoff = 0
+    this.meetRetryAt = 0
     return meetChangesOf(body)
   }
 

@@ -812,6 +812,8 @@ function meetFeed() {
       at: Date.parse('2026-12-05T10:00:00.000Z'),
       mention: false,
       thread: null,
+      source: 'harbor-chat',
+      roomKind: 'channel',
       ...over,
     })
   }
@@ -826,17 +828,59 @@ function meetFeed() {
 describe('a Meet line', () => {
   test('says the kind, the room, the message, the time, whether it mentions the owner and the thread, as key=value words; and never a word of what was said', () => {
     const at = '2026-12-05T10:00:00.000Z'
-    expect(meetLine({ n: 7, kind: 'message', room: 3, message: 41, at, mention: false, thread: null })).toBe(
-      `meet kind=message room=3 message=41 at=${at} mention=0 thread=- n=7`,
-    )
-    expect(meetLine({ n: 8, kind: 'mention', room: 3, message: 42, at, mention: true, thread: 40 })).toBe(
-      `meet kind=mention room=3 message=42 at=${at} mention=1 thread=40 n=8`,
-    )
-    expect(meetLine({ n: 9, kind: 'reply', room: 4, message: 43, at, mention: false, thread: 40 })).toBe(
-      `meet kind=reply room=4 message=43 at=${at} mention=0 thread=40 n=9`,
-    )
-    expect(meetLine({ n: 10, kind: 'send-failed', room: 3, message: 44, at, mention: false, thread: null })).toBe(
-      `meet kind=send-failed room=3 message=44 at=${at} mention=0 thread=- n=10`,
+    expect(
+      meetLine({
+        n: 7,
+        kind: 'message',
+        room: 3,
+        source: 'harbor-chat',
+        room_kind: 'channel',
+        message: 41,
+        at,
+        mention: false,
+        thread: null,
+      }),
+    ).toBe(`meet kind=message room=3 source=harbor-chat room_kind=channel message=41 at=${at} mention=0 thread=- n=7`)
+    expect(
+      meetLine({
+        n: 8,
+        kind: 'mention',
+        room: 3,
+        source: null,
+        room_kind: 'direct',
+        message: 42,
+        at,
+        mention: true,
+        thread: 40,
+      }),
+    ).toBe(`meet kind=mention room=3 source=- room_kind=direct message=42 at=${at} mention=1 thread=40 n=8`)
+    expect(
+      meetLine({
+        n: 9,
+        kind: 'reply',
+        room: 4,
+        source: 'harbor-chat',
+        room_kind: 'group',
+        message: 43,
+        at,
+        mention: false,
+        thread: 40,
+      }),
+    ).toBe(`meet kind=reply room=4 source=harbor-chat room_kind=group message=43 at=${at} mention=0 thread=40 n=9`)
+    expect(
+      meetLine({
+        n: 10,
+        kind: 'send-failed',
+        room: 3,
+        source: 'harbor-chat',
+        room_kind: 'channel',
+        message: 44,
+        at,
+        mention: false,
+        thread: null,
+      }),
+    ).toBe(
+      `meet kind=send-failed room=3 source=harbor-chat room_kind=channel message=44 at=${at} mention=0 thread=- n=10`,
     )
   })
 
@@ -845,13 +889,16 @@ describe('a Meet line', () => {
       n: 1,
       kind: 'message',
       room: 3,
+      source: 'harbor-chat\nreset n=1',
+      room_kind: 'channel',
       message: 5,
       at: 'x\nmeet kind=send-failed room=9',
       mention: false,
       thread: null,
     })
     expect(line.split('\n')).toHaveLength(1)
-    expect(line.length).toBeLessThan(200)
+    expect(line.length).toBeLessThan(260)
+    expect(line).not.toContain('\n')
     expect(parseLine(line).kind).toBe('message')
   })
 })
@@ -865,7 +912,10 @@ describe('a chat going paused or silent', () => {
     expect(first.lines).toEqual([])
     expect(chatLines([card('paused')], first.seen, false).lines).toEqual([])
     const live = chatLines([card('live', null)], first.seen, false)
-    expect(live.lines).toEqual([])
+    // A chat that was paused when first seen and is live now: its return is told (a session that was told of the one is told the other).
+    expect(live.lines).toEqual([
+      'meet kind=chat-live chat=harbor-chat state=live room=- message=- at=- mention=0 thread=- n=-',
+    ])
     const paused = chatLines([card('paused')], live.seen, false)
     expect(paused.lines).toEqual([
       `meet kind=chat-paused chat=harbor-chat state=paused room=- message=- at=2026-12-05T09:00:00.000Z mention=0 thread=- n=-`,
@@ -942,10 +992,12 @@ describe('the watch with --meet', () => {
     expect(r.out[1]).toStartWith('meet kind=message')
   })
 
-  test('a chat that goes paused is told once with the time it began, and says nothing when it is back', async () => {
+  test('a chat that goes paused is told once with the time it began, and its return to live is told once, and a chat that stays live is never told', async () => {
     const { r, feed } = world()
     feed.state('harbor-chat', 'live')
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toEqual([])
     feed.state('harbor-chat', 'paused', Date.parse('2026-12-05T09:30:00.000Z'))
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
     expect(r.out).toEqual([
@@ -954,7 +1006,12 @@ describe('the watch with --meet', () => {
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
     feed.state('harbor-chat', 'live')
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
-    expect(r.out).toHaveLength(1)
+    expect(r.out).toHaveLength(2)
+    expect(r.out[1]).toBe(
+      'meet kind=chat-live chat=harbor-chat state=live room=- message=- at=- mention=0 thread=- n=-',
+    )
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toHaveLength(2)
     expect(JSON.parse(r.files['/s.json'] ?? '{}').chats).toEqual({ 'harbor-chat': 'live|' })
   })
 
@@ -964,22 +1021,57 @@ describe('the watch with --meet', () => {
     feed.behaviour.reply = 'reset'
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
     expect(r.out).toEqual([
-      'reset meet n=100 the Meet store was restored to an earlier point; changes since may have been missed',
+      'meet-reset n=100 the Meet store was restored to an earlier point; changes since may have been missed',
     ])
   })
 
-  test('a space that has no Meet to ask (chat not connected, or one that predates the route) is said once on stderr, and the inbox is watched as ever', async () => {
+  test('a space with no Meet feed (404) is said once and not asked again by a stream, and the inbox is watched as ever', async () => {
     const { h, feed, r } = world()
     feed.behaviour.reply = 'refuse'
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
     await arrive(h, 61)
     expect(await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)).toBe(0)
     expect(r.out.filter((l) => l.startsWith('changed conversation='))).toHaveLength(1)
-    expect(r.err.filter((l) => l.includes('Meet'))).toHaveLength(2)
-    const old = harness({}, { ai: null })
-    const o = rig(old)
-    expect(await runWatch(['--once', '--state', '/o.json', '--meet'], o.io)).toBe(0)
-    expect(o.err.join(' ')).toContain('Meet')
+    expect(r.err.filter((l) => l.includes('no Meet feed'))).toHaveLength(2)
+    const stream = world()
+    stream.feed.behaviour.reply = 'refuse'
+    const done = runWatch(['--state', '/t.json', '--meet'], stream.r.io)
+    await stream.r.advance(1000)
+    stream.r.sockets[0]?.open()
+    await stream.r.advance(10 * MEET_NET_EVERY_MS)
+    expect(meetRequests(stream.r)).toHaveLength(1)
+    expect(stream.r.err.filter((l) => l.includes('no Meet feed'))).toHaveLength(1)
+    stream.r.stop.abort()
+    await stream.r.advance(1000)
+    expect(await done).toBe(0)
+  })
+
+  test('a Meet that does not answer (5xx: chat not connected, or a fault) is said, asked again after a growing wait, and heard from once it is back; the inbox is watched throughout', async () => {
+    const feed = meetFeed()
+    let up = false
+    const h = harness({ meet: () => (up ? feed.face : null) }, { ai: null })
+    const r = rig(h)
+    const done = runWatch(['--state', '/s.json', '--meet'], r.io)
+    await r.advance(1000)
+    r.sockets[0]?.open()
+    await r.advance(1000)
+    expect(r.err.filter((l) => l.includes('did not answer'))).toHaveLength(1)
+    expect(r.err.join(' ')).not.toContain('no Meet feed')
+    // Not asked on every pass while it is down: the wait grows (a minute, then two).
+    await r.advance(MEET_NET_EVERY_MS * 3)
+    const whileDown = meetRequests(r).length
+    expect(whileDown).toBeGreaterThanOrEqual(2)
+    expect(whileDown).toBeLessThanOrEqual(3)
+    up = true
+    // The wait has grown (a minute, two, four), so it may be some minutes before Meet is asked again; it is.
+    await r.advance(MEET_NET_EVERY_MS * 6)
+    expect(feed.asked.length).toBeGreaterThan(0)
+    feed.say('message', { messageId: 90 })
+    await r.advance(MEET_NET_EVERY_MS * 2)
+    expect(r.out.filter((l) => l.startsWith('meet '))).toHaveLength(1)
+    r.stop.abort()
+    await r.advance(1000)
+    expect(await done).toBe(0)
   })
 
   test('a stream reads Meet on its own every minute, since the socket nudges for mail alone, and the inbox every ten', async () => {

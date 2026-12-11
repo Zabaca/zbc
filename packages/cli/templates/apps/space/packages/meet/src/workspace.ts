@@ -480,6 +480,9 @@ export interface WatchItemRaw {
   at: number
   mention: boolean
   thread: number | null
+  /** The connected chat the room is in, or null for Meet's own. */
+  source: string | null
+  roomKind: 'channel' | 'group' | 'direct'
 }
 
 /** The most items one answer of Claude's watch holds. */
@@ -1686,11 +1689,13 @@ export class WorkspaceCore {
       return null
     }
     if (!m || typeof m.id !== 'number') return null
+    // Where it is, for the line: the chat's id (an id of the install's own, no name) and the kind of room, never the room's title.
+    const where = { source: conv.kind === 'connected' ? (conv.source ?? null) : null, roomKind: conv.kind === 'connected' ? (conv.room_kind ?? 'channel') : conv.kind === 'dm' ? ('direct' as const) : ('channel' as const) }
     if (r.person_id !== null) {
       // The owner's own line, told to the owner alone: only a send that did not go (and that they did not themselves say did not) or may not have gone.
       if (m.send !== 'failed' && m.send !== 'check') return null
       if (m.send === 'failed' && this.sql.all<{ outcome: string | null }>('SELECT outcome FROM chat_sends WHERE message_id = ?', m.id)[0]?.outcome === 'did-not') return null
-      return { n: r.seq, kind: m.send === 'failed' ? 'send-failed' : 'send-check', conv: r.conv_id, message: m.id, at: r.at, mention: false, thread: null }
+      return { n: r.seq, kind: m.send === 'failed' ? 'send-failed' : 'send-check', conv: r.conv_id, message: m.id, at: r.at, mention: false, thread: null, ...where }
     }
     if (m.person === owner.id || m.deleted === true || m.send !== undefined) return null
     const mention = mentioned.test(m.text)
@@ -1700,7 +1705,7 @@ export class WorkspaceCore {
       thread = m.replyTo
       replied = this.sql.all<{ n: number }>('SELECT 1 AS n FROM messages WHERE conv_id = ? AND person_id = ? AND id < ? AND (id = ? OR reply_to = ?) LIMIT 1', r.conv_id, owner.id, m.id, thread, thread).length > 0
     }
-    return { n: r.seq, kind: mention ? 'mention' : replied ? 'reply' : 'message', conv: r.conv_id, message: m.id, at: m.at, mention, thread }
+    return { n: r.seq, kind: mention ? 'mention' : replied ? 'reply' : 'message', conv: r.conv_id, message: m.id, at: m.at, mention, thread, ...where }
   }
 
   // --- Unread ------------------------------------------------------------------

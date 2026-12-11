@@ -117,7 +117,7 @@ export function sentOut(m: MeetMessage, zone: string) {
 }
 
 /**
- * What the watch is told of Meet and the connected chats (the space's ADR 0027, decision 8 of the inbox's ADR 0001's addendum): ids, kinds, times (UTC) and flags, never a word of a message. `scripts/watch.ts` makes the lines from it.
+ * What the watch is told of Meet and the connected chats (the inbox's ADR 0001 decision 52; the space's ADR 0027, section 8): ids, kinds, times (UTC) and flags, never a word of a message. `scripts/watch.ts` makes the lines from it.
  * The number is Meet's own feed's, kept apart from the inbox's.
  */
 export function changesOut(c: MeetClaudeChanges) {
@@ -130,6 +130,8 @@ export function changesOut(c: MeetClaudeChanges) {
       n: i.n,
       kind: i.kind,
       room: i.conversationId,
+      source: i.source,
+      room_kind: i.roomKind,
       message: i.messageId,
       at: utc(i.at),
       mention: i.mention,
