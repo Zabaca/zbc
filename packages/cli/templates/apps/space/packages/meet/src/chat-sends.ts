@@ -13,7 +13,7 @@ import { CHAT_SEND_MAX } from './chat-wire'
 import type { Sql } from './room'
 import type { Change, WMessage } from './workspace-model'
 
-/** The most a send may carry, in characters: the wire's limit, which is the service's smaller than Meet's own. */
+/** The most a send may carry, in characters: the wire's limit (4,000), which is larger than Meet's own message limit (2,000): the service takes more than the space's own chat does. */
 export const SEND_MAX = CHAT_SEND_MAX
 
 /** A send the bridge has not been offered within this long of the press goes back to the person as "did not send": nothing was sent, since nothing was ever offered. */
@@ -102,7 +102,8 @@ export function sentAs(sql: Sql, hooks: SendsHooks, s: SendRow, copy: { extId: s
   const existing = sql.all<{ id: number }>('SELECT id FROM messages WHERE conv_id = ? AND ext_id = ?', s.conv_id, copy.extId)[0]
   const line = lineOf(sql, s.message_id)
   if (existing && existing.id !== s.message_id) {
-    if (line) removeLine(sql, hooks, s, now)
+    // Only the PENDING line goes: a line the send points to that already is a service message (the person said it went and it merged into a lookalike) is someone's real message and stays.
+    if (line && line.ext_id === null) removeLine(sql, hooks, s, now)
     sql.run('UPDATE chat_sends SET message_id = ?, outcome = ?, settled_at = ? WHERE id = ?', existing.id, outcome, now, s.id)
     return
   }

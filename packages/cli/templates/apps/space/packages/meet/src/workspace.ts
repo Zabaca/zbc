@@ -888,7 +888,8 @@ export class WorkspaceCore {
       ...(typeof huddle === 'string' ? { huddle } : {}),
       ...(outside && row.author_kind ? { from: { kind: row.author_kind, external: row.author_external === 1 } } : {}),
       ...(row.deleted_at ? { deleted: true as const } : {}),
-      ...(row.ext_id ? { readOnly: true as const } : {}),
+      // The service's own, and a send the person said went with no copy back yet: nothing is done to either here.
+      ...(row.ext_id || (row.send_key && !row.send_state) ? { readOnly: true as const } : {}),
       ...(row.send_state ? { send: row.send_state, ...(row.send_state === 'failed' ? { sendNote: this.sql.all<{ reason: string | null }>('SELECT reason FROM chat_sends WHERE message_id = ?', row.id)[0]?.reason ?? '' } : {}) } : {}),
       ...(row.reply_to ? { replyTo: row.reply_to } : {}),
       ...(row.also_in_room === 1 ? { alsoInRoom: true as const } : {}),

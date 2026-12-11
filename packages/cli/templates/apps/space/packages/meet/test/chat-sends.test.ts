@@ -369,6 +369,8 @@ describe('time and the send that nobody answered', () => {
     const line = (await linesFor(OWNER)).find((m) => m.text === 'went quietly') as MeetMessage
     const settled = ok(await s.meet.settleChatSend(await s.as(OWNER), { messageId: line.id, went: true }))
     expect(settled.message?.send).toBeUndefined()
+    // Settled "it went" with no copy back yet: the service's message in all but its id, so nothing is offered to edit or delete it.
+    expect(settled.message).toMatchObject({ readOnly: true, may: { edit: false, delete: false } })
     expect(sendRows()[0]).toMatchObject({ outcome: 'went' })
     expect(s.work().body.owed).toEqual([])
     s.push([s.room('C1')], [s.msg('C1', { id: 'svc-q', text: 'went quietly', author: { id: 'A1', name: 'Tessa', kind: 'person' }, key: owed.key })])
@@ -387,6 +389,23 @@ describe('time and the send that nobody answered', () => {
     expect(settled.message).toBeNull()
     expect((await linesFor(OWNER)).filter((m) => m.text === 'restarted between')).toHaveLength(1)
     expect(sendRows()[0]).toMatchObject({ outcome: 'went' })
+  })
+
+  test('a lookalike message the person typed in the service is never removed: "it went" may merge into it, and a late "ok" for the real copy leaves it standing', async () => {
+    // The person types "ok" in the service (Y), then within a minute presses Send "ok" here; the real copy (X) comes back with no key.
+    s.push([s.room('C1')], [s.msg('C1', { id: 'svc-Y', text: 'ok', at: new Date(s.h.clock.now - 30_000).toISOString(), author: { id: 'A1', name: 'Tessa', kind: 'person' } })])
+    ok(await say(OWNER, 'ok'))
+    const [owed] = s.work().body.owed
+    s.push([s.room('C1')], [s.msg('C1', { id: 'svc-X', text: 'ok', at: new Date(s.h.clock.now).toISOString(), author: { id: 'A1', name: 'Tessa', kind: 'person' } })])
+    s.h.clock.now += SEND_CHECK_AFTER_MS + MIN
+    const line = (await linesFor(OWNER)).find((m) => m.send === 'check') as MeetMessage
+    ok(await s.meet.settleChatSend(await s.as(OWNER), { messageId: line.id, went: true }))
+    // Merged into the lookalike (the earlier of the two): the pending line is gone, both service messages stand.
+    expect(rows(`SELECT ext_id FROM messages WHERE text = 'ok' ORDER BY ext_id`)).toEqual([{ ext_id: 'svc-X' }, { ext_id: 'svc-Y' }])
+    // The bridge's late, certain "it went" for the real copy: it must not remove the lookalike (a real message of the service's).
+    expect(s.outcome({ id: owed.id, key: owed.key, ok: true, messageId: 'svc-X', at: new Date(s.h.clock.now).toISOString() }).body).toEqual({ settled: 1, unknown: 0 })
+    expect(rows(`SELECT ext_id FROM messages WHERE text = 'ok' ORDER BY ext_id`)).toEqual([{ ext_id: 'svc-X' }, { ext_id: 'svc-Y' }])
+    expect(sendRows()[0]).toMatchObject({ outcome: 'sent' })
   })
 
   test('"it did not": the line is a send that did not go, to try again or discard; it is not offered', async () => {

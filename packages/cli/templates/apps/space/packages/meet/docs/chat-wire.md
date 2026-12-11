@@ -55,4 +55,4 @@ Answers `{ stored, repeated, skipped }`. A message the space already holds (by r
 
 - **Edits, deletes and files from the space.** The space sends words only (at most 4,000 characters, one level of thread). It does not edit, delete or send files at the service.
 - **Files.** A message that carries a file carries its label; the bytes are not copied.
-- **A time limit on the bridge's side.** The space does not require the bridge to refuse a send for being old: it offers a send within five minutes of the press or fails it itself ("It was not taken up in time"), and a send offered and not answered for ten minutes is shown as "check <service>". The bridge may still refuse a send it begins too late (`TOO_LATE`), which reads as did not send.
+- **A time limit on the bridge's side.** The bridge MUST refuse a send that was offered more than four minutes ago, answering `ok: false` with `TOO_LATE` (which reads as did not send), so a send is never made long after the person pressed it. The space offers a send within five minutes of the press or fails it itself ("It was not taken up in time"), and a send offered and not answered for ten minutes is shown as "check <service>".
