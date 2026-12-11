@@ -283,7 +283,7 @@ export const initCommand = defineCommand({
     console.log('✓ init done')
     if (args.subtree) {
       console.log(
-        `  engine + modules vendored at ${prefix}/ — commit the scaffold, then never mix ${prefix}/ and other paths in one commit (a change to the copy is one commit with one reason)`,
+        `  engine + modules vendored at ${prefix}/: commit the scaffold, then never mix ${prefix}/ and other paths in one commit (a change to the copy is one commit with one reason)`,
       )
     }
     console.log('')
