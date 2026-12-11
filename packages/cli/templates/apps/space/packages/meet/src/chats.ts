@@ -103,6 +103,13 @@ interface StateRow {
 /** What the rooms of a chat were last brought in step with: the person it listens as and the people it names. */
 const peopleKey = (chat: ConnectedChat): string => `${chat.person}|${[...chat.people].sort().join(',')}`
 
+/**
+ * The company list now names another person for a chat than the one its rooms were copied for. The held service account is that first person's, and its direct messages and group chats are theirs alone: none is handed to
+ * the new person, and nothing more is taken in, until the chat is started afresh (its held account and rooms cleared by hand: there is no reset button yet) or the list is put back.
+ */
+const personChanged = (chat: ConnectedChat, st: StateRow | null): boolean => st !== null && st.people_key !== null && st.people_key.split('|')[0] !== chat.person
+const PERSON_CHANGED = 'The person this chat listens as was changed in the company list. Its rooms still belong to the person they were copied for and are not handed over, and nothing more is taken in, until the chat is started afresh or the list is put back.'
+
 const NOT_ON_LIST = 'The person this chat listens as is not on the company list, so nothing was stored.'
 
 /** The words a bridge's answer carries for a refusal; the status says what kind. */
@@ -218,6 +225,24 @@ export class ChatsCore {
     }
   }
 
+  /** A room that is no longer a channel: Private, and only the person the chat listens as on it. Each person taken out is told, and the team's pages are told the channel is no longer open. */
+  private makePrivateAndAlone(conv: ChatConvRow, listening: string, now: number): void {
+    const others = this.sql.all<{ person_id: string }>('SELECT person_id FROM chat_members WHERE conv_id = ? AND person_id != ?', conv.id, listening).map((r) => r.person_id)
+    const wasOpen = conv.privacy === 'open'
+    if (wasOpen) {
+      this.sql.run(`UPDATE conversations SET privacy = 'private' WHERE id = ?`, conv.id)
+      this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, 'bridge', ?, ?)`, now, conv.source, conv.id, 'private', 'became a direct message or a group chat')
+    }
+    for (const id of others) {
+      this.sql.run('DELETE FROM chat_members WHERE conv_id = ? AND person_id = ?', conv.id, id)
+      this.desk.change('structure', now, { conv: conv.id, subject: id, data: { conv: conv.id, why: 'removed' satisfies StructureWhy, person: id } })
+    }
+    if (wasOpen) {
+      const teammates = this.sql.all<{ id: string }>(`SELECT id FROM people WHERE kind = 'teammate' AND status = 'active'`).map((r) => r.id)
+      this.desk.change('structure', now, { conv: conv.id, to: teammates, data: { conv: conv.id, why: 'privacy' satisfies StructureWhy } })
+    }
+  }
+
   /** The room as a conversation: made the first time, brought up to date after. Its Private or Open is never touched here; a room arrives Private. */
   private upsertRoom(chat: ConnectedChat, room: ChatRoom, people: { listening: string; named: string[] }, now: number): ChatConvRow {
     const name = room.name !== '' ? room.name : room.kind === 'direct' ? 'Direct message' : room.id
@@ -229,8 +254,12 @@ export class ChatsCore {
         this.sql.run('UPDATE conversations SET name = ?, link = ?, left_at = ?, room_kind = ?, service_private = ? WHERE id = ?', name, room.link ?? null, left, room.kind, room.private === undefined ? null : room.private ? 1 : 0, held.id)
         if (changed) this.desk.change('structure', now, { conv: held.id, data: { conv: held.id, why: 'renamed' satisfies StructureWhy } })
       }
-      // A room that changed kind (a channel that became a direct message) takes the people its new kind has.
-      if (held.room_kind !== room.kind) this.followDeclaration(held.id, room.kind, people, now, true)
+      if (held.room_kind !== room.kind) {
+        // A channel that became a direct message or a group chat is never open and has nobody but the person the chat listens as, whoever added the others: what was shared as a channel is not shared on.
+        if (room.kind !== 'channel') this.makePrivateAndAlone(held, people.listening, now)
+        // A room that changed kind takes the people its new kind has.
+        this.followDeclaration(held.id, room.kind, people, now, true)
+      }
       return this.convOf(chat.id, room.id) as ChatConvRow
     }
     const row = this.sql.all<{ id: number }>(
@@ -262,6 +291,7 @@ export class ChatsCore {
     try {
       const declared = this.declared(chat)
       this.syncPeople(now)
+      if (call !== 'status' && personChanged(declared, this.stateRow(declared.id))) throw new RoomError(409, PERSON_CHANGED)
       switch (call) {
         case 'push': {
           const p = parsePush(body)
@@ -444,16 +474,35 @@ export class ChatsCore {
    * out. Run on each start of the Workspace object (the first after an apply) and each sweep, and before each call at a chat's door.
    */
   syncPeople(now: number): void {
+    this.syncLive(now)
     for (const chat of this.install().connectedChats()) {
       const key = peopleKey(chat)
       const st = this.stateRow(chat.id)
-      if (st === null || st.people_key === key) continue
+      if (st === null || st.people_key === key || personChanged(chat, st)) continue
       const rooms = this.sql.all<{ id: number; room_kind: string | null }>('SELECT id, room_kind FROM conversations WHERE source = ?', chat.id)
       // A chat with no rooms has nobody to move and nobody to make: the rooms its first push makes are in step from the start.
       const people = rooms.length === 0 ? null : this.declaredPeople(chat, now)
       if (!people && rooms.length > 0) continue
       if (people) for (const c of rooms) this.followDeclaration(c.id, c.room_kind, people, now, true)
       this.sql.run('UPDATE chat_state SET people_key = ? WHERE chat_id = ?', key, chat.id)
+    }
+  }
+
+  /**
+   * A chat that is no longer declared, or whose switch is off, keeps its rooms in the store but they are archived: no list, no Browse, no join and no search finds them, and the page is told they are gone. A chat that is declared
+   * and on again has its rooms back as they were. (Nothing is deleted: the history is the company's.)
+   */
+  private syncLive(now: number): void {
+    const sources = this.sql.all<{ source: string }>(`SELECT DISTINCT source FROM conversations WHERE kind = 'connected' AND source IS NOT NULL`).map((r) => r.source)
+    for (const source of sources) {
+      const live = this.install().connectedChat(source) !== null
+      const rooms = this.sql.all<{ id: number; privacy: string | null }>(`SELECT id, privacy FROM conversations WHERE kind = 'connected' AND source = ? AND archived_at ${live ? 'IS NOT NULL' : 'IS NULL'}`, source)
+      for (const r of rooms) {
+        this.sql.run('UPDATE conversations SET archived_at = ? WHERE id = ?', live ? null : now, r.id)
+        const to = this.sql.all<{ person_id: string }>('SELECT person_id FROM chat_members WHERE conv_id = ?', r.id).map((m) => m.person_id)
+        const teammates = r.privacy === 'open' ? this.sql.all<{ id: string }>(`SELECT id FROM people WHERE kind = 'teammate' AND status = 'active'`).map((m) => m.id) : []
+        this.desk.change('structure', now, { conv: r.id, to: [...new Set([...to, ...teammates])], data: { conv: r.id, why: (live ? 'created' : 'archived') satisfies StructureWhy } })
+      }
     }
   }
 
@@ -479,6 +528,9 @@ export class ChatsCore {
     if (st?.paused_at != null) {
       state = 'paused'
       since = st.paused_at
+    } else if (personChanged(chat, st)) {
+      state = 'signed-out'
+      reason = PERSON_CHANGED
     } else if (st === null || st.checked_in_at === null) state = 'waiting'
     else if (now - st.checked_in_at > CHAT_SILENT_AFTER_MS) {
       state = 'silent'

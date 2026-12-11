@@ -81,7 +81,7 @@ export async function threadOf(ask: Asking, conversationId: number, messageId: n
 }
 
 /** `?q=<words>[&conversation=<n>][&before=<n>]`: a search of Meet. Whether the words are enough is meet's to say, in its words. */
-export function parseSearchQuery(params: URLSearchParams): Parsed<{ words: string; conversationId?: number; before?: number }> {
+export function parseSearchQuery(params: URLSearchParams): Parsed<{ words: string; conversationId?: number; chatId?: string; before?: number }> {
   const words = params.get('q') ?? ''
   if (words.length > 200) return { ok: false, message: 'Search for fewer words.' }
   const conversation = params.get('conversation')
@@ -89,11 +89,13 @@ export function parseSearchQuery(params: URLSearchParams): Parsed<{ words: strin
   const conversationId = conversation === null ? undefined : Number(conversation)
   const beforeId = before === null ? undefined : Number(before)
   if ((conversationId !== undefined && !isCount(conversationId)) || (beforeId !== undefined && !isCount(beforeId))) return { ok: false, message: 'A search names a conversation and a message by number.' }
-  return { ok: true, value: { words, ...(conversationId === undefined ? {} : { conversationId }), ...(beforeId === undefined ? {} : { before: beforeId }) } }
+  const chat = params.get('chat')
+  if (chat !== null && !/^[A-Za-z0-9._-]{1,64}$/.test(chat)) return { ok: false, message: 'A search names a chat by its id.' }
+  return { ok: true, value: { words, ...(conversationId === undefined ? {} : { conversationId }), ...(chat === null ? {} : { chatId: chat }), ...(beforeId === undefined ? {} : { before: beforeId }) } }
 }
 
 /** A search of Meet over the conversations the person is in. */
-export async function searchOf(ask: Asking, query: { words: string; conversationId?: number; before?: number }): Promise<ViewAnswer<MeetSearch>> {
+export async function searchOf(ask: Asking, query: { words: string; conversationId?: number; chatId?: string; before?: number }): Promise<ViewAnswer<MeetSearch>> {
   const { meet } = ask.apps
   return answerOf(await (meet ? reach(MEET, () => meet.search(ask.signedIn, query), isMeetSearch, ms(ask)) : notConnected(MEET)))
 }

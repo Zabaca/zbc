@@ -111,3 +111,14 @@ describe('the switch between Private and Open', () => {
     expect(no).toMatchObject({ result: 'refused', reason: 'not-admitted' })
   })
 })
+
+describe('the chat’s own list searches that chat', () => {
+  test('the search names the chat, and a name that is not an id is refused', async () => {
+    const s = await asOwner()
+    const hits = async (q: string) => (await s.get<{ result: string; value: { hits: { id: number }[] } }>(`/api/meet/search?q=${q}`)).body.value.hits.length
+    expect(await hits('berth&chat=harbor-chat')).toBe(1)
+    expect(await hits('berth&chat=other-chat')).toBe(0)
+    expect((await s.get('/api/meet/search?q=berth&chat=a%20b%2F')).status).toBe(400)
+    expect(s.meet.searched.at(-1)).toMatchObject({ words: 'berth', chatId: 'other-chat' })
+  })
+})

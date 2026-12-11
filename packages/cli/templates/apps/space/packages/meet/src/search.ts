@@ -9,7 +9,7 @@
 
 import type { Sql } from './room'
 
-/** The index and its triggers, run on every boot (each is IF NOT EXISTS). The trigger bodies are one statement each, as Cloudflare's SQLite takes them. */
+/** The index and its triggers, run on every boot (each is IF NOT EXISTS). Each trigger body is a short list of plain statements (the update one is two: the old words out, the new in), which Cloudflare's SQLite takes. */
 export const SEARCH_TABLES: string[] = [
   `CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(body, content = '', contentless_delete = 1, detail = none, tokenize = 'trigram')`,
   `CREATE TRIGGER IF NOT EXISTS message_search_insert AFTER INSERT ON messages WHEN new.deleted_at IS NULL AND new.text != ''

@@ -630,7 +630,8 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<ScreenProps['results']>(null)
   // Chat is a source of the search too: meet's own, asked in the same box (ChatSearch.tsx). The Inbox's list holds no chat, so the conversations hits are named from are read from Meet's list when a chat search is first made.
-  const chatFound = useChatSearch(query)
+  // In an outside chat's own list the search is of that chat alone.
+  const chatFound = useChatSearch(query, meetView.startsWith('in:') ? { chatId: meetView.slice(3) } : {})
   const [chatRows, setChatRows] = useState<ListedRow[] | null>(null)
   const wantsNames = chatFound.state !== null
   useEffect(() => {

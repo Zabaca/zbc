@@ -202,6 +202,8 @@ export interface MeetSearch {
 export interface MeetSearchQuery {
   words: string
   conversationId?: number
+  /** Only the rooms of one outside chat (its id in the company's list): the chat's own list searches this. */
+  chatId?: string
   before?: number
 }
 

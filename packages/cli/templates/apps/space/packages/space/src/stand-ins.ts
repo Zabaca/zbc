@@ -1501,6 +1501,7 @@ export function standInMeet(
       const hits: MeetMessage[] = []
       for (const [conversationId, list] of history) {
         if (!known(conversationId) || (query.conversationId !== undefined && query.conversationId !== conversationId)) continue
+        if (query.chatId !== undefined && connected.find((c) => c.conversationId === conversationId)?.chat.id !== query.chatId) continue
         for (const m of list) if (m.deleted !== true && words.every((w) => m.text.toLowerCase().includes(w.toLowerCase())) && (query.before === undefined || m.id < query.before)) hits.push(asMessage(conversationId, m))
       }
       hits.sort((a, b) => b.id - a.id)

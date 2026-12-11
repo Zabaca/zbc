@@ -32,8 +32,8 @@ const SIGNED_OUT = 'Your sign-in may have ended. Reload the page to sign in agai
  * A search of chat as the person types: asked a moment after the typing stops (and not for fewer than three letters), the hits kept while the next words are searched for, and "Load more" asking for the page
  * before the oldest hit held. `conversationId` limits it to one conversation. Null when there is nothing to search for.
  */
-export function useChatSearch(query: string, opts: { conversationId?: number; enabled?: boolean } = {}): { state: ChatSearchState | null; more(): void } {
-  const { conversationId, enabled = true } = opts
+export function useChatSearch(query: string, opts: { conversationId?: number; chatId?: string; enabled?: boolean } = {}): { state: ChatSearchState | null; more(): void } {
+  const { conversationId, chatId, enabled = true } = opts
   const [state, setState] = useState<ChatSearchState | null>(null)
   const held = useRef<ChatSearchState | null>(null)
   held.current = state
@@ -48,7 +48,7 @@ export function useChatSearch(query: string, opts: { conversationId?: number; en
     const ctl = new AbortController()
     setState((s) => ({ ...(s ?? EMPTY(q)), query: q, searching: true, say: null }))
     const timer = setTimeout(() => {
-      void getView<MeetSearch>('meet/search', { q, ...(conversationId !== undefined && { conversation: String(conversationId) }) }, ctl.signal).then((got) => {
+      void getView<MeetSearch>('meet/search', { q, ...(conversationId !== undefined && { conversation: String(conversationId) }), ...(chatId !== undefined && { chat: chatId }) }, ctl.signal).then((got) => {
         if (ctl.signal.aborted) return
         if (got.kind === 'value') setState({ query: q, hits: got.value.hits, more: got.value.more, indexing: got.value.indexing, searching: false, loadingMore: false, say: null })
         else setState({ ...EMPTY(q), searching: false, say: got.kind === 'said' ? got.say.text : SIGNED_OUT })
@@ -58,14 +58,14 @@ export function useChatSearch(query: string, opts: { conversationId?: number; en
       clearTimeout(timer)
       ctl.abort()
     }
-  }, [q, off, conversationId])
+  }, [q, off, conversationId, chatId])
 
   const more = useCallback(() => {
     const now = held.current
     const oldest = now?.hits.at(-1)
     if (!now || !oldest || now.loadingMore || !now.more) return
     setState({ ...now, loadingMore: true })
-    void getView<MeetSearch>('meet/search', { q: now.query, before: String(oldest.id), ...(conversationId !== undefined && { conversation: String(conversationId) }) }).then((got) => {
+    void getView<MeetSearch>('meet/search', { q: now.query, before: String(oldest.id), ...(conversationId !== undefined && { conversation: String(conversationId) }), ...(chatId !== undefined && { chat: chatId }) }).then((got) => {
       setState((s) => {
         if (!s || s.query !== now.query) return s
         if (got.kind !== 'value') return { ...s, loadingMore: false, say: got.kind === 'said' ? got.say.text : SIGNED_OUT }

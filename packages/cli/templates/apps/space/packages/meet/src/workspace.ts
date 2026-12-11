@@ -200,7 +200,7 @@ export const WS_SCHEMA = [
 ]
 
 /**
- * Whole tables added after WS_SCHEMA. Append only; every one is `CREATE TABLE IF NOT EXISTS`, run on every boot. The phone's
+ * Whole tables added after WS_SCHEMA. EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only; every one is `CREATE TABLE IF NOT EXISTS`, run on every boot. The phone's
  * tables live in this object's storage too but are PhoneCore's (phone.ts, docs/adr/0004): it makes them, not this list.
  */
 export const WS_ADDED_TABLES: string[] = [
@@ -303,7 +303,7 @@ const ALL_MEMBERS = `(SELECT conv_id, person_id, added_by, added_at, last_read F
 /** A conversation the people of the install can find in Browse and join: a channel that is Open, the team's or a connected chat's (a direct message or a group chat is never Open). */
 const OPEN_CHANNEL = `((c.kind = 'channel' OR (c.kind = 'connected' AND c.room_kind = 'channel')) AND c.privacy = 'open')`
 
-/** Columns added to WS_SCHEMA's tables. Append only; a column is added on the next boot of an instance that lacks it. */
+/** Columns added to WS_SCHEMA's tables. EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only; a column is added on the next boot of an instance that lacks it. */
 export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
   // What a message from the phone carries beside its text, as JSON (a voicemail's id and length, a missed call's number). Null for every message a person wrote.
   { table: 'messages', column: 'extra', definition: 'TEXT' },
@@ -335,7 +335,7 @@ export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; defini
   { table: 'messages', column: 'pressed_by', definition: 'TEXT' },
 ]
 
-/** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). Append only. */
+/** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only. */
 export const WS_ADDED_INDEXES: string[] = [
   // A message of a connected chat is found by the service's id for it, and a room by its chat and the bridge's id for it. Unique, so a push repeated after a timeout can never store a message twice.
   `CREATE UNIQUE INDEX IF NOT EXISTS messages_ext ON messages (conv_id, ext_id) WHERE ext_id IS NOT NULL`,
@@ -899,7 +899,7 @@ export class WorkspaceCore {
    * The messages whose words hold every word asked, newest first, among the conversations this person is in (an open channel they have not joined is not theirs to read, nor is the Phone conversation), a page at a time
    * (`before` is the id of the oldest hit of the page before). The index names candidates and the same `LIKE` decides. `indexing` is true while messages from before the index was made are still being put in it.
    */
-  search(actor: Actor, words: unknown, convId: number | null, before: number | null, now: number): { hits: WMessage[]; more: boolean; indexing: boolean } {
+  search(actor: Actor, words: unknown, convId: number | null, before: number | null, now: number, chatId: string | null = null): { hits: WMessage[]; more: boolean; indexing: boolean } {
     const p = this.resolve(actor, now)
     const asked = searchWords(words)
     if (!asked.ok) throw new RoomError(400, asked.error)
@@ -908,15 +908,16 @@ export class WorkspaceCore {
       `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv_id
        WHERE m.id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?)
          AND c.archived_at IS NULL AND c.kind != 'phone'
-         AND (m.conv_id IN (SELECT conv_id FROM conv_members WHERE person_id = ?) OR m.conv_id IN (SELECT conv_id FROM chat_members WHERE person_id = ?))
-         AND (? IS NULL OR m.conv_id = ?) AND (? IS NULL OR m.id < ?)
+         AND m.conv_id IN (SELECT conv_id FROM ${ALL_MEMBERS} WHERE person_id = ?)
+         AND (? IS NULL OR m.conv_id = ?) AND (? IS NULL OR c.source = ?) AND (? IS NULL OR m.id < ?)
          AND m.deleted_at IS NULL ${asked.value.likes.map(() => `AND m.text LIKE ? ESCAPE '\\'`).join(' ')}
        ORDER BY m.id DESC LIMIT ?`,
       asked.value.match,
       p.id,
-      p.id,
       convId,
       convId,
+      chatId,
+      chatId,
       before,
       before,
       ...asked.value.likes,
@@ -1506,11 +1507,12 @@ export class WorkspaceCore {
   }
 
   /** A search for the space: the teammate's own conversations, or one of them. */
-  spaceSearch(actor: Actor, words: unknown, convId: unknown, before: unknown, now: number): SpaceSearchRaw {
+  spaceSearch(actor: Actor, words: unknown, convId: unknown, before: unknown, now: number, chatId?: unknown): SpaceSearchRaw {
     const p = this.asTeammate(actor, now)
     if (convId !== null && convId !== undefined) this.mineForSpace(p, convId)
     if ((before !== null && before !== undefined && (typeof before !== 'number' || !Number.isInteger(before) || before < 0)) || (convId !== null && convId !== undefined && typeof convId !== 'number')) throw new RoomError(400, 'bad request')
-    return { me: p.id, owner: this.isOwner(p), ...this.search(actor, words, (convId as number | null | undefined) ?? null, (before as number | null | undefined) ?? null, now) }
+    if (chatId !== null && chatId !== undefined && (typeof chatId !== 'string' || chatId.length > 64)) throw new RoomError(400, 'bad request')
+    return { me: p.id, owner: this.isOwner(p), ...this.search(actor, words, (convId as number | null | undefined) ?? null, (before as number | null | undefined) ?? null, now, (chatId as string | null | undefined) ?? null) }
   }
 
   /** One thread of a direct message or channel, as `thread` with the asker's id beside it. Not the Phone conversation. */
@@ -1919,7 +1921,15 @@ export class WorkspaceCore {
     const p = this.resolve(actor, now)
     this.requireTeammate(p)
     const c = this.mine(p, convId)
-    if (c.kind !== 'channel') throw new RoomError(400, c.kind === 'phone' ? 'The Phone conversation cannot be left.' : 'A direct message cannot be left.')
+    if (c.kind === 'connected' && c.room_kind === 'channel') {
+      // A teammate who joined an Open channel of a chat leaves it; the people the company's list puts on it (added by nobody) stay on it, as that list says.
+      const held = this.sql.all<{ added_by: string | null }>('SELECT added_by FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)[0]
+      if (!held || held.added_by === null) throw new RoomError(403, 'The company list puts you on this channel, so you stay on it.')
+      this.sql.run('DELETE FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)
+      this.structure(c.id, 'left', now, { person: p.id, subject: p.id })
+      return { ok: true }
+    }
+    if (c.kind !== 'channel') throw new RoomError(400, c.kind === 'phone' ? 'The Phone conversation cannot be left.' : c.kind === 'connected' ? 'A direct message or a group chat of another chat service cannot be left here.' : 'A direct message cannot be left.')
     this.sql.run('DELETE FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)
     this.structure(c.id, 'left', now, { person: p.id, subject: p.id })
     return { ok: true }
@@ -2336,7 +2346,12 @@ export class WorkspaceCore {
     this.sql.run('DELETE FROM guest_sessions WHERE expires_at <= ?', now)
     this.sql.run('DELETE FROM compose_keys WHERE at <= ?', now - COMPOSE_KEY_KEPT_MS)
     this.pruneMailLog(now)
-    fillIndex(this.sql)
+    // The search index is filled a batch a sweep. A fault in it never stops the sweep's other work (the unread nudges): the next sweep tries again, and a search says it is still indexing meanwhile.
+    try {
+      fillIndex(this.sql)
+    } catch (err) {
+      console.warn('meet: the search index could not be filled this sweep:', err instanceof Error ? err.message : String(err))
+    }
     return { former }
   }
 

@@ -172,6 +172,16 @@ describe('search and threads over a connected chat', () => {
     expect(ok(await s.meet.search(await s.as(BEN), { words: 'harbour' })).hits).toEqual([])
   })
 
+  test('the chat’s own list searches that chat alone: the team’s channels are not in it', async () => {
+    s.push([s.room('C1')], [s.msg('C1', { text: 'the harbour lights are green' })])
+    const tessa = await s.as(OWNER)
+    const team = ok(await s.meet.createChannel(tessa, { key: 'team-channel-key-123456', name: 'ops', privacy: 'private' })) as MeetChannelDetail
+    ok(await s.meet.post(tessa, { key: 'post-key-1234567890abcd', target: { conversationId: team.conversationId }, text: 'harbour work today' }))
+    expect(ok(await s.meet.search(tessa, { words: 'harbour' })).hits).toHaveLength(2)
+    expect(ok(await s.meet.search(tessa, { words: 'harbour', chatId: CHAT })).hits.map((h) => h.text)).toEqual(['the harbour lights are green'])
+    expect(ok(await s.meet.search(tessa, { words: 'harbour', chatId: 'no-such-chat' })).hits).toEqual([])
+  })
+
   test('a thread of the service is read whole, replies under their first message', async () => {
     s.push([s.room('C1')], [s.msg('C1', { id: 'a', text: 'first' }), s.msg('C1', { id: 'b', text: 'reply', threadOf: 'a' })])
     const tessa = await s.as(OWNER)

@@ -461,7 +461,7 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
     search: (asker, query) =>
       asAsker(d, asker, async (actor): Promise<MeetSearch> => {
         const asked = (query ?? {}) as Partial<MeetSearchQuery>
-        const raw = await d.workspace().spaceSearch(actor, asked.words, asked.conversationId ?? null, asked.before ?? null, d.now())
+        const raw = await d.workspace().spaceSearch(actor, asked.words, asked.conversationId ?? null, asked.before ?? null, d.now(), asked.chatId ?? null)
         return { hits: raw.hits.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more, indexing: raw.indexing }
       }),
 
