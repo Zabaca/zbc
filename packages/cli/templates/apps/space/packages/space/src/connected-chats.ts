@@ -7,7 +7,7 @@
 //
 // The routes are `/api/meet/chats` (GET) and `/api/meet/chat-pause` (POST, through the space's one POST guard in app.ts), both of the `connectedChats` switch (switches.ts).
 
-import { CHAT_STATES, type MeetChatPause, type MeetConnectedChat } from '@space/workspace'
+import { CHAT_STATES, CONNECTED_CHAT_ID, type MeetChatPause, type MeetConnectedChat } from '@space/workspace'
 import { MEET, MEET_PATH, type Parsed, ms, writeMs } from './calls'
 import { isBool, isCount, isList, isRecord, isText } from './guards'
 import type { Asking } from './list'
@@ -19,8 +19,6 @@ export const CHAT_NAMES = ['chats', 'chat-pause'] as const
 
 export const isChatPauseWrite = (pathname: string): boolean => (MEET_PATH.exec(pathname)?.[1] ?? '') === 'chat-pause'
 
-/** The ids of chats are slugs (the declaration's `CONNECTED_CHAT_ID`); the space refuses only what is clearly not one. */
-const CHAT_ID = /^[a-z][a-z0-9-]{0,22}[a-z0-9]$/
 
 // ── The shape read from meet's answer ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -57,7 +55,7 @@ export async function chats(ask: Asking): Promise<ViewAnswer<MeetConnectedChat[]
 
 /** `{ chat, paused }`: the chat's id and whether it is to be paused (true) or resumed (false). */
 export function parseChatPause(body: unknown): Parsed<MeetChatPause> {
-  if (!isRecord(body) || !isText(body.chat) || !CHAT_ID.test(body.chat)) return { ok: false, message: 'Name the chat to pause or resume.' }
+  if (!isRecord(body) || !isText(body.chat) || !CONNECTED_CHAT_ID.test(body.chat)) return { ok: false, message: 'Name the chat to pause or resume.' }
   if (!isBool(body.paused)) return { ok: false, message: 'Say whether the chat is paused or resumed.' }
   return { ok: true, value: { chat: body.chat, paused: body.paused } }
 }

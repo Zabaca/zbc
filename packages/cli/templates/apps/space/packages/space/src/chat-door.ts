@@ -67,7 +67,7 @@ export async function chatAnswer(
     console.warn(`chat door ${chat} refused: a person, where only the token may come`)
     return refuse(403, 'Forbidden')
   }
-  const tokenId = varOf(env, names.clientId)
+  const tokenId = varOf(env, names.clientId).trim().toLowerCase()
   if (tokenId === '' || out.identity.commonName !== tokenId) {
     console.warn(`chat door ${chat} refused: a service token that is not the door’s`)
     return refuse(403, 'Forbidden')

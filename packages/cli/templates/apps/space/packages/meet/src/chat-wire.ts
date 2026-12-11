@@ -20,7 +20,11 @@
  * a wrong shape is refused whole with the field named). A name is a label and never an identity, so a bad one is mended and cut, not refused.
  */
 
-/** The most one push may carry; a first copy is sent in many of them, oldest first. */
+/**
+ * The most one call may carry. THE BYTE CAP IS THE BOUND a body must be under, `body`: the door reads at most that many bytes (413 beyond), and the counts below are each call's maxima on top of it, not promises that a body
+ * of that many full-sized items fits (500 messages of 40,000 characters is about 20 MB). A bridge sends a first copy and a catch-up in many pushes, oldest first, each cut so its JSON is under `body`; the packages/workspace
+ * `CHAT_BODY_MAX` is the same number and a test holds the two equal.
+ */
 export const CHAT_LIMITS = {
   roomsPerPush: 200,
   messagesPerPush: 500,

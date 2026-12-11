@@ -42,6 +42,8 @@ export class WorkspaceDO extends DurableObject {
     this.core = new WorkspaceCore(sql, () => BUNDLED_INSTALL)
     this.phone = new PhoneCore(sql, () => BUNDLED_INSTALL, undefined, undefined, this.core.phoneDesk())
     this.chats = new ChatsCore(sql, () => BUNDLED_INSTALL, this.core.chatsDesk((chat) => nudgeLive(liveOf(this.env), `chat:${chat}`)))
+    // The chats' rooms are brought in step with the declaration on each start (the first after an apply) and each sweep (`invoke`).
+    this.syncChats()
     // An idle socket is kept open by the runtime answering a ping for us, without waking this object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
     // The line the move's check reads in `wrangler tail space` (the space's ADR 0016): a moved object keeps running its old Worker's code until it
@@ -75,11 +77,23 @@ export class WorkspaceDO extends DurableObject {
     this.ctx.abort('restarted on the owner’s word')
   }
 
+  /** Bring every connected chat's rooms in step with the declaration. A fault here never stops the object or a sweep: the next start or sweep tries again. */
+  private syncChats(): void {
+    try {
+      this.chats.syncPeople(Date.now())
+    } catch (err) {
+      console.warn('meet: connected chats could not be brought in step with the declaration:', err instanceof Error ? err.message : String(err))
+    } finally {
+      this.flush()
+    }
+  }
+
   /** The router's door into the core: a method by name, its refusal as data (as RoomDO.invoke). */
   async invoke(method: string, args: unknown[]): Promise<WsInvokeResult> {
     try {
       // The cron's question needs to know who has the page open. A guest's socket is on this object; a teammate's page is on the space's live object, on ANY of their tabs, which is asked here.
       // Not knowing (no live object bound, it is down or slow) is "nobody has it open": a nudge that should have been held back goes out, which is a nuisance and never a lost message.
+      if (method === 'sweep') this.syncChats()
       if (method === 'dueNudges' || method === 'sweep') return invokeWorkspace(this.core, method, [args[0], this.online(), await openPeople(liveOf(this.env))])
       return invokeWorkspace(this.core, method, args)
     } finally {

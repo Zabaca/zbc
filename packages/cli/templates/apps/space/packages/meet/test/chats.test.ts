@@ -15,7 +15,7 @@ const GUEST = 'visitor@elsewhere.example'
 let now = T0
 const MIN = 60_000
 
-const installWith = (named: string[] = [], switchOn = true) =>
+const installWith = (named: string[] = [], switchOn = true, listening = OWNER) =>
   createInstall({
     ...declaration,
     people: [
@@ -24,7 +24,7 @@ const installWith = (named: string[] = [], switchOn = true) =>
       { address: BEN, name: 'Ben', role: 'member' },
     ],
     phone: { people: { [OWNER]: { emergencyNumber: 'line' } } },
-    connectedChats: switchOn ? [{ id: CHAT, name: 'Harbor Chat', person: OWNER, ...(named.length > 0 && { people: named }), path: '/agent/chat-harbor' }] : undefined,
+    connectedChats: switchOn ? [{ id: CHAT, name: 'Harbor Chat', person: listening, ...(named.length > 0 && { people: named }), path: '/agent/chat-harbor' }] : undefined,
     switches: { ...declaration.switches, connectedChats: switchOn },
   })
 
@@ -55,6 +55,7 @@ function world(named: string[] = [], opts: { sql?: Sql; switchOn?: boolean } = {
   }
   // The declaration is read at every use, as the Workspace object's is: a test changes who a chat names by replacing it.
   Object.defineProperty(w, 'rename', { value: (to: string[]) => (install = installWith(to)) })
+  Object.defineProperty(w, 'listenAs', { value: (address: string) => (install = installWith(named, true, address)) })
   return w
 }
 const rename = (w: World, to: string[]) => (w as unknown as { rename(to: string[]): void }).rename(to)
@@ -197,7 +198,7 @@ describe('threads, edits and deletions', () => {
     const idOf = (ext: string) => one(w, 'SELECT id FROM messages WHERE ext_id = ?', ext).id
     expect(one(w, 'SELECT reply_to FROM messages WHERE ext_id = ?', 'p1').reply_to).toBeNull()
     expect(one(w, 'SELECT reply_to FROM messages WHERE ext_id = ?', 'r1').reply_to).toBe(idOf('p1'))
-    expect(one(w, 'SELECT reply_to, also_in_channel FROM messages WHERE ext_id = ?', 'r2')).toEqual({ reply_to: idOf('p1'), also_in_channel: 1 })
+    expect(one(w, 'SELECT reply_to, also_in_room FROM messages WHERE ext_id = ?', 'r2')).toEqual({ reply_to: idOf('p1'), also_in_room: 1 })
   })
 
   test('an edit replaces the words and says so; the feed keeps one edit per message', () => {
@@ -220,6 +221,8 @@ describe('threads, edits and deletions', () => {
     const r = w.call('events', { account: { id: 'A1' }, edits: [], deletions: [{ roomId: 'C1', ids: ['p1', 'nope'], at: new Date(now).toISOString() }] })
     expect(r.body).toEqual({ edited: 0, deleted: 1, unknown: 1 })
     expect(one(w, 'SELECT text, deleted_at FROM messages WHERE ext_id = ?', 'p1')).toEqual({ text: '', deleted_at: now })
+    // The change feed marks it as a deletion, not as an edit to empty words.
+    expect(JSON.parse(one(w, `SELECT data FROM changes WHERE kind = 'edit' AND ref = (SELECT id FROM messages WHERE ext_id = 'p1')`).data)).toMatchObject({ text: '', deleted: true })
     expect(one(w, 'SELECT reply_to FROM messages WHERE ext_id = ?', 'r1').reply_to).not.toBeNull()
     // A deleted message is not edited back to life.
     expect(w.call('events', { account: { id: 'A1' }, edits: [{ roomId: 'C1', id: 'p1', text: 'again', at: new Date(now).toISOString() }], deletions: [] }).body.unknown).toBe(1)
@@ -274,7 +277,64 @@ describe('who is on a room', () => {
   })
 })
 
+describe('membership follows change', () => {
+  test('a room pushed again as another kind takes the people its new kind has: a channel that became a direct message drops the named people, and back again brings them', () => {
+    const w = world([ANA, BEN])
+    w.call('push', push({ messages: [] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    expect(members(w, c1)).toHaveLength(3)
+    w.call('push', push({ rooms: [room('C1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
+    expect(members(w, c1)).toEqual([personId(w, OWNER)])
+    expect(rows(w, `SELECT data FROM changes WHERE kind = 'structure' AND data LIKE '%removed%'`)).toHaveLength(2)
+    w.call('push', push({ messages: [] }))
+    expect(members(w, c1)).toHaveLength(3)
+  })
+
+  test('a person the listening person added themself stays when the room changes kind', () => {
+    const w = world([ANA, BEN])
+    w.call('push', push({ messages: [] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    w.sql.run('UPDATE chat_members SET added_by = ? WHERE conv_id = ? AND person_id = ?', personId(w, OWNER), c1, personId(w, BEN))
+    w.call('push', push({ rooms: [room('C1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
+    expect(members(w, c1)).toEqual([personId(w, BEN), personId(w, OWNER)].sort())
+  })
+
+  test('a change of the person a chat listens as moves every room, direct and group too', () => {
+    const w = world([])
+    w.call('push', push({ rooms: [room('C1'), room('D1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
+    const idOf = (r: string) => one(w, `SELECT id FROM conversations WHERE room_id = ?`, r).id
+    ;(w as unknown as { listenAs(a: string): void }).listenAs(ANA)
+    w.chats.syncPeople(now)
+    for (const r of ['C1', 'D1']) expect(members(w, idOf(r))).toEqual([personId(w, ANA)])
+  })
+
+  test('syncPeople on its own (a start, a sweep) brings the rooms in step, with no call at the door', () => {
+    const w = world([ANA])
+    w.call('push', push({ messages: [] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    rename(w, [BEN])
+    w.chats.syncPeople(now)
+    expect(members(w, c1)).toContain(personId(w, BEN) as string)
+    expect(members(w, c1)).not.toContain(personId(w, ANA) as string)
+  })
+})
+
 describe('the account, pausing and the heartbeat', () => {
+  test('a chat paused before its first push is refused with nothing stored, nobody made and no account bound', () => {
+    const w = world([ANA])
+    w.chats.pauseBy(OWNER, CHAT, true, now)
+    const people = one(w, 'SELECT COUNT(*) AS n FROM people').n
+    expect(w.call('push', push()).status).toBe(423)
+    expect(w.call('events', { account: { id: 'A1' }, edits: [], deletions: [] }).status).toBe(423)
+    expect(one(w, 'SELECT COUNT(*) AS n FROM conversations').n).toBe(0)
+    expect(one(w, 'SELECT COUNT(*) AS n FROM people').n).toBe(people)
+    expect(one(w, 'SELECT account_id FROM chat_state WHERE chat_id = ?', CHAT).account_id).toBeNull()
+    // Resumed, the first push binds the account it names.
+    w.chats.pauseBy(OWNER, CHAT, false, now)
+    expect(w.call('push', push({ account: { id: 'A2' } })).status).toBe(200)
+    expect(one(w, 'SELECT account_id FROM chat_state WHERE chat_id = ?', CHAT).account_id).toBe('A2')
+  })
+
   test('a call that names another account than the one held is a 409 and stores nothing', () => {
     const w = world()
     w.call('push', push())
@@ -437,7 +497,7 @@ describe('a store made before this version', () => {
     expect(counts(sql, tables)).toEqual(after)
     const cols = (t: string) => new Set(sql.all<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name))
     for (const c of ['source', 'room_id', 'room_kind', 'link', 'left_at', 'service_private']) expect(cols('conversations').has(c)).toBe(true)
-    for (const c of ['ext_id', 'author_id', 'author_name', 'author_kind', 'author_external', 'reply_to', 'thread_ext', 'also_in_channel', 'deleted_at', 'history']) expect(cols('messages').has(c)).toBe(true)
+    for (const c of ['ext_id', 'author_id', 'author_name', 'author_kind', 'author_external', 'reply_to', 'thread_ext', 'also_in_room', 'deleted_at', 'history', 'send_key', 'send_state', 'pressed_by']) expect(cols('messages').has(c)).toBe(true)
     const names = new Set(sql.all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`).map((t) => t.name))
     for (const t of ['chat_state', 'chat_members', 'chat_drafts', 'chat_sends', 'chat_audit']) expect(names.has(t)).toBe(true)
     // The rows are as they were, the new columns null or zero.

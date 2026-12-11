@@ -231,6 +231,12 @@ describe('whose token gets through', () => {
     }
   })
 
+  test('the door’s token id is compared trimmed and lowercased, as the other machine doors compare theirs', async () => {
+    const w = await inTheWorker({ env: { CHAT_ACCESS_CLIENT_ID_HARBOR_CHAT: `  ${CHAT_TOKEN.toUpperCase()}\n` } })
+    expect((await w.post('push', push())).status).toBe(200)
+    expect((await w.post('push', push(), await w.access.sign({ common_name: 'someone-else.access', aud: [CHAT_AUD] }))).status).toBe(403)
+  })
+
   test('an unset or malformed audience refuses the token itself', async () => {
     for (const aud of [undefined, '', 'placeholder', CHAT_AUD.slice(1)]) {
       const own = await inTheWorker({ env: { CF_ACCESS_AUD_CHAT_HARBOR_CHAT: aud } })

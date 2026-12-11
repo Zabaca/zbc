@@ -227,7 +227,7 @@ export const WS_ADDED_TABLES: string[] = [
   `CREATE INDEX IF NOT EXISTS space_calls_home ON space_calls (home, at)`,
   `CREATE INDEX IF NOT EXISTS space_calls_person ON space_calls (person_id, at)`,
   // CONNECTED CHATS (docs/adr/0010). One row per declared chat once a bridge has spoken for it: the account it listens as (held for the life of its rows), the heartbeat, what the bridge says of itself and whether the
-  // chat is paused. `named_key` is the declared people the channels were last brought in step with.
+  // chat is paused. `people_key` is the declared listening person and people the rooms were last brought in step with.
   `CREATE TABLE IF NOT EXISTS chat_state (
     chat_id TEXT PRIMARY KEY,
     account_id TEXT,
@@ -237,7 +237,7 @@ export const WS_ADDED_TABLES: string[] = [
     reason TEXT,
     paused_at INTEGER,
     paused_by TEXT,
-    named_key TEXT,
+    people_key TEXT,
     created_at INTEGER NOT NULL
   )`,
   // Who is in a connected conversation, and how far each has read. It is NOT conv_members: a version of the space that does not know the kind then finds no member in a connected conversation and shows nothing of it.
@@ -249,21 +249,35 @@ export const WS_ADDED_TABLES: string[] = [
     last_read INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (conv_id, person_id)
   )`,
-  // The words a person is writing to send into a connected conversation, and the sends claimed by the bridge. Made now, used when sending is built; nothing writes them in this version.
+  // Claude's drafts in a connected conversation (and optionally one thread of it), shown above the composer for the listening person to send, change or discard. `revision` rises at every change, and `changed_by` is
+  // who made the last one, so a send of a stored draft can refuse one another actor changed after the instruction. Nothing writes them in this version.
   `CREATE TABLE IF NOT EXISTS chat_drafts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     conv_id INTEGER NOT NULL,
-    person_id TEXT NOT NULL,
+    thread_id INTEGER,
     text TEXT NOT NULL,
-    thread_ext TEXT,
-    created_at INTEGER NOT NULL
+    revision INTEGER NOT NULL DEFAULT 1,
+    made_by TEXT NOT NULL,
+    changed_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL
   )`,
+  // The sends owed to a bridge: one row per press of Send in a connected conversation, its message stored in place as "Sending" (`messages.send_state`). `send_key` is made once with the claim and names the send to the bridge;
+  // `offered_at` is when the bridge was told (once, never again); `outcome` is how it ended: sent, refused (back to a draft, with `reason`) or unknown ("check the service", settled by the person). Nothing writes them in this version.
   `CREATE TABLE IF NOT EXISTS chat_sends (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    draft_id INTEGER NOT NULL,
+    chat_id TEXT NOT NULL,
+    conv_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    room_id TEXT NOT NULL,
+    thread_ext TEXT,
+    text TEXT NOT NULL,
     send_key TEXT NOT NULL UNIQUE,
-    claimed_at INTEGER,
+    pressed_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    offered_at INTEGER,
     settled_at INTEGER,
+    outcome TEXT,
     reason TEXT
   )`,
   // What was done to a chat by a person: pausing it, resuming it. Never a message's words.
@@ -300,9 +314,13 @@ export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; defini
   { table: 'messages', column: 'author_external', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'messages', column: 'reply_to', definition: 'INTEGER' },
   { table: 'messages', column: 'thread_ext', definition: 'TEXT' },
-  { table: 'messages', column: 'also_in_channel', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'messages', column: 'also_in_room', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'messages', column: 'deleted_at', definition: 'INTEGER' },
   { table: 'messages', column: 'history', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  // A message the person sent from the space into a connected conversation: the send's key (the same as `chat_sends.send_key`, so the copy that comes back is this message), its state (`sending`, `check`) and who pressed.
+  { table: 'messages', column: 'send_key', definition: 'TEXT' },
+  { table: 'messages', column: 'send_state', definition: 'TEXT' },
+  { table: 'messages', column: 'pressed_by', definition: 'TEXT' },
 ]
 
 /** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). Append only. */
@@ -310,6 +328,11 @@ export const WS_ADDED_INDEXES: string[] = [
   // A message of a connected chat is found by the service's id for it, and a room by its chat and the bridge's id for it. Unique, so a push repeated after a timeout can never store a message twice.
   `CREATE UNIQUE INDEX IF NOT EXISTS messages_ext ON messages (conv_id, ext_id) WHERE ext_id IS NOT NULL`,
   `CREATE UNIQUE INDEX IF NOT EXISTS conversations_room ON conversations (source, room_id) WHERE source IS NOT NULL`,
+  // A connected conversation's messages in the service's order (time, then id), the newest of a room, and a thread's replies.
+  `CREATE INDEX IF NOT EXISTS messages_service_order ON messages (conv_id, at, ext_id) WHERE ext_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS messages_thread ON messages (conv_id, reply_to) WHERE reply_to IS NOT NULL`,
+  // The sends owed to a bridge, by chat: the ones not yet settled.
+  `CREATE INDEX IF NOT EXISTS chat_sends_owed ON chat_sends (chat_id, settled_at, offered_at)`,
 ]
 
 /**
@@ -377,7 +400,7 @@ interface MessageRow {
   author_kind?: 'person' | 'bot' | 'service' | null
   author_external?: number
   reply_to?: number | null
-  also_in_channel?: number
+  also_in_room?: number
   deleted_at?: number | null
 }
 
@@ -655,7 +678,6 @@ export class WorkspaceCore {
       change: (kind, now, o) => this.change(kind, now, o),
       messageView: (row) => this.message(row),
       nudge,
-      teammates: () => this.sql.all<{ id: string }>(`SELECT id FROM people WHERE kind = 'teammate' AND status = 'active'`).map((r) => r.id),
     }
   }
 
@@ -809,7 +831,7 @@ export class WorkspaceCore {
       ...(outside && row.author_kind ? { from: { kind: row.author_kind, external: row.author_external === 1 } } : {}),
       ...(row.deleted_at ? { deleted: true as const } : {}),
       ...(row.reply_to ? { replyTo: row.reply_to } : {}),
-      ...(row.also_in_channel === 1 ? { alsoInRoom: true as const } : {}),
+      ...(row.also_in_room === 1 ? { alsoInRoom: true as const } : {}),
     }
   }
 

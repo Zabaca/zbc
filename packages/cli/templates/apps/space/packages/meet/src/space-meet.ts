@@ -660,8 +660,6 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         return { repeated: raw.repeated, value: { conversationId: raw.conv, person: toPerson(raw.person), mailed } satisfies MeetInvited }
       }),
 
-    // Not keyed (repeating a change does the same again or is refused), but still a WRITE: a fault after the Workspace committed (a guest deleted, a channel archived) is thrown, not
-    // answered `broken`, so the space says "outcome unknown" and never reports a committed change as not done.
     // The connected chats' cards: a read of the chats the asker listens as, and the one write on a card, Pause. Meet decides who may (the person a chat listens as, by the address that names them).
     connectedChats: (asker): Promise<SpaceReply<MeetConnectedChat[]>> =>
       asAsker(d, asker, async (_actor, _endsAt, person) => (d.chats ? d.chats().cardsFor(person.address, d.now()) : [])),
@@ -678,6 +676,8 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         { unknownIsThrown: true },
       ),
 
+    // Not keyed (repeating a change does the same again or is refused), but still a WRITE: a fault after the Workspace committed (a guest deleted, a channel archived) is thrown, not
+    // answered `broken`, so the space says "outcome unknown" and never reports a committed change as not done.
     changeChannel: (asker, change) =>
       asAsker(
         d,
