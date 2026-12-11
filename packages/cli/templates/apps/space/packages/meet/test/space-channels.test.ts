@@ -91,7 +91,7 @@ describe('New channel: who may make one, and meet’s own refusals in its own wo
     expect(open).toMatchObject({ name: 'launch', privacy: 'open', createdByMe: true })
     expect(open.members.map((m) => m.person.address)).toEqual([ANA])
     expect(open.members[0]).toMatchObject({ you: true, invited: false, may: { takeOut: false, removeFromWorkspace: false, deleteEverything: false } })
-    expect(open.may).toEqual({ rename: true, leave: true, archive: true, add: true, invite: true })
+    expect(open.may).toEqual({ rename: true, leave: true, archive: true, add: true, invite: true, privacy: true })
     const priv = await s.make(ANA, 'ops', 'private')
     expect(priv.privacy).toBe('private')
     // A channel with nothing said in it is in the person's overview from the moment it is made, with the time it was made.
@@ -182,6 +182,7 @@ describe('what is never shown to someone outside a channel', () => {
       { do: 'leave', conversationId: secret.conversationId },
       { do: 'rename', conversationId: secret.conversationId, name: 'mine' },
       { do: 'archive', conversationId: secret.conversationId },
+      { do: 'privacy', conversationId: secret.conversationId, privacy: 'open' },
       { do: 'add', conversationId: secret.conversationId, personId: await s.idOf(ANA) },
       { do: 'take-out', conversationId: secret.conversationId, personId: secret.members[0]?.person.id as string },
       { do: 'remove-guest', conversationId: secret.conversationId, personId: 'whoever' },
@@ -500,5 +501,49 @@ describe('the channel’s people and a guest’s access', () => {
     expect(ok(await s.meet.channel(await s.as(OWNER), ops.conversationId)).members.find((m) => m.person.address === ANA)?.direct).toBe(false)
     expect((await s.a.tm(OWNER, 'POST', `/conversations/${dm}/messages`, { text: 'hi' })).status).toBe(201)
     expect(ok(await s.meet.channel(await s.as(OWNER), ops.conversationId)).members.find((m) => m.person.address === ANA)?.direct).toBe(true)
+  })
+})
+
+describe('Private and Open: who may switch a channel, and who is told', () => {
+  test('its maker opens a private channel: every teammate is told and finds it in Browse; made private again it leaves Browse and the people in it stay', async () => {
+    const s = await setup()
+    const ana = await s.as(ANA)
+    const ch = await s.make(ANA, 'ops', 'private')
+    expect(refusal(await s.meet.changeChannel(await s.as(BEN), { do: 'privacy', conversationId: ch.conversationId, privacy: 'open' })).reason).toBe('not-found')
+    expect(ok(await s.meet.browseChannels(await s.as(BEN)))).toEqual([])
+    const opened = ok(await s.meet.changeChannel(ana, { do: 'privacy', conversationId: ch.conversationId, privacy: 'open' }))
+    expect(opened.channel).toMatchObject({ privacy: 'open' })
+    expect(ok(await s.meet.browseChannels(await s.as(BEN))).map((b) => b.name)).toEqual(['ops'])
+    // Told: a teammate who is not in it has the structure change in the feed.
+    const ben = ok(await s.meet.browseChannels(await s.as(BEN)))
+    expect(ben).toHaveLength(1)
+    const caught = s.h.workspaceCore.catchUp({ via: 'socket', person: await s.idOf(BEN) }, 0, s.h.clock.now) as { reload: boolean; changes?: Array<{ kind: string; data: { why?: string } }> }
+    expect(caught.changes?.some((c) => c.kind === 'structure' && c.data.why === 'privacy')).toBe(true)
+    // Made private again: gone from Browse, Ana still in it.
+    ok(await s.meet.changeChannel(ana, { do: 'privacy', conversationId: ch.conversationId, privacy: 'private' }))
+    expect(ok(await s.meet.browseChannels(await s.as(BEN)))).toEqual([])
+    expect(ok(await s.meet.channel(ana, ch.conversationId)).privacy).toBe('private')
+  })
+
+  test('only the maker (while in it) and the owner may; another member is refused in meet’s words, and a bad word is a bad request', async () => {
+    const s = await setup()
+    const ch = await s.make(ANA, 'ops', 'private')
+    ok(await s.meet.changeChannel(await s.as(ANA), { do: 'add', conversationId: ch.conversationId, personId: await s.idOf(BEN) }))
+    const detail = ok(await s.meet.channel(await s.as(BEN), ch.conversationId))
+    expect(detail.may.privacy).toBe(false)
+    const refused = refusal(await s.meet.changeChannel(await s.as(BEN), { do: 'privacy', conversationId: ch.conversationId, privacy: 'open' }))
+    expect(refused.reason).toBe('not-admitted')
+    expect(refused.message).toContain('can change who can see it')
+    expect(refusal(await s.meet.changeChannel(await s.as(ANA), { do: 'privacy', conversationId: ch.conversationId, privacy: 'public' as never })).reason).toBe('bad-request')
+    // The owner, once in the channel, may.
+    ok(await s.meet.changeChannel(await s.as(OWNER), { do: 'join', conversationId: (await s.make(ANA, 'lobby', 'open')).conversationId }))
+  })
+
+  test('the switch is recorded with who and when, never a word', async () => {
+    const s = await setup()
+    const ch = await s.make(ANA, 'ops', 'private')
+    ok(await s.meet.changeChannel(await s.as(ANA), { do: 'privacy', conversationId: ch.conversationId, privacy: 'open' }))
+    const rows = s.h.workspaceSql.all<{ action: string; conv_id: number; actor: string }>('SELECT action, conv_id, actor FROM chat_audit')
+    expect(rows).toEqual([{ action: 'open', conv_id: ch.conversationId, actor: await s.idOf(ANA) }])
   })
 })

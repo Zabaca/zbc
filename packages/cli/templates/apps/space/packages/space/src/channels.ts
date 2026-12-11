@@ -117,6 +117,8 @@ export function parseChange(body: unknown): Parsed<MeetChannelChange> {
       return { ok: true, value: { do: body.do, conversationId } }
     case 'rename':
       return isText(body.name) && body.name.length <= NAME_MAX ? { ok: true, value: { do: 'rename', conversationId, name: body.name } } : { ok: false, message: 'Give the channel a name.' }
+    case 'privacy':
+      return body.privacy === 'open' || body.privacy === 'private' ? { ok: true, value: { do: 'privacy', conversationId, privacy: body.privacy } } : { ok: false, message: 'A channel is open or private.' }
     default:
       return isText(body.personId) && /^[A-Za-z0-9_-]{1,64}$/.test(body.personId)
         ? { ok: true, value: { do: body.do as 'add' | 'take-out' | 'remove-guest' | 'delete-person', conversationId, personId: body.personId } }

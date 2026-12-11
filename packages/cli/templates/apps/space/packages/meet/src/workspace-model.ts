@@ -11,6 +11,9 @@ export const DAY = 24 * HOUR
 
 /** Messages: the in-call chat's size and rate (model.ts CHAT_MAX, CHAT_RATE), reused by import where they are used. */
 export const HISTORY_PAGE = 50
+
+/** The most messages one thread read answers. */
+export const THREAD_MAX = 500
 export const CHANNEL_NAME_MAX = 40
 export const CHANNELS_MAX = 200
 
@@ -120,6 +123,8 @@ export interface WMessage {
   /** The first message of the thread this one answers (for any conversation), and whether the service also shows it in the room. */
   replyTo?: number
   alsoInRoom?: true
+  /** Only on the first message of a thread, in a page of history or a thread: how many replies it holds (a live reply raises it on the page). */
+  replyCount?: number
 }
 
 /** Whose workspace this is, for the words the page says: the company's name and the install's owner, whom a person is told to ask. Only a signed-in person is told the owner's address. */
@@ -257,7 +262,7 @@ export interface SpaceChannelDetailRaw {
   createdByMe: boolean
   members: SpaceMemberRaw[]
   addable: SpacePerson[]
-  may: { rename: boolean; leave: boolean; archive: boolean; add: boolean; invite: boolean }
+  may: { rename: boolean; leave: boolean; archive: boolean; add: boolean; invite: boolean; privacy: boolean }
 }
 
 /** An open channel the asker has not joined. */
@@ -286,12 +291,22 @@ export interface SpaceInvitedRaw {
 export type SpaceChangeRaw =
   | { do: 'join' | 'leave' | 'archive' }
   | { do: 'rename'; name: unknown }
+  | { do: 'privacy'; privacy: unknown }
   | { do: 'add' | 'take-out' | 'remove-guest' | 'delete-person'; personId: unknown }
 
 /** Someone the asker may start a direct message with (or has one with), and whether that direct message has something in it. */
 export interface SpaceReachableRaw {
   person: SpacePerson
   direct: boolean
+}
+
+/** A search for the space: the hits as messages (their conversation is in each), whether there are more, and whether the index is still being filled. */
+export interface SpaceSearchRaw {
+  me: string
+  owner: boolean
+  hits: WMessage[]
+  more: boolean
+  indexing: boolean
 }
 
 /** A message edited for the space: the message as it now stands, and the asker's id and whether they own the workspace, so the caller can say what they may do with it. */

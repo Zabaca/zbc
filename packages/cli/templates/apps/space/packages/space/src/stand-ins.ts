@@ -93,6 +93,8 @@ import {
   type MeetRestoring,
   type MeetPosted,
   type MeetRead,
+  type MeetSearch,
+  type MeetSearchQuery,
   type MeetUsage,
   type SpaceReply,
   summaryLine,
@@ -1100,12 +1102,19 @@ export interface StandInChatMessage {
   huddle?: string
   /** When it was last edited, once it has been. */
   editedAt?: number
+  /** The first message of the thread it answers, and whether it is also shown in the conversation. */
+  replyTo?: number
+  alsoInChannel?: true
+  /** A first message deleted while it holds replies: its line is kept. */
+  deleted?: true
 }
 
 /** What the next `post` does instead of the normal thing: refused for rate (`limit`), failed (`broken`), the binding failing (`throw`), or never answering (`hang`). */
 export type PostStep = 'limit' | 'throw' | 'hang' | 'broken'
 
 export interface StandInMeet extends MeetForSpace {
+  /** What each search asked, in order. */
+  searched: MeetSearchQuery[]
   /** What the Worker's part answers (packages/meet/src/space-part.ts): the upgrade request or the dial pad's, for the person the space's check named. */
   fetch(request: Request | string | URL, who?: SignedIn): Promise<Response>
   /** Every request the space forwarded to meet's socket, as it arrived: the stand-in for the upgrade, which no test runtime can complete. */
@@ -1186,6 +1195,7 @@ export function standInMeet(
   const forwardedFor: (string | null)[] = []
   const operated: StandInMeet['operated'] = []
   const asked: StandInMeet['asked'] = { askers: [], histories: [], reads: [], posts: [] }
+  const searched: MeetSearchQuery[] = []
   const posted: MeetPost[] = []
   const script: StandInMeet['script'] = { post: [], write: [] }
   const changes: StandInMeet['changes'] = { edits: [], deletes: [], updates: [], acknowledged: 0, peopleReads: 0, meReads: 0 }
@@ -1210,8 +1220,12 @@ export function standInMeet(
     editedAt: m.editedAt ?? null,
     mine: m.mine ?? m.authorId === me.id,
     ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
+    ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }),
+    ...(m.alsoInChannel === true ? { alsoInChannel: true as const } : {}),
+    ...(m.deleted === true ? { deleted: true as const } : {}),
+    ...(m.replyTo === undefined && (history.get(conversationId) ?? []).some((x) => x.replyTo === m.id) ? { replyCount: (history.get(conversationId) ?? []).filter((x) => x.replyTo === m.id).length } : {}),
     // What meet's rules let the person do with it: your own is edited and deleted, the owner deletes another's, a huddle's announcement included, as at /start.
-    may: { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
+    may: m.deleted === true ? { edit: false, delete: false } : { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
   })
 
   const live: MeetLiveCall[] = [...(options.calls ?? [])]
@@ -1294,6 +1308,7 @@ export function standInMeet(
     return null
   }
   return {
+    searched,
     admin,
     changes,
     settings,
@@ -1434,6 +1449,28 @@ export function standInMeet(
       const page = upto.slice(-HISTORY_PAGE)
       return answered({ messages: page.map((m) => asMessage(conversationId, m)), more: upto.length > page.length })
     },
+    async thread(asker: SignedIn, conversationId: number, messageId: number): Promise<SpaceReply<MeetHistory>> {
+      asked.askers.push(asker.person.address)
+      if (!known(conversationId)) return refused('not-found', 'No such conversation.')
+      const all = [...(history.get(conversationId) ?? [])].sort((a, b) => a.id - b.id)
+      const row = all.find((m) => m.id === messageId)
+      if (!row) return refused('not-found', 'There is no such message.')
+      const root = row.replyTo ?? row.id
+      return answered({ messages: all.filter((m) => m.id === root || m.replyTo === root).map((m) => asMessage(conversationId, m)), more: false })
+    },
+    async search(asker: SignedIn, query: MeetSearchQuery): Promise<SpaceReply<MeetSearch>> {
+      asked.askers.push(asker.person.address)
+      searched.push(query)
+      const words = (query.words ?? '').trim().split(/\s+/).filter((w) => w !== '')
+      if ((query.words ?? '').trim().length < 3) return refused('bad-request', 'Type at least 3 letters to search.')
+      const hits: MeetMessage[] = []
+      for (const [conversationId, list] of history) {
+        if (!known(conversationId) || (query.conversationId !== undefined && query.conversationId !== conversationId)) continue
+        for (const m of list) if (m.deleted !== true && words.every((w) => m.text.toLowerCase().includes(w.toLowerCase())) && (query.before === undefined || m.id < query.before)) hits.push(asMessage(conversationId, m))
+      }
+      hits.sort((a, b) => b.id - a.id)
+      return answered({ hits: hits.slice(0, 20), more: hits.length > 20, indexing: false })
+    },
     async post(asker: SignedIn, post: MeetPost): Promise<WriteReply<MeetPosted>> {
       asked.askers.push(asker.person.address)
       asked.posts.push(post)
@@ -1460,7 +1497,14 @@ export function standInMeet(
         }
         conversationId = found.conversationId
       }
-      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true }
+      // A reply goes under the first message of its thread, as meet puts it.
+      let replyTo: number | undefined
+      if (post.replyTo !== undefined) {
+        const answered_ = (history.get(conversationId) ?? []).find((x) => x.id === post.replyTo)
+        if (!answered_) return refused('not-found', 'There is no such message to answer.')
+        replyTo = answered_.replyTo ?? answered_.id
+      }
+      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true, ...(replyTo === undefined ? {} : { replyTo }), ...(post.alsoInChannel === true && replyTo !== undefined ? { alsoInChannel: true as const } : {}) }
       history.set(conversationId, [...(history.get(conversationId) ?? []), message])
       const newest = { messageId: message.id, at: message.at, text: message.text, authorId: me.id, authorName: me.name, mine: true }
       const d = direct.find((x) => x.conversationId === conversationId)

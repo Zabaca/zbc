@@ -53,6 +53,8 @@ import {
   type MeetChanged,
   type MeetChannel,
   type MeetChannelChange,
+  type MeetSearch,
+  type MeetSearchQuery,
   type MeetChannelDetail,
   type MeetChannelMake,
   type MeetGuestInvite,
@@ -296,8 +298,12 @@ const toMessage = (m: WMessage, me: string, owner: boolean): MeetMessage => ({
   at: m.at,
   editedAt: m.editedAt,
   mine: m.person === me,
+  ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }),
+  ...(m.alsoInRoom === true ? { alsoInChannel: true as const } : {}),
+  ...(m.replyCount === undefined ? {} : { replyCount: m.replyCount }),
+  ...(m.deleted === true ? { deleted: true as const } : {}),
   ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
-  may: mayOf(m, me, owner),
+  may: m.deleted === true ? { edit: false, delete: false } : mayOf(m, me, owner),
 })
 
 /** Newest first; a conversation nobody has written in goes last, and ties keep meet's own order (the id). */
@@ -419,10 +425,23 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more }
       }),
 
+    search: (asker, query) =>
+      asAsker(d, asker, async (actor): Promise<MeetSearch> => {
+        const asked = (query ?? {}) as Partial<MeetSearchQuery>
+        const raw = await d.workspace().spaceSearch(actor, asked.words, asked.conversationId ?? null, asked.before ?? null, d.now())
+        return { hits: raw.hits.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more, indexing: raw.indexing }
+      }),
+
+    thread: (asker, conversationId, messageId) =>
+      asAsker(d, asker, async (actor): Promise<MeetHistory> => {
+        const raw = await d.workspace().spaceThread(actor, conversationId, messageId, d.now())
+        return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: false }
+      }),
+
     post: (asker, post) =>
       keyedWrite(d, asker, async (actor) => {
         const asked = (post ?? {}) as Partial<MeetPost>
-        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now())
+        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now(), { replyTo: asked.replyTo, alsoInRoom: asked.alsoInChannel })
         return { repeated: raw.repeated, value: { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) } satisfies MeetPosted }
       }),
 

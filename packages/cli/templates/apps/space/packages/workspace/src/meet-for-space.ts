@@ -113,6 +113,13 @@ export interface MeetMessage {
   at: number
   editedAt: number | null
   mine: boolean
+  /** The first message of the thread this one answers, and whether it is also shown in the conversation. Absent on a message that answers nothing. */
+  replyTo?: number
+  alsoInChannel?: true
+  /** On the first message of a thread: how many replies it holds. */
+  replyCount?: number
+  /** The line of a message that was deleted while it still held replies: its words are gone and the line is kept ("Message deleted"). */
+  deleted?: true
   /** The call this message announces (a huddle started here), or absent. The text is meet's words for it; the space draws a card. */
   huddle?: string
   /**
@@ -132,6 +139,20 @@ export interface MeetMessageMay {
 export interface MeetHistory {
   messages: MeetMessage[]
   more: boolean
+}
+
+/** A page of search hits, newest first: the messages holding every word the person typed, each with its conversation; `more` when another page follows (`before` is the id of the oldest hit); `indexing` while messages from before the search index was made are not yet in it. */
+export interface MeetSearch {
+  hits: MeetMessage[]
+  more: boolean
+  indexing: boolean
+}
+
+/** What a search asks: the words (at least three letters in all, at most six words), one conversation the person is in, and where the page before ended. */
+export interface MeetSearchQuery {
+  words: string
+  conversationId?: number
+  before?: number
 }
 
 /**
@@ -168,6 +189,9 @@ export interface MeetPost {
   key: ComposeKey
   target: MeetPostTarget
   text: string
+  /** A reply: the message it answers (a reply to a reply goes under the first message of its thread), and whether it is also shown in the conversation. Not with a `personId` target. */
+  replyTo?: number
+  alsoInChannel?: boolean
 }
 
 export interface MeetPosted {
@@ -353,6 +377,8 @@ export interface MeetChannelMay {
   archive: boolean
   add: boolean
   invite: boolean
+  /** Switch the channel between Private and Open: its maker while in it, and the owner (the same rule as archiving). */
+  privacy: boolean
 }
 
 /** A channel the person is in, with its people. Answered for a channel the person is in, `not-found` for any other (open or private). */
@@ -401,16 +427,17 @@ export interface MeetInvited {
 }
 
 /** Every change to a channel that needs no key (repeating it does the same again, or is refused), and what each takes. */
-export const MEET_CHANNEL_DOS = ['join', 'leave', 'rename', 'archive', 'add', 'take-out', 'remove-guest', 'delete-person'] as const
+export const MEET_CHANNEL_DOS = ['join', 'leave', 'rename', 'archive', 'add', 'take-out', 'remove-guest', 'delete-person', 'privacy'] as const
 export type MeetChannelDo = (typeof MEET_CHANNEL_DOS)[number]
 
 /**
  * One change to a channel. `conversationId` is the channel it is made in; `personId` the person it is about (`add`, `take-out`, `remove-guest`, `delete-person`);
- * `name` the new name (`rename`). `remove-guest` and `delete-person` are asked in the channel the person is in with the guest, so a person the asker cannot see is `not-found`.
+ * `name` the new name (`rename`), `privacy` the new one (`privacy`: its maker's and the owner's; Open is read by every teammate and shows in Browse, Private leaves Browse and keeps the people in it). `remove-guest` and `delete-person` are asked in the channel the person is in with the guest, so a person the asker cannot see is `not-found`.
  */
 export type MeetChannelChange =
   | { do: 'join' | 'leave' | 'archive'; conversationId: number }
   | { do: 'rename'; conversationId: number; name: string }
+  | { do: 'privacy'; conversationId: number; privacy: 'open' | 'private' }
   | { do: 'add' | 'take-out' | 'remove-guest' | 'delete-person'; conversationId: number; personId: string }
 
 /** `channel` is the channel as it stands now, or null where the person is no longer in it (they left, or it was archived). */
@@ -477,6 +504,10 @@ export interface MeetForSpace extends MeetChatsForSpace {
    * `post.key` was already used.
    */
   post(asker: SignedIn, post: MeetPost): Promise<WriteReply<MeetPosted>>
+  /** Search the conversations the person is in, or one of them: refuses under three letters (`bad-request`, in words), answers the messages that hold every word, newest first, a page at a time. A read. */
+  search(asker: SignedIn, query: MeetSearchQuery): Promise<SpaceReply<MeetSearch>>
+  /** One thread, oldest first: its first message and every reply. `not-found` for a conversation the person is not in or a message that is not in it. A read. */
+  thread(asker: SignedIn, conversationId: number, messageId: number): Promise<SpaceReply<MeetHistory>>
   /** Mark a conversation read up to a message id, which moves the person's read position on every device. Idempotent, so no key. */
   markRead(asker: SignedIn, conversationId: number, upTo: number): Promise<SpaceReply<MeetRead>>
   /**
@@ -596,6 +627,8 @@ export const MEET_FOR_SPACE_FETCH_PREFIXES = [MEET_PHONE_PATH] as const
 export const MEET_FOR_SPACE_METHODS = [
   'conversations',
   'history',
+  'thread',
+  'search',
   'post',
   'markRead',
   'liveCalls',

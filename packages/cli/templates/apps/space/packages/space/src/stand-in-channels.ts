@@ -126,7 +126,7 @@ export function standInChannels(channels: MeetChannel[], askers: string[], optio
       createdByMe: room.createdByMe,
       members: [{ person: me, invited: false, you: true, direct: false, may: { takeOut: false, removeFromWorkspace: false, deleteEverything: false } }, ...here.map(memberOf)],
       addable: people.filter((p) => !room.members.includes(p.id)).map((p) => ({ id: p.id, name: p.name, kind: p.kind, address: p.address })),
-      may: { rename: true, leave: true, archive: room.createdByMe || owner, add: true, invite: true },
+      may: { rename: true, leave: true, archive: room.createdByMe || owner, add: true, invite: true, privacy: room.createdByMe || owner },
     }
   }
   const syncCount = (id: number) => {
@@ -242,6 +242,11 @@ export function standInChannels(channels: MeetChannel[], askers: string[], optio
           if (name === '') return refused('bad-request', 'Give the channel a name.')
           if (nameTaken(name, id)) return refused('conflict', 'There is already a channel with that name.')
           c.name = name
+          return answered({ conversationId: id, channel: detail(id) })
+        }
+        case 'privacy': {
+          if (!(room.createdByMe || owner)) return refused('not-admitted', 'Only the person who made a channel, or Tessa, can change who can see it.')
+          c.privacy = change.privacy
           return answered({ conversationId: id, channel: detail(id) })
         }
         case 'add': {
