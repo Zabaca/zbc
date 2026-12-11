@@ -1539,7 +1539,7 @@ export class WorkspaceCore {
    * What makes the owner's word stale, as mail's and Telegram's sends judge it (docs/adr/0013): the draft is not the revision Claude read; it was MADE after the instruction (the owner never saw those words); anyone but Claude
    * changed it after the instruction, ANY time (a later edit by Claude does not hide it: the audit is read, not the last changer); the words hold an em dash (a message goes out as the owner and must not read as machine-written);
    * Claude has not read to the newest message (`through`: the newest message id it read in the room, or in the thread the draft answers), or another has said something since it read; or anyone but the owner has said something in
-   * the room or thread since the instruction (the owner spoke without knowing it).
+   * the ROOM since the instruction, even outside the thread the draft answers (the owner spoke without knowing it).
    */
   spaceClaudeDraftSend(actor: Actor, draftId: unknown, revision: unknown, through: unknown, instructedAt: unknown, now: number): SpacePostRaw {
     const p = this.claudeOwner(actor, now)
@@ -1569,7 +1569,7 @@ export class WorkspaceCore {
 
   /**
    * Claude answers over what it read, and over what the owner knew. `through` is a message of this room (a number nothing can exceed would make "nothing came after it" trivially true, so one that is not a message here is refused);
-   * a message from anyone but the owner after it, in the room, or in the thread the draft answers, is a 409 (read it and ask again); and so is one that arrived after the owner spoke, by its time or its arrival here. A history
+   * a message from anyone but the owner after it, in the room, or in the thread the draft answers, is a 409 (read it and ask again); and so is one that arrived anywhere in the room after the owner spoke, by its time or its arrival here (not only the thread's). A history
    * push brings old messages and is no arrival. The owner's own lines, and lines not yet sent, are not "someone else".
    */
   private checkClaudeRead(p: PersonRow, conv: ConvRow, row: SpaceDraftRow, through: number, instructedAt: number): void {
@@ -1588,12 +1588,12 @@ export class WorkspaceCore {
     if (newer.length > 0) {
       throw new RoomError(409, 'Someone has written here since you read it, so nothing was sent. Read it again, and ask the owner again before you send it.')
     }
+    // Whatever the draft answers, the owner spoke in a room: what anyone but them said in the ROOM since (a "cancelled" outside the thread too) is what they did not know. So this one is not narrowed to the thread; `through` is.
     const after = this.sql.all(
-      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL ${scope}
+      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL
          AND (m.at > ? OR EXISTS (SELECT 1 FROM changes c WHERE c.ref = m.id AND c.kind = 'message' AND c.person_id IS NULL AND c.at > ?)) LIMIT 1`,
       conv.id,
       p.id,
-      ...scoped,
       instructedAt,
       instructedAt,
     )

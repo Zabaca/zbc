@@ -38,18 +38,10 @@ describe('the merged sent log', () => {
     expect(seen.sort((a, b) => a - b)).toEqual([1, 2, 3, 2 ** 40 + 1, 2 ** 40 + 2].sort((a, b) => a - b))
   })
 
-  test('a failure of the inbox’s side is the answer; a failure of Meet’s read does not take the inbox’s sends away', async () => {
+  test('a failure of either side is the answer, and never half a list: a page without the other side’s rows would lose them for a reader that moves on by its last time', async () => {
     const broken = async (): Promise<SpaceReply<MeetSentLogPage>> => ({ ok: false, kind: 'failed', reason: 'broken', message: 'down' })
     const meetDown = mergedSentLog(faceOf(inbox) as never, broken as never) as NonNullable<ReturnType<typeof mergedSentLog>>
-    const quiet = console.error
-    console.error = () => {}
-    try {
-      const page = await meetDown({ since: null, limit: 10 })
-      expect(page.ok).toBe(true)
-      expect(page.ok && page.value.sends.map((x) => x.id)).toEqual(inbox.map((x) => x.id))
-    } finally {
-      console.error = quiet
-    }
+    expect(await meetDown({ since: null, limit: 10 })).toMatchObject({ ok: false, message: 'down' })
     const inboxDown = mergedSentLog(broken as never, faceOf(meet) as never) as NonNullable<ReturnType<typeof mergedSentLog>>
     expect(await inboxDown({ since: null, limit: 10 })).toMatchObject({ ok: false, message: 'down' })
   })

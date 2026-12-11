@@ -266,7 +266,8 @@ describe('a page left open', () => {
   })
 
   test('is not left stale for good by a message the object lost: an hour of a healthy socket is one catch-up, not six', async () => {
-    const p = await open()
+    // A fixed morning: the page re-reads the agenda at midnight in the company's zone, so a run that starts within 90 minutes before it would see one more read than this test counts.
+    const p = await open('/calendar', { at: Date.parse('2026-12-10T09:00:00-08:00') })
     const mark = reads.length
     await p.advance(59 * MIN)
     expect(p.since(mark)).toEqual([])
