@@ -750,16 +750,15 @@ func fileKindOf(mime string) string {
 	return fileKindFile
 }
 
-// fileFromMedia reads one file part of a message: its kind and size and declared type, and the handle that downloads it. A part with no media id
-// or no key cannot be downloaded, so it is a plain file (named, never asked for).
+// fileFromMedia reads one file part of a message: its kind and size and declared type, and the handle that downloads it. The kind is told by the declared type alone:
+// a picture whose handle the phone has not given yet (an MMS picture it has not uploaded) is still a picture, and the space is told so, because the space keeps
+// the kind it is first told and a picture told as a plain file there stays one ("Not copied here"). Its handle is found when the file is asked for (fileHandle).
+// (Naming such a part a plain file until its handle came left many photos and HEIC pictures on the phone.)
 func fileFromMedia(mc *gmproto.MediaContent) *FileInfo {
 	mime := strings.ToLower(strings.TrimSpace(strings.SplitN(mc.GetMimeType(), ";", 2)[0]))
 	f := &FileInfo{Kind: fileKindOf(mime), Size: mc.GetSize(), Ref: FileRef{MediaID: mc.GetMediaID(), Key: mc.GetDecryptionKey(), Size: mc.GetSize()}}
 	if wireMimeRe.MatchString(mime) {
 		f.Mime = mime
-	}
-	if f.Kind != fileKindFile && (f.Ref.MediaID == "" || len(f.Ref.Key) == 0) {
-		f.Kind = fileKindFile
 	}
 	if f.Size < 0 {
 		f.Size = 0

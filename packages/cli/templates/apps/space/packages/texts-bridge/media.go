@@ -59,7 +59,7 @@ func sniffPicture(b []byte) string {
 // rememberFile keeps the handle of a file seen on a message, so the bytes can be asked for when the space asks. Only a file worth copying is kept, and the
 // memory is bounded: past the bound the handles are forgotten and read again from the phone when one is wanted.
 func (b *bridge) rememberFile(chatID, id string, f *FileInfo) {
-	if !f.copied() {
+	if !f.copied() || !f.Ref.usable() {
 		return
 	}
 	b.mu.Lock()
@@ -192,6 +192,7 @@ func (b *bridge) doMedia(ctx context.Context, o wireOwed) {
 		b.refuseMedia(o, "gone")
 		return
 	default:
+		// errFilePending is here: a picture the phone has not uploaded yet is tried again, spaced, and is "failed" only after the tries
 		if b.failedTry(o) {
 			b.refuseMedia(o, "failed")
 		}
@@ -266,14 +267,19 @@ func (b *bridge) fileHandle(ctx context.Context, chatID, id string) (*FileInfo, 
 	if err != nil {
 		return nil, err
 	}
+	pending := false
 	for _, m := range msgs {
 		if m.File != nil {
 			b.rememberFile(chat.ID, m.ID, m.File)
+			pending = pending || (m.ID == id && m.File.copied() && !m.File.Ref.usable())
 		}
 	}
 	b.mu.Lock()
 	f = b.files[fileKey(chatID, id)]
 	b.mu.Unlock()
+	if f == nil && pending {
+		return nil, errFilePending
+	}
 	if f == nil {
 		return nil, errFileGone
 	}

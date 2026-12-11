@@ -75,6 +75,10 @@ type FileRef struct {
 	Size    int64 // the size the phone declares, which only sizes the buffer the file is read into (never trusted as a limit)
 }
 
+// usable says the phone has given the handle to download the file by. An MMS picture's handle can come after its message (the phone uploads it to Google's store
+// when it gets to it), so a message may arrive naming a picture that cannot yet be downloaded; a file's kind is told by its type either way (fileFromMedia).
+func (r FileRef) usable() bool { return r.MediaID != "" && len(r.Key) > 0 }
+
 // copied says whether the file is one the space copies (a plain file is named and left).
 func (f *FileInfo) copied() bool { return f != nil && f.Kind != fileKindFile }
 
@@ -206,3 +210,6 @@ var errFileTooLarge = errors.New("the file is larger than the limit")
 
 // errFileGone says Google no longer has the file the message names.
 var errFileGone = errors.New("the file is gone")
+
+// errFilePending says the phone has the message and has not yet given the handle of its file (an MMS picture it has not uploaded): not final, tried again.
+var errFilePending = errors.New("the phone has not yet given the file")

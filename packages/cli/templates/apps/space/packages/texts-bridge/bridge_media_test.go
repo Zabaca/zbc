@@ -127,16 +127,18 @@ func TestWordsWithAFileLoseTheFilesLabelAndASecondFileKeepsItsOwn(t *testing.T) 
 	if pdf.Text != "see\n[File]" || pdf.File == nil || pdf.File.Kind != fileKindPhoto {
 		t.Errorf("a photo and a document: %q %+v", pdf.Text, pdf.File)
 	}
-	// a file with no handle cannot be downloaded: it is a plain file, named and left
-	src := withWordsAndAFile(t, pic, "")
-	for _, p := range src.GetMessageInfo() {
-		if mc := p.GetMediaContent(); mc != nil {
-			mc.DecryptionKey = nil
+	// a file the phone has not given a handle for yet (an MMS picture it has not uploaded) is told as the kind its type says, not as a plain file: the space keeps the kind it is first told
+	for mime, kind := range map[string]string{"image/png": fileKindPhoto, "image/jpeg": fileKindPhoto, "image/heic": fileKindImage, "image/heif": fileKindImage} {
+		src := withWordsAndAFile(t, pic, "")
+		for _, p := range src.GetMessageInfo() {
+			if mc := p.GetMediaContent(); mc != nil {
+				mc.MimeType, mc.DecryptionKey, mc.MediaID = mime, nil, ""
+			}
 		}
-	}
-	bare, _ := textFromMessage(src)
-	if bare.File == nil || bare.File.Kind != fileKindFile || bare.File.copied() {
-		t.Errorf("a file with no key: %+v", bare.File)
+		bare, _ := textFromMessage(src)
+		if bare.File == nil || bare.File.Kind != kind || bare.File.Mime != mime || bare.File.Ref.usable() {
+			t.Errorf("%s with no handle yet: %+v, want kind %s and no usable handle", mime, bare.File, kind)
+		}
 	}
 }
 
@@ -722,5 +724,68 @@ func TestOnlyAPngOrAJpegIsToldFromItsFirstBytes(t *testing.T) {
 		if sniffPicture(b) != "" {
 			t.Errorf("%q is not a picture that goes out", b)
 		}
+	}
+}
+
+// setFile puts a file on the phone's message, as the phone's copy of the message changes when it uploads a picture.
+func setFile(h *harness, chat, id string, f *FileInfo) {
+	h.phone.mu.Lock()
+	defer h.phone.mu.Unlock()
+	for i := range h.phone.msgs[chat] {
+		if h.phone.msgs[chat][i].ID == id {
+			h.phone.msgs[chat][i].File = f
+		}
+	}
+}
+
+// a picture's message can come before its handle (an MMS picture the phone has not uploaded): the space is told what the picture is, whatever the handle
+func TestAPictureWithNoHandleYetIsToldAsAPictureAndReportedFailedIfThePhoneNeverGivesOne(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Window = 3000 * 24 * time.Hour
+	pic := caseNamed(t, h.cases, "picture")
+	m := fileMessage(t, pic)
+	setFile(h, pic.Chat.ID, m.ID, &FileInfo{Kind: fileKindImage, Size: 75784, Mime: "image/heic"})
+	h.start()
+	defer h.stop()
+	h.live()
+	eventually(t, "the fill", func() bool { return len(h.space.storedIn(pic.Chat.ID)) > 0 })
+	var told *wireFile
+	for _, s := range h.space.storedIn(pic.Chat.ID) {
+		if s.ID == m.ID {
+			told = s.File
+		}
+	}
+	if told == nil || told.Kind != fileKindImage || told.Mime != "image/heic" || told.Size != 75784 {
+		t.Fatalf("a picture with no handle yet was told as %+v", told)
+	}
+	// the phone still has no handle: nothing is downloaded, and after its few tries the space is told it failed (not that the file is gone)
+	h.space.offerMedia(pic.Chat.ID, m.ID, "image")
+	eventually(t, "the outcome", func() bool { _, ok := h.space.outcomeOf("media", pic.Chat.ID, m.ID); return ok })
+	if o, _ := h.space.outcomeOf("media", pic.Chat.ID, m.ID); o.OK || o.Reason != "failed" {
+		t.Errorf("a picture with no handle after its tries: %+v", o)
+	}
+	if n := len(h.phone.downloads()); n != 0 {
+		t.Errorf("a file with no handle was downloaded (%d)", n)
+	}
+}
+
+func TestAPictureThatHadNoHandleWhenItsMessageCameIsCopiedOnceThePhoneHasOne(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Window = 3000 * 24 * time.Hour
+	pic := caseNamed(t, h.cases, "picture")
+	m := fileMessage(t, pic)
+	h.phone.putFile("heic-media", pngBytes)
+	setFile(h, pic.Chat.ID, m.ID, &FileInfo{Kind: fileKindImage, Size: 75784, Mime: "image/heic"})
+	h.start()
+	defer h.stop()
+	h.live()
+	eventually(t, "the fill", func() bool { return len(h.space.storedIn(pic.Chat.ID)) > 0 })
+	// the phone has uploaded the picture since: its message now carries the handle, and the bridge, remembering none, finds it by reading the chat back
+	setFile(h, pic.Chat.ID, m.ID, &FileInfo{Kind: fileKindImage, Size: 75784, Mime: "image/heic", Ref: FileRef{MediaID: "heic-media", Key: []byte("k"), Size: 75784}})
+	h.space.offerMedia(pic.Chat.ID, m.ID, "image")
+	eventually(t, "the file kept", func() bool { _, ok := h.space.keptFile(pic.Chat.ID, m.ID); return ok })
+	got, _ := h.space.keptFile(pic.Chat.ID, m.ID)
+	if !bytes.Equal(got, pngBytes) {
+		t.Errorf("the space was brought %d bytes, want the phone's %d", len(got), len(pngBytes))
 	}
 }
