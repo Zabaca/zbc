@@ -18,6 +18,7 @@ import {
   type KnowledgeForInbox,
   type LiveBinding,
   MACHINE_SOCKET_PATH,
+  type MeetForClaude,
   openMachineSocket,
   type RefusalReason,
   type SpaceReply,
@@ -27,6 +28,7 @@ import {
 import { type Context, Hono } from 'hono'
 import type { Assistant } from './assistant/assistant'
 import { agendaOut, cancelledOut, madeOut, momentOf, OUTCOME_UNKNOWN, TIME_WORDS } from './claude-calendar'
+import { draftOut, messageOut, OUTCOME_UNKNOWN_CHAT, overviewOut, sentOut, throughOf } from './claude-meet'
 import {
   type ClientsRead,
   checkLink,
@@ -62,6 +64,7 @@ import { TELEGRAM_PICTURE_MAX_BYTES } from './telegram/wire'
 import {
   type CalendarWriteKind,
   type CalendarWriteOutcome,
+  type ChatSendOutcome,
   type ClientLabel,
   type ClientList,
   type ClientListEntry,
@@ -105,6 +108,12 @@ export interface Env extends PushEnv {
    * write is asked of it (the space's ADR 0023). Absent in a Worker deployed without the calendar's store, a test and `vite dev`: the routes then say the calendar is not reached.
    */
   CALENDAR?: CalendarForInbox
+  /**
+   * Meet's face for Claude's door (packages/meet `claudeMeet`), called in-process in the space's Worker: the owner's Claude reads Meet and the connected chats, leaves drafts in a connected chat, and sends one. Claude's script
+   * reaches it through the routes under `/api/meet/` below, and nothing else does. It names the owner itself, so nothing here can name another person; a SEND is the send rule applied again, checked and recorded HERE before it is
+   * asked (the space's ADR 0027). Absent in a Worker deployed without meet's stores, a test and `vite dev`: the routes then say chat is not connected.
+   */
+  MEET?: MeetForClaude
   /**
    * The inbox's own Google OAuth web client, Worker secrets that zbc pushes from
    * this repo's production secrets file. On their own they cannot read or send
@@ -226,6 +235,9 @@ export const STORE_METHODS = [
   'beginCalendarWrite',
   'noteCalendarWrite',
   'listCalendarWrites',
+  'beginChatSend',
+  'noteChatSend',
+  'listChatSends',
 ] as const satisfies readonly (keyof MailStore)[]
 
 /**
@@ -442,6 +454,8 @@ export interface Deps {
   knowledge?: (env: Env) => KnowledgePort
   /** The calendar for this request: the calendar's inbox face in production (the default, `env.CALENDAR`), a stand-in in tests. */
   calendar?: (env: Env) => CalendarForInbox | null | undefined
+  /** Meet's face for Claude's door for this request: meet's `claudeMeet` in production (the default, `env.MEET`), a stand-in in tests. */
+  meet?: (env: Env) => MeetForClaude | null | undefined
   /**
    * The dev agent's actor (a test seam; nothing in a deployed Worker gives it), given only under `import.meta.env.DEV`: a BUILD-TIME constant that is `false` in everything `vite build` produces, so the
    * name never reaches a built Worker (test/build.test.ts reads the bundle for it). With it set, in `vite dev`, a request on localhost with no assertion is that
@@ -480,6 +494,8 @@ const REFUSAL_STATUS = {
 const EVENT_KEY = /^[A-Za-z0-9@._#%+~:=|-]{1,900}$/
 
 /** What an edit or a delete of a draft without its revision is told: the revision is how it knows the draft is the one it was shown. */
+const NEEDS_CHAT_THROUGH =
+  'Say how far into the room you have read (through): the newest message id `meet messages` (or, for a thread, `meet thread`) printed. Nothing was sent.'
 const NEEDS_REV = 'Say which version of the draft you were shown: the rev `drafts` printed for it. Nothing was changed.'
 
 /** A contact's Client by name, or null for a contact with none. */
@@ -1320,6 +1336,266 @@ export function createApp(deps: Deps) {
     if (extra !== null) return c.json({ error: extra }, 422)
     return writeCalendar(c, 'cancel', body.value.instruction, id, { id }, (k) => k.cancel(id), cancelledOut, 200)
   })
+
+  // ─── Meet and the connected chats: meet's, reached for Claude's script only (the space's ADR 0027) ───
+  //
+  // Claude reads what the OWNER may read (their direct messages, their channels and the connected rooms of the chats that listen as them), leaves a draft in a connected chat that listens as them, changes or discards a draft of its
+  // own, and sends one on the owner's instruction. Meet's face takes no person: it names the owner itself, so a call cannot ask as another (and none is built for a second assistant). The READS and the draft routes carry no rule of
+  // their own; the SEND is the send rule applied again, and it is THIS ROUTER that applies it, before meet is asked anything: the owner's switch is on and the call carries the owner's instruction (`beginChatSend`, the store's, the
+  // same check a send of mail makes), recorded in the audit before meet is asked and what came of it after (`noteChatSend`). Meet's own gates (the chat listens as the owner, not paused, the bridge making sends, offered once) apply
+  // after, the same ones the owner's press meets. Nothing here marks anything read.
+
+  const meetPort = (c: { env: Env }): MeetForClaude | null | undefined => (deps.meet ? deps.meet(c.env) : c.env.MEET)
+  const MEET_NOT_CONNECTED = 'Chat is not connected to the space. Nothing was changed.'
+  const WHOLE = /^\d{1,12}$/
+
+  /** Meet's refusal or fault as this API says it. A write that did not end cleanly is an outcome nobody knows. */
+  const meetFailure = (
+    c: Context<App>,
+    got: Exclude<Asked<unknown>, { ok: true }>,
+    write: boolean,
+  ): { response: Response; outcome: 'refused' | 'unknown'; error: string } => {
+    if (got.kind === 'refused')
+      return {
+        response: c.json({ error: got.message }, REFUSAL_STATUS[got.reason]),
+        outcome: 'refused',
+        error: got.message,
+      }
+    if (got.kind === 'failed')
+      return {
+        response: c.json({ error: got.message }, 502),
+        outcome: write ? 'unknown' : 'refused',
+        error: got.message,
+      }
+    console.warn(`chat was not reached: ${got.why}`)
+    if (got.why.startsWith('the Worker has no binding'))
+      return { response: c.json({ error: MEET_NOT_CONNECTED }, 503), outcome: 'refused', error: MEET_NOT_CONNECTED }
+    const error = write ? OUTCOME_UNKNOWN_CHAT : 'Chat could not be reached. Nothing was changed.'
+    return { response: c.json({ error }, 502), outcome: write ? 'unknown' : 'refused', error }
+  }
+
+  /** One read of meet, answered as `shape` says. */
+  const meetRead = async <T>(
+    c: Context<App>,
+    run: (meet: MeetForClaude) => Promise<SpaceReply<T>>,
+    shape: (value: T) => unknown,
+  ): Promise<Response> => {
+    const port = meetPort(c)
+    if (!port) return c.json({ error: MEET_NOT_CONNECTED }, 503)
+    const got = await askPort('chat', port, run)
+    return got.ok ? c.json(shape(got.value)) : meetFailure(c, got, false).response
+  }
+
+  /** A draft write (made, changed, discarded): one call, nothing to record at the inbox: it sends nothing, and the draft is the owner's to read, change, send or discard. */
+  const meetDraft = async <T>(
+    c: Context<App>,
+    status: 200 | 201,
+    run: (meet: MeetForClaude) => Promise<SpaceReply<T>>,
+    shape: (value: T) => unknown,
+  ): Promise<Response> => {
+    const port = meetPort(c)
+    if (!port) return c.json({ error: MEET_NOT_CONNECTED }, 503)
+    const got = await askPort('chat', port, run, WRITE_WITHIN_MS)
+    return got.ok ? c.json(shape(got.value), status) : meetFailure(c, got, true).response
+  }
+
+  const idOf = (raw: string | undefined): number | null => (raw !== undefined && WHOLE.test(raw) ? Number(raw) : null)
+  const NO_SUCH_CONVERSATION = 'No such conversation.'
+
+  /** The owner's conversations: direct messages, channels and connected rooms, with each one's newest message and unread count. */
+  app.get('/api/meet/conversations', (c) =>
+    meetRead(
+      c,
+      (k) => k.conversations(),
+      (o) => overviewOut(o, zone),
+    ),
+  )
+
+  /** A page of one conversation's messages, oldest first within the page; `before` is the id of the oldest message of the page before, and `more` says another page precedes. */
+  app.get('/api/meet/conversations/:id/messages', (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: NO_SUCH_CONVERSATION }, 404)
+    const beforeRaw = c.req.query('before')
+    const before = beforeRaw === undefined ? null : idOf(beforeRaw)
+    if (beforeRaw !== undefined && before === null) return c.json({ error: 'before is a message id.' }, 422)
+    return meetRead(
+      c,
+      (k) => k.history(id, before),
+      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)), more: h.more, through: throughOf(h.messages) }),
+    )
+  })
+
+  /** One thread: its first message and every reply. */
+  app.get('/api/meet/conversations/:id/threads/:messageId', (c) => {
+    const id = idOf(c.req.param('id'))
+    const messageId = idOf(c.req.param('messageId'))
+    if (id === null) return c.json({ error: NO_SUCH_CONVERSATION }, 404)
+    if (messageId === null) return c.json({ error: 'No such message.' }, 404)
+    return meetRead(
+      c,
+      (k) => k.thread(id, messageId),
+      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)), through: throughOf(h.messages) }),
+    )
+  })
+
+  /** Messages holding every word asked (at least three letters, at most six words), newest first, among the owner's conversations or one (`conversation`) or one chat's rooms (`chat`); `before` is the id of the oldest hit of the page before. */
+  app.get('/api/meet/search', (c) => {
+    const words = c.req.query('words')
+    if (words === undefined || words.trim() === '') return c.json({ error: 'Say what to look for: words.' }, 422)
+    const conversationRaw = c.req.query('conversation')
+    const beforeRaw = c.req.query('before')
+    const conversationId = conversationRaw === undefined ? undefined : idOf(conversationRaw)
+    const before = beforeRaw === undefined ? undefined : idOf(beforeRaw)
+    if (conversationId === null) return c.json({ error: NO_SUCH_CONVERSATION }, 404)
+    if (before === null) return c.json({ error: 'before is a message id.' }, 422)
+    const chat = c.req.query('chat')
+    return meetRead(
+      c,
+      (k) =>
+        k.search({
+          words,
+          ...(conversationId !== undefined && { conversationId }),
+          ...(before !== undefined && { before }),
+          ...(chat !== undefined && { chatId: chat }),
+        }),
+      (r) => ({ hits: r.hits.map((m) => messageOut(m, zone)), more: r.more, indexing: r.indexing }),
+    )
+  })
+
+  /** The drafts waiting in a connected conversation that listens as the owner. */
+  app.get('/api/meet/conversations/:id/drafts', (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: NO_SUCH_CONVERSATION }, 404)
+    return meetRead(
+      c,
+      (k) => k.chatDrafts(id),
+      (ds) => ({ drafts: ds.map((d) => draftOut(d, zone)) }),
+    )
+  })
+
+  /** Leave a draft in a connected conversation that listens as the owner: `{ text, thread? }` (the first message's id of the thread it answers). It sends nothing; the owner sees it above the composer. */
+  app.post('/api/meet/conversations/:id/drafts', async (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: NO_SUCH_CONVERSATION }, 404)
+    const body = await json(c.req.raw)
+    if (!body.ok) return c.json({ error: body.error }, 400)
+    const extra = onlyFields(body.value, ['text', 'thread'], 'A draft')
+    if (extra !== null || 'instruction' in body.value)
+      return c.json(
+        { error: extra ?? 'A draft carries text and thread only: it sends nothing, so it takes no instruction.' },
+        422,
+      )
+    const thread =
+      body.value.thread === undefined || body.value.thread === null
+        ? null
+        : typeof body.value.thread === 'number' && Number.isInteger(body.value.thread)
+          ? body.value.thread
+          : undefined
+    if (thread === undefined) return c.json({ error: 'thread is the id of the first message of a thread.' }, 422)
+    if (typeof body.value.text !== 'string') return c.json({ error: 'A draft needs its text.' }, 422)
+    const draft = { conversationId: id, threadId: thread, text: body.value.text }
+    return meetDraft(
+      c,
+      201,
+      (k) => k.makeChatDraft(draft),
+      (d) => draftOut(d, zone),
+    )
+  })
+
+  /** Change the words of a draft Claude made: `{ rev, text }`, the rev being the one the read printed. */
+  app.post('/api/meet/drafts/:id/change', async (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: 'No such draft.' }, 404)
+    const body = await json(c.req.raw)
+    if (!body.ok) return c.json({ error: body.error }, 400)
+    const extra = onlyFields(body.value, ['rev', 'text'], 'A change')
+    if (extra !== null || 'instruction' in body.value)
+      return c.json({ error: extra ?? 'A change carries rev and text only.' }, 422)
+    if (typeof body.value.rev !== 'number' || !Number.isInteger(body.value.rev))
+      return c.json({ error: NEEDS_REV }, 422)
+    if (typeof body.value.text !== 'string') return c.json({ error: 'A change needs the new text.' }, 422)
+    const change = { draftId: id, revision: body.value.rev, text: body.value.text }
+    return meetDraft(
+      c,
+      200,
+      (k) => k.changeChatDraft(change),
+      (d) => draftOut(d, zone),
+    )
+  })
+
+  /** Discard a draft Claude made. */
+  app.post('/api/meet/drafts/:id/discard', (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: 'No such draft.' }, 404)
+    return meetDraft(
+      c,
+      200,
+      (k) => k.discardChatDraft(id),
+      (r) => ({ discarded: true, draftId: r.draftId, conversationId: r.conversationId }),
+    )
+  })
+
+  /**
+   * Send a draft Claude made, as the owner, on the owner's instruction: `{ rev, instruction }`. Nothing else is accepted: a send names a draft and carries no text of its own. The rule is applied HERE, before meet is asked; the request
+   * (ids and the revision, never the words) and the instruction are recorded first and what came of it after.
+   */
+  app.post('/api/meet/drafts/:id/send', async (c) => {
+    const id = idOf(c.req.param('id'))
+    if (id === null) return c.json({ error: 'No such draft.' }, 404)
+    const body = await json(c.req.raw)
+    if (!body.ok) return c.json({ error: body.error }, 400)
+    const extra = onlyFields(body.value, ['rev', 'through'], 'A send')
+    if (extra !== null) return c.json({ error: extra }, 422)
+    if (typeof body.value.rev !== 'number' || !Number.isInteger(body.value.rev))
+      return c.json({ error: NEEDS_REV }, 422)
+    // As Telegram's send: Claude names how far into the room (or the thread the draft answers) it has read, before the owner's word is spent on it.
+    if (typeof body.value.through !== 'number' || !Number.isInteger(body.value.through) || body.value.through < 1)
+      return c.json({ error: NEEDS_CHAT_THROUGH }, 422)
+    const port = meetPort(c)
+    if (!port) return c.json({ error: MEET_NOT_CONNECTED }, 503)
+    const actor = c.get('who').actor
+    const request = { draftId: id, rev: body.value.rev, through: body.value.through }
+    const began = await store(c).call('beginChatSend', body.value.instruction, String(id), request, actor)
+    if (!began.ok) return c.json({ error: began.error }, began.status)
+    // `checkInstruction` has passed, so the time is a full ISO moment; meet is handed it as a moment.
+    const said = Date.parse(text((body.value.instruction as Record<string, unknown>).at))
+    const note = async (outcome: ChatSendOutcome) => {
+      try {
+        await store(c).call('noteChatSend', began.value.entry, outcome, actor)
+      } catch (error) {
+        console.error(
+          'the outcome of a chat send was not recorded',
+          error instanceof Error ? error.message : 'not an error',
+        )
+      }
+    }
+    const got = await askPort(
+      'chat',
+      port,
+      (k) =>
+        k.sendChatDraft({
+          draftId: id,
+          revision: body.value.rev as number,
+          through: body.value.through as number,
+          instructedAt: said,
+        }),
+      WRITE_WITHIN_MS,
+    )
+    if (got.ok) {
+      const done = sentOut(got.value.message, zone)
+      await note({
+        state: 'done',
+        result: { messageId: got.value.message.id, conversationId: got.value.conversationId },
+      })
+      return c.json(done, 201)
+    }
+    const failure = meetFailure(c, got, true)
+    await note({ state: failure.outcome, error: failure.error })
+    return failure.response
+  })
+
+  /** Every send Claude asked for in a connected chat, newest first, with the instruction each went out on and what came of it. */
+  app.get('/api/meet/sends', async (c) => c.json(await store(c).call('listChatSends')))
 
   // ─── restoring the store (src/restore.ts) ───
 

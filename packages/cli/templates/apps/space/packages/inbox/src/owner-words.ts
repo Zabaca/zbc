@@ -30,6 +30,21 @@ export const noCalendarInstruction = (owner: string): string =>
 export const onlyClaudeChangesCalendar = (owner: string): string =>
   `Only Claude, on ${owner}’s instruction, changes the calendar from here. ${owner} changes it in Google Calendar.`
 
+/**
+ * Claude tried to send a draft in a connected chat while its sending is off. The one switch covers every way Claude acts in the owner's name outside a draft of the owner's to press (the space's ADR 0027): nothing was sent, and the
+ * draft is still there for the owner to send themselves.
+ */
+export const claudeChatOff = (owner: string): string =>
+  `Claude’s sending is switched off in the inbox, so nothing was sent in the chat. The draft is still there for ${owner} to send. Only ${owner} can switch it on.`
+
+/** Claude tried to send in a connected chat with no instruction. */
+export const noChatInstruction = (owner: string): string =>
+  `Claude sends in a chat as ${owner} only on what ${owner} has told it to send, and this call carries no instruction from him, so nothing was sent. Say what he said, where he said it and when.`
+
+/** Somebody who is not Claude's token reached a chat send: the router admits Claude alone, and the store refuses anyone else again. */
+export const onlyClaudeSendsChat = (owner: string): string =>
+  `Only Claude, on ${owner}’s instruction, sends in a chat from here. ${owner} sends from the chat’s own page.`
+
 export const onlyOwnerSwitches = (owner: string): string => `Only ${owner} can switch Claude’s sending on or off.`
 
 /** A send by somebody who is neither the owner nor Claude on the owner's word (a teammate, later): the store refuses it. */

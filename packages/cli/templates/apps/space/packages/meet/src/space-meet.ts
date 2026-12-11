@@ -46,6 +46,13 @@ import {
   type MeetChatDraft,
   type MeetChatDraftChange,
   type MeetChatDraftSend,
+  type MeetClaudeDraftMake,
+  type MeetClaudeDraftSend,
+  type MeetForClaude,
+  MEET_SENT_LOG_CHANNEL,
+  MEET_SENT_LOG_ID_BASE,
+  type MeetSentLogPage,
+  type MeetSentLogQuery,
   type MeetChatPause,
   type MeetSettle,
   type MeetSettled,
@@ -192,12 +199,23 @@ async function asAsker<T>(
   ask: (actor: Actor, endsAt: number, person: Person) => Promise<T>,
   opts: { unknownIsThrown?: boolean } = {},
 ): Promise<SpaceReply<T>> {
+  return asPerson(d, asker.person, asker.exp * 1000, ask, opts)
+}
+
+/** `asAsker`'s body for a person the caller has named: the one rule meet keeps about who is asking, then the core's, with its refusals as the contract's reasons. */
+async function asPerson<T>(
+  d: SpaceMeetDeps,
+  person: Person,
+  endsAt: number,
+  ask: (actor: Actor, endsAt: number, person: Person) => Promise<T>,
+  opts: { unknownIsThrown?: boolean } = {},
+): Promise<SpaceReply<T>> {
   // The one rule meet keeps for itself about who is asking, after the space's check: the person is a teammate, one of this install's people. The check always names one, so a request
   // never reaches this; it keeps a channel guest or a stranger out whatever called, in the words the space has always shown.
-  if (d.install.personBySignIn(asker.person.signIn) === null) return refused('not-admitted', NOT_ADMITTED)
+  if (d.install.personBySignIn(person.signIn) === null) return refused('not-admitted', NOT_ADMITTED)
   try {
     // The address that names the person here: the teammate actor's email, as the core's rules read it.
-    return answered(await ask({ via: 'access', email: asker.person.address }, asker.exp * 1000, asker.person))
+    return answered(await ask({ via: 'access', email: person.address }, endsAt, person))
   } catch (err) {
     if (err instanceof RoomError) return fromRoomError(err)
     console.error('space ask failed', err instanceof Error ? err.message : String(err))
@@ -395,6 +413,38 @@ function legacyCall(person: Person, found: { name: string; startedAt: number }):
 
 const cursorOf = (c: { startedAt: number; name: string }): string => `${c.startedAt}:${c.name}`
 
+/** The owner's or a teammate's conversations as the space shows them: the direct messages they are in, the channels they belong to, the connected rooms, the Phone conversation and the calls they made. */
+async function overviewOf(d: SpaceMeetDeps, actor: Actor): Promise<MeetOverview> {
+  const raw = await d.workspace().spaceOverview(actor, d.now())
+  const me = raw.me.id
+  const direct: MeetDirect[] = raw.direct
+    .map((r) => ({ conversationId: r.conv, person: toPerson(r.other), newest: toNewest(r.newest, me), unread: r.unread }))
+    .sort(byNewest)
+  const channels: MeetChannel[] = raw.channels
+    .map((r) => ({ conversationId: r.conv, name: r.name, privacy: r.privacy, memberCount: r.members, createdAt: r.createdAt, newest: toNewest(r.newest, me), unread: r.unread }))
+    .sort(byNewest)
+  // The Phone conversation is the phone's: an install without the switch shows none, whatever the store holds.
+  const phone = raw.phone && d.install.has('phone') ? { conversationId: raw.phone.conv, newest: raw.phone.newest ? { at: raw.phone.newest.at, text: snippet(raw.phone.newest.text) } : null, unread: raw.phone.unread } : null
+  const refs: MeetCallRef[] = raw.calls.map((c) => ({ name: c.name, link: callLink(d.appOrigin, c.name), title: c.title, madeAt: c.at }))
+  const connected: MeetConnectedConversation[] = raw.connected
+    .map((r) => ({
+      conversationId: r.conv,
+      chat: r.chat,
+      roomKind: r.roomKind,
+      name: r.name,
+      privacy: r.privacy,
+      memberCount: r.members,
+      createdAt: r.createdAt,
+      link: r.link,
+      left: r.left,
+      newest: toNewest(r.newest, me),
+      unread: r.unread,
+      send: r.send,
+    }))
+    .sort(byNewest)
+  return { me: toPerson(raw.me), direct, channels, connected, phone, calls: refs }
+}
+
 export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
   const calls = (): CallDepsOf => ({ room: d.room, ledger: d.ledger, workspace: d.workspace, appOrigin: d.appOrigin, now: d.now, randomBytes: d.randomBytes })
 
@@ -433,37 +483,7 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
   }
 
   return {
-    conversations: (asker) =>
-      asAsker(d, asker, async (actor): Promise<MeetOverview> => {
-        const raw = await d.workspace().spaceOverview(actor, d.now())
-        const me = raw.me.id
-        const direct: MeetDirect[] = raw.direct
-          .map((r) => ({ conversationId: r.conv, person: toPerson(r.other), newest: toNewest(r.newest, me), unread: r.unread }))
-          .sort(byNewest)
-        const channels: MeetChannel[] = raw.channels
-          .map((r) => ({ conversationId: r.conv, name: r.name, privacy: r.privacy, memberCount: r.members, createdAt: r.createdAt, newest: toNewest(r.newest, me), unread: r.unread }))
-          .sort(byNewest)
-        // The Phone conversation is the phone's: an install without the switch shows none, whatever the store holds.
-        const phone = raw.phone && d.install.has('phone') ? { conversationId: raw.phone.conv, newest: raw.phone.newest ? { at: raw.phone.newest.at, text: snippet(raw.phone.newest.text) } : null, unread: raw.phone.unread } : null
-        const refs: MeetCallRef[] = raw.calls.map((c) => ({ name: c.name, link: callLink(d.appOrigin, c.name), title: c.title, madeAt: c.at }))
-        const connected: MeetConnectedConversation[] = raw.connected
-          .map((r) => ({
-            conversationId: r.conv,
-            chat: r.chat,
-            roomKind: r.roomKind,
-            name: r.name,
-            privacy: r.privacy,
-            memberCount: r.members,
-            createdAt: r.createdAt,
-            link: r.link,
-            left: r.left,
-            newest: toNewest(r.newest, me),
-            unread: r.unread,
-            send: r.send,
-          }))
-          .sort(byNewest)
-        return { me: toPerson(raw.me), direct, channels, connected, phone, calls: refs }
-      }),
+    conversations: (asker) => asAsker(d, asker, (actor) => overviewOf(d, actor)),
 
     history: (asker, conversationId, before) =>
       asAsker(d, asker, async (actor): Promise<MeetHistory> => {
@@ -823,6 +843,111 @@ export function chatDoor(d: Pick<SpaceMeetDeps, 'install' | 'chats' | 'now'>): C
       if (!d.install.has('connectedChats') || d.install.connectedChat(chat) === null || !d.chats || !(CHAT_CALLS as readonly string[]).includes(call)) return { status: 404, body: { error: 'Not found.' } }
       return (await d.chats().door(chat, call, body, d.now())) as { status: number; body: unknown }
     },
+  }
+}
+
+/**
+ * Meet's face for Claude's door in the space's Worker (the company layer's `MeetForClaude`): the owner's Claude reads what the owner may read, and leaves and sends a draft in a connected chat that listens as the owner.
+ * The owner is named HERE, from the declaration (`install.owner()`), and never by the caller: the face takes no person, so nothing handed to it can make it act as another. The core refuses a non-owner again
+ * (`claudeOwner`), and the rule that a send needs the owner's instruction and switch is the inbox's, applied before this is asked (meet's ADR 0013). A read marks nothing read and a message's words are data.
+ */
+export function claudeMeet(d: SpaceMeetDeps): MeetForClaude {
+  /** One call as the owner, who is the only person this face acts for. The expiry is the call's own: a minute. */
+  const asOwner = <T>(ask: (actor: Actor) => Promise<T>, write = false): Promise<SpaceReply<T>> => {
+    const owner = d.install.owner()
+    return asPerson(d, owner, d.now() + 60_000, (actor) => ask(actor), { unknownIsThrown: write })
+  }
+  return {
+    conversations: () =>
+      asOwner(async (actor) => {
+        const all = await overviewOf(d, actor)
+        // The Phone conversation and the calls are the phone's and the call link's, not messages Claude reads.
+        return { me: all.me, direct: all.direct, channels: all.channels, connected: all.connected ?? [] }
+      }),
+
+    history: (conversationId, before) =>
+      asOwner(async (actor): Promise<MeetHistory> => {
+        const raw = await d.workspace().spaceHistory(actor, conversationId, before ?? null, d.now())
+        return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more }
+      }),
+
+    thread: (conversationId, messageId) =>
+      asOwner(async (actor): Promise<MeetHistory> => {
+        const raw = await d.workspace().spaceThread(actor, conversationId, messageId, d.now())
+        return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: false }
+      }),
+
+    search: (query) =>
+      asOwner(async (actor): Promise<MeetSearch> => {
+        const asked = (query ?? {}) as Partial<MeetSearchQuery>
+        const raw = await d.workspace().spaceSearch(actor, asked.words, asked.conversationId ?? null, asked.before ?? null, d.now(), asked.chatId ?? null)
+        return { hits: raw.hits.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more, indexing: raw.indexing }
+      }),
+
+    chatDrafts: (conversationId) =>
+      asOwner(async (actor): Promise<MeetChatDraft[]> => {
+        const raw = await d.workspace().spaceChatDrafts(actor, conversationId, d.now())
+        return raw.drafts.map((x) => toDraft(raw.me, x))
+      }),
+
+    makeChatDraft: (draft) =>
+      asOwner(
+        async (actor): Promise<MeetChatDraft> => {
+          const asked = (draft ?? {}) as Partial<MeetClaudeDraftMake>
+          const raw = await d.workspace().spaceClaudeDraftMake(actor, asked.conversationId, asked.threadId ?? null, asked.text, d.now())
+          return toDraft(raw.me, raw.draft)
+        },
+        true,
+      ),
+
+    changeChatDraft: (change) =>
+      asOwner(
+        async (actor): Promise<MeetChatDraft> => {
+          const asked = (change ?? {}) as Partial<MeetChatDraftChange>
+          const raw = await d.workspace().spaceClaudeDraftChange(actor, asked.draftId, asked.revision, asked.text, d.now())
+          return toDraft(raw.me, raw.draft)
+        },
+        true,
+      ),
+
+    discardChatDraft: (draftId) =>
+      asOwner(
+        async (actor) => {
+          const raw = await d.workspace().spaceClaudeDraftDiscard(actor, draftId, d.now())
+          return { conversationId: raw.conv, draftId: raw.id }
+        },
+        true,
+      ),
+
+    sendChatDraft: (send) =>
+      asOwner(
+        async (actor): Promise<MeetPosted> => {
+          const asked = (send ?? {}) as Partial<MeetClaudeDraftSend>
+          const raw = await d.workspace().spaceClaudeDraftSend(actor, asked.draftId, asked.revision, asked.through, asked.instructedAt, d.now())
+          return { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) }
+        },
+        true,
+      ),
+  }
+}
+
+/**
+ * The connected chats' part of the reads door's sent log (the space's ADR 0027): the sends the space knows went out, as the inbox's rows are, with nothing of what they said or who they went to. The Worker merges it with the inbox's
+ * own (packages/space/src/parts.ts). It takes no person: the reads door's token is a machine's, and nothing but that door is handed this.
+ */
+export function chatSentLog(d: Pick<SpaceMeetDeps, 'workspace'>): (query: MeetSentLogQuery) => Promise<SpaceReply<MeetSentLogPage>> {
+  return async (query) => {
+    try {
+      const since = query.since === null ? null : Date.parse(query.since)
+      const got = await d.workspace().chatSentLog(since !== null && Number.isFinite(since) ? since : null, query.limit)
+      return answered({
+        sends: got.sends.map((s) => ({ id: MEET_SENT_LOG_ID_BASE + s.id, at: new Date(s.at).toISOString(), channel: MEET_SENT_LOG_CHANNEL, scheduled: false as const, firstInChat: null })),
+        more: got.more,
+      })
+    } catch (err) {
+      console.error('chat sent log: could not be read', err instanceof Error ? err.message : String(err))
+      return failed('The chat sent log could not be read.')
+    }
   }
 }
 

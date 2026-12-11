@@ -43,6 +43,11 @@
  * no instruction before it asks, and the inbox checks both again, records the instruction and the request before Google is asked and what came of it after (`calendar writes` lists them). There is no command to
  * answer an invitation, and none that touches an event the account does not organise.
  *
+ * MEET AND THE CONNECTED CHATS (the space's ADR 0027) ARE UNDER THE SAME RULE FOR A SEND. `meet conversations`, `messages`, `thread` and `search` READ what the OWNER may read (their direct messages, their channels, the rooms of the chats that
+ * listen as them; never another person's), marking nothing read. `meet draft`, `edit` and `discard` leave, change and drop a DRAFT in a connected chat that listens as the owner, which they see above the composer: a draft sends nothing and
+ * needs no instruction. `meet send <draft-id>` sends a draft Claude made, as the owner, and carries the owner's instruction as `send` does: it is refused without it and while the owner's switch is off, this script refusing before it asks, and
+ * the inbox recording the instruction before the chat is asked (`meet sends` lists them). A send carries the draft's rev, the through it read to and the instruction, and no text of its own.
+ *
  * LEADS (the inbox's ADR 0005 decision 6), where the space has them. `leads` and `contact-leads` read the board and one person's leads with the owner's eyes; `lead-move` moves a lead to another of the
  * space's stages at the revision that was read, recorded as Claude's. There is no command that makes a lead (the company's site does, through a door of its own), deletes one or changes its fields.
  *
@@ -281,6 +286,26 @@ export const USAGE = `usage: inbox.ts <command>
                                        delete an event ({ instruction }); the guests are told. Only an event the account organises
   calendar writes                      every invite, move and cancellation Claude asked for, newest first, each with the instruction it went
                                        out on, the request and what came of it (made, refused, or not known: it may have gone through)
+  meet conversations                   the owner's conversations: direct messages, channels and the rooms of connected chats (conversationId, name,
+                                       privacy, unread, newest). Only what the owner may see: another person's private room is not listed
+  meet messages <conversation-id> [before]
+                                       a page of messages, oldest first within the page; before is the id of the oldest message of the page before
+                                       (more says another page precedes). Reading marks nothing read
+  meet thread <conversation-id> <message-id>
+                                       a thread: its first message and every reply
+  meet search <words> [conversation-id]
+                                       messages holding every word (three letters at least, six words at most), newest first
+  meet drafts <conversation-id>        the drafts waiting in a connected chat that listens as the owner, each with its rev, who made it and who last changed it
+  meet draft <conversation-id> <@file|-|json>
+                                       leave a draft ({ text, thread? }: thread is the id of the first message of the thread it answers). It sends nothing;
+                                       the owner sees it above the composer and sends, changes or discards it
+  meet edit <draft-id> <@file|-|json>  change the words of a draft Claude made ({ rev, text }); refused if the owner changed it since the rev you read
+  meet discard <draft-id>              drop a draft Claude made
+  meet send <draft-id> <@file|-|json>  send a draft Claude made, as the owner ({ rev, through, instruction }). through is the newest message id
+                                       you read in the room or thread (messages and thread print it). Refused without the owner's instruction, while
+                                       their switch (see sending) is off, when anyone has written since you read, or since the owner spoke. The line is the owner's own and reads "sending" until the chat's service has
+                                       it; do not send it again. A refused send leaves the draft where it was
+  meet sends                           every send Claude asked for in a chat, newest first, with the instruction each went out on and what came of it
 
 draft fields: body (required); one of address, contactId or conversationId; name (for
 a new contact), subject, why (one line for the owner; required from Claude), copyEveryone
@@ -462,6 +487,89 @@ async function calendarCommand(args: string[], ask: CalendarAsk): Promise<unknow
       return call('GET', '/api/calendar/writes')
     default:
       throw new UsageError('calendar takes events, invite, move, cancel or writes')
+  }
+}
+
+/** What `meet` takes from the script's own helpers: the one request, a required argument, a JSON argument and an id made safe for a path. */
+type MeetAsk = CalendarAsk
+
+/** A whole number a path or a query carries (an id), or a usage error that says which. */
+function wholeId(value: string | undefined, what: string): string {
+  if (value === undefined || !/^\d{1,12}$/.test(value)) throw new UsageError(`${what} is a whole number`)
+  return value
+}
+
+/**
+ * What `meet send` asks of its argument before it asks the inbox anything: the draft's rev, how far it read (through) and the owner's instruction, and nothing else, so no text rides along with a send. The inbox checks all of it again.
+ */
+function meetSendBody(raw: unknown): { rev: number; through: number; instruction: Record<string, string> } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('the send is a JSON object')
+  const given = raw as Record<string, unknown>
+  const extra = Object.keys(given).filter((k) => k !== 'rev' && k !== 'through' && k !== 'instruction')
+  if (extra.length > 0)
+    throw new UsageError(
+      `a send carries rev, through and instruction only, never ${extra.join(', ')}: the words are the draft's`,
+    )
+  if (!isWhole(given.rev)) throw new UsageError('rev is the whole number `meet drafts` printed for this draft')
+  if (!isWhole(given.through))
+    throw new UsageError(
+      'through is the newest message id you read in the room (or the thread the draft answers): `meet messages` and `meet thread` print it',
+    )
+  return {
+    rev: given.rev,
+    through: given.through,
+    instruction: ownersInstruction(given.instruction, 'nothing is sent'),
+  }
+}
+
+/**
+ * `meet conversations|messages|thread|search|drafts|draft|edit|discard|send|sends` (the space's ADR 0027): the owner's chats read, the drafts left in a connected chat, and the one send that carries the owner's instruction. Each is ONE
+ * request and nothing is looked up first: a send names the draft and the rev `meet drafts` printed.
+ */
+async function meetCommand(args: string[], ask: MeetAsk): Promise<unknown> {
+  const [what, ...rest] = args
+  const { call, need, json } = ask
+  switch (what) {
+    case 'conversations':
+      return call('GET', '/api/meet/conversations')
+    case 'messages': {
+      const before = rest[1] === undefined ? '' : `?before=${wholeId(rest[1], 'before')}`
+      return call('GET', `/api/meet/conversations/${wholeId(rest[0], 'conversation id')}/messages${before}`)
+    }
+    case 'thread':
+      return call(
+        'GET',
+        `/api/meet/conversations/${wholeId(rest[0], 'conversation id')}/threads/${wholeId(rest[1], 'message id')}`,
+      )
+    case 'search': {
+      const words = encodeURIComponent(need(rest[0], 'the words to look for'))
+      const within = rest[1] === undefined ? '' : `&conversation=${wholeId(rest[1], 'conversation id')}`
+      return call('GET', `/api/meet/search?words=${words}${within}`)
+    }
+    case 'drafts':
+      return call('GET', `/api/meet/conversations/${wholeId(rest[0], 'conversation id')}/drafts`)
+    case 'draft':
+      return call(
+        'POST',
+        `/api/meet/conversations/${wholeId(rest[0], 'conversation id')}/drafts`,
+        await json(rest[1], 'the draft'),
+      )
+    case 'edit':
+      return call('POST', `/api/meet/drafts/${wholeId(rest[0], 'draft id')}/change`, await json(rest[1], 'the change'))
+    case 'discard':
+      return call('POST', `/api/meet/drafts/${wholeId(rest[0], 'draft id')}/discard`, {})
+    case 'send':
+      return call(
+        'POST',
+        `/api/meet/drafts/${wholeId(rest[0], 'draft id')}/send`,
+        meetSendBody(await json(rest[1], 'the send')),
+      )
+    case 'sends':
+      return call('GET', '/api/meet/sends')
+    default:
+      throw new UsageError(
+        'meet takes conversations, messages, thread, search, drafts, draft, edit, discard, send or sends',
+      )
   }
 }
 
@@ -779,6 +887,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<CliResult> {
         return show(await call('GET', `/api/changes${sinceQuery(args[0])}`))
       case 'calendar':
         return show(await calendarCommand(args, { call, need, json, id }))
+      case 'meet':
+        return show(await meetCommand(args, { call, need, json, id }))
       default:
         return { output: USAGE, exitCode: 1 }
     }

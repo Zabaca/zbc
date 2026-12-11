@@ -20,9 +20,9 @@ Status: accepted. Builds on [0010](0010-connected-chats-are-a-kind-of-conversati
 
 **Who pressed, never the words.** `chat_audit` records `send` (with `again` for a retry), `settle` (`went` or `did-not`), and the draft's `change`, `discard` and `send` (whose words it was: `own` or `claude`), for the person who did it.
 
-## For the assistant's side (not built here)
+## For the assistant's side
 
-Claude reading connected rooms, writing a draft through its own door, and an instructed send through the inbox's gate (the inbox's send rule) need the Meet face for the inbox and the router's gate; this slice builds the person's Send and the drafts the person makes, and leaves the draft's author field (`madeBy`, `changedBy`) and the record of who instructed, ready for it.
+Built in [0013](0013-claude-leaves-a-draft-in-a-connected-chat-and-sends-it-on-the-owners-instruction-through-the-same-claim-as-the-persons-press.md): Claude's drafts (`made_by`/`changed_by` are `claude`) and its instructed send, which goes through the claim above.
 
 ## Where it breaks
 

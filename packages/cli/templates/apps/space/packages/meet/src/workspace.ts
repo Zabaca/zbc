@@ -21,7 +21,7 @@
 
 import { CHAT_MAX, CHAT_RATE, normalizeRoomName } from './model'
 import type { ChatsDesk } from './chats'
-import { NOT_PENDING_FOR, SEND_MAX, SENDS_FRESH_MS, type SendRow, type SendsHooks, reasonWords, removeLine, sweepSends } from './chat-sends'
+import { CLAUDE_ACTOR, CLAUDE_DRAFTS_MAX, NOT_PENDING_FOR, SEND_MAX, SENDS_FRESH_MS, type SendRow, type SendsHooks, reasonWords, removeLine, sweepSends } from './chat-sends'
 import type { PhoneDesk } from './phone'
 import type { PhoneMessage } from './phone-model'
 import { SEARCH_PAGE, SEARCH_TABLES, fillIndex, indexing, searchWords, startIndex } from './search'
@@ -258,7 +258,7 @@ export const WS_ADDED_TABLES: string[] = [
     PRIMARY KEY (conv_id, person_id)
   )`,
   // Claude's drafts in a connected conversation (and optionally one thread of it), shown above the composer for the listening person to send, change or discard. `revision` rises at every change, and `changed_by` is
-  // who made the last one, so a send of a stored draft can refuse one another actor changed after the instruction. Nothing writes them in this version.
+  // who made the last one, so a send of a stored draft can refuse one another actor changed after the instruction. Claude writes them (`made_by` and `changed_by` are `claude`; docs/adr/0013).
   `CREATE TABLE IF NOT EXISTS chat_drafts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     conv_id INTEGER NOT NULL,
@@ -1263,7 +1263,7 @@ export class WorkspaceCore {
    * One press of Send. Everything that can refuse is checked before the first write (who, the chat, the words, the thread, the pace). A retry names the failed line it replaces: its words and thread are the failed line's
    * (what the person saw), and it goes in the same step the new send is made, as a NEW send with a new key. The compose key (spacePost) makes the press once.
    */
-  private claimSend(p: PersonRow, c: ConvRow, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }): { message: WMessage } {
+  private claimSend(p: PersonRow, c: ConvRow, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }, instructed = false): { message: WMessage } {
     const gate = this.sendGate(p, c, now)
     this.sweepSendsOf(c, now)
     let text: string
@@ -1314,8 +1314,8 @@ export class WorkspaceCore {
       p.id,
       now,
     )
-    // Who pressed is on record, never the words.
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'send', ?)`, now, gate.chat.id, c.id, p.id, retried ? 'again' : null)
+    // Who pressed is on record, never the words. A send Claude made on the owner's instruction says so, and whose instruction it was (the instruction's own words are the inbox's record, docs/adr/0013).
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'send', ?)`, now, gate.chat.id, c.id, instructed ? CLAUDE_ACTOR : p.id, instructed ? `instructed by ${p.id}` : retried ? 'again' : null)
     if (retried) removeLine(this.sql, this.sendsHooks(), retried, now)
     const message = this.message(row)
     // The line is the person's own until the service has it: nobody else is told, and the other people of the conversation read nothing of it.
@@ -1380,7 +1380,7 @@ export class WorkspaceCore {
 
   // --- Drafts waiting in a connected conversation ---------------------------------------------------------------------------------
   // A draft is words Claude (or the person) left for the person the chat listens as to send, change or discard, shown above the composer. Only that person sees or touches one, and a draft is never sent by being
-  // read: the person's press sends it (the same claim as a typed message, once per compose key). Claude's own writing of a draft, and its send on the person's recorded instruction, are not in this version.
+  // read: the person's press sends it (the same claim as a typed message, once per compose key). Claude's own writing of a draft, and its send on the owner's recorded instruction, are below (docs/adr/0013).
 
   /** The person this chat listens as, for a conversation they are in: the one who may see, change, send and discard its drafts. Anyone else is refused as if there were no such draft. */
   private draftOwner(p: PersonRow, c: ConvRow): void {
@@ -1424,7 +1424,7 @@ export class WorkspaceCore {
     const text = this.checkedText(rawText, SEND_MAX)
     if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again.')
     this.sql.run('UPDATE chat_drafts SET text = ?, revision = revision + 1, changed_by = ?, changed_at = ? WHERE id = ?', text, p.id, now, row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', ?)`, now, conv.source ?? null, conv.id, p.id, `draft ${row.id}`)
     const fresh = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', row.id)[0] as SpaceDraftRow
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { me: p.id, draft: this.draftRaw(p, fresh) }
@@ -1435,7 +1435,7 @@ export class WorkspaceCore {
     const p = this.asTeammate(actor, now)
     const { row, conv } = this.draftOf(p, draftId)
     this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', ?)`, now, conv.source ?? null, conv.id, p.id, `draft ${row.id}`)
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { conv: conv.id, id: row.id }
   }
@@ -1458,6 +1458,163 @@ export class WorkspaceCore {
     this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.send', ?)`, now, conv.source ?? null, conv.id, p.id, row.made_by === p.id ? 'own' : 'claude')
     this.sql.run('INSERT INTO compose_keys (person_id, key, at, result) VALUES (?, ?, ?, ?)', p.id, `draft:${key}`, now, JSON.stringify({ conv: conv.id, message }))
     return { repeated: false, conv: conv.id, message, me: p.id, owner: this.isOwner(p) }
+  }
+
+  // --- Claude's side of the drafts (docs/adr/0013) ---------------------------------------------------------------------------------
+  // Claude reaches these through the inbox's door and no other: the space's Worker names the owner as the actor, and each method here refuses anyone else again. Claude writes a draft for the person the chat listens as, who sees it
+  // above the composer and sends, changes or discards it as any draft; Claude may change or discard only a draft it made itself, and a send it makes goes through the same claim as the person's press (`claimSend`: the same gate,
+  // the same once-only offer), once, with the draft going in the same step. The owner's instruction is the inbox's to require and record before this is asked; here it is a time, so that a change by anyone but Claude after it voids it.
+
+  private claudeOwner(actor: Actor, now: number): PersonRow {
+    const p = this.asTeammate(actor, now)
+    if (!this.isOwner(p)) throw new RoomError(403, 'Claude acts here only for the owner.')
+    return p
+  }
+
+  /** A draft of Claude's own, in a conversation the owner listens in. Another person's draft, or one the owner typed, is not Claude's to change. */
+  private claudeDraftOf(p: PersonRow, draftId: unknown): { row: SpaceDraftRow; conv: ConvRow } {
+    const found = this.draftOf(p, draftId)
+    if (found.row.made_by !== CLAUDE_ACTOR) throw new RoomError(403, 'Claude changes only a draft it wrote itself.')
+    return found
+  }
+
+  /** Claude leaves a draft in a connected conversation (or one thread of it) for the person the chat listens as, who is the owner. Nothing is sent. */
+  spaceClaudeDraftMake(actor: Actor, convId: unknown, threadId: unknown, rawText: unknown, now: number): { me: string; draft: SpaceChatDraftRaw } {
+    const p = this.claudeOwner(actor, now)
+    const c = this.mineForSpace(p, convId)
+    try {
+      this.draftOwner(p, c)
+    } catch {
+      throw new RoomError(403, 'Claude drafts only in a chat that listens as the owner.')
+    }
+    if (c.archived_at !== null) throw new RoomError(404, 'There is no such conversation.')
+    const text = this.checkedText(rawText, SEND_MAX)
+    const chat = this.install().connectedChat(c.source ?? '')
+    const root = this.sendThread(c, chat?.name ?? 'the service', { replyTo: threadId })
+    const waiting = this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM chat_drafts WHERE conv_id = ?', c.id)[0]?.n ?? 0
+    if (waiting >= CLAUDE_DRAFTS_MAX) throw new RoomError(409, `There are ${CLAUDE_DRAFTS_MAX} drafts waiting here already. Change or discard one first.`)
+    const row = this.sql.all<SpaceDraftRow>(
+      'INSERT INTO chat_drafts (conv_id, thread_id, text, revision, made_by, changed_by, created_at, changed_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?) RETURNING *',
+      c.id,
+      root?.root ?? null,
+      text,
+      CLAUDE_ACTOR,
+      CLAUDE_ACTOR,
+      now,
+      now,
+    )[0] as SpaceDraftRow
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.make', ?)`, now, c.source ?? null, c.id, CLAUDE_ACTOR, `draft ${row.id}`)
+    this.change('structure', now, { conv: c.id, person: p.id, data: { conv: c.id, why: 'drafts' satisfies StructureWhy } })
+    return { me: p.id, draft: this.draftRaw(p, row) }
+  }
+
+  /** Claude changes the words of a draft it made, naming the revision it read. A draft the person changed since is a conflict, so Claude never writes over words it did not read. */
+  spaceClaudeDraftChange(actor: Actor, draftId: unknown, revision: unknown, rawText: unknown, now: number): { me: string; draft: SpaceChatDraftRaw } {
+    const p = this.claudeOwner(actor, now)
+    const { row, conv } = this.claudeDraftOf(p, draftId)
+    if (typeof revision !== 'number' || !Number.isInteger(revision)) throw new RoomError(400, 'bad request')
+    const text = this.checkedText(rawText, SEND_MAX)
+    if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again.')
+    this.sql.run('UPDATE chat_drafts SET text = ?, revision = revision + 1, changed_by = ?, changed_at = ? WHERE id = ?', text, CLAUDE_ACTOR, now, row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `draft ${row.id}`)
+    const fresh = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', row.id)[0] as SpaceDraftRow
+    this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
+    return { me: p.id, draft: this.draftRaw(p, fresh) }
+  }
+
+  /** Claude discards a draft it made. */
+  spaceClaudeDraftDiscard(actor: Actor, draftId: unknown, now: number): { conv: number; id: number } {
+    const p = this.claudeOwner(actor, now)
+    const { row, conv } = this.claudeDraftOf(p, draftId)
+    this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `draft ${row.id}`)
+    this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
+    return { conv: conv.id, id: row.id }
+  }
+
+  /**
+   * Claude sends a draft it made, on an instruction the inbox has already required and recorded; `instructedAt` is when the owner said it. The same claim as the person's press: the gate, the pace and the once-only offer are
+   * the same, and the line is the owner's own until the service has it. The draft goes in the same step, so one instruction sends once: the send is not keyed because nothing is left to press twice.
+   *
+   * What makes the owner's word stale, as mail's and Telegram's sends judge it (docs/adr/0013): the draft is not the revision Claude read; it was MADE after the instruction (the owner never saw those words); anyone but Claude
+   * changed it after the instruction, ANY time (a later edit by Claude does not hide it: the audit is read, not the last changer); the words hold an em dash (a message goes out as the owner and must not read as machine-written);
+   * Claude has not read to the newest message (`through`: the newest message id it read in the room, or in the thread the draft answers), or another has said something since it read; or anyone but the owner has said something in
+   * the ROOM since the instruction, even outside the thread the draft answers (the owner spoke without knowing it).
+   */
+  spaceClaudeDraftSend(actor: Actor, draftId: unknown, revision: unknown, through: unknown, instructedAt: unknown, now: number): SpacePostRaw {
+    const p = this.claudeOwner(actor, now)
+    const { row, conv } = this.claudeDraftOf(p, draftId)
+    if (typeof revision !== 'number' || !Number.isInteger(revision)) throw new RoomError(400, 'bad request')
+    if (typeof through !== 'number' || !Number.isInteger(through) || through < 1) throw new RoomError(400, 'bad request')
+    if (typeof instructedAt !== 'number' || !Number.isFinite(instructedAt)) throw new RoomError(400, 'bad request')
+    if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again, and ask the owner again before you send it.')
+    if (row.created_at > instructedAt) throw new RoomError(409, 'You made that draft after the owner gave the instruction, so they have not seen these words. Show them the draft and ask again.')
+    const changedByOther = this.sql.all<{ n: number }>(
+      `SELECT 1 AS n FROM chat_audit WHERE conv_id = ? AND detail = ? AND actor <> ? AND action LIKE 'draft.%' AND action <> 'draft.send' AND at > ? LIMIT 1`,
+      conv.id,
+      `draft ${row.id}`,
+      CLAUDE_ACTOR,
+      instructedAt,
+    )
+    if (changedByOther.length > 0 || (row.changed_by !== CLAUDE_ACTOR && row.changed_at > instructedAt)) {
+      throw new RoomError(409, 'The owner changed that draft after they gave the instruction, so they have not agreed to these words. Show them the draft and ask again.')
+    }
+    if (row.text.includes('\u2014')) throw new RoomError(400, 'Remove the em dash from the message before sending: it reads as machine-written.')
+    this.checkClaudeRead(p, conv, row, through, instructedAt)
+    const { message } = this.claimSend(p, conv, row.text, now, row.thread_id === null ? undefined : { replyTo: row.thread_id }, true)
+    this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.send', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `instructed by ${p.id}`)
+    return { repeated: false, conv: conv.id, message, me: p.id, owner: this.isOwner(p) }
+  }
+
+  /**
+   * Claude answers over what it read, and over what the owner knew. `through` is a message of this room (a number nothing can exceed would make "nothing came after it" trivially true, so one that is not a message here is refused);
+   * a message from anyone but the owner after it, in the room, or in the thread the draft answers, is a 409 (read it and ask again); and so is one that arrived anywhere in the room after the owner spoke, by its time or its arrival here (not only the thread's). A history
+   * push brings old messages and is no arrival. The owner's own lines, and lines not yet sent, are not "someone else".
+   */
+  private checkClaudeRead(p: PersonRow, conv: ConvRow, row: SpaceDraftRow, through: number, instructedAt: number): void {
+    if (this.sql.all('SELECT 1 FROM messages WHERE id = ? AND conv_id = ?', through, conv.id).length === 0) {
+      throw new RoomError(400, 'That is not a message of this room. Use the through that the read printed: the newest message id you read here.')
+    }
+    const scope = row.thread_id === null ? '' : 'AND (m.id = ? OR m.reply_to = ?)'
+    const scoped = row.thread_id === null ? [] : [row.thread_id, row.thread_id]
+    const newer = this.sql.all(
+      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL ${scope} AND m.id > ? LIMIT 1`,
+      conv.id,
+      p.id,
+      ...scoped,
+      through,
+    )
+    if (newer.length > 0) {
+      throw new RoomError(409, 'Someone has written here since you read it, so nothing was sent. Read it again, and ask the owner again before you send it.')
+    }
+    // Whatever the draft answers, the owner spoke in a room: what anyone but them said in the ROOM since (a "cancelled" outside the thread too) is what they did not know. So this one is not narrowed to the thread; `through` is.
+    const after = this.sql.all(
+      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL
+         AND (m.at > ? OR EXISTS (SELECT 1 FROM changes c WHERE c.ref = m.id AND c.kind = 'message' AND c.person_id IS NULL AND c.at > ?)) LIMIT 1`,
+      conv.id,
+      p.id,
+      instructedAt,
+      instructedAt,
+    )
+    if (after.length > 0) {
+      throw new RoomError(409, 'Someone wrote here after the owner gave the instruction, so they said it without knowing. Show them what was said and ask again.')
+    }
+  }
+
+  /**
+   * The reads door's sent log, the connected chats' part of it (the space's ADR 0027): one row for each send the space knows went out, oldest first, from `since` (inclusive, ms) for at most `limit`. Ids, times and nothing else: no
+   * text, no person, no conversation (workspace/src/meet-sent-log.ts). Not a person's call: the Worker's reads door asks it, for the warehouse's token, and nothing a person's page reaches names it.
+   */
+  chatSentLog(since: unknown, limit: unknown): { sends: { id: number; at: number }[]; more: boolean } {
+    if (since !== null && (typeof since !== 'number' || !Number.isFinite(since))) throw new RoomError(400, 'bad request')
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RoomError(400, 'bad request')
+    const rows = this.sql.all<{ id: number; at: number }>(
+      `SELECT id, COALESCE(settled_at, created_at) AS at FROM chat_sends WHERE outcome IN ('sent', 'went') AND COALESCE(settled_at, created_at) >= ? ORDER BY at, id LIMIT ?`,
+      since ?? 0,
+      limit + 1,
+    )
+    return { sends: rows.slice(0, limit), more: rows.length > limit }
   }
 
   // --- Unread ------------------------------------------------------------------
@@ -2780,6 +2937,11 @@ export const WS_METHODS = [
   'spaceChatDraftChange',
   'spaceChatDraftDiscard',
   'spaceChatDraftSend',
+  'spaceClaudeDraftMake',
+  'spaceClaudeDraftChange',
+  'spaceClaudeDraftDiscard',
+  'spaceClaudeDraftSend',
+  'chatSentLog',
   'spaceMe',
   'spaceUpdateMe',
   'spaceAckPrivacy',

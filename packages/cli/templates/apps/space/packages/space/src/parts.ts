@@ -34,9 +34,10 @@ import type { LeadsDoorFace } from './leads-door'
 import type { ReadsDoorFace } from './reads-door'
 import { runCron } from '@space/meet/src/cron'
 import { createGuestApp } from '@space/meet/src/space-guests'
+import { claudeMeet } from '@space/meet/src/space-meet'
 import { createMeetPartFactory, type MeetPart } from '@space/meet/src/space-part'
 import { BUNDLED_INSTALL } from '@space/meet/src/company'
-import { type MeetEnv, type MeetPartEnv, appOriginOf, depsFor, partDepsFor } from '@space/meet/src/wiring'
+import { type MeetEnv, type MeetPartEnv, appOriginOf, depsFor, partDepsFor, spaceMeetDepsFor } from '@space/meet/src/wiring'
 import type { ClaudeDoor } from './agent'
 import type { TelegramDoor } from './telegram'
 import type { TextsDoor } from './texts'
@@ -171,7 +172,7 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
     telegram: inbox?.telegram,
     texts: inbox?.texts,
     leadsDoor: inbox?.leadFromSource,
-    readsDoor: readsFace(env, inbox),
+    readsDoor: readsFace(env, inbox, meet),
     formsApi:
       env.FORMS_DB && env.FORMS_FILES
         ? (req, who, wait) => {
@@ -183,12 +184,36 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
   }
 }
 
-/** The reads door's face: the sent log from the inbox part and the Clients list from the Clients part's warehouse face, whichever store is bound. Nothing else of either part is reachable through it. */
-function readsFace(env: PartsEnv, inbox: { sentLog: NonNullable<ReadsDoorFace['sentLog']> } | undefined): ReadsDoorFace | undefined {
-  const sentLog = inbox?.sentLog
+/**
+ * The reads door's face: the sent log from the inbox part, with the connected chats' sends of meet's part merged into it, and the Clients list from the Clients part's warehouse face, whichever store is bound. Nothing else of any part
+ * is reachable through it.
+ */
+function readsFace(env: PartsEnv, inbox: { sentLog: NonNullable<ReadsDoorFace['sentLog']> } | undefined, meet: { sentLog?: ReadsDoorFace['sentLog'] } | undefined): ReadsDoorFace | undefined {
+  const sentLog = mergedSentLog(inbox?.sentLog, meet?.sentLog)
   const clients = env.CLIENTS_STORE ? createWarehouseClients({ store: clientsStoreFor({ CLIENTS_STORE: env.CLIENTS_STORE as never }) }) : undefined
   if (sentLog === undefined && clients === undefined) return undefined
   return { ...(sentLog && { sentLog: (query) => sentLog(query) }), ...(clients && { clients }) }
+}
+
+/**
+ * The inbox's sent log and meet's, as one list oldest first. A page of the merge holds only what BOTH lists have reached: where a list has more than it gave (`more`), nothing after its last entry's time is taken from the other, or
+ * a later send of one would come before an earlier one of the other that the next read would then skip. Read again from the last entry's `at` for the rest (a send is the same send under the same id however many times it is read).
+ */
+export function mergedSentLog(inbox: ReadsDoorFace['sentLog'] | undefined, meet: ReadsDoorFace['sentLog'] | undefined): ReadsDoorFace['sentLog'] | undefined {
+  if (inbox === undefined || meet === undefined) return inbox ?? meet
+  return async (query) => {
+    const [a, b] = await Promise.all([inbox(query), meet(query)])
+    if (!a.ok) return a
+    // A fault in either side refuses the page, and the reader asks again. A page without Meet's rows would look whole: a reader that moves on from a page's last `at` would never read the chat sends before it, so skipping them silently
+    // loses them for good. A refused page loses nothing.
+    if (!b.ok) return b
+    const lists = [a.value, b.value]
+    const horizon = lists.filter((l) => l.more && l.sends.length > 0).map((l) => (l.sends[l.sends.length - 1] as { at: string }).at).sort()[0]
+    const all = lists.flatMap((l) => l.sends).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.id - y.id))
+    const within = horizon === undefined ? all : all.filter((s) => s.at <= horizon)
+    const sends = within.slice(0, query.limit)
+    return { ok: true, value: { sends, more: a.value.more || b.value.more || within.length > query.limit } }
+  }
 }
 
 /**
@@ -300,10 +325,13 @@ export function inboxEnvOf(env: PartsEnv, install: Install): InboxPartEnv {
   const clients = clientsForInbox(env.CLIENTS_STORE)
   // The calendar's inbox face, for Claude's script alone (the space's ADR 0023): over fresh stubs of the calendar's store, and handed to nothing but the inbox's part.
   const calendar = env.CALENDAR ? createInboxCalendar({ engine: engineFor({ CALENDAR: env.CALENDAR as never }) }) : undefined
+  // Meet's face for Claude's door (the space's ADR 0027): over the Workspace object, naming the owner itself, and handed to nothing but the inbox's part.
+  const meet = env.WORKSPACE && env.ROOMS ? claudeMeet(spaceMeetDepsFor(meetEnvOf(env), install)) : undefined
   return {
     INBOX: env.INBOX as never,
     ...(clients && { clients }),
     ...(calendar && { calendar }),
+    ...(meet && { meet }),
     ...(env.INBOX_GOOGLE_CLIENT_ID !== undefined && { INBOX_GOOGLE_CLIENT_ID: env.INBOX_GOOGLE_CLIENT_ID }),
     ...(env.INBOX_ACCESS_CLIENT_ID !== undefined && { INBOX_ACCESS_CLIENT_ID: env.INBOX_ACCESS_CLIENT_ID }),
     ...(env.TELEGRAM_ACCESS_CLIENT_ID !== undefined && { TELEGRAM_ACCESS_CLIENT_ID: env.TELEGRAM_ACCESS_CLIENT_ID }),

@@ -52,6 +52,7 @@ import { notOnThatMailbox } from '../mailbox-words'
 import { cloudflareNotifyDecision, notifyDecision } from '../notify/rule'
 import {
   claudeCalendarOff,
+  claudeChatOff,
   claudeSendingOff,
   draftChangedAfterInstruction,
   draftCreatedAfterInstruction,
@@ -60,8 +61,10 @@ import {
   instructionInTheFuture,
   instructionOnlyFromOwnerInSession,
   noCalendarInstruction,
+  noChatInstruction,
   noInstruction,
   onlyClaudeChangesCalendar,
+  onlyClaudeSendsChat,
   onlyOwnerNotifications,
   onlyOwnerOrClaudeSends,
   onlyOwnerResolves,
@@ -86,6 +89,8 @@ import {
   type CalendarWriteKind,
   type CalendarWriteOutcome,
   type Changes,
+  type ChatSend,
+  type ChatSendOutcome,
   type ClaudeSend,
   type ClaudeSending,
   type ConversationChange,
@@ -2498,6 +2503,82 @@ export class MailStore extends TextsStore {
       }
     }
     return writes
+  }
+
+  /**
+   * ── CLAUDE'S SEND IN A CONNECTED CHAT: THE SEND RULE, APPLIED TO A DRAFT IN A CHAT (the space's ADR 0027) ─────────────────────────────────────────────────
+   * Claude sends a draft it left in a connected chat only on the owner's word, as it sends mail and makes an invite only on it, and the router asks this BEFORE meet is asked anything. The gates are the send's: the owner's switch
+   * (`claude_sending`) must be on, and the call must carry the owner's instruction (`checkInstruction`). Either missing is a 403 that changes nothing. The request (ids and the revision, never the words) and the instruction are written to the
+   * audit as `chat.send` BEFORE meet is asked, so a send whose outcome is lost still has its record; `noteChatSend` adds what came of it. The instruction covers this one call, and the draft goes in the same step that sends it,
+   * so there is nothing to send twice. A draft the owner changed after the instruction is refused by meet (it is meet that holds the draft).
+   */
+  beginChatSend(
+    instruction: unknown,
+    subject: string,
+    request: Record<string, unknown>,
+    actor: string,
+  ): Result<{ entry: number }> {
+    if (!isAgent(actor)) return fail(403, onlyClaudeSendsChat(this.owner.name))
+    if (!this.claudeMaySend()) return fail(403, claudeChatOff(this.owner.name))
+    const absent =
+      instruction === null ||
+      typeof instruction !== 'object' ||
+      Array.isArray(instruction) ||
+      text((instruction as Record<string, unknown>).text).trim() === ''
+    if (absent) return fail(403, noChatInstruction(this.owner.name))
+    const heard = this.checkInstruction(instruction)
+    if (!heard.ok) return heard
+    const entry = this.audit(actor, 'chat.send', `chat:${subject}`, null, { instruction: heard.value, request })
+    return ok({ entry })
+  }
+
+  /** What came of a send that `beginChatSend` recorded: done, refused (nothing was sent) or not known (it may have been). */
+  noteChatSend(entry: number, outcome: ChatSendOutcome, actor: string): Result<null> {
+    if (!isAgent(actor)) return fail(403, onlyClaudeSendsChat(this.owner.name))
+    const asked = this.sql.exec(`SELECT subject FROM audit WHERE id = ?1 AND action = 'chat.send'`, entry).toArray()[0]
+    if (!asked) return fail(404, 'No such chat send.')
+    this.audit(actor, `chat.send-${outcome.state}`, text(asked.subject), null, { for: entry, ...outcome })
+    return ok(null)
+  }
+
+  /** Every send Claude asked for in a connected chat, newest first, each with the instruction it was made on and what came of it: the owner's way to see them all. */
+  listChatSends(limit = 100): ChatSend[] {
+    const rows = this.sql
+      .exec(
+        `SELECT id, at, action, subject, after FROM audit WHERE action LIKE 'chat.send%' ORDER BY id DESC LIMIT ${Math.trunc(limit) * 3}`,
+      )
+      .toArray()
+    const ended = new Map<number, ChatSendOutcome & { at: string }>()
+    for (const r of rows) {
+      if (!/^chat\.send-(done|refused|unknown)$/.test(text(r.action))) continue
+      try {
+        const after = JSON.parse(text(r.after)) as { for?: unknown } & ChatSendOutcome
+        if (typeof after.for === 'number' && !ended.has(after.for)) {
+          const { for: _for, ...outcome } = after
+          ended.set(after.for, { ...(outcome as ChatSendOutcome), at: text(r.at) })
+        }
+      } catch {
+        // An entry that is not JSON is not an outcome; the request it belongs to reads as having none.
+      }
+    }
+    const sends: ChatSend[] = []
+    for (const r of rows) {
+      if (text(r.action) !== 'chat.send' || sends.length >= limit) continue
+      try {
+        const after = JSON.parse(text(r.after)) as { instruction: SendInstruction; request: Record<string, unknown> }
+        sends.push({
+          id: Number(r.id),
+          at: text(r.at),
+          subject: text(r.subject).replace(/^chat:/, ''),
+          instruction: after.instruction,
+          request: after.request,
+          outcome: ended.get(Number(r.id)) ?? null,
+        })
+      } catch {
+        // A request entry that cannot be read is skipped, not shown half.
+      }
+    }
+    return sends
   }
 
   /**

@@ -31,7 +31,7 @@ export interface SentLogEntry {
   id: number
   /** When the send was filed as sent (ISO, UTC). */
   at: string
-  /** `mail`, `telegram` or `texts`. */
+  /** `mail`, `telegram` or `texts`; `chat` for a send into a connected chat, which the space adds from Meet's own record (workspace/src/meet-sent-log.ts). */
   channel: string
   /** Whether it went out at a time that had been set for it, and not the moment someone pressed Send. */
   scheduled: boolean

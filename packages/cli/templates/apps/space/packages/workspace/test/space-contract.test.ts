@@ -104,6 +104,7 @@ import {
   COMPOSE_KEY,
   MEET_FOR_SPACE_FETCH_PREFIXES,
   MEET_CHANNEL_DOS,
+  MEET_FOR_CLAUDE_METHODS,
   MEET_FOR_SPACE_METHODS,
   MEET_OPERATOR_METHODS,
   type MeetChannelChange,
@@ -125,6 +126,7 @@ import {
   type MeetCall,
   type MeetCallRef,
   type MeetCallStart,
+  type MeetForClaude,
   type MeetForSpace,
   type MeetHuddleStart,
   type MeetPost,
@@ -141,6 +143,7 @@ const holds = <_T extends true>(): void => {}
 // Each list holds exactly the interface's methods, no more and no fewer.
 holds<Equal<keyof InboxForSpace, (typeof INBOX_FOR_SPACE_METHODS)[number]>>()
 holds<Equal<keyof MeetForSpace, (typeof MEET_FOR_SPACE_METHODS)[number]>>()
+holds<Equal<keyof MeetForClaude, (typeof MEET_FOR_CLAUDE_METHODS)[number]>>()
 holds<Equal<keyof FormsForSpace, (typeof FORMS_FOR_SPACE_METHODS)[number]>>()
 holds<Equal<keyof FormsClientNames, (typeof FORMS_CLIENT_NAMES_METHODS)[number]>>()
 holds<Equal<keyof KnowledgeForSpace, (typeof KNOWLEDGE_FOR_SPACE_METHODS)[number]>>()
@@ -643,5 +646,15 @@ describe('Connect Gmail in the space', () => {
     has(['gmailSignIn', 'gmailConnect'])
     expect(GMAIL_STATE.test('ab12'.repeat(12))).toBe(true)
     for (const bad of ['', 'zz'.repeat(24), 'AB12'.repeat(12), 'a'.repeat(31), 'a'.repeat(129), 'ab12&x=1'.repeat(6)]) expect(GMAIL_STATE.test(bad)).toBe(false)
+  })
+})
+
+describe('meet as Claude\'s door reaches it (the space\'s ADR 0027)', () => {
+  test('is a face of its own: nine methods, none of them the space\'s, and the space\'s face has none of the send in a connected chat that carries an instruction', () => {
+    expect([...MEET_FOR_CLAUDE_METHODS].sort()).toEqual(['changeChatDraft', 'chatDrafts', 'conversations', 'discardChatDraft', 'history', 'makeChatDraft', 'search', 'sendChatDraft', 'thread'])
+    // Claude's send takes the draft, the revision it read, how far it read (through) and when the owner said it: it has no person, no key and no text, so nothing handed to it can name another person or carry words of Claude's own.
+    const send: Parameters<MeetForClaude['sendChatDraft']>[0] = { draftId: 1, revision: 1, through: 1, instructedAt: 0 }
+    expect(Object.keys(send).sort()).toEqual(['draftId', 'instructedAt', 'revision', 'through'])
+    expect(MEET_FOR_SPACE_METHODS as readonly string[]).not.toContain('makeChatDraft')
   })
 })
