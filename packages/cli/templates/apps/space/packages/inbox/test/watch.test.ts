@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { answered, type MeetClaudeChanges, type MeetForClaude, refused } from '@space/workspace'
 import {
+  chatLines,
   conversationLine,
   DOWN_NET_EVERY_MS,
   GIVE_UP_AFTER_MS,
+  MEET_NET_EVERY_MS,
   mailboxLine,
+  meetLine,
   NET_EVERY_MS,
   runWatch,
   type WatchIo,
@@ -766,5 +770,231 @@ describe('the script', () => {
     // Lines only on stdout, what is wrong on stderr.
     expect(source).toContain('writeAll(1,')
     expect(source).toContain('process.stderr.write')
+  })
+})
+
+// ─── Meet and the connected chats (the space's ADR 0027): `watch --meet` ───
+
+/** Meet's face for Claude's door as the watch asks it: a feed a test fills, answering what changed after a number, the chats' states now, and what it was asked. */
+function meetFeed() {
+  const items: MeetClaudeChanges['items'] = []
+  const chats: MeetClaudeChanges['chats'] = []
+  const asked: (number | null)[] = []
+  const behaviour: { reply: 'ok' | 'refuse' | 'reset' } = { reply: 'ok' }
+  let head = 100
+  const face = {
+    changes: async (since: number | null) => {
+      asked.push(since)
+      if (behaviour.reply === 'refuse') return refused('not-found', 'Chat is not connected here.')
+      if (behaviour.reply === 'reset')
+        return answered<MeetClaudeChanges>({ number: head, more: false, reset: true, items: [], chats })
+      if (since === null)
+        return answered<MeetClaudeChanges>({ number: head, more: false, reset: false, items: [], chats })
+      return answered<MeetClaudeChanges>({
+        number: head,
+        more: false,
+        reset: false,
+        items: items.filter((i) => i.n > since),
+        chats,
+      })
+    },
+  } as unknown as MeetForClaude
+  const say = (
+    kind: MeetClaudeChanges['items'][number]['kind'],
+    over: Partial<MeetClaudeChanges['items'][number]> = {},
+  ) => {
+    head += 1
+    items.push({
+      n: head,
+      kind,
+      conversationId: 3,
+      messageId: 40 + head,
+      at: Date.parse('2026-12-05T10:00:00.000Z'),
+      mention: false,
+      thread: null,
+      ...over,
+    })
+  }
+  const state = (chat: string, st: MeetClaudeChanges['chats'][number]['state'], since: number | null = null) => {
+    const at = chats.findIndex((c) => c.chat === chat)
+    if (at >= 0) chats.splice(at, 1)
+    chats.push({ chat, state: st, since })
+  }
+  return { face, say, state, asked, behaviour }
+}
+
+describe('a Meet line', () => {
+  test('says the kind, the room, the message, the time, whether it mentions the owner and the thread, as key=value words; and never a word of what was said', () => {
+    const at = '2026-12-05T10:00:00.000Z'
+    expect(meetLine({ n: 7, kind: 'message', room: 3, message: 41, at, mention: false, thread: null })).toBe(
+      `meet kind=message room=3 message=41 at=${at} mention=0 thread=- n=7`,
+    )
+    expect(meetLine({ n: 8, kind: 'mention', room: 3, message: 42, at, mention: true, thread: 40 })).toBe(
+      `meet kind=mention room=3 message=42 at=${at} mention=1 thread=40 n=8`,
+    )
+    expect(meetLine({ n: 9, kind: 'reply', room: 4, message: 43, at, mention: false, thread: 40 })).toBe(
+      `meet kind=reply room=4 message=43 at=${at} mention=0 thread=40 n=9`,
+    )
+    expect(meetLine({ n: 10, kind: 'send-failed', room: 3, message: 44, at, mention: false, thread: null })).toBe(
+      `meet kind=send-failed room=3 message=44 at=${at} mention=0 thread=- n=10`,
+    )
+  })
+
+  test('a value from outside is plain characters of a bounded length: a line cannot be made to hold a sentence', () => {
+    const line = meetLine({
+      n: 1,
+      kind: 'message',
+      room: 3,
+      message: 5,
+      at: 'x\nmeet kind=send-failed room=9',
+      mention: false,
+      thread: null,
+    })
+    expect(line.split('\n')).toHaveLength(1)
+    expect(line.length).toBeLessThan(200)
+    expect(parseLine(line).kind).toBe('message')
+  })
+})
+
+describe('a chat going paused or silent', () => {
+  const at = '2026-12-05T09:00:00.000Z'
+  const card = (state: string, since: string | null = at) => ({ chat: 'harbor-chat', state, since })
+
+  test('a first look records every chat and tells nothing; a chat that then goes paused is told once, and so is one going silent, signed out or unreachable', () => {
+    const first = chatLines([card('paused')], {}, true)
+    expect(first.lines).toEqual([])
+    expect(chatLines([card('paused')], first.seen, false).lines).toEqual([])
+    const live = chatLines([card('live', null)], first.seen, false)
+    expect(live.lines).toEqual([])
+    const paused = chatLines([card('paused')], live.seen, false)
+    expect(paused.lines).toEqual([
+      `meet kind=chat-paused chat=harbor-chat state=paused room=- message=- at=2026-12-05T09:00:00.000Z mention=0 thread=- n=-`,
+    ])
+    expect(chatLines([card('paused')], paused.seen, false).lines).toEqual([])
+    for (const state of ['silent', 'signed-out', 'service-unreachable'] as const) {
+      expect(chatLines([card(state)], live.seen, false).lines).toEqual([
+        `meet kind=chat-stale chat=harbor-chat state=${state} room=- message=- at=2026-12-05T09:00:00.000Z mention=0 thread=- n=-`,
+      ])
+    }
+  })
+
+  test('a chat that is waiting, catching up or live is not told, and a chat taken out of the list is forgotten', () => {
+    const live = chatLines([card('live', null)], {}, false)
+    for (const state of ['waiting', 'catching-up', 'live'] as const)
+      expect(chatLines([card(state)], live.seen, false).lines).toEqual([])
+    expect(chatLines([], live.seen, false).seen).toEqual({})
+  })
+
+  test('a chat that goes paused again later is told again, because the time it began is not the same', () => {
+    const one = chatLines([card('paused')], chatLines([card('live', null)], {}, false).seen, false)
+    const back = chatLines([card('live', null)], one.seen, false)
+    expect(chatLines([card('paused', '2026-12-05T10:00:00.000Z')], back.seen, false).lines).toHaveLength(1)
+  })
+})
+
+describe('the watch with --meet', () => {
+  const DOOR = '/agent/inbox'
+  const world = () => {
+    const feed = meetFeed()
+    const h = harness({ meet: () => feed.face }, { ai: null })
+    return { h, feed, r: rig(h) }
+  }
+  const meetRequests = (r: ReturnType<typeof rig>) => r.requests.filter((q) => q.startsWith('/api/meet/changes'))
+
+  test('asks Meet only when asked to: with no --meet the watch reads the inbox alone, and its state file is as it always was', async () => {
+    const { r, feed } = world()
+    feed.say('message')
+    expect(await runWatch(['--once', '--state', '/s.json'], r.io)).toBe(0)
+    expect(meetRequests(r)).toEqual([])
+    expect(feed.asked).toEqual([])
+    expect(JSON.parse(r.files['/s.json'] ?? '{}')).toEqual({ door: DOOR_URL, number: expect.any(Number) })
+    void DOOR
+  })
+
+  test('a first run says where Meet stands and prints nothing; a later run prints each change once, in the order they were made, and keeps Meet’s number apart from the inbox’s', async () => {
+    const { r, feed } = world()
+    feed.say('message', { messageId: 1 })
+    expect(await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)).toBe(0)
+    expect(r.out).toEqual([])
+    const kept = JSON.parse(r.files['/s.json'] ?? '{}')
+    expect(kept).toMatchObject({ door: DOOR_URL, meet: 101 })
+    feed.say('message', { messageId: 50, room: undefined } as never)
+    feed.say('mention', { messageId: 51, mention: true, thread: 40 })
+    feed.say('send-check', { messageId: 52 })
+    expect(await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)).toBe(0)
+    expect(r.out.map((l) => parseLine(l).kind)).toEqual(['message', 'mention', 'send-check'])
+    expect(r.out.map((l) => parseLine(l).message)).toEqual(['50', '51', '52'])
+    expect(parseLine(r.out[1] as string)).toMatchObject({ mention: '1', thread: '40', room: '3' })
+    expect(JSON.parse(r.files['/s.json'] ?? '{}').meet).toBe(104)
+    r.out.length = 0
+    expect(await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)).toBe(0)
+    expect(r.out).toEqual([])
+  })
+
+  test('the inbox’s lines are what they were: the same words, and Meet’s come after them', async () => {
+    const { h, feed, r } = world()
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    await arrive(h, 60)
+    feed.say('message')
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toHaveLength(2)
+    expect(r.out[0]).toStartWith('changed conversation=')
+    expect(r.out[1]).toStartWith('meet kind=message')
+  })
+
+  test('a chat that goes paused is told once with the time it began, and says nothing when it is back', async () => {
+    const { r, feed } = world()
+    feed.state('harbor-chat', 'live')
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    feed.state('harbor-chat', 'paused', Date.parse('2026-12-05T09:30:00.000Z'))
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toEqual([
+      'meet kind=chat-paused chat=harbor-chat state=paused room=- message=- at=2026-12-05T09:30:00.000Z mention=0 thread=- n=-',
+    ])
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    feed.state('harbor-chat', 'live')
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toHaveLength(1)
+    expect(JSON.parse(r.files['/s.json'] ?? '{}').chats).toEqual({ 'harbor-chat': 'live|' })
+  })
+
+  test('a store restored to an earlier point is a reset line for Meet, and the watch goes on from where Meet stands', async () => {
+    const { r, feed } = world()
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    feed.behaviour.reply = 'reset'
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    expect(r.out).toEqual([
+      'reset meet n=100 the Meet store was restored to an earlier point; changes since may have been missed',
+    ])
+  })
+
+  test('a space that has no Meet to ask (chat not connected, or one that predates the route) is said once on stderr, and the inbox is watched as ever', async () => {
+    const { h, feed, r } = world()
+    feed.behaviour.reply = 'refuse'
+    await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
+    await arrive(h, 61)
+    expect(await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)).toBe(0)
+    expect(r.out.filter((l) => l.startsWith('changed conversation='))).toHaveLength(1)
+    expect(r.err.filter((l) => l.includes('Meet'))).toHaveLength(2)
+    const old = harness({}, { ai: null })
+    const o = rig(old)
+    expect(await runWatch(['--once', '--state', '/o.json', '--meet'], o.io)).toBe(0)
+    expect(o.err.join(' ')).toContain('Meet')
+  })
+
+  test('a stream reads Meet on its own every minute, since the socket nudges for mail alone, and the inbox every ten', async () => {
+    const { r, feed } = world()
+    const done = runWatch(['--state', '/s.json', '--meet'], r.io)
+    await r.advance(1000)
+    r.sockets[0]?.open()
+    await r.advance(1000)
+    feed.say('message', { messageId: 77 })
+    await r.advance(MEET_NET_EVERY_MS)
+    expect(r.out.filter((l) => l.startsWith('meet '))).toHaveLength(1)
+    expect(MEET_NET_EVERY_MS).toBe(60_000)
+    expect(MEET_NET_EVERY_MS).toBeLessThan(NET_EVERY_MS)
+    r.stop.abort()
+    await r.advance(1000)
+    expect(await done).toBe(0)
   })
 })

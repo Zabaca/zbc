@@ -40,7 +40,11 @@ The reads door's sent log (one row per message sent from the space) now also hol
 
 ### 7. The wire and the store are appended to
 
-No table or column was added or changed: Claude's drafts use the existing `made_by` and `changed_by`, and the sent log is read from the send's own record. Four methods and one read were added to the Workspace's allowlist, and the stores of v0.4.28 are read as they stand.
+No table or column was added or changed: Claude's drafts use the existing `made_by` and `changed_by`, and the sent log is read from the send's own record. Four methods and one read were added to the Workspace's allowlist, and one more read (`spaceClaudeChanges`) for the watch, and the stores of v0.4.28 are read as they stand.
+
+### 8. The watch is told of the owner's Meet and chats, in ids and never in words
+
+`watch --meet` (the inbox's ADR 0001, decision 52) also reads Meet's own change feed for the owner and prints one line for each of: a new message from someone else in a room the owner is in, a mention of the owner, a new reply in a thread the owner took part in, a send of the owner's that did not go or may not have, and a connected chat going paused or stale. A line holds the kind, the room id, the message id, the time and whether it mentions the owner, and nothing of a message, a name or a room's title. It is the owner's feed alone: a conversation the owner is not in, so every other person's Private room, is not in it. It is off unless asked for, and only new line kinds (`meet ...`) were added, so a consumer of the inbox's lines is unchanged. The read is one more method on the face (`changes`), reads the feed Meet already keeps and writes nothing.
 
 ## What is not here
 
