@@ -18,8 +18,8 @@ git subtree add --prefix=vendor/zbc https://github.com/Zabaca/zbc-core.git zbc-c
 Import modules from your instance files by path
 (`import { cloudflareModule } from '../../vendor/zbc/modules/cloudflare'`),
 keep your own modules OUTSIDE the prefix (e.g. `packages/infra/modules/`),
-and never mix `vendor/zbc/` and non-vendor paths in one commit: commits
-touching the prefix are what `git subtree push` sends upstream.
+and never mix `vendor/zbc/` and non-vendor paths in one commit, so that a
+change to the prefix is one commit with one reason.
 
 Update:
 

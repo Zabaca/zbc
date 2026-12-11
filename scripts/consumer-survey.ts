@@ -884,8 +884,16 @@ export function surveyApps(dir: string, repoRoot = REPO_ROOT): AppFinding[] {
   for (const [name, stamped] of Object.entries(stamp.templates ?? {})) {
     if (typeof stamped?.path !== 'string') continue
     const where = path.join(dir, stamped.path)
-    // A stamp may not point outside the project it sits in.
-    if (path.relative(dir, where).startsWith('..') || !fs.existsSync(where)) continue
+    // A stamp may not point outside the project it sits in, and a template is a folder of its own:
+    // a path of "" or "." is the whole project, and reading it would call every file the project's own.
+    const inside = path.relative(dir, where)
+    if (inside === '' || inside.startsWith('..')) {
+      console.error(
+        `  ${name}: the stamp's path ${JSON.stringify(stamped.path)} is not a folder of its own, skipped`,
+      )
+      continue
+    }
+    if (!fs.existsSync(where)) continue
     const index = buildAppIndex(name, repoRoot)
     if (index.newest.size === 0) continue // not an app template this repository ships
     findings.push({

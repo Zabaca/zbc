@@ -636,6 +636,8 @@ describe('an app template copied once', () => {
         templates: {
           demo: { cliVersion: '1', path: 'packages/demo' },
           escape: { cliVersion: '1', path: '../elsewhere' },
+          whole: { cliVersion: '1', path: '' },
+          dot: { cliVersion: '1', path: '.' },
           other: { cliVersion: '1', path: 'packages/other' },
         },
       },
@@ -645,6 +647,21 @@ describe('an app template copied once', () => {
     } finally {
       fs.rmSync(up.dir, { recursive: true, force: true })
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a stamp whose path is the whole project is skipped, not read as the template', () => {
+    const up = templateUpstream()
+    const dir = project(
+      { ...NEWEST, 'own.ts': 'x\n' },
+      { templates: { demo: { cliVersion: '1', path: '.' } } },
+    )
+    const empty = project(NEWEST, { templates: { demo: { cliVersion: '1', path: '' } } })
+    try {
+      expect(surveyApps(dir, up.dir)).toEqual([])
+      expect(surveyApps(empty, up.dir)).toEqual([])
+    } finally {
+      for (const d of [up.dir, dir, empty]) fs.rmSync(d, { recursive: true, force: true })
     }
   })
 
