@@ -294,6 +294,23 @@ describe('what makes the owner’s word stale (the same judgement as mail’s an
     expect(refusal(await send(e.id, 1, SAID(), read2))).toMatchObject({ reason: 'conflict' })
   })
 
+  test('a thread draft is also stopped by a message in the room, outside the thread, after the owner spoke; `through` stays the thread’s newest', async () => {
+    const root = ok(await s.claude.history(conv)).messages[0]
+    const d = await draft('thread answer', { threadId: root?.id })
+    const read = NEWEST()
+    const said = s.h.clock.now
+    s.h.clock.now += MIN
+    expect(s.push([s.room('C1')], [s.msg('C1', { text: 'room: everything is cancelled' })]).status).toBe(200)
+    s.h.clock.now += MIN
+    // The thread has nothing new since Claude read it, so `through` is fine; the room line after the owner spoke is not.
+    const r = refusal(await send(d.id, 1, said, read))
+    expect(r).toMatchObject({ reason: 'conflict' })
+    expect(r.message).toContain('after the owner gave the instruction')
+    expect(rows(`SELECT * FROM chat_sends`)).toEqual([])
+    // The owner's word given after they could have seen it covers it.
+    ok(await send(d.id, 1, s.h.clock.now))
+  })
+
   test('a through that is no message of this room is refused, as is a missing one', async () => {
     const d = await draft()
     expect(refusal(await send(d.id, 1, SAID(), 99999))).toMatchObject({ reason: 'bad-request' })
