@@ -28,7 +28,7 @@ import {
 import { type Context, Hono } from 'hono'
 import type { Assistant } from './assistant/assistant'
 import { agendaOut, cancelledOut, madeOut, momentOf, OUTCOME_UNKNOWN, TIME_WORDS } from './claude-calendar'
-import { changesOut, draftOut, messageOut, OUTCOME_UNKNOWN_CHAT, overviewOut, sentOut } from './claude-meet'
+import { changesOut, draftOut, messageOut, OUTCOME_UNKNOWN_CHAT, overviewOut, sentOut, throughOf } from './claude-meet'
 import {
   type ClientsRead,
   checkLink,
@@ -494,6 +494,8 @@ const REFUSAL_STATUS = {
 const EVENT_KEY = /^[A-Za-z0-9@._#%+~:=|-]{1,900}$/
 
 /** What an edit or a delete of a draft without its revision is told: the revision is how it knows the draft is the one it was shown. */
+const NEEDS_CHAT_THROUGH =
+  'Say how far into the room you have read (through): the newest message id `meet messages` (or, for a thread, `meet thread`) printed. Nothing was sent.'
 const NEEDS_REV = 'Say which version of the draft you were shown: the rev `drafts` printed for it. Nothing was changed.'
 
 /** A contact's Client by name, or null for a contact with none. */
@@ -1431,7 +1433,7 @@ export function createApp(deps: Deps) {
     return meetRead(
       c,
       (k) => k.history(id, before),
-      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)), more: h.more }),
+      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)), more: h.more, through: throughOf(h.messages) }),
     )
   })
 
@@ -1444,7 +1446,7 @@ export function createApp(deps: Deps) {
     return meetRead(
       c,
       (k) => k.thread(id, messageId),
-      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)) }),
+      (h) => ({ messages: h.messages.map((m) => messageOut(m, zone)), through: throughOf(h.messages) }),
     )
   })
 
@@ -1554,14 +1556,17 @@ export function createApp(deps: Deps) {
     if (id === null) return c.json({ error: 'No such draft.' }, 404)
     const body = await json(c.req.raw)
     if (!body.ok) return c.json({ error: body.error }, 400)
-    const extra = onlyFields(body.value, ['rev'], 'A send')
+    const extra = onlyFields(body.value, ['rev', 'through'], 'A send')
     if (extra !== null) return c.json({ error: extra }, 422)
     if (typeof body.value.rev !== 'number' || !Number.isInteger(body.value.rev))
       return c.json({ error: NEEDS_REV }, 422)
+    // As Telegram's send: Claude names how far into the room (or the thread the draft answers) it has read, before the owner's word is spent on it.
+    if (typeof body.value.through !== 'number' || !Number.isInteger(body.value.through) || body.value.through < 1)
+      return c.json({ error: NEEDS_CHAT_THROUGH }, 422)
     const port = meetPort(c)
     if (!port) return c.json({ error: MEET_NOT_CONNECTED }, 503)
     const actor = c.get('who').actor
-    const request = { draftId: id, rev: body.value.rev }
+    const request = { draftId: id, rev: body.value.rev, through: body.value.through }
     const began = await store(c).call('beginChatSend', body.value.instruction, String(id), request, actor)
     if (!began.ok) return c.json({ error: began.error }, began.status)
     // `checkInstruction` has passed, so the time is a full ISO moment; meet is handed it as a moment.
@@ -1579,7 +1584,13 @@ export function createApp(deps: Deps) {
     const got = await askPort(
       'chat',
       port,
-      (k) => k.sendChatDraft({ draftId: id, revision: body.value.rev as number, instructedAt: said }),
+      (k) =>
+        k.sendChatDraft({
+          draftId: id,
+          revision: body.value.rev as number,
+          through: body.value.through as number,
+          instructedAt: said,
+        }),
       WRITE_WITHIN_MS,
     )
     if (got.ok) {

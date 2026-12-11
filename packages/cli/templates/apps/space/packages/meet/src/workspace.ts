@@ -1449,7 +1449,7 @@ export class WorkspaceCore {
     const text = this.checkedText(rawText, SEND_MAX)
     if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again.')
     this.sql.run('UPDATE chat_drafts SET text = ?, revision = revision + 1, changed_by = ?, changed_at = ? WHERE id = ?', text, p.id, now, row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', ?)`, now, conv.source ?? null, conv.id, p.id, `draft ${row.id}`)
     const fresh = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', row.id)[0] as SpaceDraftRow
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { me: p.id, draft: this.draftRaw(p, fresh) }
@@ -1460,7 +1460,7 @@ export class WorkspaceCore {
     const p = this.asTeammate(actor, now)
     const { row, conv } = this.draftOf(p, draftId)
     this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', ?)`, now, conv.source ?? null, conv.id, p.id, `draft ${row.id}`)
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { conv: conv.id, id: row.id }
   }
@@ -1528,7 +1528,7 @@ export class WorkspaceCore {
       now,
       now,
     )[0] as SpaceDraftRow
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.make', NULL)`, now, c.source ?? null, c.id, CLAUDE_ACTOR)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.make', ?)`, now, c.source ?? null, c.id, CLAUDE_ACTOR, `draft ${row.id}`)
     this.change('structure', now, { conv: c.id, person: p.id, data: { conv: c.id, why: 'drafts' satisfies StructureWhy } })
     return { me: p.id, draft: this.draftRaw(p, row) }
   }
@@ -1541,7 +1541,7 @@ export class WorkspaceCore {
     const text = this.checkedText(rawText, SEND_MAX)
     if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again.')
     this.sql.run('UPDATE chat_drafts SET text = ?, revision = revision + 1, changed_by = ?, changed_at = ? WHERE id = ?', text, CLAUDE_ACTOR, now, row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', NULL)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `draft ${row.id}`)
     const fresh = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', row.id)[0] as SpaceDraftRow
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { me: p.id, draft: this.draftRaw(p, fresh) }
@@ -1552,27 +1552,79 @@ export class WorkspaceCore {
     const p = this.claudeOwner(actor, now)
     const { row, conv } = this.claudeDraftOf(p, draftId)
     this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
-    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', NULL)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `draft ${row.id}`)
     this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
     return { conv: conv.id, id: row.id }
   }
 
   /**
    * Claude sends a draft it made, on an instruction the inbox has already required and recorded; `instructedAt` is when the owner said it. The same claim as the person's press: the gate, the pace and the once-only offer are
-   * the same, and the line is the owner's own until the service has it. The revision named is the one Claude read, and a draft changed by anyone but Claude after the instruction is refused (the owner has not agreed to
-   * those words). The draft goes in the same step, so one instruction sends once: the send is not keyed because nothing is left to press twice.
+   * the same, and the line is the owner's own until the service has it. The draft goes in the same step, so one instruction sends once: the send is not keyed because nothing is left to press twice.
+   *
+   * What makes the owner's word stale, as mail's and Telegram's sends judge it (docs/adr/0013): the draft is not the revision Claude read; it was MADE after the instruction (the owner never saw those words); anyone but Claude
+   * changed it after the instruction, ANY time (a later edit by Claude does not hide it: the audit is read, not the last changer); the words hold an em dash (a message goes out as the owner and must not read as machine-written);
+   * Claude has not read to the newest message (`through`: the newest message id it read in the room, or in the thread the draft answers), or another has said something since it read; or anyone but the owner has said something in
+   * the room or thread since the instruction (the owner spoke without knowing it).
    */
-  spaceClaudeDraftSend(actor: Actor, draftId: unknown, revision: unknown, instructedAt: unknown, now: number): SpacePostRaw {
+  spaceClaudeDraftSend(actor: Actor, draftId: unknown, revision: unknown, through: unknown, instructedAt: unknown, now: number): SpacePostRaw {
     const p = this.claudeOwner(actor, now)
     const { row, conv } = this.claudeDraftOf(p, draftId)
     if (typeof revision !== 'number' || !Number.isInteger(revision)) throw new RoomError(400, 'bad request')
+    if (typeof through !== 'number' || !Number.isInteger(through) || through < 1) throw new RoomError(400, 'bad request')
     if (typeof instructedAt !== 'number' || !Number.isFinite(instructedAt)) throw new RoomError(400, 'bad request')
     if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again, and ask the owner again before you send it.')
-    if (row.changed_by !== CLAUDE_ACTOR && row.changed_at > instructedAt) throw new RoomError(409, 'The owner changed that draft after they gave the instruction, so they have not agreed to these words. Show them the draft and ask again.')
+    if (row.created_at > instructedAt) throw new RoomError(409, 'You made that draft after the owner gave the instruction, so they have not seen these words. Show them the draft and ask again.')
+    const changedByOther = this.sql.all<{ n: number }>(
+      `SELECT 1 AS n FROM chat_audit WHERE conv_id = ? AND detail = ? AND actor <> ? AND action LIKE 'draft.%' AND action <> 'draft.send' AND at > ? LIMIT 1`,
+      conv.id,
+      `draft ${row.id}`,
+      CLAUDE_ACTOR,
+      instructedAt,
+    )
+    if (changedByOther.length > 0 || (row.changed_by !== CLAUDE_ACTOR && row.changed_at > instructedAt)) {
+      throw new RoomError(409, 'The owner changed that draft after they gave the instruction, so they have not agreed to these words. Show them the draft and ask again.')
+    }
+    if (row.text.includes('\u2014')) throw new RoomError(400, 'Remove the em dash from the message before sending: it reads as machine-written.')
+    this.checkClaudeRead(p, conv, row, through, instructedAt)
     const { message } = this.claimSend(p, conv, row.text, now, row.thread_id === null ? undefined : { replyTo: row.thread_id }, true)
     this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
     this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.send', ?)`, now, conv.source ?? null, conv.id, CLAUDE_ACTOR, `instructed by ${p.id}`)
     return { repeated: false, conv: conv.id, message, me: p.id, owner: this.isOwner(p) }
+  }
+
+  /**
+   * Claude answers over what it read, and over what the owner knew. `through` is a message of this room (a number nothing can exceed would make "nothing came after it" trivially true, so one that is not a message here is refused);
+   * a message from anyone but the owner after it, in the room, or in the thread the draft answers, is a 409 (read it and ask again); and so is one that arrived after the owner spoke, by its time or its arrival here. A history
+   * push brings old messages and is no arrival. The owner's own lines, and lines not yet sent, are not "someone else".
+   */
+  private checkClaudeRead(p: PersonRow, conv: ConvRow, row: SpaceDraftRow, through: number, instructedAt: number): void {
+    if (this.sql.all('SELECT 1 FROM messages WHERE id = ? AND conv_id = ?', through, conv.id).length === 0) {
+      throw new RoomError(400, 'That is not a message of this room. Use the through that the read printed: the newest message id you read here.')
+    }
+    const scope = row.thread_id === null ? '' : 'AND (m.id = ? OR m.reply_to = ?)'
+    const scoped = row.thread_id === null ? [] : [row.thread_id, row.thread_id]
+    const newer = this.sql.all(
+      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL ${scope} AND m.id > ? LIMIT 1`,
+      conv.id,
+      p.id,
+      ...scoped,
+      through,
+    )
+    if (newer.length > 0) {
+      throw new RoomError(409, 'Someone has written here since you read it, so nothing was sent. Read it again, and ask the owner again before you send it.')
+    }
+    const after = this.sql.all(
+      `SELECT 1 FROM messages m WHERE m.conv_id = ? AND m.person_id <> ? AND m.send_state IS NULL ${scope}
+         AND (m.at > ? OR EXISTS (SELECT 1 FROM changes c WHERE c.ref = m.id AND c.kind = 'message' AND c.person_id IS NULL AND c.at > ?)) LIMIT 1`,
+      conv.id,
+      p.id,
+      ...scoped,
+      instructedAt,
+      instructedAt,
+    )
+    if (after.length > 0) {
+      throw new RoomError(409, 'Someone wrote here after the owner gave the instruction, so they said it without knowing. Show them what was said and ask again.')
+    }
   }
 
   /**

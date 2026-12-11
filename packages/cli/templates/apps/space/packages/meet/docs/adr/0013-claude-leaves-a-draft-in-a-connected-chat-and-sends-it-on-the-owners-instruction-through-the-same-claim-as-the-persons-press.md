@@ -25,3 +25,8 @@ Drafts and sends in Meet's own channels and direct messages. The drafts table an
 - A fault on the hop to the Workspace after a send committed is thrown, never answered, and the inbox then records the send as "outcome unknown" and tells Claude to read the conversation before trying again.
 - A draft the person changed in a second window while Claude read it is a conflict at the revision, and a change after the instruction voids the instruction.
 - A chat paused or whose bridge stopped saying it makes sends refuses the send and leaves the draft where it was.
+
+## What makes the instruction stale (added in the review of 0.4.29)
+
+`spaceClaudeDraftSend` takes the `through` Claude read to and refuses, before the claim: a draft made after the instruction; any non-Claude `draft.*` entry for that draft in `chat_audit` after the instruction (the entries now carry `draft <id>` in `detail`, so the audit says which draft, and a later edit by Claude cannot hide an earlier one); words with an em dash; a `through` that is no message of the room; a message from anyone but the owner after `through` in the room (or the thread the draft answers); and one that arrived after the instruction. The draft stays in every case. `chat_audit` gained no column.
+

@@ -939,7 +939,7 @@ export function claudeMeet(d: SpaceMeetDeps): MeetForClaude {
       asOwner(
         async (actor): Promise<MeetPosted> => {
           const asked = (send ?? {}) as Partial<MeetClaudeDraftSend>
-          const raw = await d.workspace().spaceClaudeDraftSend(actor, asked.draftId, asked.revision, asked.instructedAt, d.now())
+          const raw = await d.workspace().spaceClaudeDraftSend(actor, asked.draftId, asked.revision, asked.through, asked.instructedAt, d.now())
           return { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) }
         },
         true,

@@ -56,7 +56,10 @@ let conv: number
 let anaConv: number
 const rows = <T = any>(q: string, ...p: unknown[]): T[] => s.h.workspaceSql.all<T>(q, ...p)
 const audit = () => rows<{ actor: string; action: string; detail: string | null }>('SELECT actor, action, detail FROM chat_audit ORDER BY id')
-const SAID = () => s.h.clock.now - MIN
+/** When the owner spoke: now, after the drafts a test has made (a draft made after the owner spoke is not covered by it). */
+const SAID = () => s.h.clock.now
+/** The newest message in the room, as the read's `through` says. */
+const NEWEST = (c = conv) => rows<{ m: number }>(`SELECT MAX(id) AS m FROM messages WHERE conv_id = ?`, c)[0]?.m as number
 
 beforeEach(async () => {
   s = await setup()
@@ -108,7 +111,7 @@ describe('a draft Claude leaves', () => {
     expect(made).toMatchObject({ text: 'on my way', madeBy: 'claude', changedBy: 'claude', revision: 1, threadId: null, conversationId: conv })
     expect(ok(await s.meet.chatDrafts(await s.as(OWNER), conv))).toEqual([expect.objectContaining({ id: made.id, madeBy: 'claude' })])
     expect(ok(await s.meet.chatDrafts(await s.as(ANA), conv))).toEqual([])
-    expect(audit()).toContainEqual({ actor: 'claude', action: 'draft.make', detail: null })
+    expect(audit()).toContainEqual({ actor: 'claude', action: 'draft.make', detail: expect.stringMatching(/^draft \d+$/) })
     expect(JSON.stringify(audit())).not.toContain('on my way')
     expect(rows(`SELECT * FROM chat_sends`)).toEqual([])
   })
@@ -155,14 +158,14 @@ describe('a draft Claude leaves', () => {
     const ana = { via: 'access', email: ANA } as const
     await expect(Promise.resolve().then(() => ws.spaceClaudeDraftMake(ana, conv, null, 'hi', s.h.clock.now))).rejects.toMatchObject({ status: 403 })
     const made = ok(await make())
-    await expect(Promise.resolve().then(() => ws.spaceClaudeDraftSend(ana, made.id, 1, SAID(), s.h.clock.now))).rejects.toMatchObject({ status: 403 })
+    await expect(Promise.resolve().then(() => ws.spaceClaudeDraftSend(ana, made.id, 1, NEWEST(), SAID(), s.h.clock.now))).rejects.toMatchObject({ status: 403 })
     expect(rows(`SELECT * FROM chat_sends`)).toEqual([])
   })
 })
 
 describe('a send Claude makes on the owner’s instruction', () => {
   const draft = async (text = 'on my way', over: Record<string, unknown> = {}) => ok(await s.claude.makeChatDraft({ conversationId: conv, text, ...over } as never))
-  const send = (id: number, revision = 1, instructedAt = SAID()) => s.claude.sendChatDraft({ draftId: id, revision, instructedAt })
+  const send = (id: number, revision = 1, instructedAt = SAID(), through = NEWEST()) => s.claude.sendChatDraft({ draftId: id, revision, through, instructedAt })
 
   test('is the person’s own send: the same claim, a line the owner sees as sending, offered to the bridge once, with the draft gone and the audit marked as instructed', async () => {
     const d = await draft()
@@ -240,10 +243,108 @@ describe('a send Claude makes on the owner’s instruction', () => {
   })
 })
 
+describe('what makes the owner’s word stale (the same judgement as mail’s and Telegram’s sends)', () => {
+  const draft = async (text = 'yes, see you at three', over: Record<string, unknown> = {}) => ok(await s.claude.makeChatDraft({ conversationId: conv, text, ...over } as never))
+  const send = (id: number, revision: number, instructedAt: number, through = NEWEST()) => s.claude.sendChatDraft({ draftId: id, revision, through, instructedAt })
+  const nothingSent = () => expect(rows(`SELECT * FROM chat_sends`)).toEqual([])
+
+  test('a message from someone else after the owner spoke stops the send, and the draft stays', async () => {
+    const d = await draft()
+    const said = s.h.clock.now
+    s.h.clock.now += 2 * MIN
+    expect(s.push([s.room('C1')], [s.msg('C1', { text: 'actually do not come, cancelled' })]).status).toBe(200)
+    s.h.clock.now += MIN
+    // Even a Claude that read it (through the newest) was told the owner spoke before it.
+    const r = refusal(await send(d.id, 1, said))
+    expect(r).toMatchObject({ reason: 'conflict' })
+    expect(r.message).toContain('after the owner gave the instruction')
+    nothingSent()
+    expect(rows(`SELECT * FROM chat_drafts`)).toHaveLength(1)
+    // Asked again after reading it, the owner's new word covers it.
+    ok(await send(d.id, 1, s.h.clock.now))
+  })
+
+  test('a message from someone else after what Claude read is a 409 whatever the owner said, and a history push is no arrival', async () => {
+    const d = await draft()
+    const read = NEWEST()
+    s.h.clock.now += MIN
+    expect(s.push([s.room('C1')], [s.msg('C1', { id: 'older', at: new Date(s.h.clock.now - 3 * 60 * MIN).toISOString() })], CHAT, 'A1').status).toBe(200)
+    const said = s.h.clock.now
+    // A history push brings an older message that Claude has not read: it is a message after `through`, so it is a 409 on the first rule; read again, it is not an arrival after the instruction.
+    expect(refusal(await send(d.id, 1, said, read))).toMatchObject({ reason: 'conflict' })
+    ok(await send(d.id, 1, said, NEWEST()))
+  })
+
+  test('an owner’s own message, in the room since Claude read, is not someone else', async () => {
+    const d = await draft()
+    const read = NEWEST()
+    s.push([s.room('C1')], [s.msg('C1', { author: { id: 'A1', name: 'Tessa', kind: 'person' } })])
+    ok(await send(d.id, 1, SAID(), read))
+  })
+
+  test('a thread draft is judged by its thread: a newer message elsewhere in the room is not in the way, one in the thread is', async () => {
+    const root = ok(await s.claude.history(conv)).messages[0]
+    const d = await draft('a thread answer', { threadId: root?.id })
+    const read = NEWEST()
+    s.push([s.room('C1')], [s.msg('C1', { text: 'a different topic' })])
+    ok(await send(d.id, 1, SAID(), read))
+    const e = await draft('another thread answer', { threadId: root?.id })
+    const read2 = NEWEST()
+    s.push([s.room('C1')], [s.msg('C1', { threadOf: 'root1', text: 'a reply in the thread' })])
+    expect(refusal(await send(e.id, 1, SAID(), read2))).toMatchObject({ reason: 'conflict' })
+  })
+
+  test('a through that is no message of this room is refused, as is a missing one', async () => {
+    const d = await draft()
+    expect(refusal(await send(d.id, 1, SAID(), 99999))).toMatchObject({ reason: 'bad-request' })
+    const other = NEWEST(anaConv)
+    expect(refusal(await send(d.id, 1, SAID(), other))).toMatchObject({ reason: 'bad-request' })
+    expect(refusal(await s.claude.sendChatDraft({ draftId: d.id, revision: 1, instructedAt: SAID() } as never))).toMatchObject({ reason: 'bad-request' })
+    nothingSent()
+  })
+
+  test('a draft Claude made after the owner spoke is not covered by it, however old the instruction', async () => {
+    const said = s.h.clock.now - 6 * 60 * MIN
+    const d = await draft('words the owner never saw')
+    const r = refusal(await send(d.id, 1, said))
+    expect(r).toMatchObject({ reason: 'conflict' })
+    expect(r.message).toContain('made that draft after')
+    nothingSent()
+  })
+
+  test('the owner’s edit after the instruction voids it for good: a later edit by Claude puts the words back and does not hide it', async () => {
+    const d = await draft('first')
+    const said = s.h.clock.now
+    s.h.clock.now += 2 * MIN
+    ok(await s.meet.changeChatDraft(await s.as(OWNER), { draftId: d.id, revision: 1, text: 'owner wrote: hold off' }))
+    expect(refusal(await send(d.id, 2, said))).toMatchObject({ reason: 'conflict' })
+    s.h.clock.now += MIN
+    ok(await s.claude.changeChatDraft({ draftId: d.id, revision: 2, text: 'first' }))
+    const r = refusal(await send(d.id, 3, said))
+    expect(r).toMatchObject({ reason: 'conflict' })
+    expect(r.message).toContain('owner changed that draft')
+    nothingSent()
+    // The owner's edit of another draft does not void this one.
+    const other = await draft('another')
+    ok(await s.meet.changeChatDraft(await s.as(OWNER), { draftId: other.id, revision: 1, text: 'edited elsewhere' }))
+    s.h.clock.now += MIN
+    const mine = await draft('mine to send')
+    ok(await send(mine.id, 1, s.h.clock.now))
+  })
+
+  test('words with an em dash are not sent as the owner, whoever wrote them', async () => {
+    const d = await draft('see you at three \u2014 bring the keys')
+    const r = refusal(await send(d.id, 1, SAID()))
+    expect(r).toMatchObject({ reason: 'bad-request' })
+    expect(r.message).toContain('em dash')
+    nothingSent()
+  })
+})
+
 describe('the reads door’s sent log, for connected chats', () => {
   const sendOne = async (text: string, how: 'sent' | 'did-not' | 'waiting' = 'sent') => {
     const d = ok(await s.claude.makeChatDraft({ conversationId: conv, text }))
-    ok(await s.claude.sendChatDraft({ draftId: d.id, revision: 1, instructedAt: SAID() }))
+    ok(await s.claude.sendChatDraft({ draftId: d.id, revision: 1, through: NEWEST(), instructedAt: SAID() }))
     if (how === 'waiting') return
     const owed = s.work().body.owed[0]
     if (how === 'sent') s.door('outcomes', { account: { id: 'A1' }, outcomes: [{ kind: 'send', id: owed.id, key: owed.key, ok: true, messageId: `svc-${text.replace(/\W/g, '')}`, at: new Date(s.h.clock.now).toISOString() }] })
