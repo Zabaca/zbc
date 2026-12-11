@@ -37,7 +37,7 @@ interface Pending {
 const pending = new Map<number, Pending>()
 let elapsed = 0
 let ids = 0
-/** The moment the page's clock reads when the test begins: the real one unless a test says (`open`'s `at`). */
+/** The moment the page's clock reads when the test begins: a fixed morning unless a test says (`open`'s `at`). */
 let base = 0
 
 function installClock(): void {
@@ -149,7 +149,8 @@ afterEach(async () => {
  * answers `/api/today` with (the real `today()` over stand-ins: see `todayOf`), where a test is about Today.
  */
 async function open(pathname = '/calendar', o: { at?: number; todays?: () => Promise<unknown> } = {}) {
-  if (o.at !== undefined) base = o.at
+  // The page re-reads at midnight in the company's zone, so a test that advances the clock past it counts one more read than it says: every test starts at a fixed morning unless it says otherwise, and none depends on the time of day.
+  base = o.at ?? Date.parse('2026-12-10T09:00:00-08:00')
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'https://space.northfield.example')
     reads.push(url.pathname)
@@ -266,8 +267,7 @@ describe('a page left open', () => {
   })
 
   test('is not left stale for good by a message the object lost: an hour of a healthy socket is one catch-up, not six', async () => {
-    // A fixed morning: the page re-reads the agenda at midnight in the company's zone, so a run that starts within 90 minutes before it would see one more read than this test counts.
-    const p = await open('/calendar', { at: Date.parse('2026-12-10T09:00:00-08:00') })
+    const p = await open()
     const mark = reads.length
     await p.advance(59 * MIN)
     expect(p.since(mark)).toEqual([])
