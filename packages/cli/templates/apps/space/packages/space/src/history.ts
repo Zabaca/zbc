@@ -65,6 +65,9 @@ export interface ChatMessage {
   /** A connected chat's message: who wrote it at the service when not a person of the space, and that it is read here and written there. */
   from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
   readOnly?: true
+  /** A message the person sent from the space into a connected chat that the service has not confirmed (theirs alone to see): sending, "check <service>" (it may have gone) or did not go (with its reason in words). */
+  send?: 'sending' | 'check' | 'failed'
+  sendNote?: string
 }
 
 /**

@@ -21,11 +21,12 @@
 
 import { CHAT_MAX, CHAT_RATE, normalizeRoomName } from './model'
 import type { ChatsDesk } from './chats'
+import { NOT_PENDING_FOR, SEND_MAX, SENDS_FRESH_MS, type SendRow, type SendsHooks, reasonWords, removeLine, sweepSends } from './chat-sends'
 import type { PhoneDesk } from './phone'
 import type { PhoneMessage } from './phone-model'
 import { SEARCH_PAGE, SEARCH_TABLES, fillIndex, indexing, searchWords, startIndex } from './search'
 import { RoomError, type Sql, cleanMessage, cleanName } from './room'
-import { CALL_KINDS, COMPOSE_KEY, COMPOSE_KEY_KEPT_MS, type Install } from '@space/workspace'
+import { CALL_KINDS, COMPOSE_KEY, COMPOSE_KEY_KEPT_MS, type ConnectedChat, type Install } from '@space/workspace'
 import {
   type Bootstrap,
   type SiteView,
@@ -62,7 +63,9 @@ import {
   type SpaceChangeRaw,
   type SpaceChannelDetailRaw,
   type SpaceConnectedDetailRaw,
+  type SpaceChatDraftRaw,
   type SpaceConnectedRaw,
+  type SpaceSendRaw,
   type SpaceChannelRaw,
   type SpaceDirectRaw,
   type SpaceHistoryRaw,
@@ -333,6 +336,8 @@ export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; defini
   { table: 'messages', column: 'send_key', definition: 'TEXT' },
   { table: 'messages', column: 'send_state', definition: 'TEXT' },
   { table: 'messages', column: 'pressed_by', definition: 'TEXT' },
+  // SENDING (docs/adr/0012). The last time the chat's bridge said, in a work request, that it makes the sends it is offered. A chat whose bridge has not said so lately has no composer: nothing owed could be taken.
+  { table: 'chat_state', column: 'sends_at', definition: 'INTEGER' },
 ]
 
 /** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only. */
@@ -345,6 +350,8 @@ export const WS_ADDED_INDEXES: string[] = [
   `CREATE INDEX IF NOT EXISTS messages_thread ON messages (conv_id, reply_to) WHERE reply_to IS NOT NULL`,
   // The sends owed to a bridge, by chat: the ones not yet settled.
   `CREATE INDEX IF NOT EXISTS chat_sends_owed ON chat_sends (chat_id, settled_at, offered_at)`,
+  // A send is found by the message that stands for it (the person's settling, a discard, the copy that comes back).
+  `CREATE INDEX IF NOT EXISTS chat_sends_message ON chat_sends (message_id)`,
 ]
 
 /**
@@ -420,6 +427,23 @@ interface MessageRow {
   reply_to?: number | null
   also_in_room?: number
   deleted_at?: number | null
+  thread_ext?: string | null
+  /** A message the person sent from the space into a connected chat: the send's key, its state while the service has not confirmed it, and who pressed (docs/adr/0012). */
+  send_key?: string | null
+  send_state?: 'sending' | 'check' | 'failed' | null
+  pressed_by?: string | null
+}
+
+interface SpaceDraftRow {
+  id: number
+  conv_id: number
+  thread_id: number | null
+  text: string
+  revision: number
+  made_by: string
+  changed_by: string
+  created_at: number
+  changed_at: number
 }
 
 interface CallRow {
@@ -469,6 +493,8 @@ const newId = () => hex(crypto.getRandomValues(new Uint8Array(8)))
 export class WorkspaceCore {
   /** What the last call decided: drained by the adapter after every call. */
   outbox: Effect[] = []
+  /** Asks a chat's bridge, on its held socket, to ask now (set when the chats' desk is made): a press of Send tells the bridge there is something to take. */
+  private nudgeBridge: (chat: string) => void = () => {}
 
   constructor(
     private readonly sql: Sql,
@@ -681,6 +707,7 @@ export class WorkspaceCore {
    * Workspace object, or a test), and deliberately not among the methods the router can call by name (WS_METHODS).
    */
   chatsDesk(nudge: (chat: string) => void = () => {}): ChatsDesk {
+    this.nudgeBridge = nudge
     return {
       teammate: (address, now) => {
         const email = normalizeEmail(address)
@@ -735,7 +762,7 @@ export class WorkspaceCore {
   }
 
   private maxMessageId(convId: number): number {
-    return this.sql.all<{ m: number | null }>('SELECT MAX(id) AS m FROM messages WHERE conv_id = ?', convId)[0]?.m ?? 0
+    return this.sql.all<{ m: number | null }>('SELECT MAX(id) AS m FROM messages WHERE conv_id = ? AND send_state IS NULL', convId)[0]?.m ?? 0
   }
 
   /** Whether two people are both in the same channel that is still open to talk in. */
@@ -768,13 +795,13 @@ export class WorkspaceCore {
 
   private unreadFor(convId: number, personId: string, lastRead: number): number {
     return (
-      this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND id > ? AND person_id != ?', convId, lastRead, personId)[0]?.n ?? 0
+      this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND id > ? AND person_id != ? AND send_state IS NULL', convId, lastRead, personId)[0]?.n ?? 0
     )
   }
 
   private view(c: ConvRow, personId: string): ConversationView {
     const lastRead = this.readMark(c.id, personId) ?? 0
-    const last = this.sql.all<{ id: number; at: number }>('SELECT id, at FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT 1', c.id)[0] ?? null
+    const last = this.sql.all<{ id: number; at: number }>('SELECT id, at FROM messages WHERE conv_id = ? AND send_state IS NULL ORDER BY id DESC LIMIT 1', c.id)[0] ?? null
     return {
       id: c.id,
       kind: c.kind,
@@ -861,7 +888,9 @@ export class WorkspaceCore {
       ...(typeof huddle === 'string' ? { huddle } : {}),
       ...(outside && row.author_kind ? { from: { kind: row.author_kind, external: row.author_external === 1 } } : {}),
       ...(row.deleted_at ? { deleted: true as const } : {}),
-      ...(row.ext_id ? { readOnly: true as const } : {}),
+      // The service's own, and a send the person said went with no copy back yet: nothing is done to either here.
+      ...(row.ext_id || (row.send_key && !row.send_state) ? { readOnly: true as const } : {}),
+      ...(row.send_state ? { send: row.send_state, ...(row.send_state === 'failed' ? { sendNote: this.sql.all<{ reason: string | null }>('SELECT reason FROM chat_sends WHERE message_id = ?', row.id)[0]?.reason ?? '' } : {}) } : {}),
       ...(row.reply_to ? { replyTo: row.reply_to } : {}),
       ...(row.also_in_room === 1 ? { alsoInRoom: true as const } : {}),
     }
@@ -875,7 +904,7 @@ export class WorkspaceCore {
     // Cloudflare's SQLite takes at most 100 bound parameters in one statement.
     for (let i = 0; i < roots.length; i += 50) {
       const part = roots.slice(i, i + 50)
-      for (const r of this.sql.all<{ reply_to: number; n: number }>(`SELECT reply_to, COUNT(*) AS n FROM messages WHERE reply_to IN (${part.map(() => '?').join(',')}) GROUP BY reply_to`, ...part)) counts.set(r.reply_to, r.n)
+      for (const r of this.sql.all<{ reply_to: number; n: number }>(`SELECT reply_to, COUNT(*) AS n FROM messages WHERE send_state IS NULL AND reply_to IN (${part.map(() => '?').join(',')}) GROUP BY reply_to`, ...part)) counts.set(r.reply_to, r.n)
     }
     return msgs.map((m) => (counts.has(m.id) ? { ...m, replyCount: counts.get(m.id) as number } : m))
   }
@@ -884,11 +913,14 @@ export class WorkspaceCore {
   history(actor: Actor, convId: number, before: number | null, now: number): { messages: WMessage[]; more: boolean } {
     const p = this.resolve(actor, now)
     const c = this.mine(p, convId)
+    this.sweepSendsOf(c, now)
+    // A send the service has not confirmed is the person who pressed's alone to see.
     const rows = this.sql.all<MessageRow>(
-      `SELECT * FROM messages WHERE conv_id = ? AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
+      `SELECT * FROM messages WHERE conv_id = ? AND (? IS NULL OR id < ?) AND ${NOT_PENDING_FOR('')} ORDER BY id DESC LIMIT ?`,
       c.id,
       before,
       before,
+      p.id,
       HISTORY_PAGE + 1,
     )
     const more = rows.length > HISTORY_PAGE
@@ -910,7 +942,7 @@ export class WorkspaceCore {
          AND c.archived_at IS NULL AND c.kind != 'phone'
          AND m.conv_id IN (SELECT conv_id FROM ${ALL_MEMBERS} WHERE person_id = ?)
          AND (? IS NULL OR m.conv_id = ?) AND (? IS NULL OR c.source = ?) AND (? IS NULL OR m.id < ?)
-         AND m.deleted_at IS NULL ${asked.value.likes.map(() => `AND m.text LIKE ? ESCAPE '\\'`).join(' ')}
+         AND m.deleted_at IS NULL AND ${NOT_PENDING_FOR('m')} ${asked.value.likes.map(() => `AND m.text LIKE ? ESCAPE '\\'`).join(' ')}
        ORDER BY m.id DESC LIMIT ?`,
       asked.value.match,
       p.id,
@@ -920,6 +952,7 @@ export class WorkspaceCore {
       chatId,
       before,
       before,
+      p.id,
       ...asked.value.likes,
       SEARCH_PAGE + 1,
     )
@@ -934,7 +967,8 @@ export class WorkspaceCore {
     const row = Number.isInteger(messageId) ? this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ? AND conv_id = ?', messageId, c.id)[0] : undefined
     if (!row) throw new RoomError(404, 'There is no such message.')
     const root = row.reply_to ?? row.id
-    const rows = this.sql.all<MessageRow>('SELECT * FROM messages WHERE conv_id = ? AND (id = ? OR reply_to = ?) ORDER BY id LIMIT ?', c.id, root, root, THREAD_MAX)
+    this.sweepSendsOf(c, now)
+    const rows = this.sql.all<MessageRow>(`SELECT * FROM messages WHERE conv_id = ? AND (id = ? OR reply_to = ?) AND ${NOT_PENDING_FOR('')} ORDER BY id LIMIT ?`, c.id, root, root, p.id, THREAD_MAX)
     return { messages: this.withReplyCounts(rows.map((r) => this.message(r))) }
   }
 
@@ -1030,15 +1064,15 @@ export class WorkspaceCore {
   }
 
   /** The text of a message as it will be kept, or the refusal that stops it. */
-  private checkedText(rawText: unknown): string {
+  private checkedText(rawText: unknown, max: number = CHAT_MAX): string {
     const text = cleanMessage(rawText)
     if (text === '') throw new RoomError(400, 'Write something first.')
-    if (text.length > CHAT_MAX) throw new RoomError(400, `A message is at most ${CHAT_MAX.toLocaleString('en-US')} characters.`)
+    if (text.length > max) throw new RoomError(400, `A message is at most ${max.toLocaleString('en-US')} characters.`)
     return text
   }
 
   /** One message in a conversation the asker is in; `thread` names the message it answers (a reply to a reply goes under the first message of that thread) and whether it is also shown in the conversation. */
-  send(actor: Actor, convId: number, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): { message: WMessage } {
+  send(actor: Actor, convId: number, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }): { message: WMessage } {
     const p = this.resolve(actor, now)
     return this.post(p, this.mine(p, convId), rawText, now, null, thread)
   }
@@ -1055,11 +1089,12 @@ export class WorkspaceCore {
   }
 
   /** One message from this person in a conversation they are in; `huddle` names the call a huddle's announcement is about. */
-  private post(p: PersonRow, c: ConvRow, rawText: unknown, now: number, huddle: string | null, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): { message: WMessage } {
+  private post(p: PersonRow, c: ConvRow, rawText: unknown, now: number, huddle: string | null, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }): { message: WMessage } {
     // Only the phone posts in the Phone conversation.
     if (c.kind === 'phone') throw new RoomError(403, 'Only the phone posts in the Phone conversation.')
-    // A connected chat is read only in this version: what is said there is said at the service.
-    if (c.kind === 'connected') throw new RoomError(403, 'A connected chat can be read here, not written in.')
+    // A connected chat: a press of Send is a send owed to its bridge, stored in place as "Sending" (docs/adr/0012).
+    if (c.kind === 'connected') return this.claimSend(p, c, rawText, now, thread)
+    if (thread?.retryOf !== undefined && thread.retryOf !== null) throw new RoomError(400, 'bad request')
     // A direct message whose other person has been removed has no one to hear it.
     if (c.kind === 'dm' && this.memberIds(c.id).length < 2) throw new RoomError(409, 'That person is no longer in this workspace.')
     const text = this.checkedText(rawText)
@@ -1132,7 +1167,14 @@ export class WorkspaceCore {
     const c = this.mine(p, row.conv_id)
     // A voicemail is deleted through the phone's own route, which deletes its sound at Telnyx first.
     if (c.kind === 'phone') throw new RoomError(403, 'Delete a voicemail or a missed call from the Phone.')
-    if (c.kind === 'connected') throw new RoomError(403, 'A message of a connected chat is deleted at its service, not here.')
+    if (c.kind === 'connected') {
+      // The one line of a connected chat that is deleted here is the person's own send that did not go: "Discard".
+      const send = row.send_state === 'failed' && row.person_id === p.id ? this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE message_id = ?', row.id)[0] : undefined
+      if (!send) throw new RoomError(403, 'A message of a connected chat is deleted at its service, not here.')
+      removeLine(this.sql, this.sendsHooks(), send, now)
+      this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'discard', NULL)`, now, c.source ?? null, c.id, p.id)
+      return { ok: true }
+    }
     if (row.person_id !== p.id && !this.isOwner(p)) throw new RoomError(403, 'You can delete only your own messages.')
     // A compose key keeps the first post to answer a repeat with: the key stays held, but nothing of the words is kept.
     this.sql.run(`UPDATE compose_keys SET result = json_set(result, '$.message.text', '') WHERE json_extract(result, '$.message.id') = ?`, row.id)
@@ -1147,6 +1189,275 @@ export class WorkspaceCore {
     this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
     this.change('delete', now, { conv: c.id, data: { conv: c.id, id: row.id, author: row.person_id } })
     return { ok: true }
+  }
+
+
+  // --- Sending into a connected chat (docs/adr/0012) ------------------------------------------------------------------------------
+  // The person the chat listens as presses Send: the message is stored in place as "Sending" and the bridge is owed ONE send, offered to it once through `work` (chats.ts) and answered through `outcomes`. Nothing here
+  // reaches a bridge or a service; it writes and records. Who may send is checked before the first write, in the same words wherever it is asked: only the listening person, never a teammate, a guest or Claude.
+
+  private sendsHooks(): SendsHooks {
+    return { change: (kind, now, o) => this.change(kind, now, o), view: (row) => this.message(row as MessageRow) }
+  }
+
+  private serviceName(chat: string): string {
+    return this.install().connectedChat(chat)?.name ?? 'the chat service'
+  }
+
+  /** Time moves a chat's sends on (never offered for five minutes: did not send; offered and unanswered for ten: check). Called wherever a person reads the chat, and by the sweep. */
+  private sweepSendsOf(c: ConvRow, now: number): void {
+    if (c.kind === 'connected' && c.source) sweepSends(this.sql, this.sendsHooks(), now, [c.source], (id) => this.serviceName(id))
+  }
+
+  /** Every chat's sends, by the sweep (the minute's clock), so a "check" appears with no page open. */
+  sweepAllSends(now: number): number {
+    return sweepSends(this.sql, this.sendsHooks(), now, this.install().connectedChats().map((c) => c.id), (id) => this.serviceName(id))
+  }
+
+  /**
+   * What stands between a person and a send in a connected conversation, in the words they are told: the chat is set up, they are the person it listens as, the account is still in the room, the chat is not paused and
+   * not changed to another person, and its bridge makes sends (it said so within five minutes). `account` is what the service knows the account as, for the line the person sees.
+   */
+  private sendGate(p: PersonRow, c: ConvRow, now: number): { chat: ConnectedChat; account: string | null } {
+    const chat = this.install().connectedChat(c.source ?? '')
+    if (!chat) throw new RoomError(409, 'This chat is no longer set up here, so nothing can be sent in it.')
+    const listening = this.personByEmail(chat.person)
+    if (!listening || listening.id !== p.id) throw new RoomError(403, `Only ${listening?.name ?? 'the person this chat listens as'} can send here.`)
+    if (c.left_at !== null && c.left_at !== undefined) throw new RoomError(409, `The account has left this room, so nothing can be sent in it.`)
+    const st = this.sql.all<{ account_id: string | null; paused_at: number | null; sends_at: number | null; people_key: string | null }>('SELECT account_id, paused_at, sends_at, people_key FROM chat_state WHERE chat_id = ?', chat.id)[0]
+    if (!st) throw new RoomError(409, `${chat.name} has not been connected yet, so nothing can be sent in it.`)
+    if (st.people_key !== null && st.people_key.split('|')[0] !== chat.person) throw new RoomError(409, 'The person this chat listens as was changed in the company list, so nothing can be sent in it.')
+    if (st.paused_at !== null) throw new RoomError(409, `${chat.name} is paused: nothing goes in or out until it is turned back on.`)
+    if (st.sends_at === null || now - st.sends_at > SENDS_FRESH_MS) throw new RoomError(409, `Sending from here is not switched on for ${chat.name} yet. Open it there to write.`)
+    return { chat, account: st.account_id }
+  }
+
+  /** Whether this person may send in this connected conversation right now, and who may: for the page's composer and its band. Never throws. */
+  private sendFacts(p: PersonRow, c: ConvRow, now: number): SpaceSendRaw {
+    const chat = this.install().connectedChat(c.source ?? '')
+    const listening = chat ? this.personByEmail(chat.person) : null
+    const who = listening?.name ?? 'the person this chat listens as'
+    const you = listening !== null && listening.id === p.id
+    try {
+      this.sendGate(listening ?? p, c, now)
+      return { you, on: true, who }
+    } catch {
+      return { you, on: false, who }
+    }
+  }
+
+  /** The thread a send answers: the first message of the thread, which must be a message the service knows (it has its id) and has not deleted. Null for a send that answers nothing. */
+  private sendThread(c: ConvRow, service: string, thread: { replyTo?: unknown; alsoInRoom?: unknown } | undefined): { root: number; rootExt: string } | null {
+    const to = thread?.replyTo
+    if (to === undefined || to === null) return null
+    if (typeof to !== 'number' || !Number.isInteger(to) || to <= 0) throw new RoomError(400, 'bad request')
+    const row = this.sql.all<{ id: number; reply_to: number | null }>('SELECT id, reply_to FROM messages WHERE id = ? AND conv_id = ?', to, c.id)[0]
+    if (!row) throw new RoomError(404, 'There is no such message to answer.')
+    const root = this.sql.all<{ id: number; ext_id: string | null; deleted_at: number | null }>('SELECT id, ext_id, deleted_at FROM messages WHERE id = ?', row.reply_to ?? row.id)[0]
+    if (!root || root.deleted_at) throw new RoomError(409, `That message was deleted at ${service}, so it cannot be answered.`)
+    if (!root.ext_id) throw new RoomError(409, `That message has not come back from ${service} yet. Answer it in a moment.`)
+    return { root: root.id, rootExt: root.ext_id }
+  }
+
+  /**
+   * One press of Send. Everything that can refuse is checked before the first write (who, the chat, the words, the thread, the pace). A retry names the failed line it replaces: its words and thread are the failed line's
+   * (what the person saw), and it goes in the same step the new send is made, as a NEW send with a new key. The compose key (spacePost) makes the press once.
+   */
+  private claimSend(p: PersonRow, c: ConvRow, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }): { message: WMessage } {
+    const gate = this.sendGate(p, c, now)
+    this.sweepSendsOf(c, now)
+    let text: string
+    let replyTo: unknown = thread?.replyTo
+    let retried: SendRow | undefined
+    if (thread?.retryOf !== undefined && thread.retryOf !== null) {
+      const id = thread.retryOf
+      if (typeof id !== 'number' || !Number.isInteger(id)) throw new RoomError(400, 'bad request')
+      const failed = this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ? AND conv_id = ?', id, c.id)[0]
+      retried = failed && failed.send_state === 'failed' && failed.person_id === p.id ? this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE message_id = ?', failed.id)[0] : undefined
+      if (!failed || !retried) throw new RoomError(404, 'There is no such message to send again.')
+      text = failed.text
+      replyTo = failed.reply_to ?? undefined
+    } else {
+      text = this.checkedText(rawText, SEND_MAX)
+    }
+    if (thread?.alsoInRoom === true) throw new RoomError(400, `${gate.chat.name} does not take "also send to the channel" from here.`)
+    const answers = this.sendThread(c, gate.chat.name, { replyTo })
+    let count = this.sendCount(p, now)
+    const windowAt = count === 0 ? now : p.rate_window_at
+    if (count >= CHAT_RATE.max) throw new RoomError(429, 'You are sending too fast. Wait a moment.')
+    count += 1
+    this.sql.run('UPDATE people SET rate_window_at = ?, rate_count = ? WHERE id = ?', windowAt, count, p.id)
+    const key = crypto.randomUUID()
+    const row = this.sql.all<MessageRow>(
+      `INSERT INTO messages (conv_id, person_id, text, at, reply_to, thread_ext, author_id, author_name, author_kind, send_key, send_state, pressed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'person', ?, 'sending', ?) RETURNING *`,
+      c.id,
+      p.id,
+      text,
+      now,
+      answers?.root ?? null,
+      answers?.rootExt ?? null,
+      gate.account,
+      p.name,
+      key,
+      p.id,
+    )[0] as MessageRow
+    this.sql.run(
+      `INSERT INTO chat_sends (chat_id, conv_id, message_id, room_id, thread_ext, text, send_key, pressed_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      gate.chat.id,
+      c.id,
+      row.id,
+      c.room_id ?? '',
+      answers?.rootExt ?? null,
+      text,
+      key,
+      p.id,
+      now,
+    )
+    // Who pressed is on record, never the words.
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'send', ?)`, now, gate.chat.id, c.id, p.id, retried ? 'again' : null)
+    if (retried) removeLine(this.sql, this.sendsHooks(), retried, now)
+    const message = this.message(row)
+    // The line is the person's own until the service has it: nobody else is told, and the other people of the conversation read nothing of it.
+    this.change('message', now, { conv: c.id, person: p.id, ref: row.id, data: { conv: c.id, message } })
+    this.moveReadMark(c.id, p.id, row.id)
+    this.nudgeBridge(gate.chat.id)
+    return { message }
+  }
+
+  /**
+   * The person settles a send that may have gone ("check <service>"): it went, or it did not. Only the person who pressed, and only a send waiting to be settled. "It went" finds the service's own copy if it has come
+   * back (one line, not two) and otherwise keeps the line as sent; "it did not" makes it a send that did not go, to retry or discard. Neither offers anything to the bridge.
+   */
+  spaceSettleSend(actor: Actor, messageId: unknown, went: unknown, now: number): { me: string; owner: boolean; conv: number; message: WMessage | null } {
+    const p = this.asTeammate(actor, now)
+    const row = this.messageInMyConversation(p, messageId)
+    if (typeof went !== 'boolean') throw new RoomError(400, 'bad request')
+    const c = this.conv(row.conv_id) as ConvRow
+    const send = row.person_id === p.id && row.send_key ? this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE message_id = ?', row.id)[0] : undefined
+    if (c.kind !== 'connected' || !send || send.pressed_by !== p.id) throw new RoomError(404, 'There is no such message.')
+    this.sweepSendsOf(c, now)
+    const line = this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ?', row.id)[0] as MessageRow
+    const service = this.serviceName(send.chat_id)
+    if (line.send_state !== 'check') {
+      // Settled already, the same way: the answer is the line as it stands. Anything else is not the person's to settle.
+      if (line.send_state === null && send.outcome !== null && ((went && (send.outcome === 'went' || send.outcome === 'sent')) || (!went && send.outcome === 'did-not'))) return { me: p.id, owner: this.isOwner(p), conv: c.id, message: this.message(line) }
+      if (line.send_state === 'failed' && !went && send.outcome === 'did-not') return { me: p.id, owner: this.isOwner(p), conv: c.id, message: this.message(line) }
+      throw new RoomError(409, line.send_state === 'sending' ? `That message is still going out to ${service}. Wait for it to be sent or to fail.` : line.send_state === 'failed' ? `That message did not go to ${service}. Send it again, or discard it.` : 'That message is settled already.')
+    }
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'settle', ?)`, now, send.chat_id, c.id, p.id, went ? 'went' : 'did-not')
+    if (!went) {
+      this.sql.run(`UPDATE chat_sends SET outcome = 'did-not', reason = ?, settled_at = ? WHERE id = ?`, reasonWords('DID_NOT', service), now, send.id)
+      this.sql.run(`UPDATE messages SET send_state = 'failed' WHERE id = ?`, row.id)
+      this.sql.run(`DELETE FROM changes WHERE ref = ? AND kind = 'message' AND person_id IS NOT NULL`, row.id)
+      const fresh = this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ?', row.id)[0] as MessageRow
+      this.change('message', now, { conv: c.id, person: p.id, ref: row.id, data: { conv: c.id, message: this.message(fresh) } })
+      return { me: p.id, owner: this.isOwner(p), conv: c.id, message: this.message(fresh) }
+    }
+    // It went: the service's own copy, if it came back without the key (the person's message, in this room and thread, with the same words, made after the press, not another send's).
+    const copy = this.sql.all<MessageRow>(
+      `SELECT * FROM messages m WHERE m.conv_id = ? AND m.ext_id IS NOT NULL AND m.person_id = ? AND m.thread_ext IS ? AND TRIM(m.text) = TRIM(?) AND m.at >= ? AND m.id != ? AND m.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM chat_sends x WHERE x.message_id = m.id) ORDER BY m.at LIMIT 1`,
+      c.id,
+      p.id,
+      send.thread_ext,
+      send.text,
+      send.created_at - 60_000,
+      row.id,
+    )[0]
+    if (copy) {
+      removeLine(this.sql, this.sendsHooks(), send, now)
+      this.sql.run(`UPDATE chat_sends SET message_id = ?, outcome = 'went', settled_at = ? WHERE id = ?`, copy.id, now, send.id)
+      return { me: p.id, owner: this.isOwner(p), conv: c.id, message: null }
+    }
+    this.sql.run(`UPDATE chat_sends SET outcome = 'went', settled_at = ? WHERE id = ?`, now, send.id)
+    this.sql.run(`UPDATE messages SET send_state = NULL WHERE id = ?`, row.id)
+    this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
+    const fresh = this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ?', row.id)[0] as MessageRow
+    this.change('message', now, { conv: c.id, ref: row.id, data: { conv: c.id, message: this.message(fresh) } })
+    return { me: p.id, owner: this.isOwner(p), conv: c.id, message: this.message(fresh) }
+  }
+
+  // --- Drafts waiting in a connected conversation ---------------------------------------------------------------------------------
+  // A draft is words Claude (or the person) left for the person the chat listens as to send, change or discard, shown above the composer. Only that person sees or touches one, and a draft is never sent by being
+  // read: the person's press sends it (the same claim as a typed message, once per compose key). Claude's own writing of a draft, and its send on the person's recorded instruction, are not in this version.
+
+  /** The person this chat listens as, for a conversation they are in: the one who may see, change, send and discard its drafts. Anyone else is refused as if there were no such draft. */
+  private draftOwner(p: PersonRow, c: ConvRow): void {
+    const chat = this.install().connectedChat(c.source ?? '')
+    const listening = chat ? this.personByEmail(chat.person) : null
+    if (c.kind !== 'connected' || !listening || listening.id !== p.id) throw new RoomError(404, 'There is no such draft.')
+  }
+
+  private draftRaw(p: PersonRow, d: { id: number; conv_id: number; thread_id: number | null; text: string; revision: number; made_by: string; changed_by: string; created_at: number; changed_at: number }): SpaceChatDraftRaw {
+    const by = (who: string): 'you' | 'claude' => (who === p.id ? 'you' : 'claude')
+    return { id: d.id, conv: d.conv_id, thread: d.thread_id, text: d.text, revision: d.revision, madeBy: by(d.made_by), changedBy: by(d.changed_by), at: d.created_at, changedAt: d.changed_at }
+  }
+
+  private draftOf(p: PersonRow, draftId: unknown): { row: SpaceDraftRow; conv: ConvRow } {
+    if (typeof draftId !== 'number' || !Number.isInteger(draftId) || draftId < 0) throw new RoomError(400, 'bad request')
+    const row = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', draftId)[0]
+    const conv = row ? this.conv(row.conv_id) : null
+    if (!row || !conv || conv.archived_at !== null || !this.isMember(conv.id, p.id)) throw new RoomError(404, 'There is no such draft.')
+    this.draftOwner(p, conv)
+    return { row, conv }
+  }
+
+  /** The drafts waiting in a connected conversation, oldest first: the listening person's, and nobody else's (an empty list for another member). */
+  spaceChatDrafts(actor: Actor, convId: unknown, now: number): { me: string; drafts: SpaceChatDraftRaw[] } {
+    const p = this.asTeammate(actor, now)
+    const c = this.mineForSpace(p, convId)
+    if (c.kind !== 'connected') return { me: p.id, drafts: [] }
+    try {
+      this.draftOwner(p, c)
+    } catch {
+      return { me: p.id, drafts: [] }
+    }
+    return { me: p.id, drafts: this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE conv_id = ? ORDER BY id', c.id).map((d) => this.draftRaw(p, d)) }
+  }
+
+  /** The person changes a draft's words. The revision they saw is named: a draft changed since (by Claude, on another device) is refused, so what is sent is what was read. */
+  spaceChatDraftChange(actor: Actor, draftId: unknown, revision: unknown, rawText: unknown, now: number): { me: string; draft: SpaceChatDraftRaw } {
+    const p = this.asTeammate(actor, now)
+    const { row, conv } = this.draftOf(p, draftId)
+    if (typeof revision !== 'number' || !Number.isInteger(revision)) throw new RoomError(400, 'bad request')
+    const text = this.checkedText(rawText, SEND_MAX)
+    if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again.')
+    this.sql.run('UPDATE chat_drafts SET text = ?, revision = revision + 1, changed_by = ?, changed_at = ? WHERE id = ?', text, p.id, now, row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.change', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    const fresh = this.sql.all<SpaceDraftRow>('SELECT * FROM chat_drafts WHERE id = ?', row.id)[0] as SpaceDraftRow
+    this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
+    return { me: p.id, draft: this.draftRaw(p, fresh) }
+  }
+
+  /** The person discards a draft. Idempotent in effect: a second press finds no draft. */
+  spaceChatDraftDiscard(actor: Actor, draftId: unknown, now: number): { conv: number; id: number } {
+    const p = this.asTeammate(actor, now)
+    const { row, conv } = this.draftOf(p, draftId)
+    this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.discard', NULL)`, now, conv.source ?? null, conv.id, p.id)
+    this.change('structure', now, { conv: conv.id, person: p.id, data: { conv: conv.id, why: 'drafts' satisfies StructureWhy } })
+    return { conv: conv.id, id: row.id }
+  }
+
+  /**
+   * The person sends a draft: the same send as a typed message (its claim, its checks, its limit), once per compose key, and the draft goes in the same step. The revision named is the one they saw: a draft changed
+   * since is refused, so what goes out in their name is what they read. A send the claim refuses leaves the draft and the key as they were.
+   */
+  spaceChatDraftSend(actor: Actor, key: unknown, draftId: unknown, revision: unknown, now: number): SpacePostRaw {
+    const p = this.asTeammate(actor, now)
+    if (typeof key !== 'string' || !COMPOSE_KEY.test(key)) throw new RoomError(400, 'bad request')
+    this.sql.run('DELETE FROM compose_keys WHERE at <= ?', now - COMPOSE_KEY_KEPT_MS)
+    const held = this.sql.all<{ result: string }>('SELECT result FROM compose_keys WHERE person_id = ? AND key = ?', p.id, `draft:${key}`)[0]
+    if (held) return { ...(JSON.parse(held.result) as { conv: number; message: WMessage }), me: p.id, owner: this.isOwner(p), repeated: true }
+    const { row, conv } = this.draftOf(p, draftId)
+    if (typeof revision !== 'number' || !Number.isInteger(revision)) throw new RoomError(400, 'bad request')
+    if (row.revision !== revision) throw new RoomError(409, 'That draft was changed since you read it. Read it again before you send it.')
+    const { message } = this.claimSend(p, conv, row.text, now, row.thread_id === null ? undefined : { replyTo: row.thread_id })
+    this.sql.run('DELETE FROM chat_drafts WHERE id = ?', row.id)
+    this.sql.run(`INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, 'draft.send', ?)`, now, conv.source ?? null, conv.id, p.id, row.made_by === p.id ? 'own' : 'claude')
+    this.sql.run('INSERT INTO compose_keys (person_id, key, at, result) VALUES (?, ?, ?, ?)', p.id, `draft:${key}`, now, JSON.stringify({ conv: conv.id, message }))
+    return { repeated: false, conv: conv.id, message, me: p.id, owner: this.isOwner(p) }
   }
 
   // --- Unread ------------------------------------------------------------------
@@ -1188,7 +1499,7 @@ export class WorkspaceCore {
   }
 
   private newestIn(convId: number): WMessage | null {
-    const row = this.sql.all<MessageRow>('SELECT * FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT 1', convId)[0]
+    const row = this.sql.all<MessageRow>('SELECT * FROM messages WHERE conv_id = ? AND send_state IS NULL ORDER BY id DESC LIMIT 1', convId)[0]
     return row ? this.message(row) : null
   }
 
@@ -1216,9 +1527,11 @@ export class WorkspaceCore {
     const direct: SpaceDirectRaw[] = []
     const channels: SpaceChannelRaw[] = []
     const connected: SpaceConnectedRaw[] = []
+    const sendOf = new Map<string, SpaceSendRaw>()
     for (const c of convs) {
       const v = this.view(c, p.id)
       if (c.kind === 'connected') {
+        if (!sendOf.has(c.source ?? '')) sendOf.set(c.source ?? '', this.sendFacts(p, c, now))
         connected.push({
           conv: c.id,
           chat: this.chatTag(c.source ?? ''),
@@ -1231,6 +1544,7 @@ export class WorkspaceCore {
           left: c.left_at !== null && c.left_at !== undefined,
           newest: this.newestIn(c.id),
           unread: v.unread,
+          send: sendOf.get(c.source ?? '') as SpaceSendRaw,
         })
       } else if (c.kind === 'dm') {
         // A direct message whose other person has been removed has nobody on its other side: nothing to draw a row for.
@@ -1538,7 +1852,7 @@ export class WorkspaceCore {
    * writes nothing and records nothing, which releases the key. Everything that can refuse is checked BEFORE the first write, so a
    * refusal leaves no direct message opened either. The send and the key's record are one step, so there is no in-between state.
    */
-  spacePost(actor: Actor, key: unknown, target: unknown, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): SpacePostRaw {
+  spacePost(actor: Actor, key: unknown, target: unknown, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown; retryOf?: unknown }): SpacePostRaw {
     const p = this.asTeammate(actor, now)
     if (typeof key !== 'string' || !COMPOSE_KEY.test(key)) throw new RoomError(400, 'bad request')
     this.sql.run('DELETE FROM compose_keys WHERE at <= ?', now - COMPOSE_KEY_KEPT_MS)
@@ -1546,7 +1860,9 @@ export class WorkspaceCore {
     if (held) return { ...(JSON.parse(held.result) as { conv: number; message: WMessage }), me: p.id, owner: this.isOwner(p), repeated: true }
     const t = target as { conversationId?: unknown; personId?: unknown } | null
     if (!t || typeof t !== 'object') throw new RoomError(400, 'bad request')
-    const text = this.checkedText(rawText)
+    // What is sent into a connected chat is held to the service's own limit, which is longer than Meet's.
+    const into = typeof t.conversationId === 'number' ? this.conv(t.conversationId) : null
+    const text = this.checkedText(rawText, into?.kind === 'connected' ? SEND_MAX : CHAT_MAX)
     if (this.sendCount(p, now) >= CHAT_RATE.max) throw new RoomError(429, 'You are sending too fast. Wait a moment.')
     let convId: number
     if (t.conversationId !== undefined) {
@@ -1701,10 +2017,10 @@ export class WorkspaceCore {
     const p = this.asTeammate(actor, now)
     const c = this.mineForSpace(p, convId)
     if (c.kind !== 'connected') throw new RoomError(404, 'There is no such conversation.')
-    return this.connectedDetail(p, c)
+    return this.connectedDetail(p, c, now)
   }
 
-  private connectedDetail(p: PersonRow, c: ConvRow): SpaceConnectedDetailRaw {
+  private connectedDetail(p: PersonRow, c: ConvRow, now: number): SpaceConnectedDetailRaw {
     const chat = this.install().connectedChat(c.source ?? '')
     const listening = chat ? this.personByEmail(chat.person) : null
     const ids = this.memberIds(c.id)
@@ -1720,6 +2036,7 @@ export class WorkspaceCore {
       members,
       listeningAs: listening ? this.spacePerson(listening) : this.spacePerson(p),
       mayChangePrivacy: c.room_kind === 'channel' && listening?.id === p.id,
+      send: this.sendFacts(p, c, now),
     }
   }
 
@@ -1846,7 +2163,7 @@ export class WorkspaceCore {
     }
     const c = this.conv(convId)
     const still = c && c.kind === 'channel' && c.archived_at === null && this.isMember(c.id, p.id)
-    return { conv: convId, channel: still ? this.channelDetail(p, c) : null, ...(c && c.kind === 'connected' && c.archived_at === null && this.isMember(c.id, p.id) ? { connected: this.connectedDetail(p, c) } : {}) }
+    return { conv: convId, channel: still ? this.channelDetail(p, c) : null, ...(c && c.kind === 'connected' && c.archived_at === null && this.isMember(c.id, p.id) ? { connected: this.connectedDetail(p, c, now) } : {}) }
   }
 
   // --- Channels ----------------------------------------------------------------
@@ -2352,6 +2669,12 @@ export class WorkspaceCore {
     } catch (err) {
       console.warn('meet: the search index could not be filled this sweep:', err instanceof Error ? err.message : String(err))
     }
+    // A send nobody took, or that was offered and never answered, moves on with the clock even when no page is open.
+    try {
+      this.sweepAllSends(now)
+    } catch (err) {
+      console.warn('meet: the sends could not be swept:', err instanceof Error ? err.message : String(err))
+    }
     return { former }
   }
 
@@ -2452,6 +2775,11 @@ export const WS_METHODS = [
   'spaceMessageable',
   'spaceEdit',
   'spaceDelete',
+  'spaceSettleSend',
+  'spaceChatDrafts',
+  'spaceChatDraftChange',
+  'spaceChatDraftDiscard',
+  'spaceChatDraftSend',
   'spaceMe',
   'spaceUpdateMe',
   'spaceAckPrivacy',

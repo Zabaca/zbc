@@ -284,6 +284,8 @@ const chatMessage = (m: MeetMessage): ChatMessage => ({
   ...(m.deleted === true ? { deleted: true as const } : {}),
   ...(m.from === undefined ? {} : { from: m.from }),
   ...(m.readOnly === true ? { readOnly: true as const } : {}),
+  ...(m.send === undefined ? {} : { send: m.send }),
+  ...(m.sendNote === undefined ? {} : { sendNote: m.sendNote }),
 })
 
 /**
@@ -672,7 +674,7 @@ export async function sendEmail(ask: Asking, send: InboxSend): Promise<WriteOutc
   return writeOutcome(answer, (sent) => sent.status, 'Email')
 }
 
-export type ChatBody = { key: string; text: string; conversationId: number; replyTo?: number; alsoInChannel?: boolean } | { key: string; text: string; personId: string }
+export type ChatBody = { key: string; text: string; conversationId: number; replyTo?: number; alsoInChannel?: boolean; retryOf?: number } | { key: string; text: string; personId: string }
 
 /** The body of a direct message or channel post. */
 export function parseChat(body: unknown): Parsed<ChatBody> {
@@ -682,9 +684,18 @@ export function parseChat(body: unknown): Parsed<ChatBody> {
     // A reply names the message it answers; a first message to a person answers nothing.
     if (body.replyTo !== undefined && !isCount(body.replyTo)) return { ok: false, message: 'A reply names the message it answers.' }
     if (body.alsoInChannel !== undefined && typeof body.alsoInChannel !== 'boolean') return { ok: false, message: 'Also in the channel is yes or no.' }
+    // Sending again: the line of a send that did not go (its words and thread are that line's).
+    if (body.retryOf !== undefined && !isCount(body.retryOf)) return { ok: false, message: 'Sending again names the message that did not go.' }
     return {
       ok: true,
-      value: { key: body.key, text: body.text, conversationId: body.conversationId, ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }), ...(body.alsoInChannel === true ? { alsoInChannel: true } : {}) },
+      value: {
+        key: body.key,
+        text: body.text,
+        conversationId: body.conversationId,
+        ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }),
+        ...(body.alsoInChannel === true ? { alsoInChannel: true } : {}),
+        ...(body.retryOf === undefined ? {} : { retryOf: body.retryOf }),
+      },
     }
   }
   if (isId(body.personId) && body.conversationId === undefined) return { ok: true, value: { key: body.key, text: body.text, personId: body.personId } }
@@ -695,7 +706,7 @@ export async function postChat(ask: Asking, post: ChatBody): Promise<WriteOutcom
   const { meet } = ask.apps
   if (!meet) return { result: 'failed', message: 'Chat is not connected to the space. Nothing was sent.' }
   const target = 'conversationId' in post ? { conversationId: post.conversationId } : { personId: post.personId }
-  const answer = await reachWrite('Chat', () => meet.post(ask.signedIn, { key: post.key, target, text: post.text, ...('replyTo' in post && post.replyTo !== undefined ? { replyTo: post.replyTo } : {}), ...('alsoInChannel' in post && post.alsoInChannel === true ? { alsoInChannel: true } : {}) }), isMeetPosted, ask.writeWithinMs ?? WRITE_WITHIN_MS)
+  const answer = await reachWrite('Chat', () => meet.post(ask.signedIn, { key: post.key, target, text: post.text, ...('replyTo' in post && post.replyTo !== undefined ? { replyTo: post.replyTo } : {}), ...('alsoInChannel' in post && post.alsoInChannel === true ? { alsoInChannel: true } : {}), ...('retryOf' in post && post.retryOf !== undefined ? { retryOf: post.retryOf } : {}) }), isMeetPosted, ask.writeWithinMs ?? WRITE_WITHIN_MS)
   return writeOutcome(answer, () => 'sent', 'Chat')
 }
 

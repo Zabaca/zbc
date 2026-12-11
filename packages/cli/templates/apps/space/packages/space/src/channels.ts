@@ -32,7 +32,7 @@ import {
 import { KEY_WORDS, MEET, MEET_PATH, type Parsed, isKey, madeOne, ms, writeMs } from './calls'
 import { isBool, isCount, isList, isRecord, isText } from './guards'
 import type { Asking } from './list'
-import { isMeetPerson, notConnected, reach, reachWrite } from './reach'
+import { isMeetPerson, isSendFacts, notConnected, reach, reachWrite } from './reach'
 import { type ViewAnswer, answerOf } from './views'
 
 export const CHANNEL_WRITES = ['channel-create', 'channel-invite', 'channel-change'] as const
@@ -79,7 +79,8 @@ export function isMeetConnectedDetail(v: unknown): v is MeetConnectedDetail {
     isList(v.members) &&
     v.members.every(isMeetPerson) &&
     isMeetPerson(v.listeningAs) &&
-    isBool(v.mayChangePrivacy)
+    isBool(v.mayChangePrivacy) &&
+    (v.send === undefined || isSendFacts(v.send))
   )
 }
 export const isMeetChanged = (v: unknown): v is MeetChanged =>

@@ -96,7 +96,17 @@ export interface MeetChatTag {
 }
 
 /**
- * A room of an outside chat service the person is in, copied into Meet and READ ONLY here. It is a channel, a direct message or a group chat of that service (`roomKind`); it
+ * Whether the person may write in a connected conversation from the space: `you` are the one person the chat listens as (a teammate who joined an Open channel is not, and nobody else is), `on` sending is
+ * switched on for it (its bridge makes the sends it is offered, the chat is not paused, the account is in the room), and `who` is the person who may, by name, for the words "Only <who> can send here".
+ */
+export interface MeetSendFacts {
+  you: boolean
+  on: boolean
+  who: string
+}
+
+/**
+ * A room of an outside chat service the person is in, copied into Meet. It is read here by everyone it is shared with, and written in by the one person the chat listens as (`send`). It is a channel, a direct message or a group chat of that service (`roomKind`); it
  * arrives Private, and only the person the chat listens as may open a channel to everyone. The newest message and the unread count are as for any conversation. Rooms
  * of outside chats are listed here, never among `direct` or `channels`: the page decides how to mix them.
  */
@@ -116,6 +126,8 @@ export interface MeetConnectedConversation {
   left: boolean
   newest: MeetNewest | null
   unread: number
+  /** Who may write in it from the space, and whether sending is on. Absent from a meet that predates sending: the page then offers no composer. */
+  send?: MeetSendFacts
 }
 
 /** A connected conversation's details: the chat it comes from, who in the space can see it, and whether the person may switch it (the person the chat listens as, on a channel only). */
@@ -131,6 +143,7 @@ export interface MeetConnectedDetail {
   members: MeetPerson[]
   listeningAs: MeetPerson
   mayChangePrivacy: boolean
+  send?: MeetSendFacts
 }
 
 /** Every direct message and channel the person is in, with their own record so a caller knows which messages are theirs. */
@@ -166,8 +179,14 @@ export interface MeetMessage {
   replyCount?: number
   /** A message of a connected chat: who wrote it at the service when that is not a person of the space (a bot, the service's own post), or is from another organisation. */
   from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
-  /** A message of a connected chat: read here, written at its service (nothing to edit, delete or answer from the space in this version). */
+  /** A message of a connected chat: the service's own, read here and edited or deleted there (the space changes none of it; the listening person answers it). */
   readOnly?: true
+  /**
+   * A message the person sent from the space into a connected chat that the service has not confirmed, and so theirs alone to see: `sending` (the bridge has it or is about to), `check` (it was offered and no answer
+   * came: it may have gone, and only the person settles it) or `failed` (it did not go; `sendNote` says why in words; a retry is a new send). Absent on every message the service has.
+   */
+  send?: 'sending' | 'check' | 'failed'
+  sendNote?: string
   /** The line of a message that was deleted while it still held replies: its words are gone and the line is kept ("Message deleted"). */
   deleted?: true
   /** The call this message announces (a huddle started here), or absent. The text is meet's words for it; the space draws a card. */
@@ -244,6 +263,50 @@ export interface MeetPost {
   /** A reply: the message it answers (a reply to a reply goes under the first message of its thread), and whether it is also shown in the conversation. Not with a `personId` target. */
   replyTo?: number
   alsoInChannel?: boolean
+  /** In a connected conversation only: the line of the person's own send that did not go (`send: 'failed'`), which this post sends again as a NEW send (a new key at the bridge) and replaces. Its words and thread are the failed line's. */
+  retryOf?: number
+}
+
+/** What the person says of a send that may have gone ("check <service>"): it went, or it did not. Settling it offers nothing to the bridge. */
+export interface MeetSettle {
+  messageId: number
+  went: boolean
+}
+
+/** A send settled: the line as it stands, or none when the service's own copy had already come back and is the one line. */
+export interface MeetSettled {
+  conversationId: number
+  messageId: number
+  message: MeetMessage | null
+}
+
+/** A draft waiting above a connected conversation's composer (or in one of its threads) for the person to send, change or discard. `madeBy` and `changedBy` say whether Claude or the person last wrote it. */
+export interface MeetChatDraft {
+  id: number
+  conversationId: number
+  /** The first message of the thread it answers, or null for the conversation itself. */
+  threadId: number | null
+  text: string
+  /** Rises at every change: a change and a send name the revision the person saw. */
+  revision: number
+  madeBy: 'you' | 'claude'
+  changedBy: 'you' | 'claude'
+  at: number
+  changedAt: number
+}
+
+/** The person changes a draft's words, naming the revision they read. */
+export interface MeetChatDraftChange {
+  draftId: number
+  revision: number
+  text: string
+}
+
+/** The person sends a draft, once per `key`, naming the revision they read. */
+export interface MeetChatDraftSend {
+  key: ComposeKey
+  draftId: number
+  revision: number
 }
 
 export interface MeetPosted {
@@ -561,6 +624,19 @@ export interface MeetForSpace extends MeetChatsForSpace {
   post(asker: SignedIn, post: MeetPost): Promise<WriteReply<MeetPosted>>
   /** A connected conversation the person is in, as its details panel shows it. `not-found` for any other conversation. A read. */
   connectedConversation(asker: SignedIn, conversationId: number): Promise<SpaceReply<MeetConnectedDetail>>
+  /**
+   * The person settles a send of theirs that may have gone ("check <service>"): `went` or not. Idempotent in effect (the same word twice answers the line as it stands), so no key; a send that is not waiting to be
+   * settled is `conflict`, in words, and a message that is not the person's own send is `not-found`.
+   */
+  settleChatSend(asker: SignedIn, settle: MeetSettle): Promise<SpaceReply<MeetSettled>>
+  /** The drafts waiting in a connected conversation: the listening person's, and an empty list for anyone else. A read. */
+  chatDrafts(asker: SignedIn, conversationId: number): Promise<SpaceReply<MeetChatDraft[]>>
+  /** Change a draft's words. `conflict` for a draft changed since the revision named (by Claude, or on another device). No key: the same change twice is refused the second time as a stale revision. */
+  changeChatDraft(asker: SignedIn, change: MeetChatDraftChange): Promise<SpaceReply<MeetChatDraft>>
+  /** Discard a draft. Idempotent in effect: a second press finds none (`not-found`). */
+  discardChatDraft(asker: SignedIn, draftId: number): Promise<SpaceReply<{ conversationId: number; draftId: number }>>
+  /** Send a draft: the same send as a typed message (only the listening person, the same checks), once per `key`, and the draft goes. `conflict` for a draft changed since the revision named. A WRITE. */
+  sendChatDraft(asker: SignedIn, send: MeetChatDraftSend): Promise<WriteReply<MeetPosted>>
   /** Search the conversations the person is in, or one of them: refuses under three letters (`bad-request`, in words), answers the messages that hold every word, newest first, a page at a time. A read. */
   search(asker: SignedIn, query: MeetSearchQuery): Promise<SpaceReply<MeetSearch>>
   /** One thread, oldest first: its first message and every reply. `not-found` for a conversation the person is not in or a message that is not in it. A read. */
@@ -687,6 +763,11 @@ export const MEET_FOR_SPACE_METHODS = [
   'thread',
   'search',
   'connectedConversation',
+  'settleChatSend',
+  'chatDrafts',
+  'changeChatDraft',
+  'discardChatDraft',
+  'sendChatDraft',
   'post',
   'markRead',
   'liveCalls',

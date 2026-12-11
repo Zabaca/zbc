@@ -122,6 +122,9 @@ export interface WMessage {
   deleted?: true
   /** A message of a connected chat: it is read here and written at its service (no edit, delete or reply from the space in this version). */
   readOnly?: true
+  /** A message the person sent from the space into a connected chat that the service has not confirmed: `sending` (the bridge has it or is about to), `check` (offered, no answer: it may have gone) or `failed` (it did not go, with `sendNote` saying why in words). Only the person who pressed ever sees one. */
+  send?: 'sending' | 'check' | 'failed'
+  sendNote?: string
   /** The first message of the thread this one answers (for any conversation), and whether the service also shows it in the room. */
   replyTo?: number
   alsoInRoom?: true
@@ -152,7 +155,7 @@ export interface Bootstrap {
 }
 
 /** What a structure change was, so the page knows to ask again. */
-export type StructureWhy = 'created' | 'renamed' | 'archived' | 'added' | 'removed' | 'purged' | 'joined' | 'left' | 'person' | 'copied' | 'privacy'
+export type StructureWhy = 'created' | 'renamed' | 'archived' | 'added' | 'removed' | 'purged' | 'joined' | 'left' | 'person' | 'copied' | 'privacy' | 'drafts'
 
 export type Change =
   | { seq: number; at: number; kind: 'message'; data: { conv: number; message: WMessage } }
@@ -299,6 +302,30 @@ export interface SpaceConnectedRaw {
   left: boolean
   newest: WMessage | null
   unread: number
+  /** Who may write in it from the space: whether the asker is the person the chat listens as, whether sending is on (its bridge makes sends, the chat is not paused, the account is in the room), and who may by name. */
+  send: SpaceSendRaw
+}
+
+/** Whether the asker may send into a connected conversation: `you` are the person the chat listens as, `on` sending is switched on for it (and the chat is able), `who` is the person who may, by name. */
+export interface SpaceSendRaw {
+  you: boolean
+  on: boolean
+  who: string
+}
+
+/** A draft waiting in a connected conversation (or one of its threads) for the person the chat listens as to send, change or discard: `claude` made it or `you` did. */
+export interface SpaceChatDraftRaw {
+  id: number
+  conv: number
+  /** The first message of the thread it answers, or null for a draft in the conversation itself. */
+  thread: number | null
+  text: string
+  /** Rises at every change: a send names the revision the person saw. */
+  revision: number
+  madeBy: 'you' | 'claude'
+  changedBy: 'you' | 'claude'
+  at: number
+  changedAt: number
 }
 
 /** The details of a connected conversation, as its details panel shows them: who can see it, and whether the asker may switch it. */
@@ -316,6 +343,7 @@ export interface SpaceConnectedDetailRaw {
   listeningAs: SpacePerson
   /** The listening person alone may switch a channel between Private and Open; a direct message and a group chat are never open. */
   mayChangePrivacy: boolean
+  send: SpaceSendRaw
 }
 
 /** A keyed channel made: the channel, and whether the key had made it already. */

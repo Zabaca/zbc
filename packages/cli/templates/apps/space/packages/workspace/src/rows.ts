@@ -108,13 +108,15 @@ export interface PersonRow {
 
 /**
  * What a row of an outside chat's room adds to a channel row: where it comes from (the chat's id and name in the install's declaration), what kind of room it is at its service, where to open it there, and whether the
- * account the chat listens as has left it. It is read only in the space: the page offers no writing in it.
+ * account the chat listens as has left it. It is read by everyone it is shared with; only the person the chat listens as writes in it (`send`), and only while its bridge makes sends.
  */
 export interface ConnectedSide {
   chat: { id: string; name: string }
   roomKind: 'channel' | 'direct' | 'group'
   link: string | null
   left: boolean
+  /** Who may write in it from the space (`you`: the asker is the person the chat listens as; `on`: sending is switched on; `who`: that person by name). Absent from a meet that predates sending: the page offers no composer. */
+  send?: { you: boolean; on: boolean; who: string }
 }
 
 export interface ChannelRow {

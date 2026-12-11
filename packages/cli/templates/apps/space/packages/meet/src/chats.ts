@@ -9,7 +9,8 @@
 // The door's methods (`door`) are a bridge's alone: they take the chat the Worker's door named (its own Access application and token, checked in the Worker) and a body, parse it with the wire (chat-wire.ts) and answer a
 // status and a JSON body. They are reached only through `WorkspaceCore.chatDoor`, which the router has no route to but the space's door.
 //
-// What this version cannot yet do is said where it matters: no send can be claimed, so none is ever offered; and the Settings card reads `cardOf`.
+// Sends: a person's press is a send owed to the bridge (chat-sends.ts, docs/adr/0012). `work` offers each send ONCE and `outcomes` settles only a send of this chat, by its id and its key; a copy of a send that comes back through
+// `push` with the send's key is the same line. The Settings card reads `cardOf`.
 
 import type { ChatDoorAnswer, ChatStateWord, ConnectedChat, Install, MeetConnectedChat } from '@space/workspace'
 import {
@@ -21,6 +22,7 @@ import {
   type ChatMessage,
   type ChatOutcomesResult,
   type ChatOutcomes,
+  type ChatOwedSend,
   type ChatPush,
   type ChatPushResult,
   type ChatRoom,
@@ -34,6 +36,7 @@ import {
   parseStatus,
   parseWorkRequest,
 } from './chat-wire'
+import { type SendRow, type SendsHooks, failSend, sentAs, sweepSends } from './chat-sends'
 import { type InvokeResult, clientOf, invokeMethod } from './invoke'
 import { RoomError, type Sql } from './room'
 import type { Change, StructureWhy, WMessage } from './workspace-model'
@@ -86,6 +89,9 @@ export interface ChatMessageRow {
   also_in_room: number
   deleted_at: number | null
   history: number
+  send_key: string | null
+  send_state: 'sending' | 'check' | 'failed' | null
+  pressed_by: string | null
 }
 
 interface StateRow {
@@ -98,6 +104,7 @@ interface StateRow {
   paused_at: number | null
   paused_by: string | null
   people_key: string | null
+  sends_at: number | null
 }
 
 /** What the rooms of a chat were last brought in step with: the person it listens as and the people it names. */
@@ -336,6 +343,13 @@ export class ChatsCore {
         repeated += 1
         continue
       }
+      // The copy of a send the space made carries the send's key: it is that message, so the line the person has is the copy (one line, not two). Only a send of THIS chat, in THIS room, that has not already
+      // become a message, is matched; a key that matches nothing is no more than a message.
+      if (m.key !== undefined && this.adoptCopy(chat, conv, m, now)) {
+        repeated += 1
+        touched.add(conv.id)
+        continue
+      }
       const row = this.storeMessage(chat, st, conv, m, p.history, people.listening, now)
       stored += 1
       touched.add(conv.id)
@@ -450,14 +464,97 @@ export class ChatsCore {
       )
       out.newest = Object.fromEntries(rows.map((r) => [r.room_id, { id: r.ext_id, at: new Date(r.at).toISOString() }]))
     }
-    // No send can be claimed in this version of the space, so none is owed and none is offered.
+    // A bridge that says it makes sends is one the composer is offered for (recorded at most once a minute, as the heartbeat is).
+    if (w.sends === true && (st.sends_at === null || now - st.sends_at >= CHAT_CHECKIN_EVERY_MS)) this.sql.run('UPDATE chat_state SET sends_at = ? WHERE chat_id = ?', now, chat.id)
+    this.sweep(chat.id, now)
+    if (w.sends === true && !out.paused) out.owed = this.offer(chat, now)
     return out
   }
 
+  private hooks(): SendsHooks {
+    return { change: (kind, now, o) => this.desk.change(kind, now, o), view: (row) => this.desk.messageView(row as ChatMessageRow) }
+  }
+
+  private sweep(chat: string, now: number): void {
+    sweepSends(this.sql, this.hooks(), now, [chat], (id) => this.install().connectedChat(id)?.name ?? 'the chat service')
+  }
+
+  /**
+   * The sends the bridge is offered now: at most five of those never offered, each marked offered in this very step, so a send is offered ONCE. Never one already settled, never one offered before (whatever became of
+   * that offer), and never one whose room the account has left (it is "did not send"). Offering is the only place `offered_at` is written.
+   */
+  private offer(chat: ConnectedChat, now: number): ChatOwedSend[] {
+    const owed: ChatOwedSend[] = []
+    const due = this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE chat_id = ? AND settled_at IS NULL AND offered_at IS NULL ORDER BY id LIMIT ?', chat.id, CHAT_LIMITS.sendsPerWork)
+    for (const s of due) {
+      const conv = this.sql.all<ChatConvRow>('SELECT * FROM conversations WHERE id = ?', s.conv_id)[0]
+      if (!conv || conv.left_at !== null || conv.archived_at !== null) {
+        failSend(this.sql, this.hooks(), s, 'UNKNOWN_ROOM', chat.name, now)
+        continue
+      }
+      this.sql.run('UPDATE chat_sends SET offered_at = ? WHERE id = ? AND offered_at IS NULL', now, s.id)
+      owed.push({ kind: 'send', id: String(s.id), key: s.send_key, roomId: s.room_id, ...(s.thread_ext !== null && { threadOf: s.thread_ext }), text: s.text })
+    }
+    return owed
+  }
+
+  /**
+   * A message the bridge pushed carries a send's key: it is the copy of that send. The person's line takes the service's id, time and words and is the one line; the send ends as sent. True when it was matched. A send
+   * of another chat or room, a send whose line is gone, and a line that already is a service message are not matched (the push then stores the copy as the message it is).
+   */
+  private adoptCopy(chat: ConnectedChat, conv: ChatConvRow, m: ChatMessage, now: number): boolean {
+    const s = this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE send_key = ? AND chat_id = ?', m.key, chat.id)[0]
+    if (!s || s.conv_id !== conv.id) return false
+    const line = this.sql.all<ChatMessageRow>('SELECT * FROM messages WHERE id = ?', s.message_id)[0]
+    if (!line || line.ext_id !== null) return false
+    sentAs(this.sql, this.hooks(), s, { extId: m.id, at: Math.min(ms(m.at), now + 24 * 60 * 60_000), text: m.text !== '' ? m.text : line.text, editedAt: m.editedAt === undefined ? null : ms(m.editedAt) }, 'sent', now)
+    return true
+  }
+
+  /**
+   * What became of the sends the bridge was offered. An outcome settles a send only if it names a send of THIS chat, by both its id and its key, that was offered. `ok` says the service made a message (the line takes its
+   * id); `ok: false` says it is certain nothing was made (the line is "did not send", with a reason in words, never the bridge's own). What is already known is not undone: a send the copy has already settled, or one the
+   * person said went, is not turned into a failure by a later `ok: false`; a late `ok` for a send the person called failed is the truth and the line is the message.
+   */
   private outcomes(chat: ConnectedChat, o: ChatOutcomes, now: number): ChatOutcomesResult {
     this.hold(chat, o.account.id, now)
-    // An outcome names a send that was offered; none can have been, so each names nothing owed.
-    return { settled: 0, unknown: o.outcomes.length }
+    this.sweep(chat.id, now)
+    let settled = 0
+    let unknown = 0
+    for (const x of o.outcomes) {
+      const id = /^\d{1,15}$/.test(x.id) ? Number(x.id) : null
+      const s = id === null ? undefined : this.sql.all<SendRow>('SELECT * FROM chat_sends WHERE id = ? AND chat_id = ? AND send_key = ?', id, chat.id, x.key)[0]
+      if (!s || s.offered_at === null) {
+        unknown += 1
+        continue
+      }
+      if (x.ok) {
+        if (s.outcome === 'sent') {
+          settled += 1
+          continue
+        }
+        const conv = this.sql.all<ChatConvRow>('SELECT * FROM conversations WHERE id = ?', s.conv_id)[0]
+        if (!conv) {
+          unknown += 1
+          continue
+        }
+        sentAs(this.sql, this.hooks(), s, { extId: x.messageId, at: Math.min(ms(x.at), now + 24 * 60 * 60_000), text: this.sql.all<{ text: string }>('SELECT text FROM messages WHERE id = ?', s.message_id)[0]?.text ?? s.text, editedAt: null }, 'sent', now)
+        settled += 1
+        continue
+      }
+      // Certain nothing was made. What is already known stands.
+      if (s.outcome === 'sent' || s.outcome === 'went') {
+        unknown += 1
+        continue
+      }
+      if (s.outcome === 'refused' || s.outcome === 'did-not') {
+        settled += 1
+        continue
+      }
+      failSend(this.sql, this.hooks(), s, x.reason, chat.name, now)
+      settled += 1
+    }
+    return { settled, unknown }
   }
 
   private status(chat: ConnectedChat, s: ChatStatusReport, now: number): { state: string } {

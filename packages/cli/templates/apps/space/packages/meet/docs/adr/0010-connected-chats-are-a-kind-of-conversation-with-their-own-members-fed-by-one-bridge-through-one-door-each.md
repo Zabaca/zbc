@@ -1,6 +1,6 @@
 # Connected chats are a kind of conversation, with their own members, fed by one bridge through one door each
 
-Status: accepted. First slice: the store, the door, the wire, the Settings card. Second: what people see in Meet's pages, read only (below, "Shown in Meet"). Sending from Meet is the slice after. Builds on [0003](0003-workspace-one-object-two-doors-live-sockets-emailed-codes.md) (the Workspace object and its core) and [0004](0004-phone-telnyx-behind-one-client-calls-held-until-meet-approves-rules-in-the-workspace-object.md) (a kind of conversation with its own rules and a sender that is not a person: the Phone).
+Status: accepted. First slice: the store, the door, the wire, the Settings card. Second: what people see in Meet's pages, read only (below, "Shown in Meet"). Sending from Meet is the slice after (built in [0012](0012-sending-into-a-connected-chat-a-send-is-the-persons-press-offered-to-the-bridge-once-and-settled-only-by-an-answer-or-by-the-person.md); the page below is read only for everyone but the person the chat listens as). Builds on [0003](0003-workspace-one-object-two-doors-live-sockets-emailed-codes.md) (the Workspace object and its core) and [0004](0004-phone-telnyx-behind-one-client-calls-held-until-meet-approves-rules-in-the-workspace-object.md) (a kind of conversation with its own rules and a sender that is not a person: the Phone).
 
 ## What was decided
 
