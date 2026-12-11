@@ -175,7 +175,16 @@ function WaitingRow({ w, now, go }: { w: Waiting; now: number; go: Go }) {
         lead={<Glyph name="chat" size={14} />}
         title={w.person}
         sub={w.snippet}
-        end={<Pill tone="accent">{w.unread} new</Pill>}
+        end={
+          <>
+            {w.via && (
+              <span className="kindtag chat-tag" data-testid="waiting-chat-tag" title={`This lives in ${w.via.name}. You read it here.`}>
+                {w.via.name}
+              </span>
+            )}
+            <Pill tone="accent">{w.unread} new</Pill>
+          </>
+        }
         when={ago(now, w.at)}
         go={go}
       />

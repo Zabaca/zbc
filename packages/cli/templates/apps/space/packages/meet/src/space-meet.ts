@@ -53,6 +53,10 @@ import {
   type MeetChanged,
   type MeetChannel,
   type MeetChannelChange,
+  type MeetConnectedConversation,
+  type MeetConnectedDetail,
+  type MeetSearch,
+  type MeetSearchQuery,
   type MeetChannelDetail,
   type MeetChannelMake,
   type MeetGuestInvite,
@@ -106,6 +110,7 @@ import {
   type SpaceChangeRaw,
   type SpaceMeRaw,
   type SpaceChannelDetailRaw,
+  type SpaceConnectedDetailRaw,
   type SpaceMemberRaw,
   type SpacePerson,
   type WMessage,
@@ -261,6 +266,19 @@ const toMe = (r: SpaceMeRaw): MeetMe => ({ person: toPerson(r.me), owner: r.owne
 
 const toMember = (m: SpaceMemberRaw): MeetMember => ({ person: toPerson(m.person), invited: m.invited, you: m.you, direct: m.direct, may: m.may })
 
+const toConnectedDetail = (c: SpaceConnectedDetailRaw): MeetConnectedDetail => ({
+  conversationId: c.conv,
+  chat: c.chat,
+  roomKind: c.roomKind,
+  name: c.name,
+  privacy: c.privacy,
+  link: c.link,
+  left: c.left,
+  members: c.members.map(toPerson),
+  listeningAs: toPerson(c.listeningAs),
+  mayChangePrivacy: c.mayChangePrivacy,
+})
+
 const toDetail = (c: SpaceChannelDetailRaw): MeetChannelDetail => ({
   conversationId: c.conv,
   name: c.name,
@@ -272,7 +290,7 @@ const toDetail = (c: SpaceChannelDetailRaw): MeetChannelDetail => ({
 })
 
 /** A huddle's message says "Started a huddle" in a row, not its link: the card is the link. */
-const newestWords = (m: WMessage): string => (m.huddle === undefined ? snippet(m.text) : 'Started a huddle')
+const newestWords = (m: WMessage): string => (m.deleted === true ? 'Message deleted' : m.huddle === undefined ? snippet(m.text) : 'Started a huddle')
 
 const toNewest = (m: WMessage | null, me: string): MeetNewest | null =>
   m ? { messageId: m.id, at: m.at, text: newestWords(m), authorId: m.person, authorName: m.name, mine: m.person === me } : null
@@ -296,8 +314,14 @@ const toMessage = (m: WMessage, me: string, owner: boolean): MeetMessage => ({
   at: m.at,
   editedAt: m.editedAt,
   mine: m.person === me,
+  ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }),
+  ...(m.alsoInRoom === true ? { alsoInChannel: true as const } : {}),
+  ...(m.replyCount === undefined ? {} : { replyCount: m.replyCount }),
+  ...(m.deleted === true ? { deleted: true as const } : {}),
   ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
-  may: mayOf(m, me, owner),
+  ...(m.from === undefined ? {} : { from: m.from }),
+  ...(m.readOnly === true ? { readOnly: true as const } : {}),
+  may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : mayOf(m, me, owner),
 })
 
 /** Newest first; a conversation nobody has written in goes last, and ties keep meet's own order (the id). */
@@ -410,7 +434,22 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         // The Phone conversation is the phone's: an install without the switch shows none, whatever the store holds.
         const phone = raw.phone && d.install.has('phone') ? { conversationId: raw.phone.conv, newest: raw.phone.newest ? { at: raw.phone.newest.at, text: snippet(raw.phone.newest.text) } : null, unread: raw.phone.unread } : null
         const refs: MeetCallRef[] = raw.calls.map((c) => ({ name: c.name, link: callLink(d.appOrigin, c.name), title: c.title, madeAt: c.at }))
-        return { me: toPerson(raw.me), direct, channels, phone, calls: refs }
+        const connected: MeetConnectedConversation[] = raw.connected
+          .map((r) => ({
+            conversationId: r.conv,
+            chat: r.chat,
+            roomKind: r.roomKind,
+            name: r.name,
+            privacy: r.privacy,
+            memberCount: r.members,
+            createdAt: r.createdAt,
+            link: r.link,
+            left: r.left,
+            newest: toNewest(r.newest, me),
+            unread: r.unread,
+          }))
+          .sort(byNewest)
+        return { me: toPerson(raw.me), direct, channels, connected, phone, calls: refs }
       }),
 
     history: (asker, conversationId, before) =>
@@ -419,10 +458,26 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more }
       }),
 
+    search: (asker, query) =>
+      asAsker(d, asker, async (actor): Promise<MeetSearch> => {
+        const asked = (query ?? {}) as Partial<MeetSearchQuery>
+        const raw = await d.workspace().spaceSearch(actor, asked.words, asked.conversationId ?? null, asked.before ?? null, d.now(), asked.chatId ?? null)
+        return { hits: raw.hits.map((m) => toMessage(m, raw.me, raw.owner)), more: raw.more, indexing: raw.indexing }
+      }),
+
+    connectedConversation: (asker, conversationId) =>
+      asAsker(d, asker, async (actor): Promise<MeetConnectedDetail> => toConnectedDetail(await d.workspace().spaceConnected(actor, conversationId, d.now()))),
+
+    thread: (asker, conversationId, messageId) =>
+      asAsker(d, asker, async (actor): Promise<MeetHistory> => {
+        const raw = await d.workspace().spaceThread(actor, conversationId, messageId, d.now())
+        return { messages: raw.messages.map((m) => toMessage(m, raw.me, raw.owner)), more: false }
+      }),
+
     post: (asker, post) =>
       keyedWrite(d, asker, async (actor) => {
         const asked = (post ?? {}) as Partial<MeetPost>
-        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now())
+        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now(), { replyTo: asked.replyTo, alsoInRoom: asked.alsoInChannel })
         return { repeated: raw.repeated, value: { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) } satisfies MeetPosted }
       }),
 
@@ -630,7 +685,7 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
 
     browseChannels: (asker) =>
       asAsker(d, asker, async (actor): Promise<MeetBrowsable[]> =>
-        (await d.workspace().spaceBrowse(actor, d.now())).map((r) => ({ conversationId: r.conv, name: r.name, memberCount: r.members })),
+        (await d.workspace().spaceBrowse(actor, d.now())).map((r) => ({ conversationId: r.conv, name: r.name, memberCount: r.members, ...(r.chat === undefined ? {} : { chat: r.chat }) })),
       ),
 
     createChannel: (asker, make) =>
@@ -685,7 +740,7 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
         async (actor): Promise<MeetChanged> => {
           const asked = (change ?? {}) as Partial<MeetChannelChange> & { name?: unknown; personId?: unknown }
           const raw = await d.workspace().spaceChange(actor, asked.conversationId, asked as SpaceChangeRaw, d.now())
-          return { conversationId: raw.conv, channel: raw.channel ? toDetail(raw.channel) : null }
+          return { conversationId: raw.conv, channel: raw.channel ? toDetail(raw.channel) : null, ...(raw.connected ? { connected: toConnectedDetail(raw.connected) } : {}) }
         },
         { unknownIsThrown: true },
       ),

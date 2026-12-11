@@ -62,6 +62,8 @@ import {
   type MeetBooking,
   type MeetChatPause,
   type MeetConnectedChat,
+  type MeetConnectedConversation,
+  type MeetConnectedDetail,
   type MeetCall,
   type MeetCallChat,
   type MeetCallMessage,
@@ -93,6 +95,8 @@ import {
   type MeetRestoring,
   type MeetPosted,
   type MeetRead,
+  type MeetSearch,
+  type MeetSearchQuery,
   type MeetUsage,
   type SpaceReply,
   summaryLine,
@@ -1100,12 +1104,22 @@ export interface StandInChatMessage {
   huddle?: string
   /** When it was last edited, once it has been. */
   editedAt?: number
+  /** The first message of the thread it answers, and whether it is also shown in the conversation. */
+  replyTo?: number
+  alsoInChannel?: true
+  /** A first message deleted while it holds replies: its line is kept. */
+  deleted?: true
+  /** A message of a connected chat: who it came from at the service, and that nothing can be done to it here. */
+  from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
+  readOnly?: true
 }
 
 /** What the next `post` does instead of the normal thing: refused for rate (`limit`), failed (`broken`), the binding failing (`throw`), or never answering (`hang`). */
 export type PostStep = 'limit' | 'throw' | 'hang' | 'broken'
 
 export interface StandInMeet extends MeetForSpace {
+  /** What each search asked, in order. */
+  searched: MeetSearchQuery[]
   /** What the Worker's part answers (packages/meet/src/space-part.ts): the upgrade request or the dial pad's, for the person the space's check named. */
   fetch(request: Request | string | URL, who?: SignedIn): Promise<Response>
   /** Every request the space forwarded to meet's socket, as it arrived: the stand-in for the upgrade, which no test runtime can complete. */
@@ -1161,7 +1175,7 @@ export const standInChatCard = (now: number): MeetConnectedChat => ({
 })
 
 export function standInMeet(
-  overview: { me?: MeetPerson; direct: MeetDirect[]; channels: MeetChannel[]; phone?: MeetPhoneSummary | null; calls?: MeetCallRef[] },
+  overview: { me?: MeetPerson; direct: MeetDirect[]; channels: MeetChannel[]; connected?: MeetConnectedConversation[]; phone?: MeetPhoneSummary | null; calls?: MeetCallRef[] },
   options: {
     delayMs?: number
     history?: Record<number, StandInChatMessage[]>
@@ -1186,6 +1200,7 @@ export function standInMeet(
   const forwardedFor: (string | null)[] = []
   const operated: StandInMeet['operated'] = []
   const asked: StandInMeet['asked'] = { askers: [], histories: [], reads: [], posts: [] }
+  const searched: MeetSearchQuery[] = []
   const posted: MeetPost[] = []
   const script: StandInMeet['script'] = { post: [], write: [] }
   const changes: StandInMeet['changes'] = { edits: [], deletes: [], updates: [], acknowledged: 0, peopleReads: 0, meReads: 0 }
@@ -1195,11 +1210,12 @@ export function standInMeet(
   const settings: MeetMe = { person: me, owner, nudgesOff: false, privacyAcked: false }
   const direct = overview.direct.map((d) => ({ ...d }))
   const channels = overview.channels.map((c) => ({ ...c }))
+  const connected = (overview.connected ?? []).map((c) => ({ ...c, chat: { ...c.chat } }))
   const history = new Map<number, StandInChatMessage[]>(Object.entries(options.history ?? {}).map(([k, v]) => [Number(k), [...v]]))
   const keys = new Map<string, MeetPosted>()
   let nextId = 100_000
   let nextConversation = 600
-  const known = (conversationId: number) => direct.some((d) => d.conversationId === conversationId) || channels.some((c) => c.conversationId === conversationId)
+  const known = (conversationId: number) => direct.some((d) => d.conversationId === conversationId) || channels.some((c) => c.conversationId === conversationId) || connected.some((c) => c.conversationId === conversationId)
   const asMessage = (conversationId: number, m: StandInChatMessage): MeetMessage => ({
     id: m.id,
     conversationId,
@@ -1210,8 +1226,14 @@ export function standInMeet(
     editedAt: m.editedAt ?? null,
     mine: m.mine ?? m.authorId === me.id,
     ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
+    ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }),
+    ...(m.alsoInChannel === true ? { alsoInChannel: true as const } : {}),
+    ...(m.deleted === true ? { deleted: true as const } : {}),
+    ...(m.from === undefined ? {} : { from: m.from }),
+    ...(m.readOnly === true ? { readOnly: true as const } : {}),
+    ...(m.replyTo === undefined && (history.get(conversationId) ?? []).some((x) => x.replyTo === m.id) ? { replyCount: (history.get(conversationId) ?? []).filter((x) => x.replyTo === m.id).length } : {}),
     // What meet's rules let the person do with it: your own is edited and deleted, the owner deletes another's, a huddle's announcement included, as at /start.
-    may: { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
+    may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
   })
 
   const live: MeetLiveCall[] = [...(options.calls ?? [])]
@@ -1294,6 +1316,7 @@ export function standInMeet(
     return null
   }
   return {
+    searched,
     admin,
     changes,
     settings,
@@ -1384,7 +1407,16 @@ export function standInMeet(
     browseChannels: (asker) => admin.browseChannels(asker),
     createChannel: (asker, make) => admin.createChannel(asker, make),
     inviteGuest: (asker, invite) => admin.inviteGuest(asker, invite),
-    changeChannel: (asker, change) => admin.changeChannel(asker, change),
+    async changeChannel(asker, change) {
+      const room = 'conversationId' in change ? connected.find((c) => c.conversationId === change.conversationId) : undefined
+      if (!room) return admin.changeChannel(asker, change)
+      if (change.do !== 'privacy') return refused('not-admitted', 'This conversation lives in another chat service. It cannot be changed from here.')
+      if (room.roomKind !== 'channel') return refused('not-admitted', 'A direct message or a group chat is never open to everyone.')
+      if (!owner) return refused('not-admitted', 'Only the person this chat listens as can change who can see it.')
+      room.privacy = change.privacy
+      const detail = await this.connectedConversation(asker, room.conversationId)
+      return answered({ conversationId: room.conversationId, channel: null, ...(detail.ok ? { connected: detail.value } : {}) })
+    },
     forwarded,
     forwardedFor,
     operated,
@@ -1422,7 +1454,7 @@ export function standInMeet(
         ...(overview.calls ?? []),
         ...callsHeld.filter((c) => c.kind === 'new' && !(options.legacy ?? []).includes(c.name) && !(overview.calls ?? []).some((r) => r.name === c.name)).map((c) => ({ name: c.name, link: c.link, title: c.title, madeAt: c.madeAt })),
       ].sort((a, b) => b.madeAt - a.madeAt)
-      return answered({ me, direct, channels, phone: overview.phone ?? null, calls: newCalls })
+      return answered({ me, direct, channels, connected: connected.map((c) => ({ ...c })), phone: overview.phone ?? null, calls: newCalls })
     },
     async history(asker: SignedIn, conversationId: number, before?: number): Promise<SpaceReply<MeetHistory>> {
       asked.askers.push(asker.person.address)
@@ -1433,6 +1465,47 @@ export function standInMeet(
       const upto = before === undefined ? all : all.filter((m) => m.id < before)
       const page = upto.slice(-HISTORY_PAGE)
       return answered({ messages: page.map((m) => asMessage(conversationId, m)), more: upto.length > page.length })
+    },
+    async connectedConversation(asker: SignedIn, conversationId: number): Promise<SpaceReply<MeetConnectedDetail>> {
+      asked.askers.push(asker.person.address)
+      const room = connected.find((c) => c.conversationId === conversationId)
+      if (!room) return refused('not-found', 'No such conversation.')
+      // The person the chat listens as is the one who may switch a channel; the stand-in says the signed-in person is that one when the owner is asking.
+      return answered({
+        conversationId,
+        chat: { ...room.chat },
+        roomKind: room.roomKind,
+        name: room.name,
+        privacy: room.privacy,
+        link: room.link,
+        left: room.left,
+        members: [me, ...admin.people.filter((p) => p.id !== me.id && p.kind === 'teammate').slice(0, Math.max(0, room.memberCount - 1))].map((p) => ({ id: p.id, name: p.name, kind: p.kind, address: p.address })),
+        listeningAs: me,
+        mayChangePrivacy: owner && room.roomKind === 'channel',
+      })
+    },
+    async thread(asker: SignedIn, conversationId: number, messageId: number): Promise<SpaceReply<MeetHistory>> {
+      asked.askers.push(asker.person.address)
+      if (!known(conversationId)) return refused('not-found', 'No such conversation.')
+      const all = [...(history.get(conversationId) ?? [])].sort((a, b) => a.id - b.id)
+      const row = all.find((m) => m.id === messageId)
+      if (!row) return refused('not-found', 'There is no such message.')
+      const root = row.replyTo ?? row.id
+      return answered({ messages: all.filter((m) => m.id === root || m.replyTo === root).map((m) => asMessage(conversationId, m)), more: false })
+    },
+    async search(asker: SignedIn, query: MeetSearchQuery): Promise<SpaceReply<MeetSearch>> {
+      asked.askers.push(asker.person.address)
+      searched.push(query)
+      const words = (query.words ?? '').trim().split(/\s+/).filter((w) => w !== '')
+      if ((query.words ?? '').trim().length < 3) return refused('bad-request', 'Type at least 3 letters to search.')
+      const hits: MeetMessage[] = []
+      for (const [conversationId, list] of history) {
+        if (!known(conversationId) || (query.conversationId !== undefined && query.conversationId !== conversationId)) continue
+        if (query.chatId !== undefined && connected.find((c) => c.conversationId === conversationId)?.chat.id !== query.chatId) continue
+        for (const m of list) if (m.deleted !== true && words.every((w) => m.text.toLowerCase().includes(w.toLowerCase())) && (query.before === undefined || m.id < query.before)) hits.push(asMessage(conversationId, m))
+      }
+      hits.sort((a, b) => b.id - a.id)
+      return answered({ hits: hits.slice(0, 20), more: hits.length > 20, indexing: false })
     },
     async post(asker: SignedIn, post: MeetPost): Promise<WriteReply<MeetPosted>> {
       asked.askers.push(asker.person.address)
@@ -1448,6 +1521,7 @@ export function standInMeet(
       if ('conversationId' in post.target) {
         conversationId = post.target.conversationId
         if (!known(conversationId)) return refused('not-found', 'No such conversation.')
+        if (connected.some((c) => c.conversationId === conversationId)) return refused('not-admitted', 'This conversation lives in another chat service. You can read it here; you cannot write to it from here yet.')
       } else {
         const personId = post.target.personId
         let found = direct.find((d) => d.person.id === personId)
@@ -1460,7 +1534,14 @@ export function standInMeet(
         }
         conversationId = found.conversationId
       }
-      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true }
+      // A reply goes under the first message of its thread, as meet puts it.
+      let replyTo: number | undefined
+      if (post.replyTo !== undefined) {
+        const answered_ = (history.get(conversationId) ?? []).find((x) => x.id === post.replyTo)
+        if (!answered_) return refused('not-found', 'There is no such message to answer.')
+        replyTo = answered_.replyTo ?? answered_.id
+      }
+      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true, ...(replyTo === undefined ? {} : { replyTo }), ...(post.alsoInChannel === true && replyTo !== undefined ? { alsoInChannel: true as const } : {}) }
       history.set(conversationId, [...(history.get(conversationId) ?? []), message])
       const newest = { messageId: message.id, at: message.at, text: message.text, authorId: me.id, authorName: me.name, mine: true }
       const d = direct.find((x) => x.conversationId === conversationId)
@@ -2157,6 +2238,15 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
       newest: { messageId: 318, at: ago(60 * 30), text: 'Renewal reminders are scheduled.', authorId: 'p-tessa', authorName: 'Tessa', mine: true },
       unread: 0,
     },
+    // An open channel Tessa made, with threads: a first message with five replies (one also sent to the channel), and a first message deleted while it still holds replies.
+    {
+      conversationId: 23,
+      name: 'design-review',
+      privacy: 'open',
+      memberCount: 3,
+      newest: { messageId: 350, at: ago(30), text: 'Can someone check the footer links?', authorId: 'p-priya', authorName: 'Priya', mine: false },
+      unread: 0,
+    },
   ]
   const chat = (id: number, at: number, who: 'dana' | 'priya' | 'tessa', text: string): StandInChatMessage => ({
     id,
@@ -2187,6 +2277,19 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
       chat(330, ago(22), 'priya', 'Staging is up, please click through the booking form.'),
     ],
     22: [chat(318, ago(60 * 30), 'tessa', 'Renewal reminders are scheduled.')],
+    23: [
+      chat(340, ago(50), 'priya', 'Draft of the new menu page is in the shared folder. Thoughts?'),
+      { id: 341, at: ago(49), authorId: 'p-quiet', authorName: 'Sam', text: 'The hero photo crops badly on a phone.', replyTo: 340 },
+      { ...chat(342, ago(47), 'priya', 'Good catch. Which phone?'), replyTo: 340 },
+      { id: 343, at: ago(46), authorId: 'p-quiet', authorName: 'Sam', text: 'A narrow one, 360px wide.', replyTo: 340 },
+      { ...chat(344, ago(44), 'tessa', 'Fixed the crop. The new preview is up for everyone to look at.'), replyTo: 340, alsoInChannel: true },
+      { ...chat(345, ago(40), 'priya', 'Looks right now, thanks.'), replyTo: 340 },
+      chat(346, ago(38), 'tessa', 'Next up: the copy on the booking form.'),
+      { id: 347, at: ago(36), authorId: 'p-quiet', authorName: 'Sam', text: '', deleted: true },
+      { ...chat(348, ago(35), 'priya', 'Never mind, I found it.'), replyTo: 347 },
+      { ...chat(349, ago(34), 'tessa', 'Glad you did.'), replyTo: 347 },
+      chat(350, ago(30), 'priya', 'Can someone check the footer links?'),
+    ],
   }
   // The Clients part (stand-in-clients.ts), which the inbox stand-in reads its Clients from, so a Client made, renamed or archived in Settings is the same one in the menu and in People.
   const clientsPart = standInClients(fixtureClients(now), { now: () => now })
@@ -2280,10 +2383,47 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
           canEditLine: true,
         }
       : undefined
+  // A made-up outside chat (the one Northfield declares, "Harbor Chat"), as a stand-in bridge would have copied it: a private channel with a person, a bot, an edited and a deleted line and a file, an unread
+  // direct message from someone outside the company, a group chat, and an Open channel the person made visible to the team. Read only: nothing in them can be written, edited or deleted here.
+  const harbor = { id: 'harbor-chat', name: 'Harbor Chat' }
+  const harborRoom = (conversationId: number, roomKind: 'channel' | 'direct' | 'group', name: string, privacy: 'open' | 'private', memberCount: number, at: number | null, text: string, who: string, unread: number): MeetConnectedConversation => ({
+    conversationId,
+    chat: harbor,
+    roomKind,
+    name,
+    privacy,
+    memberCount,
+    createdAt: ago(60 * 24 * 40),
+    link: `https://chat.harbor.example/rooms/${conversationId}`,
+    left: false,
+    newest: at === null ? null : { messageId: conversationId * 10, at, text, authorId: 'chat:harbor-chat', authorName: who, mine: false },
+    unread,
+  })
+  const harborRooms: MeetConnectedConversation[] = [
+    harborRoom(41, 'channel', 'dock-schedule', 'private', 2, ago(14), 'Berth 4 is free from nine.', 'Harbor Bot', 3),
+    harborRoom(42, 'direct', 'Rosa Alvarez', 'private', 1, ago(6), 'Can you send the permit photo?', 'Rosa Alvarez', 2),
+    harborRoom(43, 'channel', 'announcements', 'open', 2, ago(60 * 5), 'Tomorrow the ferry runs on the winter timetable.', 'Harbor Bot', 0),
+    harborRoom(44, 'group', 'Rosa, Pat, Jun', 'private', 1, ago(60 * 26), 'See you at the gate.', 'Pat Okoye', 0),
+  ]
+  const outside = (id: number, at: number, who: string, text: string, over: Partial<StandInChatMessage> = {}): StandInChatMessage => ({ id, at, authorId: 'chat:harbor-chat', authorName: who, text, mine: false, from: { kind: 'person', external: true }, readOnly: true, ...over })
+  const bot = (id: number, at: number, text: string, over: Partial<StandInChatMessage> = {}) => outside(id, at, 'Harbor Bot', text, { from: { kind: 'bot', external: true }, ...over })
+  const harborHistory: Record<number, StandInChatMessage[]> = {
+    41: [
+      outside(410, ago(60 * 3), 'Marta Ilves', 'Morning. Which berths are taken today?'),
+      bot(411, ago(60 * 2), 'Berth 1 and 2 are taken until noon.'),
+      outside(412, ago(60), 'Marta Ilves', 'The old schedule is attached.', { editedAt: ago(55) }),
+      outside(413, ago(40), 'Marta Ilves', '[file: berths-week-50.pdf]'),
+      { ...outside(414, ago(30), 'Marta Ilves', ''), deleted: true },
+      bot(415, ago(14), 'Berth 4 is free from nine.'),
+    ],
+    42: [outside(420, ago(60 * 2), 'Rosa Alvarez', 'Hi, did the permit come through?'), outside(421, ago(6), 'Rosa Alvarez', 'Can you send the permit photo?')],
+    43: [bot(430, ago(60 * 5), 'Tomorrow the ferry runs on the winter timetable.')],
+    44: [outside(440, ago(60 * 26), 'Pat Okoye', 'See you at the gate.')],
+  }
   const meet = standInMeet(
-    { direct, channels, phone, calls: [{ name: callName(7), link: link(callName(7)), title: 'Weekly standup', madeAt: ago(15) }] },
+    { direct, channels, connected: harborRooms, phone, calls: [{ name: callName(7), link: link(callName(7)), title: 'Weekly standup', madeAt: ago(15) }] },
     {
-      history,
+      history: { ...history, ...harborHistory },
       calls: [{ name: live, startedAt: ago(18), present: 2, why: 'started' }],
       callsHeld,
       legacy: [callName(8), callName(9)],
@@ -2306,6 +2446,7 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
         rooms: {
           21: { createdByMe: false, members: ['p-priya', 'p-quiet', 'p-dana', 'p-marcus', 'p-rosa'] },
           22: { createdByMe: true, members: ['p-priya', 'p-quiet'] },
+          23: { createdByMe: true, members: ['p-priya', 'p-quiet'] },
         },
         open: [
           { conversationId: 31, name: 'design', memberCount: 3 },

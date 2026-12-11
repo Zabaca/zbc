@@ -48,7 +48,11 @@ export class WorkspaceApi {
 
   history = (conv: number, before?: number) =>
     this.request<{ messages: WMessage[]; more: boolean }>('GET', `/conversations/${conv}/messages${before ? `?before=${before}` : ''}`)
-  send = (conv: number, text: string) => this.request<{ message: WMessage }>('POST', `/conversations/${conv}/messages`, { text })
+  /** `replyTo` is the first message of the thread being answered; a guest never sends `alsoInRoom`. */
+  send = (conv: number, text: string, replyTo?: number) =>
+    this.request<{ message: WMessage }>('POST', `/conversations/${conv}/messages`, replyTo === undefined ? { text } : { text, replyTo })
+  /** A thread whole: its first message and every reply, oldest first. `message` is any message of it. */
+  thread = (conv: number, message: number) => this.request<{ messages: WMessage[] }>('GET', `/conversations/${conv}/thread/${message}`)
   edit = (id: number, text: string) => this.request<{ message: WMessage }>('PATCH', `/messages/${id}`, { text })
   remove = (id: number) => this.request<{ ok: true }>('DELETE', `/messages/${id}`)
   read = (conv: number, upTo: number) => this.request<{ ok: true }>('POST', `/conversations/${conv}/read`, { upTo })

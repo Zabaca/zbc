@@ -37,6 +37,7 @@ interface Given {
   drafts?: StandInDraft[]
   direct?: Parameters<typeof standInMeet>[0]['direct']
   channels?: Parameters<typeof standInMeet>[0]['channels']
+  connected?: Parameters<typeof standInMeet>[0]['connected']
   calls?: MeetLiveCall[]
   documents?: DocumentSummary[]
   delays?: { inbox?: number; meet?: number; forms?: number }
@@ -44,7 +45,7 @@ interface Given {
 
 async function asOwner(given: Given = {}, within = 60) {
   const inbox = standInInbox(given.contacts ?? [], given.threads ?? [], { drafts: given.drafts, delayMs: given.delays?.inbox })
-  const meet = standInMeet({ direct: given.direct ?? [], channels: given.channels ?? [] }, { calls: given.calls, delayMs: given.delays?.meet })
+  const meet = standInMeet({ direct: given.direct ?? [], channels: given.channels ?? [], ...(given.connected && { connected: given.connected }) }, { calls: given.calls, delayMs: given.delays?.meet })
   const forms = standInForms(given.documents ?? [], { delayMs: given.delays?.forms })
   const w = await world(northfield(), NORTHFIELD_TEAM, { inbox: inbox, meet: meet, parts: { forms } }, undefined, { answerWithinMs: within })
   const jwt = await w.signIn('tessa@northfield.example')
@@ -140,6 +141,24 @@ describe('Waiting on you: mail whose newest message came in, unread mail, and un
     })
     const rows = (await s.today()).waitingOnYou.rows
     expect(rows).toEqual([{ kind: 'chat', key: 'dana@harbor.example', person: 'Dana Reyes', snippet: 'Can we move Thursday?', at: ago(3), unread: 2 }])
+  })
+
+  test('an unread direct message of an outside chat is waiting, with its chat’s tag; its channels and a read one are not', async () => {
+    const room = (conversationId: number, roomKind: 'channel' | 'direct' | 'group', name: string, unread: number) => ({
+      conversationId,
+      chat: { id: 'harbor-chat', name: 'Harbor Chat' },
+      roomKind,
+      name,
+      privacy: 'private' as const,
+      memberCount: 2,
+      createdAt: ago(60),
+      link: null,
+      left: false,
+      newest: { messageId: conversationId * 10, at: ago(4), text: `Latest in ${name}`, authorId: 'chat:harbor-chat', authorName: 'Rosa', mine: false },
+      unread,
+    })
+    const s = await asOwner({ connected: [room(31, 'direct', 'Rosa', 2), room(32, 'group', 'Rosa, Pat', 0), room(33, 'channel', 'general', 5)] })
+    expect((await s.today()).waitingOnYou.rows).toEqual([{ kind: 'chat', key: 'chat:channel:31', person: 'Rosa', snippet: 'Latest in Rosa', at: ago(4), unread: 2, via: { id: 'harbor-chat', name: 'Harbor Chat' } }])
   })
 
   test('mail and chat are one list, newest first, and a long list shows its newest and says how many there are', async () => {

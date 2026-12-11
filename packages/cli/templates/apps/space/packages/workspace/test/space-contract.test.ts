@@ -329,10 +329,12 @@ describe('what each app answers the space', () => {
     const messages = ['peopleToMessage', 'editMessage', 'deleteMessage', 'me', 'updateMe', 'acknowledgePrivacy']
     // The connected chats' cards in Settings: the chats the asker listens as, and the one switch they hold (pause).
     const connected = ['connectedChats', 'pauseConnectedChat']
+    // Reads only, so none carries a key: one thread whole, a search over the conversations the asker is in, and a connected conversation's details (the one switch on it is `changeChannel`'s `privacy`).
+    const reads = ['thread', 'search', 'connectedConversation']
     // And the operator's four, for a move of meet's stores: the owner's, on the two long-lived objects, touching no message, call or person.
     const operator = ['storeBookmark', 'restartStore', 'restoreStore', 'storeCounts']
     expect([...MEET_OPERATOR_METHODS] as string[]).toEqual(operator)
-    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...connected, ...operator]))
+    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...connected, ...reads, ...operator]))
     // Nothing is sent to anyone by meet but one thing: no method of the calls, the chat or a person's own settings is named for an email going out.
     for (const m of [...chat, ...calls, ...messages]) expect(m).not.toMatch(/send|invite|email|mail/i)
   })
@@ -364,7 +366,8 @@ describe('what each app answers the space', () => {
     expect([make.key, invite.key].every((k) => COMPOSE_KEY.test(k))).toBe(true)
     // A change is the one write with no key: every part of it is idempotent or refused when repeated.
     holds<Equal<'key' extends keyof MeetChannelChange ? true : false, false>>()
-    expect([...MEET_CHANNEL_DOS]).toEqual(['join', 'leave', 'rename', 'archive', 'add', 'take-out', 'remove-guest', 'delete-person'])
+    // `privacy` (Private or Open) is idempotent: setting the value a channel already has changes nothing and answers ok, so, like the rest, it needs no key.
+    expect([...MEET_CHANNEL_DOS]).toEqual(['join', 'leave', 'rename', 'archive', 'add', 'take-out', 'remove-guest', 'delete-person', 'privacy'])
   })
 
   test('every write of the calls carries the compose key, and every call answered carries its link', () => {

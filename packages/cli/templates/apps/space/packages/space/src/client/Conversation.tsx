@@ -4,10 +4,10 @@
 // `ConversationView` is pure: it draws an answer and the state of the compose, and the tests draw it with literal ones. `ConversationPane`
 // fetches, keeps the history fresh, marks it read in both apps, and sends. Every send carries a key made once for that message (compose.ts).
 import { type ClipboardEvent, Fragment, type KeyboardEvent, type MouseEvent, type Ref, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { InboxRead, InboxSpamResult, MeetDeleted, MeetMessage } from '@space/workspace'
+import type { InboxRead, InboxSpamResult, MeetDeleted, MeetHistory, MeetMessage } from '@space/workspace'
 import type { ConversationAnswer, DraftView, ReadOutcome } from '../conversation'
 import { type Scope, TEXTS_MAILBOX_NAME } from '../conversations'
-import { type HistorySource, type MailMessage, changeChat, mergeHistory, oldestId, refreshSources, sourceId, sourcesToPage, withEarlierPage } from '../history'
+import { type ChatMessage, type HistorySource, type MailMessage, changeChat, mergeHistory, oldestId, refreshSources, sourceId, sourcesToPage, withEarlierPage } from '../history'
 import { byHand } from '../guards'
 import type { Me } from '../me'
 import { type Fetched, read, write, writeForm } from './api'
@@ -40,9 +40,12 @@ import { sendFromPath } from './day'
 import { DRAFT_BY, type Item, TELEGRAM_HEADING, blocksOf, chosenWay, newLineKey, documentsNotice, partNotices, profileFacts, replyLine, replyTarget, replyWays, senderAddress, senderName, stamp } from './convo'
 import { CallCard } from './CallCard'
 import { type ChatTools, ChatMessageRow, NewLine, meetOrigin } from './ChatMessage'
+import { ConversationSearch } from './ChatSearch'
+import { ThreadReplies } from './Thread'
+import { type OpenThread, type ThreadInfo, chatMessageOf, layoutThreads } from './threads'
 import { type CallActions, useCallActions } from './callActions'
 import { CalendarCard, showsCard } from './CalendarCard'
-import { ChannelPanel } from './Channels'
+import { ChannelPanel, ConnectedPanel } from './Channels'
 import { DraftChat } from './DraftChat'
 import { useSwitches } from './switches'
 import { DraftEditor } from './DraftEdit'
@@ -50,7 +53,7 @@ import { MarkSent, NotSentAfterAll, StuckSend } from './HandWork'
 import { ScheduledNote, SendLaterForm } from './SendLater'
 import { AttachFiles, AttachPicture, DeliveryNotes, DraftPicture, MessageFiles } from './Files'
 import { spamControl, spamNotice } from './spam'
-import { postView } from './views'
+import { getView, postView } from './views'
 import { initials } from './format'
 import { withBlock } from './invite'
 import { setShownConversation } from './notify'
@@ -125,6 +128,8 @@ export interface ViewProps {
   channel?: { go(path: string): void; onChanged(): void }
   /** Move inside the page (a calendar card's "Open in Calendar"); absent where the page offers none (a test that draws the conversation alone): the link then loads the address. */
   go?(path: string): void
+  /** The message a post answers (the reply box says so and posts with it), and whether it is also sent to the channel; absent when the person is not answering one. */
+  reply?: { to: { id: number; name: string }; also: boolean; onAlso(also: boolean): void; onCancel(): void } | null
   /** Chat messages with links, Edit and Delete (ChatMessage.tsx); absent where the page offers none (a test that draws the conversation alone), and chat is then plain text. */
   chat?: ChatTools & {
     /** Where "New" begins (the id of the first message that was unread when the conversation was opened), kept by the pane for as long as it stays open; null for none. */
@@ -215,7 +220,7 @@ function EmailMessage({ message, read, now, zone, company, go, after }: { messag
   )
 }
 
-function Message({ entry: e, now, zone, company, go, onChanged, tools }: { entry: Extract<Item, { kind: 'entry' }>['entry']; now: number; zone: string | undefined; company: string; go?: ((path: string) => void) | undefined; onChanged?(): void; tools?: ChatTools }) {
+function Message({ entry: e, now, zone, company, go, onChanged, tools, thread }: { entry: Extract<Item, { kind: 'entry' }>['entry']; now: number; zone: string | undefined; company: string; go?: ((path: string) => void) | undefined; onChanged?(): void; tools?: ChatTools; /** What hangs under it: its replies, or for a reply whose first message is not on the page, the stub and the replies. */ thread?: ThreadInfo }) {
   // An answer from an inbox that predates `read` has nothing to fold by: the email is drawn whole, as it was.
   // "Not sent after all" is drawn once, under the message, whichever way the message is drawn.
   const after = e.kind === 'email' && e.message.sentByHand === true && onChanged ? <NotSentAfterAll messageId={e.message.id} onChanged={onChanged} /> : null
@@ -224,18 +229,26 @@ function Message({ entry: e, now, zone, company, go, onChanged, tools }: { entry
   const mine = e.kind === 'email' ? e.message.direction === 'out' : e.message.mine
   // A chat message in the page: links, Edit and Delete where meet says the person may (ChatMessage.tsx). Drawn alone (a test), it is the plain text it was.
   if (e.kind === 'chat' && tools) {
-    return (
+    const rowOf = (m: ChatMessage, inThread: boolean, under?: React.ReactNode) => (
       <ChatMessageRow
-        message={e.message}
-        name={name}
+        key={m.id}
+        message={m}
+        name={m.mine ? 'You' : m.authorName}
         tools={tools}
+        inThread={inThread}
         at={
-          <time className="sub" dateTime={new Date(e.at).toISOString()}>
-            {stamp(now, e.at, zone)}
+          <time className="sub" dateTime={new Date(m.at).toISOString()}>
+            {stamp(now, m.at, zone)}
           </time>
         }
-      />
+      >
+        {under}
+      </ChatMessageRow>
     )
+    const under = thread && tools.thread ? <ThreadReplies thread={thread} tools={tools.thread} row={(m) => rowOf(m, true)} /> : null
+    // The replies of a first message the page does not hold are drawn as that thread alone, under its stub: not one of them is a line of the conversation.
+    if (thread?.orphan) return under
+    return rowOf(e.message, false, under)
   }
   return (
     <div className={`msg${mine ? ' mine' : ''}`} data-testid="entry" data-kind={e.kind}>
@@ -424,8 +437,31 @@ export function DraftCard({ draft, state, zone, onSend, onDismiss, onChanged }: 
 }
 
 function Composer(p: ViewProps) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  // Pressing Reply on a message puts the cursor in the box.
+  const replyingTo = p.reply?.to.id ?? null
+  useEffect(() => {
+    if (replyingTo !== null) box.current?.focus()
+  }, [replyingTo])
   const ways = replyWays(p.answer)
   const { row } = p.answer
+  // A room of an outside chat is read here and written there: the band says where it lives and opens it at its service. (Sending from the space is a later slice.)
+  if (row.type === 'channel' && row.connected) {
+    const { chat, link, left } = row.connected
+    return (
+      <div className="composer connected-band" data-testid="connected-band" data-chat={chat.id}>
+        <p className="sub">
+          <Glyph name="lock" size={12} /> This lives in <b>{chat.name}</b>. You read it here; to write in it, open it there.
+          {left && ' The account has left it, so it is no longer updated.'}
+        </p>
+        {link && (
+          <a className="btn" href={link} target="_blank" rel="noopener noreferrer" data-testid="connected-open-link">
+            Open in {chat.name}
+          </a>
+        )}
+      </div>
+    )
+  }
   if (ways.preferred === null) {
     return (
       <div className="composer" data-testid="composer-none">
@@ -444,7 +480,9 @@ function Composer(p: ViewProps) {
   const closable = way === 'email' && thread !== undefined && p.answer.change.close.some((m) => m.conversationId === thread.conversationId)
   const locked = p.compose.phase !== 'writing'
   // A Telegram group is written to by its whole title (its first word is not a name), a chat by the person's first name.
-  const placeholder = telegramThread && thread?.telegramChat === 'group' ? `Message ${person}` : way === 'email' ? `Write to ${person.split(/\s+/)[0]}` : row.type === 'channel' ? `Message #${row.name}` : `Message ${person.split(/\s+/)[0]}`
+  // Answering a message is a post, so the bar is for a direct message or a channel and the person's chosen way is chat.
+  const reply = way === 'chat' ? (p.reply ?? null) : null
+  const placeholder = reply ? `Reply to ${reply.to.name}` : telegramThread && thread?.telegramChat === 'group' ? `Message ${person}` : way === 'email' ? `Write to ${person.split(/\s+/)[0]}` : row.type === 'channel' ? `Message #${row.name}` : `Message ${person.split(/\s+/)[0]}`
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
@@ -523,7 +561,24 @@ function Composer(p: ViewProps) {
         {way === 'chat' && row.type === 'person' && <span className="sub">Direct message to {person}</span>}
         {way === 'chat' && row.type === 'channel' && <span className="sub">Post in #{row.name}</span>}
       </div>
+      {reply && (
+        <div className="reply-bar" data-testid="reply-bar">
+          <span className="reply-to">
+            Replying to <b>{reply.to.name}</b>
+          </span>
+          {row.type === 'channel' && (
+            <label className="reply-also">
+              <input type="checkbox" checked={reply.also} onChange={(e) => reply.onAlso(e.target.checked)} disabled={locked} data-testid="reply-also" />
+              Also send to the channel
+            </label>
+          )}
+          <button type="button" className="linkish" onClick={reply.onCancel} disabled={locked} data-testid="reply-cancel">
+            Cancel
+          </button>
+        </div>
+      )}
       <textarea
+        ref={box}
         rows={3}
         value={p.compose.text}
         onChange={(e) => p.onText(e.target.value)}
@@ -635,14 +690,15 @@ function Profile({ answer, channel }: { answer: ConversationAnswer; channel: Vie
   return (
     <div className="e-pro" data-testid="profile" data-kind={profile.kind}>
       <div className="e-pro-head">
-        <Mark name={row.name} kind={row.type === 'channel' ? 'channel' : row.side} />
+        <Mark name={row.name} kind={row.type === 'channel' && !(row.connected && row.connected.roomKind !== 'channel') ? 'channel' : row.type === 'channel' ? 'outside' : row.side} />
         <h2>{profile.name}</h2>
         <div className="tags">
           {profile.kind === 'outside' && profile.telegramChat === undefined && profile.client && <span className="pill accent">Client</span>}
           {profile.kind === 'outside' && profile.telegramChat === undefined && !profile.client && <span className="pill">Not a client</span>}
           {profile.kind === 'outside' && profile.telegramChat !== undefined && <span className="pill">{profile.telegramChat === 'group' ? 'Group' : 'Channel'}</span>}
           {profile.kind === 'team' && <span className="pill accent">Teammate</span>}
-          {profile.kind === 'channel' && <span className="pill">Channel</span>}
+          {profile.kind === 'channel' && <span className="pill">{profile.connected ? (profile.connected.roomKind === 'channel' ? 'Channel' : profile.connected.roomKind === 'group' ? 'Group chat' : 'Direct message') : 'Channel'}</span>}
+          {profile.kind === 'channel' && profile.connected && <span className="pill chat-tag" data-testid="profile-chat-tag">{profile.connected.chat.name}</span>}
         </div>
       </div>
       <dl className="facts">
@@ -656,7 +712,9 @@ function Profile({ answer, channel }: { answer: ConversationAnswer; channel: Vie
       {/* The business, role and notes of someone outside the team: People's fields, editable here too (People.tsx). */}
       {profile.kind === 'outside' && profile.telegramChat === undefined && <ProfileFields convKey={answer.key} {...(channel && { go: channel.go })} />}
       {/* A channel's people, and what its people can do with it: meet's answer, drawn (Channels.tsx). */}
-      {row.type === 'channel' && channel && <ChannelPanel key={row.conversationId} conversationId={row.conversationId} go={channel.go} onChanged={channel.onChanged} />}
+      {row.type === 'channel' && channel && !row.connected && <ChannelPanel key={row.conversationId} conversationId={row.conversationId} go={channel.go} onChanged={channel.onChanged} />}
+      {/* A room of an outside chat: where it lives, who can see it in the space and, for the one person who may, the switch to Open (Channels.tsx). */}
+      {row.type === 'channel' && channel && row.connected && <ConnectedPanel key={row.conversationId} conversationId={row.conversationId} onChanged={channel.onChanged} />}
     </div>
   )
 }
@@ -666,11 +724,21 @@ export function ConversationView(p: ViewProps) {
   const scope = p.scope ?? 'mail'
   const { row } = answer
   const merged = useMemo(() => mergeHistory(p.sources), [p.sources])
-  const blocks = blocksOf(answer, merged.entries, merged.cutoff)
+  // Threads: where the page offers them, a reply is drawn under the message it answers and not as a line of the conversation (threads.ts).
+  const threadTools = p.chat?.thread
+  const threadsOpen = threadTools?.open
+  const threaded = useMemo(() => (threadsOpen ? layoutThreads(merged.entries, threadsOpen) : null), [merged, threadsOpen])
+  const blocks = blocksOf(answer, threaded ? threaded.entries : merged.entries, merged.cutoff)
+  // A conversation of meet's that its messages can be searched in: the page's own search of it, in the header.
+  const searchable = scope === 'chat' && p.chat !== undefined && (row.type === 'channel' || (row.type === 'person' && row.chat !== null))
+  const chatId = row.type === 'channel' ? row.conversationId : row.type === 'person' && row.chat !== null ? row.chat.conversationId : null
+  const [searching, setSearching] = useState(false)
   const notices = partNotices(answer.parts)
   const sub =
     row.type === 'channel'
-      ? `${row.privacy === 'private' ? 'Private channel' : 'Channel'}, ${row.memberCount} people`
+      ? row.connected
+        ? `${row.connected.roomKind === 'direct' ? 'Direct message' : row.connected.roomKind === 'group' ? 'Group chat' : row.privacy === 'private' ? 'Private channel' : 'Open channel'} in ${row.connected.chat.name}`
+        : `${row.privacy === 'private' ? 'Private channel' : 'Channel'}, ${row.memberCount} people`
       : row.type === 'person' && row.telegramChat !== null
         ? row.telegramChat === 'group'
           ? row.mailbox === TEXTS_MAILBOX_NAME
@@ -697,9 +765,9 @@ export function ConversationView(p: ViewProps) {
           {tabNameOf(scope)}
         </a>
         <div className="d-head e-head">
-          <Mark name={row.name} kind={row.type === 'channel' ? 'channel' : row.side} />
+          <Mark name={row.name} kind={row.type === 'channel' && !(row.connected && row.connected.roomKind !== 'channel') ? 'channel' : row.type === 'channel' ? 'outside' : row.side} />
           <div className="grow">
-            <h2 data-testid="convo-title">{row.type === 'channel' ? `# ${row.name}` : row.name}</h2>
+            <h2 data-testid="convo-title">{row.type === 'channel' && !(row.connected && row.connected.roomKind !== 'channel') ? `# ${row.name}` : row.name}</h2>
             <div className="sub">{sub}</div>
           </div>
           {answer.change.close.length > 0 && (
@@ -719,10 +787,33 @@ export function ConversationView(p: ViewProps) {
               <span className="btn-words">Send for signature</span>
             </a>
           )}
+          {searchable && (
+            <button type="button" className={`btn icon${searching ? ' on' : ''}`} aria-pressed={searching} aria-label="Search this conversation" title="Search this conversation" onClick={() => setSearching((on) => !on)} data-testid="convo-search-open">
+              <Glyph name="search" size={13} />
+            </button>
+          )}
           <button type="button" className="btn e-pbtn" onClick={() => p.onProfile(true)} data-testid="open-profile">
             Profile
           </button>
         </div>
+        {searching && chatId !== null && p.chat && (
+          <ConversationSearch
+            conversationId={chatId}
+            now={p.now}
+            onClose={() => setSearching(false)}
+            onOpen={(hit) => {
+              setSearching(false)
+              // A hit in a reply opens its thread out; the page then brings the message into view where it is drawn.
+              if (hit.replyTo !== undefined) p.chat?.thread?.show(hit.replyTo, hit.conversationId)
+              setTimeout(() => {
+                const el = document.querySelector(`[data-testid="entry"][data-id="${hit.id}"]`)
+                el?.scrollIntoView?.({ block: 'center' })
+                el?.classList.add('found')
+                setTimeout(() => el?.classList.remove('found'), 2000)
+              }, 150)
+            }}
+          />
+        )}
         {p.changed && (
           <div className="change-notice">
             <Notice tone={p.changed.tone} testid="change-notice">
@@ -760,7 +851,7 @@ export function ConversationView(p: ViewProps) {
             <div key={`${b.id}:${i}`} className="trow-wrap" data-testid="block">
               {b.heading && (
                 <div className="srchead" data-testid="heading">
-                  <Glyph name={b.kind === 'email' && b.heading !== TELEGRAM_HEADING ? 'mail' : row.type === 'channel' ? 'hash' : 'chat'} size={12} />
+                  <Glyph name={b.kind === 'email' && b.heading !== TELEGRAM_HEADING ? 'mail' : row.type === 'channel' && !(row.connected && row.connected.roomKind !== 'channel') ? 'hash' : 'chat'} size={12} />
                   {b.heading}
                   <SpamButton block={b.id} answer={answer} onSpam={p.onSpam} busy={p.spamming === true} />
                   <LeaveOutButton block={b.id} answer={answer} onLeaveOut={p.onLeaveOut} busy={p.spamming === true} />
@@ -770,7 +861,7 @@ export function ConversationView(p: ViewProps) {
                 item.kind === 'entry' ? (
                   <Fragment key={item.entry.key}>
                     {item.entry.key === newKey && <NewLine />}
-                    <Message entry={item.entry} now={p.now} zone={p.timeZone} company={p.me.company.timeZone} go={p.go} onChanged={p.onDraftChanged} {...(p.chat && { tools: p.chat })} />
+                    <Message entry={item.entry} now={p.now} zone={p.timeZone} company={p.me.company.timeZone} go={p.go} onChanged={p.onDraftChanged} {...(p.chat && { tools: p.chat })} {...(threaded?.infos.get(item.entry.key) && { thread: threaded.infos.get(item.entry.key) as ThreadInfo })} />
                   </Fragment>
                 ) : item.kind === 'document' ? (
                   <DocumentCard key={`document:${item.doc.id}`} doc={item.doc} now={p.now} zone={p.timeZone} />
@@ -833,6 +924,8 @@ export interface PaneProps {
   refreshes: number
   /** The row was opened from the Closed view: it offers Reopen. */
   fromClosed: boolean
+  /** A thread to open out when the conversation is read: the id of its first message (a search hit in a reply opens its thread). */
+  openThread?: number | null
   /** The list should be read again: something was sent, closed, reopened or marked read. */
   onChanged(): void
   go(path: string): void
@@ -844,7 +937,10 @@ const failure = (r: Extract<Fetched<unknown>, { ok: false }>): State => {
   return { kind: 'failed', message: r.message ?? 'The space could not be reached just now.', signin: false }
 }
 
-export function ConversationPane({ me, scope, convKey, startThread = null, fromClosed, refreshes, onChanged, go }: PaneProps) {
+/** The conversation of meet's an answer is of: a channel's, or the direct message a person has. Null for a conversation with none (an email's). */
+const chatConversationOf = (a: ConversationAnswer): number | null => (a.row.type === 'channel' ? a.row.conversationId : a.row.type === 'person' && a.row.chat !== null ? a.row.chat.conversationId : null)
+
+export function ConversationPane({ me, scope, convKey, startThread = null, openThread = null, fromClosed, refreshes, onChanged, go }: PaneProps) {
   // Gmail is named in a send's doubt only where the install has it.
   const { gmail } = useSwitches()
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -862,6 +958,10 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
   const pending = useSyncExternalStore(changes.subscribe, changes.snapshot, changes.snapshot)
   // The threads the last Close from this page closed, so a mistaken Close can be undone here, exactly, and not only from the Closed view.
   const [lastClosed, setLastClosed] = useState<string[]>([])
+  // THREADS: the ones opened out in full (read from meet, the page holds only the newest of a thread), and the message a post is answering.
+  const [openThreads, setOpenThreads] = useState<ReadonlyMap<number, OpenThread>>(() => new Map())
+  const [replying, setReplying] = useState<{ to: { id: number; name: string }; also: boolean } | null>(null)
+  const threadsAsked = useRef(new Map<number, number>())
   const busy = useRef(false)
   const spamBusy = useRef(false)
   // When Close was last pressed here: a Reopen right after it is a double click landing on the button that replaced Close, not an undo.
@@ -1041,6 +1141,49 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     }
   }
 
+  // THREADS. A thread opened out in full is read from meet (the page holds the newest page of the conversation, and the first message of a reply may be older than it); what it was asked by is kept, so a
+  // new message in the conversation reads the open ones again, quietly. A thread read that failed says so under the message and is asked again by pressing "N more replies".
+  const readThread = async (rootId: number, conversationId: number, quiet: boolean) => {
+    threadsAsked.current.set(rootId, conversationId)
+    if (!quiet) setOpenThreads((m) => new Map(m).set(rootId, { state: 'loading' }))
+    const got = await getView<MeetHistory>('meet/thread', { conversation: String(conversationId), message: String(rootId) })
+    setOpenThreads((m) => {
+      const held = m.get(rootId)
+      // Closed while it was being read, or opened again by someone else's read: this answer is for what asked it.
+      if (held === undefined || (quiet ? held.state !== 'ready' : held.state !== 'loading')) return m
+      const next = new Map(m)
+      if (got.kind === 'value') {
+        const all = got.value.messages.map(chatMessageOf)
+        next.set(rootId, { state: 'ready', root: all.find((x) => x.id === rootId) ?? null, replies: all.filter((x) => x.replyTo === rootId) })
+      } else if (!quiet) {
+        next.set(rootId, { state: 'failed', message: got.kind === 'said' ? got.say.text : 'Your sign-in may have ended. Reload the page to sign in again.' })
+      } else return m
+      return next
+    })
+  }
+  const hideThread = (rootId: number) =>
+    setOpenThreads((m) => {
+      const next = new Map(m)
+      next.delete(rootId)
+      return next
+    })
+  /** A message changed or gone in the threads read from meet (the ones the page holds in its sources are changed by `changeChat`). */
+  const changeOpen = (messageId: number, change: (m: ChatMessage) => ChatMessage | null) =>
+    setOpenThreads((held) => {
+      let touched = false
+      const next = new Map(held)
+      for (const [id, t] of held) {
+        if (t.state !== 'ready') continue
+        const root = t.root !== null && t.root.id === messageId ? change(t.root) : t.root
+        const replies = t.replies.flatMap((r) => (r.id === messageId ? (change(r) ?? []) : [r]))
+        if (root !== t.root || replies.length !== t.replies.length || replies.some((r, i) => r !== t.replies[i])) {
+          touched = true
+          next.set(id, { state: 'ready', root, replies })
+        }
+      }
+      return touched ? next : held
+    })
+
   // EDIT and DELETE a chat message, with meet's rules and words (ChatMessage.tsx). Each is one call, never retried: what meet refuses is said under the message, and a call the space lost track of says
   // it may have been done. What was done is put right in the sources held here (the message may be older than the newest page, which a read of the conversation does not bring back), and the
   // conversation and the list are then read again.
@@ -1050,22 +1193,70 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
       const got = await postView<MeetMessage>('meet/message-edit', { messageId, text })
       if (!got.ok) return got.say.text
       const now = got.value
-      setState((prev) =>
-        prev.kind !== 'ready'
-          ? prev
-          : { kind: 'ready', loaded: { ...prev.loaded, sources: changeChat(prev.loaded.sources, messageId, (m) => ({ ...m, text: now.text, edited: now.editedAt !== null, ...(now.may !== undefined && { may: now.may }) })) } },
-      )
+      const edited = (m: ChatMessage): ChatMessage => ({ ...m, text: now.text, edited: now.editedAt !== null, ...(now.may !== undefined && { may: now.may }) })
+      setState((prev) => (prev.kind !== 'ready' ? prev : { kind: 'ready', loaded: { ...prev.loaded, sources: changeChat(prev.loaded.sources, messageId, edited) } }))
+      changeOpen(messageId, edited)
       onChanged()
       return null
     },
     remove: async (messageId) => {
       const got = await postView<MeetDeleted>('meet/message-delete', { messageId })
       if (!got.ok) return got.say.text
-      setState((prev) => (prev.kind !== 'ready' ? prev : { kind: 'ready', loaded: { ...prev.loaded, sources: changeChat(prev.loaded.sources, messageId, () => null) } }))
+      // A first message that still holds replies keeps its line ("Message deleted"); one that answers another loses a reply from it, and takes the kept line with it when it was the last.
+      const held = (loaded?.sources ?? []).flatMap((s) => (s.kind === 'chat' ? s.messages : []))
+      const found = held.find((m) => m.id === messageId)
+      const kept = found !== undefined && found.replyTo === undefined && Math.max(found.replyCount ?? 0, held.filter((m) => m.replyTo === found.id).length) > 0
+      const gone = (m: ChatMessage): ChatMessage | null => (kept ? { ...m, text: '', deleted: true, may: { edit: false, delete: false } } : null)
+      setState((prev) => {
+        if (prev.kind !== 'ready') return prev
+        let sources = changeChat(prev.loaded.sources, messageId, gone)
+        const rootId = found?.replyTo
+        if (rootId !== undefined) {
+          sources = changeChat(sources, rootId, (root) => {
+            const left = Math.max(0, (root.replyCount ?? 0) - 1)
+            return root.deleted === true && left === 0 ? null : { ...root, replyCount: left }
+          })
+        }
+        return { kind: 'ready', loaded: { ...prev.loaded, sources } }
+      })
+      changeOpen(messageId, gone)
       onChanged()
+      if (kept) void load(true)
       return null
     },
+    thread: {
+      open: openThreads,
+      show: (rootId, conversationId) => void readThread(rootId, conversationId, false),
+      hide: hideThread,
+      reply: (m) => {
+        // Answering a message is a post: in a conversation with both ways, the box moves to the chat.
+        wayChosen.current = true
+        setWay('chat')
+        setReplying({ to: { id: m.id, name: m.mine ? 'yourself' : m.authorName }, also: false })
+      },
+    },
   }
+
+  // A message arrived in the conversation (or one went): the threads opened out are read again, quietly, so a reply to one of them is in it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when what the conversation holds moves; `openThreads` and `readThread` are read as they stand then.
+  useEffect(() => {
+    for (const [rootId, t] of openThreads) {
+      const conversationId = threadsAsked.current.get(rootId)
+      if (t.state === 'ready' && conversationId !== undefined) void readThread(rootId, conversationId, true)
+    }
+  }, [lastKey])
+
+  // A search hit in a reply opens its thread out once the conversation is read.
+  const openedFor = useRef<string | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked once for each conversation and thread.
+  useEffect(() => {
+    if (openThread === null || !answer) return
+    const id = chatConversationOf(answer)
+    const mark = `${convKey}:${openThread}`
+    if (id === null || openedFor.current === mark) return
+    openedFor.current = mark
+    void readThread(openThread, id, false)
+  }, [openThread, answer, convKey])
 
   const subjectOf = (id: string) => answer?.threads.find((t) => t.conversationId === id)?.subject.trim() || '(no subject)'
 
@@ -1186,7 +1377,9 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     busy.current = true
     const begun = begin(compose)
     setCompose(begun)
-    const req = requestFor(aim.target, begun.key, begun.text)
+    // A post that answers a message goes with it (and, in a channel, with whether it is also shown in the conversation).
+    const answering = replying !== null && aim.way === 'chat' && 'conversationId' in aim.target ? { replyTo: replying.to.id, alsoInChannel: answer.row.type === 'channel' && replying.also } : undefined
+    const req = requestFor(aim.target, begun.key, begun.text, answering)
     // Files go with an email reply only, and only from a business mailbox's thread. Chosen and then moved elsewhere (a direct message, another thread), they are not
     // dropped quietly from a send that goes without them: nothing is sent, and the person is told.
     const files = filesOf(begun)
@@ -1219,7 +1412,10 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
     const went = (outcome.result === 'done' && outcome.status === 'sent') || (outcome.result === 'repeated' && outcome.earlier === 'sent')
     const closes = asked !== null && went && answer.change.close.some((m) => m.conversationId === asked.conversationId)
     if (outcome.result === 'refused' || outcome.result === 'done' || outcome.result === 'repeated') void load(true)
-    if (outcome.result === 'done' || outcome.result === 'repeated') onChanged()
+    if (outcome.result === 'done' || outcome.result === 'repeated') {
+      onChanged()
+      if (answering) setReplying(null)
+    }
     if (asked !== null && closes) void closeThreads([{ conversationId: asked.conversationId, through: asked.through }], true)
     else if (andClose && (outcome.result === 'done' || outcome.result === 'repeated')) {
       // It was asked to close and did not: the person is told so, and why, rather than finding the thread still open.
@@ -1308,6 +1504,8 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
       onWay={(w) => {
         wayChosen.current = true
         setWay(w)
+        // An email is not an answer to a message.
+        if (w === 'email') setReplying(null)
       }}
       threadId={threadId}
       onThread={setThreadId}
@@ -1350,6 +1548,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, fromC
       onOpenCall={(name) => go(callPath(name))}
       channel={{ go, onChanged }}
       go={go}
+      reply={replying ? { to: replying.to, also: replying.also, onAlso: (also) => setReplying((r) => (r === null ? r : { ...r, also })), onCancel: () => setReplying(null) } : null}
       chat={{ ...chatTools, newFrom: newFromHeld.current ?? null }}
       onBack={(e) => {
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return

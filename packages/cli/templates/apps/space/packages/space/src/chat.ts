@@ -16,11 +16,11 @@
 // The routes are `/api/meet/people`, `/api/meet/me` and `/api/meet/unread` (GET), and `/api/meet/message-edit`, `/message-delete`, `/me-update` and `/privacy-ack` (POST, through the
 // space's one POST guard in app.ts: this host's Origin and a JSON body).
 
-import type { MeetDeleted, MeetEdit, MeetMe, MeetMePatch, MeetMessage, MeetOverview, MeetReachable } from '@space/workspace'
+import type { MeetDeleted, MeetHistory, MeetSearch, MeetEdit, MeetMe, MeetMePatch, MeetMessage, MeetOverview, MeetReachable } from '@space/workspace'
 import { MEET, MEET_PATH, type Parsed, ms, writeMs } from './calls'
 import { isBool, isCount, isList, isRecord, isText } from './guards'
 import type { Asking } from './list'
-import { isMeetMessage, isMeetOverview, isMeetPerson, notConnected, reach, reachWrite } from './reach'
+import { isMeetHistory, isMeetMessage, isMeetOverview, isMeetSearch, isMeetPerson, notConnected, reach, reachWrite } from './reach'
 import { type ViewAnswer, answerOf } from './views'
 
 export const CHAT_WRITES = ['message-edit', 'message-delete', 'me-update', 'privacy-ack'] as const
@@ -53,14 +53,51 @@ export interface ChatUnread {
   unread: number
 }
 
-export const unreadIn = (o: Pick<MeetOverview, 'direct' | 'channels' | 'phone'>): number =>
-  o.direct.reduce((n, d) => n + d.unread, 0) + o.channels.reduce((n, c) => n + c.unread, 0) + (o.phone?.unread ?? 0)
+export const unreadIn = (o: Pick<MeetOverview, 'direct' | 'channels' | 'phone' | 'connected'>): number =>
+  o.direct.reduce((n, d) => n + d.unread, 0) + o.channels.reduce((n, c) => n + c.unread, 0) + (o.connected ?? []).reduce((n, c) => n + c.unread, 0) + (o.phone?.unread ?? 0)
 
 /** The count over meet's overview: one read, and the sum is made here so the page asks for a number and not for everyone's conversations. */
 export async function unread(ask: Asking): Promise<ViewAnswer<ChatUnread>> {
   const { meet } = ask.apps
   const got = await (meet ? reach(MEET, () => meet.conversations(ask.signedIn), isMeetOverview, ms(ask)) : notConnected(MEET))
   return answerOf(got.ok ? { ok: true as const, value: { unread: unreadIn(got.value) } } : got)
+}
+
+// ── Threads and search (reads) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `?conversation=<n>&message=<n>`: the thread a message is in. */
+export function parseThreadQuery(params: URLSearchParams): Parsed<{ conversationId: number; messageId: number }> {
+  const conversationId = Number(params.get('conversation'))
+  const messageId = Number(params.get('message'))
+  return isCount(conversationId) && isCount(messageId) && params.get('conversation') !== null && params.get('message') !== null
+    ? { ok: true, value: { conversationId, messageId } }
+    : { ok: false, message: 'A thread names its conversation and a message in it.' }
+}
+
+/** One thread, oldest first: its first message and every reply. */
+export async function threadOf(ask: Asking, conversationId: number, messageId: number): Promise<ViewAnswer<MeetHistory>> {
+  const { meet } = ask.apps
+  return answerOf(await (meet ? reach(MEET, () => meet.thread(ask.signedIn, conversationId, messageId), isMeetHistory, ms(ask)) : notConnected(MEET)))
+}
+
+/** `?q=<words>[&conversation=<n>][&before=<n>]`: a search of Meet. Whether the words are enough is meet's to say, in its words. */
+export function parseSearchQuery(params: URLSearchParams): Parsed<{ words: string; conversationId?: number; chatId?: string; before?: number }> {
+  const words = params.get('q') ?? ''
+  if (words.length > 200) return { ok: false, message: 'Search for fewer words.' }
+  const conversation = params.get('conversation')
+  const before = params.get('before')
+  const conversationId = conversation === null ? undefined : Number(conversation)
+  const beforeId = before === null ? undefined : Number(before)
+  if ((conversationId !== undefined && !isCount(conversationId)) || (beforeId !== undefined && !isCount(beforeId))) return { ok: false, message: 'A search names a conversation and a message by number.' }
+  const chat = params.get('chat')
+  if (chat !== null && !/^[A-Za-z0-9._-]{1,64}$/.test(chat)) return { ok: false, message: 'A search names a chat by its id.' }
+  return { ok: true, value: { words, ...(conversationId === undefined ? {} : { conversationId }), ...(chat === null ? {} : { chatId: chat }), ...(beforeId === undefined ? {} : { before: beforeId }) } }
+}
+
+/** A search of Meet over the conversations the person is in. */
+export async function searchOf(ask: Asking, query: { words: string; conversationId?: number; chatId?: string; before?: number }): Promise<ViewAnswer<MeetSearch>> {
+  const { meet } = ask.apps
+  return answerOf(await (meet ? reach(MEET, () => meet.search(ask.signedIn, query), isMeetSearch, ms(ask)) : notConnected(MEET)))
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

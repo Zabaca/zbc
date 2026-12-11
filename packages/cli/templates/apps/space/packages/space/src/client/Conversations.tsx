@@ -15,6 +15,7 @@ import { type Problem, read } from './api'
 import { CallPane } from './CallPane'
 import { CallsList } from './CallsList'
 import { ChannelTools } from './Channels'
+import { type ChatName, type ChatSearchState, ChatResults, CHAT_SEARCH_MIN, chatNamesOf, useChatSearch } from './ChatSearch'
 import { changes } from './changes'
 import { mintKey } from './compose'
 import { DRAFT_BY } from './convo'
@@ -25,6 +26,8 @@ import { buttonTitle, channelsOf, NEW_MESSAGE, NewInboxMessagePane, START_THREAD
 import {
   CAME_LABEL,
   isTextRow,
+  isConnectedChat,
+  connectedOf,
   cameGlyph,
   type ListView,
   MEET_REQUEST,
@@ -49,7 +52,7 @@ import {
 import { Glyph } from './icons'
 import { type LiveStatus, readsOpen } from './live'
 import { useLive, useLiveStatus } from './liveHub'
-import { MeetViewsSheet, ViewsSheet, announceChange, setPhoneRow } from './nav'
+import { MeetViewsSheet, ViewsSheet, announceChange, setConnectedChats, setPhoneRow } from './nav'
 import { useOnRefresh } from './notify'
 import { PhonePane } from './PhonePane'
 import { useSwitches } from './switches'
@@ -104,6 +107,8 @@ export interface ScreenProps {
   refreshes?: number
   /** New channel and Browse channels (Channels.tsx), above Meet's rows. Absent where the page offers none. */
   channelTools?: ReactNode
+  /** Chat as a source of the search: what meet found for the words (null while they are fewer than three letters), what to call each hit's conversation, and Load more. Absent where the page offers none. */
+  chatSearch?: { state: ChatSearchState | null; names: ReadonlyMap<number, ChatName>; onMore(): void }
 }
 
 // ── The rows ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -167,8 +172,18 @@ function Row({ row, scope, now, zone, on, go }: { row: ListedRow; scope: Scope; 
           <span className="row-badges">
             <span className="kindtag" data-came={isTextRow(row) ? 'sms' : row.came} {...(row.came === 'telegram' && { 'data-testid': 'telegram-pill' })} {...(isTextRow(row) && { 'data-testid': 'texts-pill' })}>
               <Glyph name={cameGlyph(row)} size={11} />
-              {row.type === 'channel' ? 'Channel' : isTextRow(row) ? CAME_LABEL.sms : CAME_LABEL[row.came]}
+              {row.type === 'channel' ? (isConnectedChat(row) ? (row.connected?.roomKind === 'group' ? 'Group chat' : 'Direct message') : 'Channel') : isTextRow(row) ? CAME_LABEL.sms : CAME_LABEL[row.came]}
             </span>
+            {row.type === 'channel' && row.connected && (
+              <span className="kindtag chat-tag" data-testid="chat-tag" title={`This lives in ${row.connected.chat.name}. You read it here.`}>
+                {row.connected.chat.name}
+              </span>
+            )}
+            {row.type === 'channel' && row.connected && row.connected.roomKind === 'channel' && (
+              <span className="kindtag" data-testid="privacy-mark" data-privacy={row.privacy}>
+                {row.privacy === 'private' ? 'Private' : 'Open'}
+              </span>
+            )}
             {row.type === 'person' && row.telegramChat !== null && (
               <span className="kindtag" data-testid="telegram-chat-tag">
                 {row.telegramChat === 'group' ? 'Group' : 'Channel'}
@@ -333,6 +348,7 @@ const MEET_EMPTY = {
   chat: 'No direct messages yet.',
   channels: 'No channels yet.',
   calls: 'No calls yet.',
+  in: 'Nothing from this chat yet.',
 } as const
 
 /** What an empty list says: the who's words when one is chosen, else the view's. */
@@ -384,6 +400,18 @@ function Hit({ hit, now, go }: { hit: ListedHit; now: number; go(path: string): 
         {body}
       </a>
     </li>
+  )
+}
+
+/** The search's groups, one for each source: the inbox's email, and meet's chat where the words are enough for it. */
+function SearchResults({ results, chat, now, go }: { results: ScreenProps['results']; chat: ScreenProps['chatSearch']; now: number; go(path: string): void }) {
+  const mail = results === null ? null : <Results results={results} now={now} go={go} />
+  if (!chat?.state) return mail
+  return (
+    <div data-testid="search-groups">
+      {mail}
+      <ChatResults search={chat.state} names={chat.names} now={now} go={go} onMore={chat.onMore} />
+    </div>
   )
 }
 
@@ -452,7 +480,7 @@ export function ConversationsScreen(p: ScreenProps) {
   const rows = answer ? (mail ? narrow(answer.rows, view, who) : narrowMeet(answer.rows, meetView)) : []
   // Drafts on no conversation are in no row: the Drafts view lists them above the rows (the Team cut is people on the team, whom a first email to a new address is not to).
   const loose = mail && answer && view === 'drafts' && who !== 'team' ? answer.looseDrafts : []
-  const searching = mail && p.results !== null
+  const searching = (mail && p.results !== null) || (p.chatSearch?.state ?? null) !== null
   const liveWord = mail ? undefined : LIVE_WORDS[p.live]
   const name = tabNameOf(scope)
   const pick = pickOf(scope, me.switches)
@@ -480,7 +508,7 @@ export function ConversationsScreen(p: ScreenProps) {
             </span>
           )}
         </header>
-        {mail && (
+        {(mail || p.chatSearch) && (
           <form className="search" role="search" onSubmit={(e) => e.preventDefault()}>
             <Glyph name="search" size={13} />
             <input
@@ -488,8 +516,8 @@ export function ConversationsScreen(p: ScreenProps) {
               name="q"
               value={p.query}
               onChange={(e) => p.onQuery(e.target.value)}
-              placeholder="Search email"
-              aria-label="Search email"
+              placeholder={mail ? (p.chatSearch ? 'Search email and chat' : 'Search email') : 'Search chat'}
+              aria-label={mail ? (p.chatSearch ? 'Search email and chat' : 'Search email') : 'Search chat'}
               autoComplete="off"
               enterKeyHint="search"
               data-testid="search"
@@ -501,8 +529,13 @@ export function ConversationsScreen(p: ScreenProps) {
             )}
           </form>
         )}
+        {!mail && p.chatSearch && p.query.trim() !== '' && p.chatSearch.state === null && (
+          <p className="sub search-note" data-testid="search-note">
+            Type at least {CHAT_SEARCH_MIN} letters to search chat.
+          </p>
+        )}
         {searching ? (
-          <Results results={p.results as NonNullable<ScreenProps['results']>} now={now} go={p.go} />
+          <SearchResults results={p.results} chat={p.chatSearch} now={now} go={p.go} />
         ) : (
           <>
             <div className="views-row">{mail ? <ViewsSheet view={view} go={p.navigate ?? p.go} /> : <MeetViewsSheet view={meetView} go={p.navigate ?? p.go} />}</div>
@@ -533,7 +566,7 @@ export function ConversationsScreen(p: ScreenProps) {
                 )}
                 {answer && rows.length === 0 && loose.length === 0 && answer.parts.every((x) => x.state === 'ok') && (
                   <p className="empty-line sub" data-testid="empty-conversations">
-                    {mail ? emptyWords(view, who) : MEET_EMPTY[meetView]}
+                    {mail ? emptyWords(view, who) : MEET_EMPTY[meetView.startsWith('in:') ? 'in' : (meetView as keyof typeof MEET_EMPTY)]}
                   </p>
                 )}
                 {loose.length > 0 && (
@@ -596,6 +629,19 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   const [now, setNow] = useState(() => Date.now())
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<ScreenProps['results']>(null)
+  // Chat is a source of the search too: meet's own, asked in the same box (ChatSearch.tsx). The Inbox's list holds no chat, so the conversations hits are named from are read from Meet's list when a chat search is first made.
+  // In an outside chat's own list the search is of that chat alone.
+  const chatFound = useChatSearch(query, meetView.startsWith('in:') ? { chatId: meetView.slice(3) } : {})
+  const [chatRows, setChatRows] = useState<ListedRow[] | null>(null)
+  const wantsNames = chatFound.state !== null
+  useEffect(() => {
+    if (!mail || !wantsNames || chatRows !== null) return
+    const ctl = new AbortController()
+    void read<ConversationsAnswer>('/api/conversations?scope=chat', ctl.signal).then((r) => {
+      if (!ctl.signal.aborted && r.ok) setChatRows(r.value.rows)
+    })
+    return () => ctl.abort()
+  }, [mail, wantsNames, chatRows])
   // A person just closed from the conversation open beside this list leaves it at once, in the views that hold open conversations; the inbox's answer, read after the close, is the last word (changes.ts).
   const closing = useSyncExternalStore(changes.subscribe, changes.snapshot, changes.snapshot).rows
   const listed = useMemo(
@@ -660,6 +706,19 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   // Meet's menu has the Phone only for a person whose list has its row.
   useEffect(() => {
     if (!mail && answer) setPhoneRow(answer.rows.some((r) => r.type === 'phone'))
+  }, [answer, mail])
+  // Each outside chat that holds rooms for the person is an item of Meet's menu, with the unread count of its rooms.
+  useEffect(() => {
+    if (mail || !answer) return
+    const byChat = new Map<string, { id: string; name: string; unread: number }>()
+    for (const r of answer.rows) {
+      const c = connectedOf(r)
+      if (c === null) continue
+      const held = byChat.get(c.chat.id) ?? { id: c.chat.id, name: c.chat.name, unread: 0 }
+      held.unread += r.unread
+      byChat.set(c.chat.id, held)
+    }
+    setConnectedChats([...byChat.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)))
   }, [answer, mail])
   // Something was read or sent from here: the list, and the menu's counts beside it, are read again.
   const listAgain = useCallback(() => {
@@ -737,6 +796,10 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
   }, [go, listAgain])
 
   const selected = conversationKey(pathname, scope)
+  const chatNames = useMemo(() => chatNamesOf(mail ? (chatRows ?? []) : (answer?.rows ?? [])), [mail, chatRows, answer])
+  // A search hit in a reply opens its conversation with the thread opened out (`?thread=<its first message>`).
+  const thread = Number(new URLSearchParams(search).get('thread'))
+  const openThread = Number.isSafeInteger(thread) && thread > 0 ? thread : null
   // Moving to another address without leaving this one behind: the page a draft's link opened on is not one to come Back to once the draft is a conversation.
   // The view in the address (`?view=drafts`) goes with it, as it does when a row is opened.
   const replace = useCallback(
@@ -763,7 +826,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
         ? <PhonePane key="phone" refreshes={refreshes} onChanged={listAgain} go={go} />
         : selected.startsWith('call:')
           ? <CallPane key={selected} me={me} name={selected.slice('call:'.length)} refreshes={refreshes} onChanged={listAgain} go={go} />
-          : <ConversationPane key={selected} scope="chat" me={me} convKey={selected} fromClosed={false} refreshes={refreshes} onChanged={listAgain} go={go} />
+          : <ConversationPane key={selected} scope="chat" me={me} convKey={selected} fromClosed={false} openThread={openThread} refreshes={refreshes} onChanged={listAgain} go={go} />
   return (
     <ConversationsScreen
       me={me}
@@ -790,6 +853,7 @@ export function Conversations({ scope, me, pathname, search = '', go: goTo }: { 
       newCallSay={newCallSay}
       refreshes={refreshes}
       {...(!mail && { channelTools: <ChannelTools go={go} onChanged={listAgain} /> })}
+      chatSearch={{ state: chatFound.state, names: chatNames, onMore: chatFound.more }}
     />
   )
 }

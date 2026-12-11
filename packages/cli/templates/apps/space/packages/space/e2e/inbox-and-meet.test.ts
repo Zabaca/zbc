@@ -104,7 +104,8 @@ for (const size of ['1440', '390'] as const) {
       }
       for (const href of await w.page.locator('[data-testid="row"]').evaluateAll((els) => els.map((e) => e.getAttribute('href')))) expect(href?.startsWith('/meet/')).toBe(true)
       expect(await w.page.locator('[data-testid="new-call"]').count()).toBe(1)
-      expect(await w.page.locator('[data-testid="search"]').count()).toBe(0)
+      // Meet has a search box of its own (chat only: the Inbox's box searches both).
+      expect(await w.page.locator('[data-testid="search"]').count()).toBe(1)
       expect(await w.page.locator('[data-testid="inbox-new-message"]').count()).toBe(0)
       expect((await w.railLabels()).filter((r) => r[1]).map((r) => r[0])).toEqual(['Meet'])
       expect(await w.page.title()).toContain('Meet | ')
@@ -120,11 +121,12 @@ for (const size of ['1440', '390'] as const) {
       expect(((await w.keys()) as string[]).every((k) => k.startsWith('chat:channel:'))).toBe(true)
       await w.page.goto(`${space.base}/meet?view=chat`)
       await w.page.waitForSelector('[data-testid="row"]')
-      expect(((await w.keys()) as string[]).some((k) => k.startsWith('chat:channel:'))).toBe(false)
+      // The Chat view holds the direct messages and no channel of the team's; a direct message or group chat of an outside chat is a room (the fixtures' 42 and 44) and is in it too.
+      expect(((await w.keys()) as string[]).filter((k) => k.startsWith('chat:channel:')).every((k) => ['chat:channel:42', 'chat:channel:44'].includes(k))).toBe(true)
       if (size === '1440') {
         const items = await w.page.locator('.rail [data-testid="meet-tree"] [data-testid="tree-item"]').evaluateAll((els) => els.map((e) => [e.getAttribute('data-key'), e.getAttribute('aria-current')]))
         // The fixtures give this person a Phone row, so the Phone is in the menu too.
-        expect(items.map((i) => i[0])).toEqual(['all', 'chat', 'channels', 'calls', 'phone'])
+        expect(items.map((i) => i[0])).toEqual(['all', 'chat', 'channels', 'in:harbor-chat', 'calls', 'phone'])
         expect(items.filter((i) => i[1] === 'page').map((i) => i[0])).toEqual(['chat'])
       } else {
         // On a phone the menu is the button above the list, which says which view is open and opens the sheet.

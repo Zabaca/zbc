@@ -89,6 +89,8 @@ export interface ChatWaiting {
   at: number
   /** How many messages meet counts unread. */
   unread: number
+  /** A direct message or group chat of an outside chat: the chat it comes from, to show its tag. Absent for a teammate's or a guest's direct message. */
+  via?: { id: string; name: string }
 }
 
 /** Voicemails and missed calls waiting in the Phone conversation (meet gives it to the people on the phone list). One row for all of them. */

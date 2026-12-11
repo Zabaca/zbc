@@ -104,8 +104,21 @@ export function workspaceHandlers(deps: (c: Context) => Deps, door: (c: Context)
     const b = await json(c)
     // The core checks the length after cleaning; this only stops a body far past any message from being worked on.
     if (typeof b.text === 'string' && b.text.length > CHAT_MAX * 5) throw new RoomError(400, 'A message is too long.')
-    return c.json(await ws(c).send(door(c).actor, intParam(c.req.param('id')), b.text, now(c)), 201)
+    return c.json(await ws(c).send(door(c).actor, intParam(c.req.param('id')), b.text, now(c), { replyTo: b.replyTo, alsoInRoom: b.alsoInRoom }), 201)
   })
+
+  // A search over the conversations the asker is in (or one of them): `q` the words, `conversation` one conversation, `before` the id of the oldest hit of the page before.
+  shared.get('/search', async (c) => {
+    const conv = c.req.query('conversation')
+    const before = c.req.query('before')
+    const convId = conv === undefined ? null : intParam(conv)
+    const beforeId = before === undefined ? null : intParam(before)
+    if (Number.isNaN(convId) || Number.isNaN(beforeId)) throw new RoomError(400, 'bad request')
+    return c.json(await ws(c).search(door(c).actor, c.req.query('q'), convId, beforeId, now(c)))
+  })
+
+  // One thread: its first message and its replies, for anyone in the conversation (a channel guest too: a reply is never shown without what it answers).
+  shared.get('/conversations/:id/thread/:message', async (c) => c.json(await ws(c).thread(door(c).actor, intParam(c.req.param('id')), intParam(c.req.param('message')), now(c))))
 
   // A huddle: anyone in the conversation starts one, a channel guest too, under the meter (the call is made like any other, calls.ts). The compose key is
   // the page's, once per press; the answer is the call's name and its link on meet's public address.

@@ -11,6 +11,9 @@ export const DAY = 24 * HOUR
 
 /** Messages: the in-call chat's size and rate (model.ts CHAT_MAX, CHAT_RATE), reused by import where they are used. */
 export const HISTORY_PAGE = 50
+
+/** The most messages one thread read answers. */
+export const THREAD_MAX = 500
 export const CHANNEL_NAME_MAX = 40
 export const CHANNELS_MAX = 200
 
@@ -117,9 +120,13 @@ export interface WMessage {
   /** Only in a connected chat: who wrote it at the service when that is not a person of the space (a bot, the service's own post) or is from another organisation, and whether the line is a deleted one (its words removed, the line kept). */
   from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
   deleted?: true
+  /** A message of a connected chat: it is read here and written at its service (no edit, delete or reply from the space in this version). */
+  readOnly?: true
   /** The first message of the thread this one answers (for any conversation), and whether the service also shows it in the room. */
   replyTo?: number
   alsoInRoom?: true
+  /** Only on the first message of a thread, in a page of history or a thread: how many replies it holds (a live reply raises it on the page). */
+  replyCount?: number
 }
 
 /** Whose workspace this is, for the words the page says: the company's name and the install's owner, whom a person is told to ask. Only a signed-in person is told the owner's address. */
@@ -193,6 +200,8 @@ export interface SpaceOverviewRaw {
   me: SpacePerson
   direct: SpaceDirectRaw[]
   channels: SpaceChannelRaw[]
+  /** The connected conversations the person is in (rooms of outside chats, copied into Meet, read only), in the order of their ids. */
+  connected: SpaceConnectedRaw[]
   /** The Phone conversation the person is in, or null before there is one. */
   phone: { conv: number; newest: WMessage | null; unread: number } | null
   /** The newest calls with no conversation the person made (New call). */
@@ -257,7 +266,7 @@ export interface SpaceChannelDetailRaw {
   createdByMe: boolean
   members: SpaceMemberRaw[]
   addable: SpacePerson[]
-  may: { rename: boolean; leave: boolean; archive: boolean; add: boolean; invite: boolean }
+  may: { rename: boolean; leave: boolean; archive: boolean; add: boolean; invite: boolean; privacy: boolean }
 }
 
 /** An open channel the asker has not joined. */
@@ -265,6 +274,48 @@ export interface SpaceBrowsableRaw {
   conv: number
   name: string
   members: number
+  /** A connected chat's channel: the chat it comes from. */
+  chat?: ChatTag
+}
+
+/** Where a connected conversation comes from: the chat's id and its name in the install's declaration. */
+export interface ChatTag {
+  id: string
+  name: string
+}
+
+/** A connected conversation the asker is in: a room of an outside chat, copied into Meet. Its people are the ones on the declaration, so `members` counts the people of the space in it. */
+export interface SpaceConnectedRaw {
+  conv: number
+  chat: ChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  name: string
+  privacy: Privacy
+  members: number
+  createdAt: number
+  /** Where the room lives at its service, to open it there. */
+  link: string | null
+  /** The account this chat listens as has left the room: it is read, and no longer fed. */
+  left: boolean
+  newest: WMessage | null
+  unread: number
+}
+
+/** The details of a connected conversation, as its details panel shows them: who can see it, and whether the asker may switch it. */
+export interface SpaceConnectedDetailRaw {
+  conv: number
+  chat: ChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  name: string
+  privacy: Privacy
+  link: string | null
+  left: boolean
+  /** The people of the space who are in it, by name, the person the chat listens as first. */
+  members: SpacePerson[]
+  /** The person the chat listens as. */
+  listeningAs: SpacePerson
+  /** The listening person alone may switch a channel between Private and Open; a direct message and a group chat are never open. */
+  mayChangePrivacy: boolean
 }
 
 /** A keyed channel made: the channel, and whether the key had made it already. */
@@ -286,12 +337,22 @@ export interface SpaceInvitedRaw {
 export type SpaceChangeRaw =
   | { do: 'join' | 'leave' | 'archive' }
   | { do: 'rename'; name: unknown }
+  | { do: 'privacy'; privacy: unknown }
   | { do: 'add' | 'take-out' | 'remove-guest' | 'delete-person'; personId: unknown }
 
 /** Someone the asker may start a direct message with (or has one with), and whether that direct message has something in it. */
 export interface SpaceReachableRaw {
   person: SpacePerson
   direct: boolean
+}
+
+/** A search for the space: the hits as messages (their conversation is in each), whether there are more, and whether the index is still being filled. */
+export interface SpaceSearchRaw {
+  me: string
+  owner: boolean
+  hits: WMessage[]
+  more: boolean
+  indexing: boolean
 }
 
 /** A message edited for the space: the message as it now stands, and the asker's id and whether they own the workspace, so the caller can say what they may do with it. */

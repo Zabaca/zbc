@@ -55,6 +55,7 @@ function world(named: string[] = [], opts: { sql?: Sql; switchOn?: boolean } = {
   }
   // The declaration is read at every use, as the Workspace object's is: a test changes who a chat names by replacing it.
   Object.defineProperty(w, 'rename', { value: (to: string[]) => (install = installWith(to)) })
+  Object.defineProperty(w, 'switchTo', { value: (on: boolean) => (install = installWith(named, on)) })
   Object.defineProperty(w, 'listenAs', { value: (address: string) => (install = installWith(named, true, address)) })
   return w
 }
@@ -290,22 +291,31 @@ describe('membership follows change', () => {
     expect(members(w, c1)).toHaveLength(3)
   })
 
-  test('a person the listening person added themself stays when the room changes kind', () => {
+  test('a room that becomes a direct message or a group chat has only the person the chat listens as, whoever added the others, and is Private', () => {
     const w = world([ANA, BEN])
     w.call('push', push({ messages: [] }))
     const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    // A person the listening person added themself, and a teammate who joined it when it was Open.
     w.sql.run('UPDATE chat_members SET added_by = ? WHERE conv_id = ? AND person_id = ?', personId(w, OWNER), c1, personId(w, BEN))
-    w.call('push', push({ rooms: [room('C1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
-    expect(members(w, c1)).toEqual([personId(w, BEN), personId(w, OWNER)].sort())
+    w.sql.run(`UPDATE conversations SET privacy = 'open' WHERE id = ?`, c1)
+    w.call('push', push({ rooms: [room('C1', { kind: 'group', name: 'Rosa, Pat' })], messages: [] }))
+    expect(members(w, c1)).toEqual([personId(w, OWNER)])
+    expect(one(w, 'SELECT privacy FROM conversations WHERE id = ?', c1).privacy).toBe('private')
+    expect(rows(w, `SELECT action, detail FROM chat_audit WHERE conv_id = ?`, c1)).toEqual([{ action: 'private', detail: 'became a direct message or a group chat' }])
   })
 
-  test('a change of the person a chat listens as moves every room, direct and group too', () => {
+  test('a change of the person a chat listens as hands nobody the old person’s rooms: they stay as they were, and the door refuses until the chat is started afresh', () => {
     const w = world([])
     w.call('push', push({ rooms: [room('C1'), room('D1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
     const idOf = (r: string) => one(w, `SELECT id FROM conversations WHERE room_id = ?`, r).id
     ;(w as unknown as { listenAs(a: string): void }).listenAs(ANA)
     w.chats.syncPeople(now)
-    for (const r of ['C1', 'D1']) expect(members(w, idOf(r))).toEqual([personId(w, ANA)])
+    for (const r of ['C1', 'D1']) expect(members(w, idOf(r))).toEqual([personId(w, OWNER)])
+    for (const call of ['push', 'events', 'work', 'outcomes']) expect([call, w.call(call, call === 'push' ? push({ messages: [] }) : call === 'events' ? { account: { id: 'A1' }, edits: [], deletions: [] } : call === 'work' ? { account: { id: 'A1' } } : { account: { id: 'A1' }, outcomes: [] }).status]).toEqual([call, 409])
+    // What the new person sees on the chat's card says why.
+    const card = w.chats.cardsFor(ANA, now)[0]
+    expect(card?.state).toBe('signed-out')
+    expect(card?.reason).toContain('not handed over')
   })
 
   test('syncPeople on its own (a start, a sweep) brings the rooms in step, with no call at the door', () => {
@@ -425,19 +435,23 @@ describe('the account, pausing and the heartbeat', () => {
   })
 })
 
-describe('nothing of a connected chat reaches the rest of Meet', () => {
-  test('the person it listens as is shown no conversation, no message and no change of it, and cannot read, post to, join or browse one', () => {
-    const w = world()
+describe('what of a connected chat reaches the rest of Meet', () => {
+  test('the people on it find it in their lists and read it, nobody else does, and none can join a Private one or browse it', () => {
+    const w = world([ANA])
     w.call('push', push())
     const c = one(w, 'SELECT id FROM conversations WHERE source = ?', CHAT).id
-    const actor = { via: 'access', email: OWNER } as const
-    const boot = w.ws.bootstrap(actor, now)
-    expect(boot.conversations.map((x) => x.kind)).not.toContain('connected')
-    expect(boot.conversations.filter((x) => x.id === c)).toHaveLength(0)
-    expect(boot.browse).toEqual([])
-    expect(() => w.ws.history(actor, c, null, now)).toThrow('no such conversation')
-    expect(() => w.ws.joinChannel(actor, c, now)).toThrow()
-    expect(w.ws.catchUp(actor, 0, now)).toMatchObject({ changes: [] })
+    const tessa = { via: 'access', email: OWNER } as const
+    const ana = { via: 'access', email: ANA } as const
+    const ben = { via: 'access', email: BEN } as const
+    expect(w.ws.bootstrap(tessa, now).conversations.filter((x) => x.id === c).map((x) => x.kind)).toEqual(['connected'])
+    expect(w.ws.history(tessa, c, null, now).messages).toHaveLength(1)
+    expect(w.ws.history(ana, c, null, now).messages).toHaveLength(1)
+    // Ben is on neither: a Private room does not exist for him, in his list, his Browse, his reads and his joins.
+    expect(w.ws.bootstrap(ben, now).conversations.filter((x) => x.id === c)).toHaveLength(0)
+    expect(w.ws.bootstrap(ben, now).browse).toEqual([])
+    expect(() => w.ws.history(ben, c, null, now)).toThrow('no such conversation')
+    expect(() => w.ws.joinChannel(ben, c, now)).toThrow()
+    expect(w.ws.catchUp(ben, 0, now)).toMatchObject({ changes: [] })
   })
 })
 
@@ -507,5 +521,76 @@ describe('a store made before this version', () => {
     expect(wasConvs).not.toBe('')
     // Meet still answers as it did (the person's arrival makes the Phone conversation, as it always has).
     expect(ws.bootstrap({ via: 'access', email: OWNER }, T0).conversations.map((c) => c.kind)).toContain('channel')
+  })
+})
+
+describe('what was shared as a channel is not shared on when the room is something else', () => {
+  test('a channel opened to the team and joined, then pushed again as a group chat, is Private, nobody else is in it, and its words are found by nobody else', () => {
+    const w = world([ANA])
+    w.call('push', push({ messages: [msg({ text: 'before' })] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    const tessa = { via: 'access', email: OWNER } as const
+    const ben = { via: 'access', email: BEN } as const
+    w.ws.setPrivacy(tessa, c1, 'open', now)
+    w.ws.joinChannel(ben, c1, now)
+    expect(w.ws.search(ben, 'before', null, null, now).hits).toHaveLength(1)
+    w.call('push', push({ rooms: [room('C1', { kind: 'group', name: 'Rosa, Pat' })], messages: [msg({ id: 'm-secret', text: 'secret group words' })] }))
+    expect(one(w, 'SELECT privacy FROM conversations WHERE id = ?', c1).privacy).toBe('private')
+    expect(members(w, c1)).toEqual([personId(w, OWNER)])
+    expect(w.ws.bootstrap(ben, now).conversations.filter((x) => x.id === c1)).toHaveLength(0)
+    expect(w.ws.bootstrap(ben, now).browse).toEqual([])
+    expect(w.ws.search(ben, 'secret', null, null, now).hits).toEqual([])
+    expect(w.ws.search(ben, 'before', null, null, now).hits).toEqual([])
+    expect(() => w.ws.history(ben, c1, null, now)).toThrow('no such conversation')
+    expect(w.ws.search(tessa, 'secret', null, null, now).hits).toHaveLength(1)
+    // The teammates' pages are told it is no longer open and that they are out of it.
+    expect(rows(w, `SELECT data FROM changes WHERE kind = 'structure' AND data LIKE '%privacy%'`).length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('a chat that is taken out of the declaration, or switched off', () => {
+  test('keeps no room listed, in Browse, joinable or searchable, and has them back when it is declared again', () => {
+    const w = world([ANA])
+    w.call('push', push({ messages: [msg({ text: 'harbour lights' })] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    const tessa = { via: 'access', email: OWNER } as const
+    const ben = { via: 'access', email: BEN } as const
+    w.ws.setPrivacy(tessa, c1, 'open', now)
+    const switchTo = (on: boolean) => (w as unknown as { switchTo(on: boolean): void }).switchTo(on)
+    expect(w.ws.bootstrap(ben, now).browse.map((b) => b.id)).toEqual([c1])
+    switchTo(false)
+    w.chats.syncPeople(now)
+    for (const who of [tessa, ben]) {
+      expect(w.ws.bootstrap(who, now).conversations.filter((x) => x.id === c1)).toHaveLength(0)
+      expect(w.ws.search(who, 'harbour', null, null, now).hits).toEqual([])
+    }
+    expect(w.ws.bootstrap(ben, now).browse).toEqual([])
+    expect(() => w.ws.joinChannel(ben, c1, now)).toThrow()
+    switchTo(true)
+    w.chats.syncPeople(now)
+    expect(w.ws.bootstrap(tessa, now).conversations.filter((x) => x.id === c1)).toHaveLength(1)
+    expect(w.ws.search(tessa, 'harbour', null, null, now).hits).toHaveLength(1)
+  })
+})
+
+describe('leaving an Open channel of a chat', () => {
+  test('a teammate who joined leaves it; a person the company list puts on it, and a direct message, cannot be left', () => {
+    const w = world([ANA])
+    w.call('push', push({ rooms: [room('C1'), room('D1', { kind: 'direct', name: 'Rosa' })], messages: [] }))
+    const c1 = one(w, `SELECT id FROM conversations WHERE room_id = 'C1'`).id
+    const d1 = one(w, `SELECT id FROM conversations WHERE room_id = 'D1'`).id
+    const tessa = { via: 'access', email: OWNER } as const
+    const ana = { via: 'access', email: ANA } as const
+    const ben = { via: 'access', email: BEN } as const
+    w.ws.setPrivacy(tessa, c1, 'open', now)
+    w.ws.joinChannel(ben, c1, now)
+    expect(members(w, c1)).toHaveLength(3)
+    w.ws.leaveChannel(ben, c1, now)
+    expect(members(w, c1)).toHaveLength(2)
+    // He may come back, being Open.
+    w.ws.joinChannel(ben, c1, now)
+    expect(members(w, c1)).toHaveLength(3)
+    expect(() => w.ws.leaveChannel(ana, c1, now)).toThrow('stay on it')
+    expect(() => w.ws.leaveChannel(tessa, d1, now)).toThrow('cannot be left')
   })
 })

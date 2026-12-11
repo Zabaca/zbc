@@ -118,7 +118,9 @@ describe('the open conversation and the list', () => {
     expect(asked).toContain('/api/conversations?scope=chat')
     expect(asked.some((a) => a.startsWith('/api/live'))).toBe(false)
     expect(host.querySelector('h1')?.textContent).toBe('Meet')
-    expect(host.querySelector('[data-testid="search"]')).toBeNull()
+    // Its search box is for chat alone: it names chat, and nothing is asked until words are typed.
+    expect(host.querySelector('[data-testid="search"]')?.getAttribute('aria-label')).toBe('Search chat')
+    expect(asked.some((a) => a.startsWith('/api/search') || a.startsWith('/api/meet/search'))).toBe(false)
     await act(async () => root.unmount())
   })
 })

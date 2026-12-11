@@ -15,7 +15,7 @@
 // opens exactly the conversation the list would (conversations.ts).
 
 import { ANSWER_WITHIN_MS, type CalendarEvent, type ConversationRef, type DocumentSummary, type InboxPeople } from '@space/workspace'
-import { MAIN, type ListedConversation, type ListedPerson, isConversationRow, mergeConversations } from './conversations'
+import { MAIN, type ListedChannel, type ListedConversation, type ListedPerson, isConversationRow, mergeConversations } from './conversations'
 import { type Asking, outcomeOf } from './list'
 import { isCalendarAgenda } from './calendar'
 import { isDocuments, isInboxDrafts, isInboxPeople, isMeetCalls, isMeetLiveCalls, isMeetOverview, notConnected, reach } from './reach'
@@ -133,8 +133,14 @@ function mailWaiting(inbox: InboxPeople, by: Map<string, ListedPerson>): MailWai
   return [...found.values()]
 }
 
-function chatWaiting(rows: readonly ListedPerson[]): ChatWaiting[] {
-  return rows.flatMap((row) => (row.chat && row.chat.unread > 0 ? [{ kind: 'chat' as const, key: row.key, person: row.name, snippet: row.chat.newest.text, at: row.chat.newest.at, unread: row.chat.unread }] : []))
+function chatWaiting(rows: readonly ListedPerson[], connected: readonly ListedChannel[]): ChatWaiting[] {
+  return [
+    ...rows.flatMap((row) => (row.chat && row.chat.unread > 0 ? [{ kind: 'chat' as const, key: row.key, person: row.name, snippet: row.chat.newest.text, at: row.chat.newest.at, unread: row.chat.unread }] : [])),
+    // An unread direct message or group chat of an outside chat is waiting on the person too, with the chat's tag; its channels are not, as the team's are not.
+    ...connected.flatMap((row) =>
+      row.connected && row.connected.roomKind !== 'channel' && row.unread > 0 ? [{ kind: 'chat' as const, key: row.key, person: row.name, snippet: row.text, at: row.at, unread: row.unread, via: row.connected.chat }] : [],
+    ),
+  ]
 }
 
 const documentRow = (d: DocumentSummary, at: number): DocumentRow => ({ id: d.id, title: d.title, state: d.state, at, signers: d.signers, signed: d.signed, notSigned: d.notSigned })
@@ -225,7 +231,7 @@ export async function today(ask: Asking): Promise<TodayAnswer> {
   // Voicemails and missed calls: the Phone conversation's unread, from the overview meet already answered (it has one only for a person on the phone list).
   const phone = chat.ok ? chat.value.phone : null
   const phoneWaiting: Waiting[] = phone && phone.unread > 0 && phone.newest ? [{ kind: 'phone', key: 'phone', snippet: phone.newest.text, at: phone.newest.at, unread: phone.unread }] : []
-  const waiting: Waiting[] = [...(people.ok ? mailWaiting(people.value, by) : []), ...(chat.ok ? chatWaiting(personRows) : []), ...phoneWaiting].sort((a, b) => b.at - a.at)
+  const waiting: Waiting[] = [...(people.ok ? mailWaiting(people.value, by) : []), ...(chat.ok ? chatWaiting(personRows, merged.rows.filter((r): r is ListedChannel => r.type === 'channel')) : []), ...phoneWaiting].sort((a, b) => b.at - a.at)
   const emailDrafts: Draft[] = drafts.ok
     ? drafts.value.map((d): Draft => ({ kind: 'email', id: d.id, key: keyFor(by, d.contactId), to: d.toName, subject: d.subject, reply: d.conversationId !== null, author: d.author, stuck: d.stuck, at: d.at }))
     : []

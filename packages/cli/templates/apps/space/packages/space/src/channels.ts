@@ -23,6 +23,7 @@ import {
   type MeetChannelChange,
   type MeetChannelDetail,
   type MeetChannelMake,
+  type MeetConnectedDetail,
   type MeetGuestInvite,
   type MeetInvited,
   type MeetMember,
@@ -57,14 +58,32 @@ export function isMeetChannelDetail(v: unknown): v is MeetChannelDetail {
     v.members.every(isMember) &&
     isList(v.addable) &&
     v.addable.every(isMeetPerson) &&
-    isMay(v.may, ['rename', 'leave', 'archive', 'add', 'invite'])
+    isMay(v.may, ['rename', 'leave', 'archive', 'add', 'invite', 'privacy'])
   )
 }
 
-const isBrowsable = (v: unknown): v is MeetBrowsable => isRecord(v) && isCount(v.conversationId) && isText(v.name) && isCount(v.memberCount)
+const isChatTag = (v: unknown): boolean => isRecord(v) && isText(v.id) && isText(v.name)
+const isBrowsable = (v: unknown): v is MeetBrowsable => isRecord(v) && isCount(v.conversationId) && isText(v.name) && isCount(v.memberCount) && (v.chat === undefined || isChatTag(v.chat))
 export const isMeetBrowsables = (v: unknown): v is MeetBrowsable[] => isList(v) && v.every(isBrowsable)
 export const isMeetInvited = (v: unknown): v is MeetInvited => isRecord(v) && isCount(v.conversationId) && isMeetPerson(v.person) && isBool(v.mailed)
-export const isMeetChanged = (v: unknown): v is MeetChanged => isRecord(v) && isCount(v.conversationId) && (v.channel === null || isMeetChannelDetail(v.channel))
+export function isMeetConnectedDetail(v: unknown): v is MeetConnectedDetail {
+  return (
+    isRecord(v) &&
+    isCount(v.conversationId) &&
+    isChatTag(v.chat) &&
+    (v.roomKind === 'channel' || v.roomKind === 'direct' || v.roomKind === 'group') &&
+    isText(v.name) &&
+    (v.privacy === 'open' || v.privacy === 'private') &&
+    (v.link === null || isText(v.link)) &&
+    isBool(v.left) &&
+    isList(v.members) &&
+    v.members.every(isMeetPerson) &&
+    isMeetPerson(v.listeningAs) &&
+    isBool(v.mayChangePrivacy)
+  )
+}
+export const isMeetChanged = (v: unknown): v is MeetChanged =>
+  isRecord(v) && isCount(v.conversationId) && (v.channel === null || isMeetChannelDetail(v.channel)) && (v.connected === undefined || isMeetConnectedDetail(v.connected))
 
 // ── Reads ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -72,6 +91,12 @@ export const isMeetChanged = (v: unknown): v is MeetChanged => isRecord(v) && is
 export function parseChannelQuery(params: URLSearchParams): Parsed<number> {
   const id = params.get('conversation')
   return id !== null && /^\d{1,15}$/.test(id) ? { ok: true, value: Number(id) } : { ok: false, message: 'Ask for one channel by its number.' }
+}
+
+/** A connected conversation's details: who in the space can see it, where it comes from, and whether the person may switch it. */
+export async function connectedOf(ask: Asking, conversationId: number): Promise<ViewAnswer<MeetConnectedDetail>> {
+  const { meet } = ask.apps
+  return answerOf(await (meet ? reach(MEET, () => meet.connectedConversation(ask.signedIn, conversationId), isMeetConnectedDetail, ms(ask)) : notConnected(MEET)))
 }
 
 export async function channelOf(ask: Asking, conversationId: number): Promise<ViewAnswer<MeetChannelDetail>> {
@@ -117,6 +142,8 @@ export function parseChange(body: unknown): Parsed<MeetChannelChange> {
       return { ok: true, value: { do: body.do, conversationId } }
     case 'rename':
       return isText(body.name) && body.name.length <= NAME_MAX ? { ok: true, value: { do: 'rename', conversationId, name: body.name } } : { ok: false, message: 'Give the channel a name.' }
+    case 'privacy':
+      return body.privacy === 'open' || body.privacy === 'private' ? { ok: true, value: { do: 'privacy', conversationId, privacy: body.privacy } } : { ok: false, message: 'A channel is open or private.' }
     default:
       return isText(body.personId) && /^[A-Za-z0-9_-]{1,64}$/.test(body.personId)
         ? { ok: true, value: { do: body.do as 'add' | 'take-out' | 'remove-guest' | 'delete-person', conversationId, personId: body.personId } }

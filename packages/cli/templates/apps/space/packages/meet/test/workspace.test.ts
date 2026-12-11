@@ -39,6 +39,8 @@ describe('the guests’ door: /w/api', () => {
     ['POST', '/dms', { person: 'p' }],
     ['GET', '/conversations/1/messages'],
     ['POST', '/conversations/1/messages', { text: 'hi' }],
+    ['GET', '/conversations/1/thread/1'],
+    ['GET', '/search?q=harbour'],
     ['POST', '/conversations/1/read', { upTo: 1 }],
     ['PATCH', '/messages/1', { text: 'x' }],
     ['DELETE', '/messages/1'],

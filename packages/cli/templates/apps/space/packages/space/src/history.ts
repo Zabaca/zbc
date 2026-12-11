@@ -57,6 +57,14 @@ export interface ChatMessage {
   may?: { edit: boolean; delete: boolean }
   /** The call this message announces, when it is a huddle started here: the page draws its card in place of the words. */
   huddle?: string
+  /** Threads: the first message of the thread this one answers, whether it is also shown in the conversation, how many replies a first message holds, and a first message deleted while it held replies (its words are gone, the line is kept). */
+  replyTo?: number
+  alsoInChannel?: true
+  replyCount?: number
+  deleted?: true
+  /** A connected chat's message: who wrote it at the service when not a person of the space, and that it is read here and written there. */
+  from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
+  readOnly?: true
 }
 
 /**

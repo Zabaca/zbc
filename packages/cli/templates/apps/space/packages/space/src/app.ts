@@ -25,9 +25,9 @@ import { BUILD_HEADER, buildId } from './build-id'
 import { type Context, Hono } from 'hono'
 import { GMAIL_RETURN_PATH, GMAIL_START_PATH, guestPrefixOf, HOME_TAB, type Http, identify, type InboxFile, type Install, LIVE_NAME, LIVE_SOCKET_PATH, parseByteRange, refusalStatus, type SignedIn, signedIn, type WaitUntil } from '@space/workspace'
 import { MEET_READS, bookMeeting, callChat, cards, deleteChat, isMeetWrite, meetName, parseAfter, parseCall, parseCards, parseHuddle, parseMeeting, parseName, pastCalls, phone, phoneRead, startCall, startHuddle, usage } from './calls'
-import { acknowledgePrivacy, deleteMessage, editMessage, isChatWrite, me as chatMe, parseDelete, parseEdit, parseMeUpdate, people as chatPeople, unread as chatUnread, updateMe } from './chat'
+import { acknowledgePrivacy, deleteMessage, editMessage, isChatWrite, me as chatMe, parseDelete, parseEdit, parseMeUpdate, parseSearchQuery, parseThreadQuery, people as chatPeople, searchOf, threadOf, unread as chatUnread, updateMe } from './chat'
 import { chats as connectedChats, isChatPauseWrite, parseChatPause, pauseChat } from './connected-chats'
-import { browse as browseChannels, changeChannel, channelOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
+import { browse as browseChannels, changeChannel, channelOf, connectedOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
 import { isPhonePath, phoneAnswer, phoneRequest } from './phone'
 import { closeConversations, earlier, markRead, openConversation, parseChat, parseClose, parseEarlier, parseEmail, parseRead, parseReopen, postChat, reopenConversations, sendEmail, signingFrom } from './conversation'
 import { openDraft } from './drafts'
@@ -585,7 +585,20 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
     const q = parseChannelQuery(new URL(c.req.url).searchParams)
     return q.ok ? c.json(await channelOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
   })
+  app.get('/api/meet/connected', async (c) => {
+    const q = parseChannelQuery(new URL(c.req.url).searchParams)
+    return q.ok ? c.json(await connectedOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
+  })
   app.get('/api/meet/browse', async (c) => c.json(await browseChannels(await asking(c)), 200, NO_STORE))
+  // Threads and search (chat.ts): one thread's messages, and a search of the conversations the person is in. Reads; meet says whether the words are enough.
+  app.get('/api/meet/thread', async (c) => {
+    const q = parseThreadQuery(new URL(c.req.url).searchParams)
+    return q.ok ? c.json(await threadOf(await asking(c), q.value.conversationId, q.value.messageId), 200, NO_STORE) : c.json({ error: q.message }, 400)
+  })
+  app.get('/api/meet/search', async (c) => {
+    const q = parseSearchQuery(new URL(c.req.url).searchParams)
+    return q.ok ? c.json(await searchOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
+  })
   app.post('/api/meet/:name{channel-.+}', async (c) => {
     const name = meetName(new URL(c.req.url).pathname)
     if (!isChannelWrite(new URL(c.req.url).pathname)) return c.json({ error: 'Not found' }, 404)

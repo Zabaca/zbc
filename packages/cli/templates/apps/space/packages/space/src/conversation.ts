@@ -14,6 +14,7 @@ import {
   INBOX_MOST_MARKS,
   type InboxAddress,
   type InboxCloseMark,
+  type ConnectedSide,
   type InboxDraft,
   type InboxMessage,
   type InboxParty,
@@ -147,7 +148,7 @@ export interface DraftView {
 export type Profile =
   | { kind: 'outside'; name: string; client: { id: number; name: string; listed: boolean } | null; addresses: string[]; chat: boolean; telegramChat?: 'group' | 'channel'; textChat?: true }
   | { kind: 'team'; name: string; address: string | null; signIn: string | null; role: 'owner' | 'member' | null; chat: boolean }
-  | { kind: 'channel'; name: string; privacy: 'open' | 'private'; memberCount: number }
+  | { kind: 'channel'; name: string; privacy: 'open' | 'private'; memberCount: number; connected?: ConnectedSide }
 
 /** What marking this conversation read in both apps names: each unread email thread at the position read to, and the chat up to its newest message. */
 export interface ReadMarks {
@@ -277,6 +278,12 @@ const chatMessage = (m: MeetMessage): ChatMessage => ({
   edited: m.editedAt !== null,
   ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
   ...(m.may === undefined ? {} : { may: m.may }),
+  ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }),
+  ...(m.replyCount === undefined ? {} : { replyCount: m.replyCount }),
+  ...(m.alsoInChannel === true ? { alsoInChannel: true as const } : {}),
+  ...(m.deleted === true ? { deleted: true as const } : {}),
+  ...(m.from === undefined ? {} : { from: m.from }),
+  ...(m.readOnly === true ? { readOnly: true as const } : {}),
 })
 
 /**
@@ -529,7 +536,7 @@ function teamAddresses(ask: Asking, address: string): string[] {
 }
 
 function profileOf(ask: Asking, row: ListedConversation): Profile {
-  if (row.type === 'channel') return { kind: 'channel', name: row.name, privacy: row.privacy, memberCount: row.memberCount }
+  if (row.type === 'channel') return { kind: 'channel', name: row.name, privacy: row.privacy, memberCount: row.memberCount, ...(row.connected === undefined ? {} : { connected: row.connected }) }
   if (row.side === 'team') {
     const person = row.addresses.map((a) => teamPersonFor(ask.install, a)).find((p) => p !== null) ?? null
     return { kind: 'team', name: row.name, address: person?.address ?? row.addresses[0] ?? null, signIn: person?.signIn ?? null, role: person?.role ?? null, chat: row.chat !== null }
@@ -665,13 +672,21 @@ export async function sendEmail(ask: Asking, send: InboxSend): Promise<WriteOutc
   return writeOutcome(answer, (sent) => sent.status, 'Email')
 }
 
-export type ChatBody = { key: string; text: string; conversationId: number } | { key: string; text: string; personId: string }
+export type ChatBody = { key: string; text: string; conversationId: number; replyTo?: number; alsoInChannel?: boolean } | { key: string; text: string; personId: string }
 
 /** The body of a direct message or channel post. */
 export function parseChat(body: unknown): Parsed<ChatBody> {
   if (!isRecord(body) || !isKey(body.key)) return { ok: false, message: 'A post names a compose key of 16 to 128 letters, digits, "_" and "-".' }
   if (!isWords(body.text)) return { ok: false, message: 'A message needs something to say.' }
-  if (isCount(body.conversationId) && body.personId === undefined) return { ok: true, value: { key: body.key, text: body.text, conversationId: body.conversationId } }
+  if (isCount(body.conversationId) && body.personId === undefined) {
+    // A reply names the message it answers; a first message to a person answers nothing.
+    if (body.replyTo !== undefined && !isCount(body.replyTo)) return { ok: false, message: 'A reply names the message it answers.' }
+    if (body.alsoInChannel !== undefined && typeof body.alsoInChannel !== 'boolean') return { ok: false, message: 'Also in the channel is yes or no.' }
+    return {
+      ok: true,
+      value: { key: body.key, text: body.text, conversationId: body.conversationId, ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }), ...(body.alsoInChannel === true ? { alsoInChannel: true } : {}) },
+    }
+  }
   if (isId(body.personId) && body.conversationId === undefined) return { ok: true, value: { key: body.key, text: body.text, personId: body.personId } }
   return { ok: false, message: 'A post names a conversation, or a person.' }
 }
@@ -680,7 +695,7 @@ export async function postChat(ask: Asking, post: ChatBody): Promise<WriteOutcom
   const { meet } = ask.apps
   if (!meet) return { result: 'failed', message: 'Chat is not connected to the space. Nothing was sent.' }
   const target = 'conversationId' in post ? { conversationId: post.conversationId } : { personId: post.personId }
-  const answer = await reachWrite('Chat', () => meet.post(ask.signedIn, { key: post.key, target, text: post.text }), isMeetPosted, ask.writeWithinMs ?? WRITE_WITHIN_MS)
+  const answer = await reachWrite('Chat', () => meet.post(ask.signedIn, { key: post.key, target, text: post.text, ...('replyTo' in post && post.replyTo !== undefined ? { replyTo: post.replyTo } : {}), ...('alsoInChannel' in post && post.alsoInChannel === true ? { alsoInChannel: true } : {}) }), isMeetPosted, ask.writeWithinMs ?? WRITE_WITHIN_MS)
   return writeOutcome(answer, () => 'sent', 'Chat')
 }
 

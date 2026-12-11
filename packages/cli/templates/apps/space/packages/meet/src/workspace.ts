@@ -23,6 +23,7 @@ import { CHAT_MAX, CHAT_RATE, normalizeRoomName } from './model'
 import type { ChatsDesk } from './chats'
 import type { PhoneDesk } from './phone'
 import type { PhoneMessage } from './phone-model'
+import { SEARCH_PAGE, SEARCH_TABLES, fillIndex, indexing, searchWords, startIndex } from './search'
 import { RoomError, type Sql, cleanMessage, cleanName } from './room'
 import { CALL_KINDS, COMPOSE_KEY, COMPOSE_KEY_KEPT_MS, type Install } from '@space/workspace'
 import {
@@ -43,6 +44,7 @@ import {
   type ConversationView,
   GUEST_SESSION_MS,
   HISTORY_PAGE,
+  THREAD_MAX,
   HOUR,
   type MeView,
   NUDGE_AFTER_MS,
@@ -59,9 +61,12 @@ import {
   type SpaceBrowsableRaw,
   type SpaceChangeRaw,
   type SpaceChannelDetailRaw,
+  type SpaceConnectedDetailRaw,
+  type SpaceConnectedRaw,
   type SpaceChannelRaw,
   type SpaceDirectRaw,
   type SpaceHistoryRaw,
+  type SpaceSearchRaw,
   type SpaceInvitedRaw,
   type SpaceEditedRaw,
   type SpaceMadeRaw,
@@ -195,7 +200,7 @@ export const WS_SCHEMA = [
 ]
 
 /**
- * Whole tables added after WS_SCHEMA. Append only; every one is `CREATE TABLE IF NOT EXISTS`, run on every boot. The phone's
+ * Whole tables added after WS_SCHEMA. EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only; every one is `CREATE TABLE IF NOT EXISTS`, run on every boot. The phone's
  * tables live in this object's storage too but are PhoneCore's (phone.ts, docs/adr/0004): it makes them, not this list.
  */
 export const WS_ADDED_TABLES: string[] = [
@@ -280,18 +285,25 @@ export const WS_ADDED_TABLES: string[] = [
     outcome TEXT,
     reason TEXT
   )`,
-  // What was done to a chat by a person: pausing it, resuming it. Never a message's words.
+  // What was done to a chat or a channel by a person: pausing a chat, resuming it, opening a channel, making it private. Never a message's words. `chat_id` is the connected chat's, `conv_id` the conversation's.
   `CREATE TABLE IF NOT EXISTS chat_audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL,
-    chat_id TEXT NOT NULL,
+    chat_id TEXT,
+    conv_id INTEGER,
     actor TEXT NOT NULL,
     action TEXT NOT NULL,
     detail TEXT
   )`,
 ]
 
-/** Columns added to WS_SCHEMA's tables. Append only; a column is added on the next boot of an instance that lacks it. */
+/** Who is in every conversation, whichever table holds them: the team's in `conv_members`, a connected chat's in `chat_members`. Used where a read of people or read marks is of conversations of any kind. */
+const ALL_MEMBERS = `(SELECT conv_id, person_id, added_by, added_at, last_read FROM conv_members UNION ALL SELECT conv_id, person_id, added_by, added_at, last_read FROM chat_members)`
+
+/** A conversation the people of the install can find in Browse and join: a channel that is Open, the team's or a connected chat's (a direct message or a group chat is never Open). */
+const OPEN_CHANNEL = `((c.kind = 'channel' OR (c.kind = 'connected' AND c.room_kind = 'channel')) AND c.privacy = 'open')`
+
+/** Columns added to WS_SCHEMA's tables. EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only; a column is added on the next boot of an instance that lacks it. */
 export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
   // What a message from the phone carries beside its text, as JSON (a voicemail's id and length, a missed call's number). Null for every message a person wrote.
   { table: 'messages', column: 'extra', definition: 'TEXT' },
@@ -323,7 +335,7 @@ export const WS_ADDITIONS: ReadonlyArray<{ table: string; column: string; defini
   { table: 'messages', column: 'pressed_by', definition: 'TEXT' },
 ]
 
-/** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). Append only. */
+/** Indexes on the columns WS_ADDITIONS adds, made after them on every boot (an index cannot be made on a column that is not there yet). EXCEPTION, RECORDED: while connected chats were unreleased (0.4.24 was never applied anywhere), the statements of the chat tables and their columns and indexes were edited in place. From the next release on this list is append only for real: a change is a new statement, never an edit. Append only. */
 export const WS_ADDED_INDEXES: string[] = [
   // A message of a connected chat is found by the service's id for it, and a room by its chat and the bridge's id for it. Unique, so a push repeated after a timeout can never store a message twice.
   `CREATE UNIQUE INDEX IF NOT EXISTS messages_ext ON messages (conv_id, ext_id) WHERE ext_id IS NOT NULL`,
@@ -384,6 +396,12 @@ interface ConvRow {
   archived_at: number | null
   dm_a: string | null
   dm_b: string | null
+  /** A connected conversation's only (null for every other): its chat, the room at the service, its kind, its link there, when the account left it, and whether the room is private at the service. */
+  source?: string | null
+  room_id?: string | null
+  room_kind?: 'channel' | 'group' | 'direct' | null
+  link?: string | null
+  left_at?: number | null
 }
 
 interface MessageRow {
@@ -465,6 +483,8 @@ export class WorkspaceCore {
       if (!have.get(table)?.has(column)) this.sql.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
     }
     for (const stmt of WS_ADDED_INDEXES) this.sql.run(stmt)
+    for (const stmt of SEARCH_TABLES) this.sql.run(stmt)
+    startIndex(this.sql)
   }
 
   takeOutbox(): Effect[] {
@@ -687,12 +707,24 @@ export class WorkspaceCore {
     return Number.isInteger(id) ? (this.sql.all<ConvRow>('SELECT * FROM conversations WHERE id = ?', id)[0] ?? null) : null
   }
 
+  // A conversation's people are in `conv_members`, and a connected chat's in `chat_members` (so a version that does not know the kind finds no member in it, chats.ts): every read of who is in a conversation, and of how
+  // far each has read, asks both, and a conversation is in one only.
   private isMember(convId: number, personId: string): boolean {
-    return this.sql.all('SELECT 1 FROM conv_members WHERE conv_id = ? AND person_id = ?', convId, personId).length > 0
+    return this.sql.all(`SELECT 1 FROM ${ALL_MEMBERS} WHERE conv_id = ? AND person_id = ? LIMIT 1`, convId, personId).length > 0
   }
 
   private memberIds(convId: number): string[] {
-    return this.sql.all<{ person_id: string }>('SELECT person_id FROM conv_members WHERE conv_id = ? ORDER BY added_at, person_id', convId).map((r) => r.person_id)
+    return this.sql.all<{ person_id: string }>(`SELECT person_id FROM ${ALL_MEMBERS} WHERE conv_id = ? ORDER BY added_at, person_id`, convId).map((r) => r.person_id)
+  }
+
+  /** How far this person has read a conversation they are in: the id of the last message read, or null where they are not in it. */
+  private readMark(convId: number, personId: string): number | null {
+    return this.sql.all<{ last_read: number }>(`SELECT last_read FROM ${ALL_MEMBERS} WHERE conv_id = ? AND person_id = ? LIMIT 1`, convId, personId)[0]?.last_read ?? null
+  }
+
+  private moveReadMark(convId: number, personId: string, to: number): void {
+    this.sql.run('UPDATE conv_members SET last_read = ? WHERE conv_id = ? AND person_id = ?', to, convId, personId)
+    this.sql.run('UPDATE chat_members SET last_read = ? WHERE conv_id = ? AND person_id = ?', to, convId, personId)
   }
 
   /** A conversation this person is in and that is not archived, or a refusal that says nothing about one they may not see. */
@@ -741,8 +773,7 @@ export class WorkspaceCore {
   }
 
   private view(c: ConvRow, personId: string): ConversationView {
-    const mem = this.sql.all<{ last_read: number }>('SELECT last_read FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, personId)[0]
-    const lastRead = mem?.last_read ?? 0
+    const lastRead = this.readMark(c.id, personId) ?? 0
     const last = this.sql.all<{ id: number; at: number }>('SELECT id, at FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT 1', c.id)[0] ?? null
     return {
       id: c.id,
@@ -776,7 +807,7 @@ export class WorkspaceCore {
   bootstrap(actor: Actor, now: number): Bootstrap {
     const p = this.resolve(actor, now)
     const convs = this.sql.all<ConvRow>(
-      `SELECT c.* FROM conversations c JOIN conv_members m ON m.conv_id = c.id
+      `SELECT c.* FROM conversations c JOIN ${ALL_MEMBERS} m ON m.conv_id = c.id
        WHERE m.person_id = ? AND c.archived_at IS NULL ORDER BY c.id`,
       p.id,
     )
@@ -799,9 +830,9 @@ export class WorkspaceCore {
       p.kind === 'teammate'
         ? this.sql
             .all<{ id: number; name: string; n: number }>(
-              `SELECT c.id, c.name, (SELECT COUNT(*) FROM conv_members WHERE conv_id = c.id) AS n FROM conversations c
-               WHERE c.kind = 'channel' AND c.privacy = 'open' AND c.archived_at IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM conv_members m WHERE m.conv_id = c.id AND m.person_id = ?)
+              `SELECT c.id, c.name, (SELECT COUNT(*) FROM ${ALL_MEMBERS} WHERE conv_id = c.id) AS n FROM conversations c
+               WHERE ${OPEN_CHANNEL} AND c.archived_at IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM ${ALL_MEMBERS} m WHERE m.conv_id = c.id AND m.person_id = ?)
                ORDER BY c.name COLLATE NOCASE`,
               p.id,
             )
@@ -830,9 +861,23 @@ export class WorkspaceCore {
       ...(typeof huddle === 'string' ? { huddle } : {}),
       ...(outside && row.author_kind ? { from: { kind: row.author_kind, external: row.author_external === 1 } } : {}),
       ...(row.deleted_at ? { deleted: true as const } : {}),
+      ...(row.ext_id ? { readOnly: true as const } : {}),
       ...(row.reply_to ? { replyTo: row.reply_to } : {}),
       ...(row.also_in_room === 1 ? { alsoInRoom: true as const } : {}),
     }
+  }
+
+  /** The replies each of these messages holds, as a count on the message that holds them. */
+  private withReplyCounts(msgs: WMessage[]): WMessage[] {
+    const roots = msgs.filter((m) => m.replyTo === undefined).map((m) => m.id)
+    if (roots.length === 0) return msgs
+    const counts = new Map<number, number>()
+    // Cloudflare's SQLite takes at most 100 bound parameters in one statement.
+    for (let i = 0; i < roots.length; i += 50) {
+      const part = roots.slice(i, i + 50)
+      for (const r of this.sql.all<{ reply_to: number; n: number }>(`SELECT reply_to, COUNT(*) AS n FROM messages WHERE reply_to IN (${part.map(() => '?').join(',')}) GROUP BY reply_to`, ...part)) counts.set(r.reply_to, r.n)
+    }
+    return msgs.map((m) => (counts.has(m.id) ? { ...m, replyCount: counts.get(m.id) as number } : m))
   }
 
   /** A page of a conversation's history, oldest first: the newest HISTORY_PAGE, or the page before `before`. */
@@ -847,7 +892,50 @@ export class WorkspaceCore {
       HISTORY_PAGE + 1,
     )
     const more = rows.length > HISTORY_PAGE
-    return { messages: rows.slice(0, HISTORY_PAGE).reverse().map((r) => this.message(r)), more }
+    return { messages: this.withReplyCounts(rows.slice(0, HISTORY_PAGE).reverse().map((r) => this.message(r))), more }
+  }
+
+  /**
+   * The messages whose words hold every word asked, newest first, among the conversations this person is in (an open channel they have not joined is not theirs to read, nor is the Phone conversation), a page at a time
+   * (`before` is the id of the oldest hit of the page before). The index names candidates and the same `LIKE` decides. `indexing` is true while messages from before the index was made are still being put in it.
+   */
+  search(actor: Actor, words: unknown, convId: number | null, before: number | null, now: number, chatId: string | null = null): { hits: WMessage[]; more: boolean; indexing: boolean } {
+    const p = this.resolve(actor, now)
+    const asked = searchWords(words)
+    if (!asked.ok) throw new RoomError(400, asked.error)
+    if (convId !== null) this.mine(p, convId)
+    const rows = this.sql.all<MessageRow>(
+      `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv_id
+       WHERE m.id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?)
+         AND c.archived_at IS NULL AND c.kind != 'phone'
+         AND m.conv_id IN (SELECT conv_id FROM ${ALL_MEMBERS} WHERE person_id = ?)
+         AND (? IS NULL OR m.conv_id = ?) AND (? IS NULL OR c.source = ?) AND (? IS NULL OR m.id < ?)
+         AND m.deleted_at IS NULL ${asked.value.likes.map(() => `AND m.text LIKE ? ESCAPE '\\'`).join(' ')}
+       ORDER BY m.id DESC LIMIT ?`,
+      asked.value.match,
+      p.id,
+      convId,
+      convId,
+      chatId,
+      chatId,
+      before,
+      before,
+      ...asked.value.likes,
+      SEARCH_PAGE + 1,
+    )
+    return { hits: rows.slice(0, SEARCH_PAGE).map((r) => this.message(r)), more: rows.length > SEARCH_PAGE, indexing: indexing(this.sql) }
+  }
+
+  /** One thread: its first message and every reply, oldest first, for a person who is in the conversation. A message that is itself a reply answers the thread it is in. */
+  thread(actor: Actor, convId: number, messageId: number, now: number): { messages: WMessage[] } {
+    const p = this.resolve(actor, now)
+    const c = this.mine(p, convId)
+    if (c.kind === 'phone') throw new RoomError(404, 'There is no such conversation.')
+    const row = Number.isInteger(messageId) ? this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ? AND conv_id = ?', messageId, c.id)[0] : undefined
+    if (!row) throw new RoomError(404, 'There is no such message.')
+    const root = row.reply_to ?? row.id
+    const rows = this.sql.all<MessageRow>('SELECT * FROM messages WHERE conv_id = ? AND (id = ? OR reply_to = ?) ORDER BY id LIMIT ?', c.id, root, root, THREAD_MAX)
+    return { messages: this.withReplyCounts(rows.map((r) => this.message(r))) }
   }
 
   // --- The change feed --------------------------------------------------------
@@ -908,14 +996,29 @@ export class WorkspaceCore {
     return r.kind === 'structure' && p.kind === 'teammate' && this.conv(r.conv_id)?.privacy === 'open'
   }
 
-  /** Everything after `since` this person may see, or the word to reload when they are too far behind. */
-  catchUp(actor: Actor, since: number, now: number): CatchUp {
+  /**
+   * Everything after `since` this person may see, or the word to reload when they are too far behind: too far is more than `max` changes THEY may see, or a window that has been pruned past them. What is read is cut to
+   * what they could be sent (their own, their conversations', a structure change of an open channel) before it is counted, so a busy conversation they are not in (a connected chat's) never fills their window.
+   */
+  catchUp(actor: Actor, since: number, now: number, max: number = CHANGES_MAX): CatchUp {
     const p = this.resolve(actor, now)
     if (!Number.isInteger(since) || since < 0) return { reload: true }
     const head = this.headSeq()
     if (since > head || since < this.meta('pruned_through')) return { reload: true }
-    const rows = this.sql.all<ChangeRow>('SELECT * FROM changes WHERE seq > ? ORDER BY seq LIMIT ?', since, CHANGES_MAX + 1)
-    if (rows.length > CHANGES_MAX) return { reload: true }
+    const rows = this.sql.all<ChangeRow>(
+      `SELECT * FROM changes WHERE seq > ?
+         AND (person_id = ?
+           OR (person_id IS NULL AND (subject = ? OR conv_id IN (SELECT conv_id FROM ${ALL_MEMBERS} WHERE person_id = ?)
+             OR (kind = 'structure' AND ? = 1 AND conv_id IN (SELECT id FROM conversations WHERE privacy = 'open')))))
+       ORDER BY seq LIMIT ?`,
+      since,
+      p.id,
+      p.id,
+      p.id,
+      p.kind === 'teammate' ? 1 : 0,
+      max + 1,
+    )
+    if (rows.length > max) return { reload: true }
     return { reload: false, changes: rows.filter((r) => this.visibleTo(r, p)).map((r) => this.toChange(r)), seq: head }
   }
 
@@ -934,37 +1037,65 @@ export class WorkspaceCore {
     return text
   }
 
-  send(actor: Actor, convId: number, rawText: unknown, now: number): { message: WMessage } {
+  /** One message in a conversation the asker is in; `thread` names the message it answers (a reply to a reply goes under the first message of that thread) and whether it is also shown in the conversation. */
+  send(actor: Actor, convId: number, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): { message: WMessage } {
     const p = this.resolve(actor, now)
-    return this.post(p, this.mine(p, convId), rawText, now, null)
+    return this.post(p, this.mine(p, convId), rawText, now, null, thread)
+  }
+
+  /** The first message of the thread a post answers, or a refusal: the message must be one of this conversation, and a reply to a reply goes under its thread's first message. Null for a post that answers nothing. */
+  private threadRoot(c: ConvRow, thread: { replyTo?: unknown; alsoInRoom?: unknown } | undefined): { root: number; also: boolean } | null {
+    const to = thread?.replyTo
+    if (to === undefined || to === null) return null
+    if (typeof to !== 'number' || !Number.isInteger(to) || to <= 0) throw new RoomError(400, 'bad request')
+    if (c.kind === 'phone') throw new RoomError(403, 'Only the phone posts in the Phone conversation.')
+    const row = this.sql.all<{ id: number; reply_to: number | null }>('SELECT id, reply_to FROM messages WHERE id = ? AND conv_id = ?', to, c.id)[0]
+    if (!row) throw new RoomError(404, 'There is no such message to answer.')
+    return { root: row.reply_to ?? row.id, also: thread?.alsoInRoom === true }
   }
 
   /** One message from this person in a conversation they are in; `huddle` names the call a huddle's announcement is about. */
-  private post(p: PersonRow, c: ConvRow, rawText: unknown, now: number, huddle: string | null): { message: WMessage } {
+  private post(p: PersonRow, c: ConvRow, rawText: unknown, now: number, huddle: string | null, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): { message: WMessage } {
     // Only the phone posts in the Phone conversation.
     if (c.kind === 'phone') throw new RoomError(403, 'Only the phone posts in the Phone conversation.')
+    // A connected chat is read only in this version: what is said there is said at the service.
+    if (c.kind === 'connected') throw new RoomError(403, 'A connected chat can be read here, not written in.')
     // A direct message whose other person has been removed has no one to hear it.
     if (c.kind === 'dm' && this.memberIds(c.id).length < 2) throw new RoomError(409, 'That person is no longer in this workspace.')
     const text = this.checkedText(rawText)
+    const answers = this.threadRoot(c, thread)
     let count = this.sendCount(p, now)
     const windowAt = count === 0 ? now : p.rate_window_at
     if (count >= CHAT_RATE.max) throw new RoomError(429, 'You are sending too fast. Wait a moment.')
     count += 1
     this.sql.run('UPDATE people SET rate_window_at = ?, rate_count = ? WHERE id = ?', windowAt, count, p.id)
     const row = this.sql.all<{ id: number }>(
-      'INSERT INTO messages (conv_id, person_id, text, at, extra) VALUES (?, ?, ?, ?, ?) RETURNING id',
+      'INSERT INTO messages (conv_id, person_id, text, at, extra, reply_to, also_in_room) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
       c.id,
       p.id,
       text,
       now,
       huddle === null ? null : JSON.stringify({ huddle }),
+      answers?.root ?? null,
+      answers?.also ? 1 : 0,
     )[0] as { id: number }
-    const message: WMessage = { id: row.id, conv: c.id, person: p.id, name: p.name, text, at: now, editedAt: null, ...(huddle === null ? {} : { huddle }) }
+    const message: WMessage = {
+      id: row.id,
+      conv: c.id,
+      person: p.id,
+      name: p.name,
+      text,
+      at: now,
+      editedAt: null,
+      ...(huddle === null ? {} : { huddle }),
+      ...(answers ? { replyTo: answers.root } : {}),
+      ...(answers?.also ? { alsoInRoom: true as const } : {}),
+    }
     this.change('message', now, { conv: c.id, ref: row.id, data: { conv: c.id, message } })
     // Sending reads everything before it: you are in the conversation. A read mark is only news to the person's
     // other devices when it clears something; otherwise the position moves quietly (it places the "New" line).
-    const held = this.sql.all<{ last_read: number }>('SELECT last_read FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)[0]?.last_read ?? 0
-    if (this.unreadFor(c.id, p.id, held) === 0) this.sql.run('UPDATE conv_members SET last_read = ? WHERE conv_id = ? AND person_id = ?', row.id, c.id, p.id)
+    const held = this.readMark(c.id, p.id) ?? 0
+    if (this.unreadFor(c.id, p.id, held) === 0) this.moveReadMark(c.id, p.id, row.id)
     else this.setRead(c.id, p.id, row.id, now)
     return { message }
   }
@@ -974,7 +1105,10 @@ export class WorkspaceCore {
     const row = this.sql.all<MessageRow>('SELECT * FROM messages WHERE id = ?', messageId)[0]
     if (!row) throw new RoomError(404, 'There is no such message.')
     const c = this.mine(p, row.conv_id)
+    // What is said in a connected chat is said at its service: nothing there is edited here.
+    if (c.kind === 'connected') throw new RoomError(403, 'A message of a connected chat is changed at its service, not here.')
     if (row.person_id !== p.id) throw new RoomError(403, 'You can edit only your own messages.')
+    if (row.deleted_at) throw new RoomError(404, 'There is no such message.')
     const text = cleanMessage(rawText)
     if (text === '') throw new RoomError(400, 'A message cannot be empty. Delete it instead.')
     if (text.length > CHAT_MAX) throw new RoomError(400, `A message is at most ${CHAT_MAX.toLocaleString('en-US')} characters.`)
@@ -998,11 +1132,19 @@ export class WorkspaceCore {
     const c = this.mine(p, row.conv_id)
     // A voicemail is deleted through the phone's own route, which deletes its sound at Telnyx first.
     if (c.kind === 'phone') throw new RoomError(403, 'Delete a voicemail or a missed call from the Phone.')
+    if (c.kind === 'connected') throw new RoomError(403, 'A message of a connected chat is deleted at its service, not here.')
     if (row.person_id !== p.id && !this.isOwner(p)) throw new RoomError(403, 'You can delete only your own messages.')
-    this.sql.run('DELETE FROM messages WHERE id = ?', row.id)
-    this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
     // A compose key keeps the first post to answer a repeat with: the key stays held, but nothing of the words is kept.
     this.sql.run(`UPDATE compose_keys SET result = json_set(result, '$.message.text', '') WHERE json_extract(result, '$.message.id') = ?`, row.id)
+    // The first message of a thread that holds replies keeps its line ("Message deleted") so the replies still have what they answer; every other message goes.
+    if (this.sql.all('SELECT 1 FROM messages WHERE reply_to = ? LIMIT 1', row.id).length > 0) {
+      this.sql.run('UPDATE messages SET text = ?, deleted_at = ? WHERE id = ?', '', now, row.id)
+      this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
+      this.change('edit', now, { conv: c.id, ref: row.id, data: { conv: c.id, id: row.id, text: '', editedAt: now, deleted: true } })
+      return { ok: true }
+    }
+    this.sql.run('DELETE FROM messages WHERE id = ?', row.id)
+    this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
     this.change('delete', now, { conv: c.id, data: { conv: c.id, id: row.id, author: row.person_id } })
     return { ok: true }
   }
@@ -1010,11 +1152,11 @@ export class WorkspaceCore {
   // --- Unread ------------------------------------------------------------------
 
   private setRead(convId: number, personId: string, upTo: number, now: number): void {
-    const m = this.sql.all<{ last_read: number }>('SELECT last_read FROM conv_members WHERE conv_id = ? AND person_id = ?', convId, personId)[0]
-    if (!m) return
-    const to = Math.min(Math.max(upTo, m.last_read), this.maxMessageId(convId))
-    if (to === m.last_read) return
-    this.sql.run('UPDATE conv_members SET last_read = ? WHERE conv_id = ? AND person_id = ?', to, convId, personId)
+    const held = this.readMark(convId, personId)
+    if (held === null) return
+    const to = Math.min(Math.max(upTo, held), this.maxMessageId(convId))
+    if (to === held) return
+    this.moveReadMark(convId, personId, to)
     // Only this person's other devices need it: it clears their count there.
     this.change('read', now, { conv: convId, person: personId, data: { conv: convId, upTo: to, unread: this.unreadFor(convId, personId, to) } })
   }
@@ -1058,19 +1200,39 @@ export class WorkspaceCore {
     return c
   }
 
+  /** The chat a connected conversation comes from, by its id in the declaration; a chat taken out of the declaration keeps its id for a name. */
+  private chatTag(source: string): { id: string; name: string } {
+    return { id: source, name: this.install().connectedChat(source)?.name ?? source }
+  }
+
   /** Per person the direct message with them, and each channel the asker is in; each with its newest message and unread. */
   spaceOverview(actor: Actor, now: number): SpaceOverviewRaw {
     const p = this.asTeammate(actor, now)
     const convs = this.sql.all<ConvRow>(
-      `SELECT c.* FROM conversations c JOIN conv_members m ON m.conv_id = c.id
+      `SELECT c.* FROM conversations c JOIN ${ALL_MEMBERS} m ON m.conv_id = c.id
        WHERE m.person_id = ? AND c.archived_at IS NULL AND c.kind != 'phone' ORDER BY c.id`,
       p.id,
     )
     const direct: SpaceDirectRaw[] = []
     const channels: SpaceChannelRaw[] = []
+    const connected: SpaceConnectedRaw[] = []
     for (const c of convs) {
       const v = this.view(c, p.id)
-      if (c.kind === 'dm') {
+      if (c.kind === 'connected') {
+        connected.push({
+          conv: c.id,
+          chat: this.chatTag(c.source ?? ''),
+          roomKind: c.room_kind ?? 'channel',
+          name: c.name ?? '',
+          privacy: c.privacy ?? 'private',
+          members: v.members.length,
+          createdAt: c.created_at,
+          link: c.link ?? null,
+          left: c.left_at !== null && c.left_at !== undefined,
+          newest: this.newestIn(c.id),
+          unread: v.unread,
+        })
+      } else if (c.kind === 'dm') {
         // A direct message whose other person has been removed has nobody on its other side: nothing to draw a row for.
         const other = v.members.filter((id) => id !== p.id).map((id) => this.personById(id))[0]
         if (!other) continue
@@ -1084,7 +1246,7 @@ export class WorkspaceCore {
     const calls = this.sql
       .all<CallRow>(`SELECT * FROM space_calls WHERE kind = 'new' AND person_id = ? ORDER BY at DESC, name LIMIT ?`, p.id, NEW_CALLS_LISTED)
       .map((r) => this.callRaw(r, p))
-    return { me: this.spacePerson(p), direct, channels, phone, calls }
+    return { me: this.spacePerson(p), direct, channels, connected, phone, calls }
   }
 
   // --- Calls ---------------------------------------------------------------------------------------------------------
@@ -1333,7 +1495,7 @@ export class WorkspaceCore {
     const c = this.phoneConv()
     if (!c || !this.isMember(c.id, p.id)) throw new RoomError(404, 'There is no such conversation.')
     this.markRead(actor, c.id, upTo, now)
-    return { conv: c.id, upTo: this.sql.all<{ last_read: number }>('SELECT last_read FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)[0]?.last_read ?? 0 }
+    return { conv: c.id, upTo: this.readMark(c.id, p.id) ?? 0 }
   }
 
   /** A direct message's or channel's history, as `history` with the asker's id beside it. Not the Phone conversation. */
@@ -1344,12 +1506,29 @@ export class WorkspaceCore {
     return { me: p.id, owner: this.isOwner(p), ...this.history(actor, c.id, before, now) }
   }
 
+  /** A search for the space: the teammate's own conversations, or one of them. */
+  spaceSearch(actor: Actor, words: unknown, convId: unknown, before: unknown, now: number, chatId?: unknown): SpaceSearchRaw {
+    const p = this.asTeammate(actor, now)
+    if (convId !== null && convId !== undefined) this.mineForSpace(p, convId)
+    if ((before !== null && before !== undefined && (typeof before !== 'number' || !Number.isInteger(before) || before < 0)) || (convId !== null && convId !== undefined && typeof convId !== 'number')) throw new RoomError(400, 'bad request')
+    if (chatId !== null && chatId !== undefined && (typeof chatId !== 'string' || chatId.length > 64)) throw new RoomError(400, 'bad request')
+    return { me: p.id, owner: this.isOwner(p), ...this.search(actor, words, (convId as number | null | undefined) ?? null, (before as number | null | undefined) ?? null, now, (chatId as string | null | undefined) ?? null) }
+  }
+
+  /** One thread of a direct message or channel, as `thread` with the asker's id beside it. Not the Phone conversation. */
+  spaceThread(actor: Actor, convId: unknown, messageId: unknown, now: number): SpaceHistoryRaw {
+    const p = this.asTeammate(actor, now)
+    const c = this.mineForSpace(p, convId)
+    if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId < 0) throw new RoomError(400, 'bad request')
+    return { me: p.id, owner: this.isOwner(p), ...this.thread(actor, c.id, messageId, now), more: false }
+  }
+
   /** Mark a conversation read up to a message id; answers where the position is now (it never moves back, and stops at the newest message). */
   spaceMarkRead(actor: Actor, convId: unknown, upTo: unknown, now: number): { conv: number; upTo: number } {
     const p = this.asTeammate(actor, now)
     const c = this.mineForSpace(p, convId)
     this.markRead(actor, c.id, upTo, now)
-    const at = this.sql.all<{ last_read: number }>('SELECT last_read FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)[0]?.last_read ?? 0
+    const at = this.readMark(c.id, p.id) ?? 0
     return { conv: c.id, upTo: at }
   }
 
@@ -1359,7 +1538,7 @@ export class WorkspaceCore {
    * writes nothing and records nothing, which releases the key. Everything that can refuse is checked BEFORE the first write, so a
    * refusal leaves no direct message opened either. The send and the key's record are one step, so there is no in-between state.
    */
-  spacePost(actor: Actor, key: unknown, target: unknown, rawText: unknown, now: number): SpacePostRaw {
+  spacePost(actor: Actor, key: unknown, target: unknown, rawText: unknown, now: number, thread?: { replyTo?: unknown; alsoInRoom?: unknown }): SpacePostRaw {
     const p = this.asTeammate(actor, now)
     if (typeof key !== 'string' || !COMPOSE_KEY.test(key)) throw new RoomError(400, 'bad request')
     this.sql.run('DELETE FROM compose_keys WHERE at <= ?', now - COMPOSE_KEY_KEPT_MS)
@@ -1373,6 +1552,8 @@ export class WorkspaceCore {
     if (t.conversationId !== undefined) {
       convId = this.mineForSpace(p, t.conversationId).id
     } else if (typeof t.personId === 'string') {
+      // A first message to a person answers nothing.
+      if (thread?.replyTo !== undefined && thread.replyTo !== null) throw new RoomError(400, 'bad request')
       const other = this.personById(t.personId)
       const existing = other ? this.dmBetween(p.id, other.id) : null
       if (existing && existing.archived_at === null && other?.status === 'active' && this.isMember(existing.id, p.id) && this.isMember(existing.id, other.id)) convId = existing.id
@@ -1380,7 +1561,7 @@ export class WorkspaceCore {
     } else {
       throw new RoomError(400, 'bad request')
     }
-    const { message } = this.send(actor, convId, text, now)
+    const { message } = this.send(actor, convId, text, now, thread)
     this.sql.run('INSERT INTO compose_keys (person_id, key, at, result) VALUES (?, ?, ?, ?)', p.id, key, now, JSON.stringify({ conv: convId, message }))
     return { repeated: false, conv: convId, message, me: p.id, owner: this.isOwner(p) }
   }
@@ -1511,7 +1692,34 @@ export class WorkspaceCore {
       members,
       addable,
       // Every teammate in a channel renames, leaves, adds and invites; its maker archives it, and so does the owner.
-      may: { rename: true, leave: true, archive: c.created_by === p.id || owner, add: true, invite: true },
+      may: { rename: true, leave: true, archive: c.created_by === p.id || owner, add: true, invite: true, privacy: c.created_by === p.id || owner },
+    }
+  }
+
+  /** A connected conversation the asker is in, as its details panel shows it. Not-found for any other conversation, and for one they are not in. */
+  spaceConnected(actor: Actor, convId: unknown, now: number): SpaceConnectedDetailRaw {
+    const p = this.asTeammate(actor, now)
+    const c = this.mineForSpace(p, convId)
+    if (c.kind !== 'connected') throw new RoomError(404, 'There is no such conversation.')
+    return this.connectedDetail(p, c)
+  }
+
+  private connectedDetail(p: PersonRow, c: ConvRow): SpaceConnectedDetailRaw {
+    const chat = this.install().connectedChat(c.source ?? '')
+    const listening = chat ? this.personByEmail(chat.person) : null
+    const ids = this.memberIds(c.id)
+    const members = [...ids].sort((a, b) => (a === listening?.id ? -1 : b === listening?.id ? 1 : 0)).map((id) => this.personById(id)).filter((m): m is PersonRow => m !== null && m !== undefined).map((m) => this.spacePerson(m))
+    return {
+      conv: c.id,
+      chat: this.chatTag(c.source ?? ''),
+      roomKind: c.room_kind ?? 'channel',
+      name: c.name ?? '',
+      privacy: c.privacy ?? 'private',
+      link: c.link ?? null,
+      left: c.left_at !== null && c.left_at !== undefined,
+      members,
+      listeningAs: listening ? this.spacePerson(listening) : this.spacePerson(p),
+      mayChangePrivacy: c.room_kind === 'channel' && listening?.id === p.id,
     }
   }
 
@@ -1525,14 +1733,14 @@ export class WorkspaceCore {
   spaceBrowse(actor: Actor, now: number): SpaceBrowsableRaw[] {
     const p = this.asTeammate(actor, now)
     return this.sql
-      .all<{ id: number; name: string; n: number }>(
-        `SELECT c.id, c.name, (SELECT COUNT(*) FROM conv_members WHERE conv_id = c.id) AS n FROM conversations c
-         WHERE c.kind = 'channel' AND c.privacy = 'open' AND c.archived_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM conv_members m WHERE m.conv_id = c.id AND m.person_id = ?)
+      .all<{ id: number; name: string; n: number; source: string | null }>(
+        `SELECT c.id, c.name, c.source, (SELECT COUNT(*) FROM ${ALL_MEMBERS} WHERE conv_id = c.id) AS n FROM conversations c
+         WHERE ${OPEN_CHANNEL} AND c.archived_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ${ALL_MEMBERS} m WHERE m.conv_id = c.id AND m.person_id = ?)
          ORDER BY c.name COLLATE NOCASE`,
         p.id,
       )
-      .map((r) => ({ conv: r.id, name: r.name, members: r.n }))
+      .map((r) => ({ conv: r.id, name: r.name, members: r.n, ...(r.source === null ? {} : { chat: this.chatTag(r.source) }) }))
   }
 
   private composeKey(key: unknown): string {
@@ -1595,7 +1803,7 @@ export class WorkspaceCore {
    * the asker is in with the person, as the members panel offered them, so a person who is in no channel of the asker's is not found. Answers the channel as it
    * stands, or null when the asker is no longer in it (they left it, it was archived).
    */
-  spaceChange(actor: Actor, convId: unknown, change: SpaceChangeRaw, now: number): { conv: number; channel: SpaceChannelDetailRaw | null } {
+  spaceChange(actor: Actor, convId: unknown, change: SpaceChangeRaw, now: number): { conv: number; channel: SpaceChannelDetailRaw | null; connected?: SpaceConnectedDetailRaw } {
     const p = this.asTeammate(actor, now)
     if (typeof convId !== 'number' || !Number.isInteger(convId) || !change || typeof change !== 'object') throw new RoomError(400, 'bad request')
     const person = (change as { personId?: unknown }).personId
@@ -1614,6 +1822,10 @@ export class WorkspaceCore {
         break
       case 'rename':
         this.renameChannel(actor, convId, change.name, now)
+        break
+      case 'privacy':
+        this.mineForSpace(p, convId)
+        this.setPrivacy(actor, convId, change.privacy, now)
         break
       case 'add':
         this.addMember(actor, convId, person as string, now)
@@ -1634,15 +1846,15 @@ export class WorkspaceCore {
     }
     const c = this.conv(convId)
     const still = c && c.kind === 'channel' && c.archived_at === null && this.isMember(c.id, p.id)
-    return { conv: convId, channel: still ? this.channelDetail(p, c) : null }
+    return { conv: convId, channel: still ? this.channelDetail(p, c) : null, ...(c && c.kind === 'connected' && c.archived_at === null && this.isMember(c.id, p.id) ? { connected: this.connectedDetail(p, c) } : {}) }
   }
 
   // --- Channels ----------------------------------------------------------------
 
   private addToConversation(convId: number, personId: string, addedBy: string | null, now: number): void {
-    // History from before you came is not unread.
+    // History from before you came is not unread. A connected conversation's people are in its own table.
     this.sql.run(
-      'INSERT OR IGNORE INTO conv_members (conv_id, person_id, added_by, added_at, last_read) VALUES (?, ?, ?, ?, ?)',
+      `INSERT OR IGNORE INTO ${this.conv(convId)?.kind === 'connected' ? 'chat_members' : 'conv_members'} (conv_id, person_id, added_by, added_at, last_read) VALUES (?, ?, ?, ?, ?)`,
       convId,
       personId,
       addedBy,
@@ -1688,7 +1900,7 @@ export class WorkspaceCore {
 
   private openChannel(convId: number): ConvRow {
     const c = this.conv(convId)
-    if (!c || c.kind !== 'channel' || c.archived_at !== null) throw new RoomError(404, 'There is no such channel.')
+    if (!c || (c.kind !== 'channel' && !(c.kind === 'connected' && c.room_kind === 'channel')) || c.archived_at !== null) throw new RoomError(404, 'There is no such channel.')
     return c
   }
 
@@ -1709,7 +1921,15 @@ export class WorkspaceCore {
     const p = this.resolve(actor, now)
     this.requireTeammate(p)
     const c = this.mine(p, convId)
-    if (c.kind !== 'channel') throw new RoomError(400, c.kind === 'phone' ? 'The Phone conversation cannot be left.' : 'A direct message cannot be left.')
+    if (c.kind === 'connected' && c.room_kind === 'channel') {
+      // A teammate who joined an Open channel of a chat leaves it; the people the company's list puts on it (added by nobody) stay on it, as that list says.
+      const held = this.sql.all<{ added_by: string | null }>('SELECT added_by FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)[0]
+      if (!held || held.added_by === null) throw new RoomError(403, 'The company list puts you on this channel, so you stay on it.')
+      this.sql.run('DELETE FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)
+      this.structure(c.id, 'left', now, { person: p.id, subject: p.id })
+      return { ok: true }
+    }
+    if (c.kind !== 'channel') throw new RoomError(400, c.kind === 'phone' ? 'The Phone conversation cannot be left.' : c.kind === 'connected' ? 'A direct message or a group chat of another chat service cannot be left here.' : 'A direct message cannot be left.')
     this.sql.run('DELETE FROM conv_members WHERE conv_id = ? AND person_id = ?', c.id, p.id)
     this.structure(c.id, 'left', now, { person: p.id, subject: p.id })
     return { ok: true }
@@ -1745,6 +1965,32 @@ export class WorkspaceCore {
       const who = this.personById(id)
       if (who?.kind === 'guest' && who.status === 'active' && this.channelCount(id) === 0) this.dropPerson(who, now, false)
     }
+    return { ok: true }
+  }
+
+  /**
+   * Switch a channel between Private and Open: its maker while in it, and the owner, the same rule as archiving. Made Open, every teammate receives the change and the channel shows in their Browse; made Private it leaves
+   * their Browse and everyone in it stays. Recorded in the audit with who and when, never a word of a message. A channel already so is left alone.
+   */
+  setPrivacy(actor: Actor, convId: number, privacy: unknown, now: number): { ok: true } {
+    const p = this.resolve(actor, now)
+    this.requireTeammate(p)
+    if (privacy !== 'open' && privacy !== 'private') throw new RoomError(400, 'A channel is open or private.')
+    const c = this.conv(convId)
+    if (!c || c.archived_at !== null || (c.kind !== 'channel' && c.kind !== 'connected') || !this.isMember(c.id, p.id)) throw new RoomError(404, 'There is no such channel.')
+    if (c.kind === 'connected') {
+      // A connected channel is switched by the person its chat listens as, and no one else; a direct message and a group chat are never open.
+      if (c.room_kind !== 'channel') throw new RoomError(403, 'A direct message or a group chat is never open to everyone.')
+      const chat = this.install().connectedChat(c.source ?? '')
+      if (!chat || this.personByEmail(chat.person)?.id !== p.id) throw new RoomError(403, `Only ${chat ? this.personByEmail(chat.person)?.name ?? 'the person this chat listens as' : 'the person this chat listens as'} can change who can see it.`)
+    } else if (!(c.created_by === p.id) && !this.isOwner(p)) {
+      throw new RoomError(403, `Only the person who made a channel, or ${this.ownerName()}, can change who can see it.`)
+    }
+    if ((c.privacy ?? 'private') === privacy) return { ok: true }
+    this.sql.run('UPDATE conversations SET privacy = ? WHERE id = ?', privacy, c.id)
+    this.sql.run('INSERT INTO chat_audit (at, chat_id, conv_id, actor, action, detail) VALUES (?, ?, ?, ?, ?, NULL)', now, c.source ?? null, c.id, p.id, privacy === 'open' ? 'open' : 'private')
+    const teammates = this.sql.all<{ id: string }>(`SELECT id FROM people WHERE kind = 'teammate' AND status = 'active'`).map((r) => r.id)
+    this.change('structure', now, { conv: c.id, to: [...this.memberIds(c.id), ...teammates], data: { conv: c.id, why: 'privacy' satisfies StructureWhy } })
     return { ok: true }
   }
 
@@ -2100,6 +2346,12 @@ export class WorkspaceCore {
     this.sql.run('DELETE FROM guest_sessions WHERE expires_at <= ?', now)
     this.sql.run('DELETE FROM compose_keys WHERE at <= ?', now - COMPOSE_KEY_KEPT_MS)
     this.pruneMailLog(now)
+    // The search index is filled a batch a sweep. A fault in it never stops the sweep's other work (the unread nudges): the next sweep tries again, and a search says it is still indexing meanwhile.
+    try {
+      fillIndex(this.sql)
+    } catch (err) {
+      console.warn('meet: the search index could not be filled this sweep:', err instanceof Error ? err.message : String(err))
+    }
     return { former }
   }
 
@@ -2160,6 +2412,11 @@ export const WS_METHODS = [
   'bootstrap',
   'history',
   'send',
+  'thread',
+  'spaceThread',
+  'spaceConnected',
+  'search',
+  'spaceSearch',
   'edit',
   'deleteMessage',
   'markRead',

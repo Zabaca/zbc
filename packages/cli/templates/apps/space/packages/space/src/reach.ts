@@ -39,6 +39,7 @@ import {
   type MeetCallChat,
   type MeetCallPage,
   type MeetHistory,
+  type MeetSearch,
   type MeetLiveCall,
   type MeetMessage,
   type MeetOverview,
@@ -220,6 +221,26 @@ export function isMeetOverview(v: unknown): v is MeetOverview {
       (c) =>
         isRecord(c) && isCount(c.conversationId) && isText(c.name) && (c.privacy === 'open' || c.privacy === 'private') && isCount(c.memberCount) && isCount(c.unread) && isNewest(c.newest),
     ) &&
+    // The rooms of outside chats: additive, absent from a meet that predates them.
+    (v.connected === undefined ||
+      (isList(v.connected) &&
+        v.connected.every(
+          (c) =>
+            isRecord(c) &&
+            isCount(c.conversationId) &&
+            isRecord(c.chat) &&
+            isText(c.chat.id) &&
+            isText(c.chat.name) &&
+            (c.roomKind === 'channel' || c.roomKind === 'direct' || c.roomKind === 'group') &&
+            isText(c.name) &&
+            (c.privacy === 'open' || c.privacy === 'private') &&
+            isCount(c.memberCount) &&
+            isCount(c.createdAt) &&
+            (c.link === null || isText(c.link)) &&
+            typeof c.left === 'boolean' &&
+            isCount(c.unread) &&
+            isNewest(c.newest),
+        ))) &&
     // Both are additive: a meet that predates them leaves them out, and the list then has no Phone row and no row for a New call.
     (v.phone === undefined ||
       v.phone === null ||
@@ -462,12 +483,24 @@ export const isMeetMessage = (m: unknown): m is MeetMessage =>
   typeof m.mine === 'boolean' &&
   // The call a huddle's message announces: additive, absent from a meet that predates it.
   (m.huddle === undefined || isText(m.huddle)) &&
+  // Threads: additive, absent from a meet that predates them, and from a message that is in none.
+  (m.replyTo === undefined || isCount(m.replyTo)) &&
+  (m.replyCount === undefined || isCount(m.replyCount)) &&
+  (m.alsoInChannel === undefined || m.alsoInChannel === true) &&
+  (m.deleted === undefined || m.deleted === true) &&
+  (m.readOnly === undefined || m.readOnly === true) &&
+  (m.from === undefined || (isRecord(m.from) && (m.from.kind === 'person' || m.from.kind === 'bot' || m.from.kind === 'service') && typeof m.from.external === 'boolean')) &&
   // What the person may do with it: additive, absent from a meet that predates it (no buttons are then drawn).
   (m.may === undefined || (isRecord(m.may) && typeof m.may.edit === 'boolean' && typeof m.may.delete === 'boolean'))
 
 /** Meet's `history`. */
 export function isMeetHistory(v: unknown): v is MeetHistory {
   return isRecord(v) && typeof v.more === 'boolean' && isList(v.messages) && v.messages.every(isMeetMessage)
+}
+
+/** Meet's `search`. */
+export function isMeetSearch(v: unknown): v is MeetSearch {
+  return isRecord(v) && typeof v.more === 'boolean' && typeof v.indexing === 'boolean' && isList(v.hits) && v.hits.every(isMeetMessage)
 }
 
 /** Meet's `post`. */

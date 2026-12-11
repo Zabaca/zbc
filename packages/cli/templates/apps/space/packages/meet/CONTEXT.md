@@ -314,11 +314,17 @@ Everything below is [ADR 0004](docs/adr/0004-phone-telnyx-behind-one-client-call
 - **Phone desk** (`PhoneDesk`, workspace.ts): what the phone core may do in the workspace, and nothing else: post as Phone, remove what
   it posted, and ask who is owed an email. Not among the methods the router can call by name.
 
+- **Thread**: a message and the replies to it, one level (a reply to a reply goes under the thread's first message), in any conversation but the Phone. A reply may also be shown in the conversation. Replies count as messages for unread. [ADR 0011](docs/adr/0011-threads-search-and-private-or-open-for-every-conversation.md).
+
+- **Search**: words (three letters at least) over the messages of the conversations the asker is in, newest first, a page at a time; a trigram index names candidates and a `LIKE` decides; it says it is still indexing while the old messages are being put in it (ADR 0011).
+
+- **Private and Open**: a channel is Private (only its people) or Open (every teammate sees it in Browse and may join). Its maker, while in it, or the owner switches it; for a connected channel only the person its chat listens as does (ADR 0011, 0010).
+
 ## Not here
 
 Recording, a host role in a call, muting or removing others in a call, expiring
 links, calls of more than 8, simulcast, end-to-end encryption. In the workspace: push notifications, @mentions,
-files, reactions, threads, search, group DMs, online dots or a fallback for networks that block WebSockets.
+files, reactions, group DMs, online dots or a fallback for networks that block WebSockets.
 
 The phone has no phones in meet calls and no dial-in, no greeting in a person's own voice (Telnyx's voice speaks
 it), no transcription of a voicemail, and no recording of any live call.
