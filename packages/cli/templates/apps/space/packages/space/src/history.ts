@@ -62,6 +62,9 @@ export interface ChatMessage {
   alsoInChannel?: true
   replyCount?: number
   deleted?: true
+  /** A connected chat's message: who wrote it at the service when not a person of the space, and that it is read here and written there. */
+  from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
+  readOnly?: true
 }
 
 /**

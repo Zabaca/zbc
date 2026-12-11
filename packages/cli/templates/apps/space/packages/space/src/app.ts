@@ -27,7 +27,7 @@ import { GMAIL_RETURN_PATH, GMAIL_START_PATH, guestPrefixOf, HOME_TAB, type Http
 import { MEET_READS, bookMeeting, callChat, cards, deleteChat, isMeetWrite, meetName, parseAfter, parseCall, parseCards, parseHuddle, parseMeeting, parseName, pastCalls, phone, phoneRead, startCall, startHuddle, usage } from './calls'
 import { acknowledgePrivacy, deleteMessage, editMessage, isChatWrite, me as chatMe, parseDelete, parseEdit, parseMeUpdate, parseSearchQuery, parseThreadQuery, people as chatPeople, searchOf, threadOf, unread as chatUnread, updateMe } from './chat'
 import { chats as connectedChats, isChatPauseWrite, parseChatPause, pauseChat } from './connected-chats'
-import { browse as browseChannels, changeChannel, channelOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
+import { browse as browseChannels, changeChannel, channelOf, connectedOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
 import { isPhonePath, phoneAnswer, phoneRequest } from './phone'
 import { closeConversations, earlier, markRead, openConversation, parseChat, parseClose, parseEarlier, parseEmail, parseRead, parseReopen, postChat, reopenConversations, sendEmail, signingFrom } from './conversation'
 import { openDraft } from './drafts'
@@ -584,6 +584,10 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
   app.get('/api/meet/channel', async (c) => {
     const q = parseChannelQuery(new URL(c.req.url).searchParams)
     return q.ok ? c.json(await channelOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
+  })
+  app.get('/api/meet/connected', async (c) => {
+    const q = parseChannelQuery(new URL(c.req.url).searchParams)
+    return q.ok ? c.json(await connectedOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
   })
   app.get('/api/meet/browse', async (c) => c.json(await browseChannels(await asking(c)), 200, NO_STORE))
   // Threads and search (chat.ts): one thread's messages, and a search of the conversations the person is in. Reads; meet says whether the words are enough.

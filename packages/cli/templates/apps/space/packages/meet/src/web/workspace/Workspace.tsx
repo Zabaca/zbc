@@ -25,9 +25,12 @@ import {
   newestId,
   sidebar,
   tabTitle,
+  withEdit,
   withHistory,
   withOwnMessage,
   withRead,
+  withRemoved,
+  withThread,
 } from './store'
 
 type Phase = 'loading' | 'ready' | 'signin' | 'removed' | 'forbidden' | 'error'
@@ -178,10 +181,10 @@ function Screens({ onSite }: { onSite: (site: SiteView) => void }) {
 
   // --- Doing things ------------------------------------------------------------
 
-  async function send(text: string): Promise<string | null> {
+  async function send(text: string, replyTo?: number): Promise<string | null> {
     if (active === null) return 'Open a conversation first.'
     try {
-      const { message } = await api.send(active, text)
+      const { message } = await api.send(active, text, replyTo)
       update((st) => withOwnMessage(st, message))
       return null
     } catch (e) {
@@ -191,7 +194,7 @@ function Screens({ onSite }: { onSite: (site: SiteView) => void }) {
   async function edit(id: number, text: string): Promise<string | null> {
     try {
       const { message } = await api.edit(id, text)
-      update((st) => applyEdit(st, message.conv, id, message.text, message.editedAt ?? Date.now()))
+      update((st) => withEdit(st, message.conv, id, message.text, message.editedAt ?? Date.now()))
       return null
     } catch (e) {
       return errorText(e, 'The edit was not saved.')
@@ -200,10 +203,20 @@ function Screens({ onSite }: { onSite: (site: SiteView) => void }) {
   async function remove(id: number): Promise<string | null> {
     try {
       await api.remove(id)
-      update((st) => applyDelete(st, id))
+      update((st) => withRemoved(st, id))
       return null
     } catch (e) {
       return errorText(e, 'The message was not deleted.')
+    }
+  }
+  /** Read a thread whole (the replies behind "N more replies", or a first message older than the history held). */
+  async function readThread(conv: number, message: number): Promise<string | null> {
+    try {
+      const { messages } = await api.thread(conv, message)
+      update((st) => withThread(st, conv, messages))
+      return null
+    } catch (e) {
+      return errorText(e, 'Could not load the replies.')
     }
   }
   async function older() {
@@ -362,6 +375,7 @@ function Screens({ onSite }: { onSite: (site: SiteView) => void }) {
             onSend={send}
             onEdit={edit}
             onDelete={remove}
+            onThread={readThread}
             onOlder={older}
             onMessage={(p) => void openDm(p)}
             onChanged={() => void load()}
@@ -407,14 +421,3 @@ function Screens({ onSite }: { onSite: (site: SiteView) => void }) {
 
 /** A narrow screen showing the list is not showing the conversation, so nothing in it is being read. */
 const screenIsHidden = (screen: 'list' | 'main'): boolean => screen === 'list' && window.matchMedia('(max-width: 719px)').matches
-
-function applyEdit(st: WState, conv: number, id: number, text: string, editedAt: number): WState {
-  const held = st.messages[conv]
-  return held ? { ...st, messages: { ...st.messages, [conv]: held.map((m) => (m.id === id ? { ...m, text, editedAt } : m)) } } : st
-}
-
-function applyDelete(st: WState, id: number): WState {
-  const messages: WState['messages'] = {}
-  for (const [k, list] of Object.entries(st.messages)) messages[Number(k)] = list.filter((m) => m.id !== id)
-  return { ...st, messages }
-}

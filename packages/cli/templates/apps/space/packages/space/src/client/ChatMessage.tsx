@@ -5,16 +5,27 @@
 // host shown as what it really opens: packages/meet/src/web/call/chat.ts `linkify`), opened in a new tab with rel="noopener noreferrer nofollow". The same rule /start applies.
 import { CHAT_MAX } from '@space/meet/src/model'
 import { messageParts } from '@space/meet/src/web/workspace/links'
-import { type FormEvent, type KeyboardEvent, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react'
 import type { ChatMessage } from '../history'
 import { initials } from './format'
+import { Glyph } from './icons'
 import { Ask } from './settings-parts'
+import type { OpenThread } from './threads'
+
+/** What a conversation gives its messages for threads: the threads opened out in full, opening one (its first message, or any message of it) and closing it, and answering a message. Absent where the page offers no threads. */
+export interface ThreadTools {
+  open: ReadonlyMap<number, OpenThread>
+  show(rootId: number, conversationId: number): void
+  hide(rootId: number): void
+  reply(message: ChatMessage): void
+}
 
 /** What a conversation gives its chat messages: where meet's address is (a link to a call on it reads "Join call"), and the two writes. Each answers null when it went through, or meet's words when it did not. */
 export interface ChatTools {
   origin: string | null
   edit(messageId: number, text: string): Promise<string | null>
   remove(messageId: number): Promise<string | null>
+  thread?: ThreadTools
 }
 
 /** The origin of meet's public address, or null where the page was not told one (a link to a call is then an ordinary link). */
@@ -54,7 +65,13 @@ export function NewLine() {
   )
 }
 
-export function ChatMessageRow({ message, name, at, tools }: { message: ChatMessage; name: string; at: React.ReactNode; tools?: ChatTools }) {
+/** What a line says of a message that was also sent to the conversation: the copy in the line of the conversation carries it, the one under its thread does not. */
+export const ALSO_IN_CHANNEL = 'also sent to the channel'
+
+/** A first message deleted while it still held replies: its words and its author are gone, the line is kept, and its replies still hang from it. */
+export const DELETED_LINE = 'Message deleted'
+
+export function ChatMessageRow({ message, name, at, tools, inThread = false, children }: { message: ChatMessage; name: string; at: ReactNode; tools?: ChatTools; /** Drawn under the message it answers: not marked as also sent to the channel. */ inThread?: boolean; /** What hangs under the message: its replies. */ children?: ReactNode }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.text)
   const [asking, setAsking] = useState(false)
@@ -90,18 +107,41 @@ export function ChatMessageRow({ message, name, at, tools }: { message: ChatMess
     if (e.key === 'Escape') setEditing(false)
   }
 
+  if (message.deleted === true) {
+    return (
+      <div className="msg msg-deleted" data-testid="entry" data-kind="chat" data-id={message.id}>
+        <div className="msg-body">
+          <div className="msg-gone sub" data-testid="deleted-line">
+            {DELETED_LINE}
+          </div>
+          {children}
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className={`msg${message.mine ? ' mine' : ''}`} data-testid="entry" data-kind="chat" data-id={message.id}>
-      <span className="avatar-sm" aria-hidden="true">
-        {initials(name) || '?'}
+    <div className={`msg${message.mine ? ' mine' : ''}${inThread ? ' in-thread' : ''}`} data-testid="entry" data-kind="chat" data-id={message.id}>
+      <span className={`avatar-sm${message.from && message.from.kind !== 'person' ? ' automated' : ''}`} data-from={message.from?.kind} aria-hidden="true">
+        {message.from && message.from.kind !== 'person' ? <Glyph name="chat" size={12} /> : initials(name) || '?'}
       </span>
       <div className="msg-body">
         <div className="msg-head">
           <b>{name}</b>
+          {/* A message of an outside chat from something that is not a person at the service says so: its own bot or service, not someone to write back to. */}
+          {message.from && message.from.kind !== 'person' && (
+            <span className="kindtag" data-testid="from-tag">
+              {message.from.kind === 'bot' ? 'Bot' : 'Service'}
+            </span>
+          )}
           {at}
           {message.edited && (
             <span className="sub" data-testid="edited">
               edited
+            </span>
+          )}
+          {message.alsoInChannel === true && !inThread && (
+            <span className="sub" data-testid="also-in-channel">
+              {ALSO_IN_CHANNEL}
             </span>
           )}
           {may && !editing && !asking && (may.edit || may.delete) && (
@@ -149,6 +189,14 @@ export function ChatMessageRow({ message, name, at, tools }: { message: ChatMess
             <span>{error}</span>
           </p>
         )}
+        {tools?.thread && !editing && message.readOnly !== true && (
+          <div className="msg-foot">
+            <button type="button" className="linkish msg-reply" onClick={() => tools.thread?.reply(message)} data-testid="msg-reply">
+              Reply
+            </button>
+          </div>
+        )}
+        {children}
       </div>
     </div>
   )

@@ -27,8 +27,8 @@
     opacity: 0;
     transition: opacity 0.12s;
   }
-  .msg:hover .msg-acts,
-  .msg:focus-within .msg-acts {
+  .msg:hover > .msg-body > .msg-head .msg-acts,
+  .msg:focus-within > .msg-body > .msg-head .msg-acts {
     opacity: 1;
   }
 }
@@ -163,4 +163,217 @@
 .chat-privacy p {
   margin: 0;
   line-height: 1.5;
+}
+
+/* Threads: Reply under a message, the replies one level in under the message they answer, and "N more replies". */
+.msg-foot {
+  margin-top: 2px;
+}
+.msg-reply {
+  font-size: 12px;
+  text-decoration: none;
+}
+.msg-reply:hover {
+  text-decoration: underline;
+}
+@media (hover: hover) {
+  .msg-reply {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .msg:hover > .msg-body > .msg-foot .msg-reply,
+  .msg:focus-within > .msg-body > .msg-foot .msg-reply {
+    opacity: 1;
+  }
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 2px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line2);
+}
+.thread-stub {
+  font-style: italic;
+}
+.thread-more,
+.thread-fewer {
+  align-self: flex-start;
+  font-size: 12px;
+  text-decoration: none;
+}
+.thread-more:hover,
+.thread-fewer:hover {
+  text-decoration: underline;
+}
+.thread-note {
+  font-size: 12px;
+}
+.thread-error {
+  margin: 0;
+}
+.msg.in-thread .avatar-sm {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+.msg-deleted .msg-gone {
+  padding-left: 33px;
+  font-style: italic;
+}
+.msg-deleted .thread {
+  margin-left: 33px;
+}
+.msg.found > .msg-body {
+  animation: found-flash 2s ease-out;
+}
+@keyframes found-flash {
+  from {
+    background: var(--accent-bg);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* The reply box answering a message: who, whether it is also sent to the channel, and a way out. */
+.reply-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 7px;
+  background: var(--raise);
+  font-size: 12px;
+}
+.reply-bar .reply-to {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reply-also {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mute);
+  cursor: pointer;
+}
+.reply-bar .linkish {
+  text-decoration: none;
+  color: var(--mute);
+}
+.reply-bar .linkish:hover {
+  color: var(--text);
+}
+
+/* A channel's "Who can see it", at the head of its people. */
+.chan-privacy {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.chan-privacy-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.chan-privacy-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+.chan-privacy-word svg {
+  color: var(--mute);
+}
+.chan-privacy .btn {
+  min-height: 28px;
+  padding: 3px 10px;
+}
+
+/* Searching chat: the box's "Chat" group, and a conversation's own search under its header. */
+.chat-hit mark,
+.convo-search mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--accent-bg);
+  color: var(--text);
+}
+.chat-hit .row-sub .sub {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chat-indexing {
+  margin: 0;
+  padding: 8px 14px;
+}
+.search-note {
+  margin: 6px 14px 0;
+}
+.convo-search {
+  flex: none;
+  max-height: 46%;
+  overflow: auto;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.convo-search .search {
+  margin-top: 8px;
+}
+.convo-search-note {
+  margin: 6px 14px 0;
+}
+.convo-search .row {
+  padding: 8px 14px;
+}
+.btn.icon {
+  min-width: 32px;
+  padding: 5px 8px;
+  justify-content: center;
+}
+.btn.icon.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A room of an outside chat (a connected chat): read here, written there. */
+.kindtag.chat-tag {
+  padding: 0 6px;
+  border: 1px dashed var(--line2);
+  border-radius: 99px;
+}
+.pill.chat-tag {
+  border-style: dashed;
+}
+.avatar-sm.automated {
+  background: transparent;
+  border-style: dashed;
+  color: var(--mute);
+}
+.composer.connected-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.composer.connected-band p {
+  margin: 0;
+  min-width: 0;
+}
+.composer.connected-band .btn {
+  flex: none;
 }

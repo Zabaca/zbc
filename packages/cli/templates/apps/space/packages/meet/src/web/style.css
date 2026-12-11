@@ -1316,6 +1316,100 @@ button:disabled {
   justify-content: center;
   list-style: none;
 }
+.ws-msg-foot {
+  margin-top: 2px;
+}
+.ws-reply-btn {
+  padding: 2px 0;
+  color: var(--ink-3);
+  text-decoration: none;
+  opacity: 0;
+}
+.ws-msg:hover .ws-reply-btn,
+.ws-msg:focus-within .ws-reply-btn,
+.ws-reply-btn:focus-visible {
+  opacity: 1;
+}
+.ws-reply-btn:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+/* With a pointer the control shows on hover and takes no room of its own: it sits in the gap under the message, so a long conversation is not doubled in height by a hidden line. */
+@media (hover: hover) {
+  .ws-msg-foot {
+    height: 0;
+    margin: 0;
+    overflow: visible;
+  }
+  .ws-reply-btn {
+    position: relative;
+    display: block;
+    padding: 0;
+    font-size: 0.75rem;
+    line-height: 1;
+    transform: translateY(2px);
+  }
+}
+@media (hover: none) {
+  .ws-reply-btn {
+    opacity: 1;
+    padding: 3px 0 0;
+  }
+}
+.ws-thread {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 8px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+.ws-more {
+  justify-self: start;
+  padding: 4px 0;
+  font-weight: 600;
+  text-decoration: none;
+}
+.ws-more:hover,
+.ws-stub .ws-link-btn:hover {
+  text-decoration: underline;
+}
+.ws-more:disabled,
+.ws-stub .ws-link-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.ws-stub {
+  padding: 4px 0 2px;
+  color: var(--ink-3);
+  font-size: 0.82rem;
+}
+.ws-stub .ws-link-btn {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.ws-msg-deleted .msg-text {
+  color: var(--ink-3);
+  font-style: italic;
+}
+.ws-also {
+  margin: 2px 0 0;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+}
+.ws-replying {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--accent-wash);
+  color: var(--ink-2);
+  font-size: 0.85rem;
+}
+.ws-replying strong {
+  color: var(--ink);
+}
 .ws-composer {
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
@@ -1535,6 +1629,13 @@ button.ws-person:hover {
     position: relative;
   }
   .ws-messages {
+    padding-inline: 12px;
+  }
+  .ws-thread {
+    margin-left: 4px;
+    padding-left: 10px;
+  }
+  .ws-replying {
     padding-inline: 12px;
   }
   .ws-modal-back {

@@ -14,6 +14,7 @@ import {
   INBOX_MOST_MARKS,
   type InboxAddress,
   type InboxCloseMark,
+  type ConnectedSide,
   type InboxDraft,
   type InboxMessage,
   type InboxParty,
@@ -147,7 +148,7 @@ export interface DraftView {
 export type Profile =
   | { kind: 'outside'; name: string; client: { id: number; name: string; listed: boolean } | null; addresses: string[]; chat: boolean; telegramChat?: 'group' | 'channel'; textChat?: true }
   | { kind: 'team'; name: string; address: string | null; signIn: string | null; role: 'owner' | 'member' | null; chat: boolean }
-  | { kind: 'channel'; name: string; privacy: 'open' | 'private'; memberCount: number }
+  | { kind: 'channel'; name: string; privacy: 'open' | 'private'; memberCount: number; connected?: ConnectedSide }
 
 /** What marking this conversation read in both apps names: each unread email thread at the position read to, and the chat up to its newest message. */
 export interface ReadMarks {
@@ -281,6 +282,8 @@ const chatMessage = (m: MeetMessage): ChatMessage => ({
   ...(m.replyCount === undefined ? {} : { replyCount: m.replyCount }),
   ...(m.alsoInChannel === true ? { alsoInChannel: true as const } : {}),
   ...(m.deleted === true ? { deleted: true as const } : {}),
+  ...(m.from === undefined ? {} : { from: m.from }),
+  ...(m.readOnly === true ? { readOnly: true as const } : {}),
 })
 
 /**
@@ -533,7 +536,7 @@ function teamAddresses(ask: Asking, address: string): string[] {
 }
 
 function profileOf(ask: Asking, row: ListedConversation): Profile {
-  if (row.type === 'channel') return { kind: 'channel', name: row.name, privacy: row.privacy, memberCount: row.memberCount }
+  if (row.type === 'channel') return { kind: 'channel', name: row.name, privacy: row.privacy, memberCount: row.memberCount, ...(row.connected === undefined ? {} : { connected: row.connected }) }
   if (row.side === 'team') {
     const person = row.addresses.map((a) => teamPersonFor(ask.install, a)).find((p) => p !== null) ?? null
     return { kind: 'team', name: row.name, address: person?.address ?? row.addresses[0] ?? null, signIn: person?.signIn ?? null, role: person?.role ?? null, chat: row.chat !== null }

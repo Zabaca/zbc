@@ -1,6 +1,6 @@
 # Connected chats are a kind of conversation, with their own members, fed by one bridge through one door each
 
-Status: accepted, first slice (the store, the door, the wire, the Settings card). What people see and send from Meet's pages is the next slices. Builds on [0003](0003-workspace-one-object-two-doors-live-sockets-emailed-codes.md) (the Workspace object and its core) and [0004](0004-phone-telnyx-behind-one-client-calls-held-until-meet-approves-rules-in-the-workspace-object.md) (a kind of conversation with its own rules and a sender that is not a person: the Phone).
+Status: accepted. First slice: the store, the door, the wire, the Settings card. Second: what people see in Meet's pages, read only (below, "Shown in Meet"). Sending from Meet is the slice after. Builds on [0003](0003-workspace-one-object-two-doors-live-sockets-emailed-codes.md) (the Workspace object and its core) and [0004](0004-phone-telnyx-behind-one-client-calls-held-until-meet-approves-rules-in-the-workspace-object.md) (a kind of conversation with its own rules and a sender that is not a person: the Phone).
 
 ## What was decided
 
@@ -33,3 +33,15 @@ Status: accepted, first slice (the store, the door, the wire, the Settings card)
 ## What comes next
 
 Rooms that people see and read (the new code asking `chat_members` in the places the previous code asks `conv_members`), who may add people and switch a room Open, sending (drafts, the repeat key, `work`'s owed sends and the outcomes), and files.
+
+## Shown in Meet, read only
+
+**Every read of who is in a conversation asks both tables** (`ALL_MEMBERS` in `workspace.ts`: `conv_members` and `chat_members`), and so does every read of how far a person has read; a conversation is in one only. The previous version of the space, which reads `conv_members` alone, still finds no member in a connected room: that safety is why the tables are two, and the new version pays for it with a union in each read.
+
+**A room is listed apart, and mixed by the page.** Meet's overview has a `connected` list beside `direct` and `channels`, each room with its chat's id and name (the tag), its kind at the service, its Private or Open, where it lives (a link), whether the account has left it, its newest line and its unread count. The space's page draws the rooms in its Channels list (a channel), its Chat list (a direct message or a group chat) and All, with the tag and, for a channel, the Private mark; and gives each chat a menu item of its own under Channels with the person's unread count there. A room opens at the same key as any conversation of Meet's (`chat:channel:<n>`), with the row saying where it comes from.
+
+**Nothing is written from the space in this slice.** A post, an edit, a delete, a rename, an archive or a leave of a connected room is refused in words; a message of one has `readOnly` and no buttons; a message from the service's own bot or from another organisation says so (`from`). A line the service deleted says "Message deleted", and a file is its name.
+
+**The switch between Private and Open belongs to the person the chat listens as, and only for a channel.** A direct message or a group chat is never open, whoever asks. Opening is a structure change every teammate receives and puts the channel in Browse, where a teammate joins it (reading it from then on, its history before not unread); making it Private again leaves Browse and keeps those who joined. Each switch is recorded in `chat_audit` with who and when, never a word of a message.
+
+**A page is not asked to reload for what it cannot see.** The change window (1,000 changes) is counted over the changes a person may be sent, cut in the statement that reads it, so a busy connected chat fills the windows of the people in it and nobody else's.

@@ -291,6 +291,14 @@ export function profileFacts(profile: Profile): [string, string][] {
         ...(profile.signIn && profile.signIn !== profile.address ? ([['Signs in with', profile.signIn]] as [string, string][]) : []),
       ]
     case 'channel':
+      // A room of an outside chat: what it is at its service, and which chat it lives in; its people are in the details panel beside.
+      if (profile.connected) {
+        const kind = profile.connected.roomKind === 'channel' ? (profile.privacy === 'private' ? 'Private channel' : 'Open channel') : profile.connected.roomKind === 'group' ? 'Group chat' : 'Direct message'
+        return [
+          ['Kind', kind],
+          ['Members', `${profile.memberCount} ${profile.memberCount === 1 ? 'person' : 'people'} here`],
+        ]
+      }
       return [
         ['Kind', profile.privacy === 'private' ? 'Private channel' : 'Open channel'],
         ['Members', `${profile.memberCount} ${profile.memberCount === 1 ? 'person' : 'people'}`],

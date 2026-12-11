@@ -425,19 +425,23 @@ describe('the account, pausing and the heartbeat', () => {
   })
 })
 
-describe('nothing of a connected chat reaches the rest of Meet', () => {
-  test('the person it listens as is shown no conversation, no message and no change of it, and cannot read, post to, join or browse one', () => {
-    const w = world()
+describe('what of a connected chat reaches the rest of Meet', () => {
+  test('the people on it find it in their lists and read it, nobody else does, and none can join a Private one or browse it', () => {
+    const w = world([ANA])
     w.call('push', push())
     const c = one(w, 'SELECT id FROM conversations WHERE source = ?', CHAT).id
-    const actor = { via: 'access', email: OWNER } as const
-    const boot = w.ws.bootstrap(actor, now)
-    expect(boot.conversations.map((x) => x.kind)).not.toContain('connected')
-    expect(boot.conversations.filter((x) => x.id === c)).toHaveLength(0)
-    expect(boot.browse).toEqual([])
-    expect(() => w.ws.history(actor, c, null, now)).toThrow('no such conversation')
-    expect(() => w.ws.joinChannel(actor, c, now)).toThrow()
-    expect(w.ws.catchUp(actor, 0, now)).toMatchObject({ changes: [] })
+    const tessa = { via: 'access', email: OWNER } as const
+    const ana = { via: 'access', email: ANA } as const
+    const ben = { via: 'access', email: BEN } as const
+    expect(w.ws.bootstrap(tessa, now).conversations.filter((x) => x.id === c).map((x) => x.kind)).toEqual(['connected'])
+    expect(w.ws.history(tessa, c, null, now).messages).toHaveLength(1)
+    expect(w.ws.history(ana, c, null, now).messages).toHaveLength(1)
+    // Ben is on neither: a Private room does not exist for him, in his list, his Browse, his reads and his joins.
+    expect(w.ws.bootstrap(ben, now).conversations.filter((x) => x.id === c)).toHaveLength(0)
+    expect(w.ws.bootstrap(ben, now).browse).toEqual([])
+    expect(() => w.ws.history(ben, c, null, now)).toThrow('no such conversation')
+    expect(() => w.ws.joinChannel(ben, c, now)).toThrow()
+    expect(w.ws.catchUp(ben, 0, now)).toMatchObject({ changes: [] })
   })
 })
 

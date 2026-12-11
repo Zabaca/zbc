@@ -106,10 +106,23 @@ export interface PersonRow {
   chat: ChatSide | null
 }
 
+/**
+ * What a row of an outside chat's room adds to a channel row: where it comes from (the chat's id and name in the install's declaration), what kind of room it is at its service, where to open it there, and whether the
+ * account the chat listens as has left it. It is read only in the space: the page offers no writing in it.
+ */
+export interface ConnectedSide {
+  chat: { id: string; name: string }
+  roomKind: 'channel' | 'direct' | 'group'
+  link: string | null
+  left: boolean
+}
+
 export interface ChannelRow {
   type: 'channel'
-  /** `chat:channel:<conversationId>`. */
+  /** `chat:channel:<conversationId>`: the row of a room of an outside chat has this key too (it is a conversation of meet's like any other); `connected` says where it comes from. */
   key: string
+  /** Present on a room of a connected chat (a channel, a direct message or a group chat of an outside service), absent on the team's channels. */
+  connected?: ConnectedSide
   conversationId: number
   name: string
   privacy: 'open' | 'private'

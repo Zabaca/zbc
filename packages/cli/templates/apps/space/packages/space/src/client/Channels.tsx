@@ -5,7 +5,7 @@
 // Every write is one press with a compose key made for that press (compose.ts `mintKey`) where it makes something (a channel, an invitation), and is never retried. THE INVITATION IS AN
 // EMAIL: meet sends it from meet@northfield.example when, and only when, the person presses Invite; the page says so beside the button, and says plainly when the email could not be sent.
 // A guest signs in at space.northfield.example/w/, a path of the space that needs no sign-in; nothing here lets a guest into the team's pages.
-import type { MeetBrowsable, MeetChanged, MeetChannelDetail, MeetInvited, MeetMember, MeetPerson } from '@space/workspace'
+import type { MeetBrowsable, MeetChanged, MeetChannelDetail, MeetConnectedDetail, MeetInvited, MeetMember, MeetPerson } from '@space/workspace'
 import type { Privacy } from '@space/meet/src/workspace-model'
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react'
 import { mintKey } from './compose'
@@ -13,6 +13,7 @@ import { Glyph } from './icons'
 import { MEET, meetPath } from './route'
 import { useInstall } from './install'
 import { NewMessagePanel } from './NewMessage'
+import { useFresh } from './liveHub'
 import { Ask, Done, Say, Viewed, useAction } from './settings-parts'
 import { type Said, postView, useView } from './views'
 
@@ -89,7 +90,9 @@ export function NewChannelForm({ onMade, onCancel }: { onMade(channel: MeetChann
 // ── Browse channels ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function BrowseChannels({ onJoined, onClose }: { onJoined(conversationId: number): void; onClose(): void }) {
-  const { state, reload, problem } = useView<MeetBrowsable[]>('meet/browse')
+  const { state, reload, problem, follow: again } = useView<MeetBrowsable[]>('meet/browse')
+  // A channel made Open (or Private) by someone else comes to and goes from the list while it is on screen.
+  useFresh(['chat'], again)
   const act = useAction()
   const [joining, setJoining] = useState<number | null>(null)
   function join(c: MeetBrowsable) {
@@ -118,6 +121,11 @@ export function BrowseChannels({ onJoined, onClose }: { onJoined(conversationId:
                   <Glyph name="hash" size={13} />
                   <span className="chan-name">
                     {c.name}
+                    {c.chat && (
+                      <span className="kindtag chat-tag" data-testid="browse-chat-tag" title={`This channel lives in ${c.chat.name}.`}>
+                        {c.chat.name}
+                      </span>
+                    )}
                     <span className="sub">
                       {' '}
                       {c.memberCount} {c.memberCount === 1 ? 'person' : 'people'}
@@ -246,7 +254,7 @@ export function ChannelPeople({
   const [guest, setGuest] = useState('')
   const [address, setAddress] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [asking, setAsking] = useState<Confirming | 'archive' | null>(null)
+  const [asking, setAsking] = useState<Confirming | 'archive' | 'open' | null>(null)
   // A question asked in the page is brought into view, since the button that asked it may be a screen away from where it is drawn.
   const question = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -254,9 +262,47 @@ export function ChannelPeople({
   }, [asking])
   const c = channel
   const id = c.conversationId
-  const confirming = asking !== null && asking !== 'archive' ? asking : null
+  const confirming = asking !== null && asking !== 'archive' && asking !== 'open' ? asking : null
   return (
     <section className="chan-people" aria-label="People in this channel" data-testid="members">
+      <div className="chan-privacy" data-testid="privacy-row" data-privacy={c.privacy}>
+        <span className="sub">Who can see it</span>
+        <span className="chan-privacy-now">
+          <b className="chan-privacy-word" data-testid="privacy-now">
+            {c.privacy === 'private' && <Glyph name="lock" size={12} />}
+            {c.privacy === 'private' ? 'Private' : 'Open'}
+          </b>
+          {c.may.privacy && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => (c.privacy === 'private' ? setAsking('open') : onChange({ do: 'privacy', conversationId: id, privacy: 'private' }, 'It is private now.'))}
+              data-testid="privacy-switch"
+            >
+              {c.privacy === 'private' ? 'Make it open' : 'Make it private'}
+            </button>
+          )}
+        </span>
+        <span className="sub chan-privacy-note" data-testid="privacy-note">
+          {c.privacy === 'private' ? 'Only the people in it. It is not in Browse.' : `Everyone at ${company} can see it in Browse and read it after joining.`}
+        </span>
+      </div>
+      {asking === 'open' && (
+        <div ref={question}>
+          <Ask
+            question={`Everyone at ${company} will be able to read its whole history`}
+            yes="Make it open"
+            no="Cancel"
+            busy={busy}
+            onYes={() => {
+              setAsking(null)
+              onChange({ do: 'privacy', conversationId: id, privacy: 'open' }, 'It is open now.')
+            }}
+            onNo={() => setAsking(null)}
+          />
+        </div>
+      )}
       <h3>People ({c.members.length})</h3>
       <ul className="chan-members">
         {c.members.map((m) => (
@@ -419,7 +465,9 @@ export function ChannelPeople({
 /** The panel beside a channel: meet's answer for the channel, and what each press asks of meet. `onChanged` is the Conversations list to read again; `onGone` where the person is out of the channel. */
 export function ChannelPanel({ conversationId, go, onChanged }: { conversationId: number; go: Go; onChanged(): void }) {
   const install = useInstall()
-  const { state, reload, problem } = useView<MeetChannelDetail>('meet/channel', { conversation: String(conversationId) })
+  const { state, reload, problem, follow: again } = useView<MeetChannelDetail>('meet/channel', { conversation: String(conversationId) })
+  // Someone else made it Open or Private, or added or took out a person: the people and the switch are read again.
+  useFresh(['chat'], again)
   const act = useAction()
   /** An invitation whose email did not leave: the guest is in the channel, and the person is told to press Invite again (a new press is a new key, so it sends again). */
   const [unsent, setUnsent] = useState<string | null>(null)
@@ -464,6 +512,120 @@ export function ChannelPanel({ conversationId, go, onChanged }: { conversationId
   return (
     <Viewed view={state} problem={problem} reload={reload} loading="Reading the channel’s people">
       {(channel) => <ChannelPeople channel={channel} busy={act.busy} go={go} onChange={change} onInvite={invite} say={say} done={act.done === '' ? null : act.done} />}
+    </Viewed>
+  )
+}
+
+
+/**
+ * Pure: a conversation of an outside chat as meet answered it (the details beside it). It says where it lives and where to open it there, who can see it in the space, and, for the one person who may
+ * (the person the chat listens as, on a channel only), the switch to Open with the question first. Nothing here writes to the chat service: the rooms are read, not changed.
+ */
+export function ConnectedPeople({ detail, busy, onChange, say }: { detail: MeetConnectedDetail; busy: boolean; onChange(change: Record<string, unknown>, words: string | null): void; say: Said | null }) {
+  const { company } = useInstall()
+  const [asking, setAsking] = useState(false)
+  const question = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (asking) question.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [asking])
+  const d = detail
+  const channel = d.roomKind === 'channel'
+  const kind = d.roomKind === 'channel' ? 'channel' : d.roomKind === 'group' ? 'group chat' : 'direct message'
+  return (
+    <section className="chan-people" aria-label="About this conversation" data-testid="connected-details">
+      <div className="chan-privacy" data-testid="connected-from" data-chat={d.chat.id}>
+        <span className="sub">Lives in</span>
+        <b>{d.chat.name}</b>
+        <span className="sub">
+          A {kind} you read here. {d.left ? 'The account has left it, so it is no longer updated.' : 'Nothing you do here changes it there.'}
+        </span>
+        {d.link && (
+          <a href={d.link} target="_blank" rel="noopener noreferrer" data-testid="connected-link">
+            Open it in {d.chat.name}
+          </a>
+        )}
+      </div>
+      <div className="chan-privacy" data-testid="privacy-row" data-privacy={d.privacy}>
+        <span className="sub">Who can see it</span>
+        <span className="chan-privacy-now">
+          <b className="chan-privacy-word" data-testid="privacy-now">
+            {d.privacy === 'private' && <Glyph name="lock" size={12} />}
+            {d.privacy === 'private' ? 'Private' : 'Open'}
+          </b>
+          {d.mayChangePrivacy && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => (d.privacy === 'private' ? setAsking(true) : onChange({ do: 'privacy', conversationId: d.conversationId, privacy: 'private' }, 'It is private now.'))}
+              data-testid="privacy-switch"
+            >
+              {d.privacy === 'private' ? 'Make it open' : 'Make it private'}
+            </button>
+          )}
+        </span>
+        <span className="sub chan-privacy-note" data-testid="privacy-note">
+          {channel
+            ? d.privacy === 'private'
+              ? `Only ${d.listeningAs.name} and the people named for ${d.chat.name}. It is not in Browse.`
+              : `Everyone at ${company} can see it in Browse and read it after joining.`
+            : `Only the people in it. A ${kind} is never open to everyone.`}
+        </span>
+      </div>
+      {asking && (
+        <div ref={question}>
+          <Ask
+            question={`Everyone at ${company} will be able to read its whole history`}
+            yes="Make it open"
+            no="Cancel"
+            busy={busy}
+            onYes={() => {
+              setAsking(false)
+              onChange({ do: 'privacy', conversationId: d.conversationId, privacy: 'open' }, 'It is open now.')
+            }}
+            onNo={() => setAsking(false)}
+          />
+        </div>
+      )}
+      <h3>People ({d.members.length})</h3>
+      <ul className="chan-members" data-testid="connected-members">
+        {d.members.map((m) => (
+          <li key={m.id} className="chan-member" data-testid="member" data-person={m.id}>
+            <span className="chan-who">
+              <b>{m.name}</b>
+              {m.address && <span className="sub chan-addr">{m.address}</span>}
+            </span>
+            <span className="pill" data-testid="member-tag">
+              {m.id === d.listeningAs.id ? `Listens as ${d.chat.name}` : tagOf(m, company)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {say && <Say say={say} />}
+    </section>
+  )
+}
+
+/** The panel beside a conversation of an outside chat: meet's answer for it, and the one press it may offer. `onChanged` is the Conversations list to read again. */
+export function ConnectedPanel({ conversationId, onChanged }: { conversationId: number; onChanged(): void }) {
+  const { state, reload, problem, follow: again } = useView<MeetConnectedDetail>('meet/connected', { conversation: String(conversationId) })
+  // Someone switched it, or the account left the room: the details are read again.
+  useFresh(['chat'], again)
+  const act = useAction()
+  function change(body: Record<string, unknown>, words: string | null) {
+    if (act.busy) return
+    void act.run(
+      () => postView<MeetChanged>('meet/channel-change', body),
+      () => words ?? '',
+      () => {
+        onChanged()
+        reload()
+      },
+    )
+  }
+  return (
+    <Viewed view={state} problem={problem} reload={reload} loading="Reading the conversation’s details">
+      {(detail) => <ConnectedPeople detail={detail} busy={act.busy} onChange={change} say={act.say} />}
     </Viewed>
   )
 }

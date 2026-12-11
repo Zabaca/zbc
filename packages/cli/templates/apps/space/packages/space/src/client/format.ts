@@ -53,12 +53,23 @@ export const readingFor = (request: string, reading: { through: string; older: b
  * Meet's own menu (Chat / Channels / Calls and Phone, a Meet top level nav): everything newest first, the direct messages, the channels, the past calls. The Phone is
  * a conversation of its own (`/meet/phone`), not a view of the list. It is in the address (`/meet?view=channels`), as the Inbox's views are.
  */
-export type MeetView = 'all' | 'chat' | 'channels' | 'calls'
+export type MeetView = 'all' | 'chat' | 'channels' | 'calls' | `in:${string}`
 
 /** The view an address names (`?view=`), or everything when it names none or something that is not one. */
 export function meetViewOf(search: string): MeetView {
   const raw = new URLSearchParams(search).get('view') ?? ''
+  // `in:<chat id>` is the list of one outside chat's rooms: its own menu item under Channels.
+  if (/^in:[A-Za-z0-9._-]{1,64}$/.test(raw)) return raw as MeetView
   return raw === 'chat' || raw === 'channels' || raw === 'calls' ? raw : 'all'
+}
+
+/** The channel row of an outside chat's room, with where it comes from; null for every other row. */
+export const connectedOf = (row: ListedRow) => (row.type === 'channel' && row.connected !== undefined ? row.connected : null)
+
+/** A connected direct message or group chat: drawn among the direct messages, not the channels. */
+export const isConnectedChat = (row: ListedRow): boolean => {
+  const c = connectedOf(row)
+  return c !== null && c.roomKind !== 'channel'
 }
 
 /** What Meet's list asks the Worker for: meet alone, the main view. Every Meet view is cut from this one answer (the Calls view reads its own list). */
@@ -66,8 +77,10 @@ export const MEET_REQUEST = '/api/conversations?scope=chat'
 
 /** The rows a Meet view keeps: Chat is the direct messages, Channels the channels, everything the lot (the calls with no conversation and the Phone with them). */
 export function narrowMeet(rows: readonly ListedRow[], view: MeetView): ListedRow[] {
-  if (view === 'chat') return rows.filter((r) => r.type === 'person')
-  if (view === 'channels') return rows.filter((r) => r.type === 'channel')
+  // The rooms of outside chats are mixed in: a direct message or group chat of one is a Chat row, a channel of one a Channels row (each with its chat's tag).
+  if (view === 'chat') return rows.filter((r) => r.type === 'person' || isConnectedChat(r))
+  if (view === 'channels') return rows.filter((r) => r.type === 'channel' && !isConnectedChat(r))
+  if (view.startsWith('in:')) return rows.filter((r) => connectedOf(r)?.chat.id === view.slice(3))
   return [...rows]
 }
 
@@ -147,6 +160,7 @@ export const MEET_UNREAD_NOTE = 'The number on a row counts the unread chat mess
 /** The glyph for how a row came: an email is a letter, a text a phone, a note a pen, a chat a bubble and a channel the hash. */
 export function cameGlyph(row: ListedRow): 'mail' | 'phone' | 'note' | 'chat' | 'hash' | 'video' {
   if (isTextRow(row)) return 'phone'
+  if (isConnectedChat(row)) return 'chat'
   if (row.type === 'channel') return 'hash'
   if (row.type === 'call') return 'video'
   if (row.type === 'phone') return 'phone'
@@ -172,6 +186,12 @@ export const CAME_LABEL: Record<ListedRow['came'], string> = { email: 'Email', s
 export function whoLine(row: ListedRow): string {
   if (row.type === 'call') return 'A call with no conversation'
   if (row.type === 'phone') return 'Voicemails and missed calls, with Call back'
+  if (row.type === 'channel' && row.connected) {
+    const where = `in ${row.connected.chat.name}`
+    if (row.connected.roomKind === 'direct') return `Direct message ${where}`
+    if (row.connected.roomKind === 'group') return `Group chat ${where}`
+    return `${row.privacy === 'private' ? 'Private channel' : 'Open channel'} ${where}`
+  }
   if (row.type === 'channel') return `${row.privacy === 'private' ? 'Private channel' : 'Channel'}, ${plural(row.memberCount, 'person', 'people')}`
   // A Client's name is a pill under the row (the inbox's own rows have it there), so this line is who they are: their address.
   if (row.side === 'team') return 'Teammate'
@@ -207,6 +227,7 @@ export function initials(name: string): string {
 export type Mark = { kind: 'channel' } | { kind: 'phone' } | { kind: 'call' } | { kind: 'text'; text: string }
 
 export function markFor(row: ListedRow): Mark {
+  if (isConnectedChat(row)) return { kind: 'text', text: initials(row.name) || '?' }
   if (row.type === 'channel') return { kind: 'channel' }
   if (row.type === 'call') return { kind: 'call' }
   if (row.type === 'phone') return { kind: 'phone' }

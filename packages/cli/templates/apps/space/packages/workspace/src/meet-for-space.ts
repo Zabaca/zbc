@@ -89,11 +89,57 @@ export interface MeetChannel {
   unread: number
 }
 
+/** Where a connected conversation comes from: the chat's id in the install's declaration and its name there (the tag a row carries). */
+export interface MeetChatTag {
+  id: string
+  name: string
+}
+
+/**
+ * A room of an outside chat service the person is in, copied into Meet and READ ONLY here. It is a channel, a direct message or a group chat of that service (`roomKind`); it
+ * arrives Private, and only the person the chat listens as may open a channel to everyone. The newest message and the unread count are as for any conversation. Rooms
+ * of outside chats are listed here, never among `direct` or `channels`: the page decides how to mix them.
+ */
+export interface MeetConnectedConversation {
+  conversationId: number
+  chat: MeetChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  /** The room's name at the service; a direct message is named for the other person there. */
+  name: string
+  privacy: 'open' | 'private'
+  /** How many people of the space are in it. */
+  memberCount: number
+  createdAt: number
+  /** Where the room lives at its service, to open it there. */
+  link: string | null
+  /** The account the chat listens as has left the room: it is read, and no longer fed. */
+  left: boolean
+  newest: MeetNewest | null
+  unread: number
+}
+
+/** A connected conversation's details: the chat it comes from, who in the space can see it, and whether the person may switch it (the person the chat listens as, on a channel only). */
+export interface MeetConnectedDetail {
+  conversationId: number
+  chat: MeetChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  name: string
+  privacy: 'open' | 'private'
+  link: string | null
+  left: boolean
+  /** The people of the space who are in it: the person the chat listens as first. */
+  members: MeetPerson[]
+  listeningAs: MeetPerson
+  mayChangePrivacy: boolean
+}
+
 /** Every direct message and channel the person is in, with their own record so a caller knows which messages are theirs. */
 export interface MeetOverview {
   me: MeetPerson
   direct: MeetDirect[]
   channels: MeetChannel[]
+  /** The rooms of outside chats the person is in, newest first; absent from a meet that predates connected chats. */
+  connected?: MeetConnectedConversation[]
   /**
    * The Phone conversation, when the person is on it and it holds something; absent from a meet that predates calls in the space. Never listed among
    * `direct` or `channels`, and it has no messages to post.
@@ -118,6 +164,10 @@ export interface MeetMessage {
   alsoInChannel?: true
   /** On the first message of a thread: how many replies it holds. */
   replyCount?: number
+  /** A message of a connected chat: who wrote it at the service when that is not a person of the space (a bot, the service's own post), or is from another organisation. */
+  from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
+  /** A message of a connected chat: read here, written at its service (nothing to edit, delete or answer from the space in this version). */
+  readOnly?: true
   /** The line of a message that was deleted while it still held replies: its words are gone and the line is kept ("Message deleted"). */
   deleted?: true
   /** The call this message announces (a huddle started here), or absent. The text is meet's words for it; the space draws a card. */
@@ -394,11 +444,12 @@ export interface MeetChannelDetail {
   may: MeetChannelMay
 }
 
-/** An open channel the person has not joined: its name and how many are in it, and nothing else. */
+/** An open channel the person has not joined: its name and how many are in it, and nothing else. A channel of a connected chat also says which chat. */
 export interface MeetBrowsable {
   conversationId: number
   name: string
   memberCount: number
+  chat?: MeetChatTag
 }
 
 /** Make a channel: open (every teammate sees it and can join) or private (only the people added). Once per `key`. */
@@ -444,6 +495,8 @@ export type MeetChannelChange =
 export interface MeetChanged {
   conversationId: number
   channel: MeetChannelDetail | null
+  /** Where the change was to a connected conversation (its Private or Open): the conversation as it stands now. */
+  connected?: MeetConnectedDetail
 }
 
 // ── Messages and a person's own settings (the retirement of /start) ──────────────────────────────────────────────────────────────
@@ -504,6 +557,8 @@ export interface MeetForSpace extends MeetChatsForSpace {
    * `post.key` was already used.
    */
   post(asker: SignedIn, post: MeetPost): Promise<WriteReply<MeetPosted>>
+  /** A connected conversation the person is in, as its details panel shows it. `not-found` for any other conversation. A read. */
+  connectedConversation(asker: SignedIn, conversationId: number): Promise<SpaceReply<MeetConnectedDetail>>
   /** Search the conversations the person is in, or one of them: refuses under three letters (`bad-request`, in words), answers the messages that hold every word, newest first, a page at a time. A read. */
   search(asker: SignedIn, query: MeetSearchQuery): Promise<SpaceReply<MeetSearch>>
   /** One thread, oldest first: its first message and every reply. `not-found` for a conversation the person is not in or a message that is not in it. A read. */
@@ -629,6 +684,7 @@ export const MEET_FOR_SPACE_METHODS = [
   'history',
   'thread',
   'search',
+  'connectedConversation',
   'post',
   'markRead',
   'liveCalls',

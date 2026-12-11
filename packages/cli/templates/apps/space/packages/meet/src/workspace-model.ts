@@ -120,6 +120,8 @@ export interface WMessage {
   /** Only in a connected chat: who wrote it at the service when that is not a person of the space (a bot, the service's own post) or is from another organisation, and whether the line is a deleted one (its words removed, the line kept). */
   from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
   deleted?: true
+  /** A message of a connected chat: it is read here and written at its service (no edit, delete or reply from the space in this version). */
+  readOnly?: true
   /** The first message of the thread this one answers (for any conversation), and whether the service also shows it in the room. */
   replyTo?: number
   alsoInRoom?: true
@@ -198,6 +200,8 @@ export interface SpaceOverviewRaw {
   me: SpacePerson
   direct: SpaceDirectRaw[]
   channels: SpaceChannelRaw[]
+  /** The connected conversations the person is in (rooms of outside chats, copied into Meet, read only), in the order of their ids. */
+  connected: SpaceConnectedRaw[]
   /** The Phone conversation the person is in, or null before there is one. */
   phone: { conv: number; newest: WMessage | null; unread: number } | null
   /** The newest calls with no conversation the person made (New call). */
@@ -270,6 +274,48 @@ export interface SpaceBrowsableRaw {
   conv: number
   name: string
   members: number
+  /** A connected chat's channel: the chat it comes from. */
+  chat?: ChatTag
+}
+
+/** Where a connected conversation comes from: the chat's id and its name in the install's declaration. */
+export interface ChatTag {
+  id: string
+  name: string
+}
+
+/** A connected conversation the asker is in: a room of an outside chat, copied into Meet. Its people are the ones on the declaration, so `members` counts the people of the space in it. */
+export interface SpaceConnectedRaw {
+  conv: number
+  chat: ChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  name: string
+  privacy: Privacy
+  members: number
+  createdAt: number
+  /** Where the room lives at its service, to open it there. */
+  link: string | null
+  /** The account this chat listens as has left the room: it is read, and no longer fed. */
+  left: boolean
+  newest: WMessage | null
+  unread: number
+}
+
+/** The details of a connected conversation, as its details panel shows them: who can see it, and whether the asker may switch it. */
+export interface SpaceConnectedDetailRaw {
+  conv: number
+  chat: ChatTag
+  roomKind: 'channel' | 'direct' | 'group'
+  name: string
+  privacy: Privacy
+  link: string | null
+  left: boolean
+  /** The people of the space who are in it, by name, the person the chat listens as first. */
+  members: SpacePerson[]
+  /** The person the chat listens as. */
+  listeningAs: SpacePerson
+  /** The listening person alone may switch a channel between Private and Open; a direct message and a group chat are never open. */
+  mayChangePrivacy: boolean
 }
 
 /** A keyed channel made: the channel, and whether the key had made it already. */

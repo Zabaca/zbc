@@ -53,8 +53,8 @@ export interface ChatUnread {
   unread: number
 }
 
-export const unreadIn = (o: Pick<MeetOverview, 'direct' | 'channels' | 'phone'>): number =>
-  o.direct.reduce((n, d) => n + d.unread, 0) + o.channels.reduce((n, c) => n + c.unread, 0) + (o.phone?.unread ?? 0)
+export const unreadIn = (o: Pick<MeetOverview, 'direct' | 'channels' | 'phone' | 'connected'>): number =>
+  o.direct.reduce((n, d) => n + d.unread, 0) + o.channels.reduce((n, c) => n + c.unread, 0) + (o.connected ?? []).reduce((n, c) => n + c.unread, 0) + (o.phone?.unread ?? 0)
 
 /** The count over meet's overview: one read, and the sum is made here so the page asks for a number and not for everyone's conversations. */
 export async function unread(ask: Asking): Promise<ViewAnswer<ChatUnread>> {

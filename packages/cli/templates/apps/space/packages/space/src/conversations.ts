@@ -22,6 +22,7 @@ import {
   type MailSide,
   type MeetCallRef,
   type MeetChannel,
+  type MeetConnectedConversation,
   type MeetDirect,
   type MeetOverview,
   type MeetPhoneSummary,
@@ -342,6 +343,8 @@ export function mergeConversations(input: MergeInput): Omit<ConversationsAnswer,
       const row = channelRow(channel)
       if (row) rows.push(row)
     }
+    // The rooms of outside chats are conversations of meet's like any other: a row each, opened by the same key, marked with where they come from.
+    for (const room of input.meet.connected ?? []) rows.push(connectedRow(room))
     // A New call has a row of its own, so every call has a home; the Phone conversation is one row for everyone on the line.
     for (const call of input.meet.calls ?? []) rows.push(callRow(call))
     if (input.meet.phone) rows.push(phoneRow(input.meet.phone))
@@ -438,6 +441,25 @@ function phoneRow(phone: MeetPhoneSummary): ListedPhone {
     text: phone.newest?.text ?? 'Voicemails and missed calls',
     unread: phone.unread,
     lastBy: 'them',
+  }
+}
+
+function connectedRow(room: MeetConnectedConversation): ListedChannel {
+  const { newest } = room
+  return {
+    type: 'channel',
+    key: `chat:channel:${room.conversationId}`,
+    connected: { chat: room.chat, roomKind: room.roomKind, link: room.link, left: room.left },
+    conversationId: room.conversationId,
+    name: room.name,
+    privacy: room.privacy,
+    memberCount: room.memberCount,
+    at: newest ? newest.at : room.createdAt,
+    came: 'chat',
+    text: newest ? newest.text : 'No messages yet.',
+    unread: room.unread,
+    // In a direct message the other person wrote it: no name before the words, as in the team's own.
+    lastBy: newest ? (newest.mine ? 'you' : room.roomKind === 'direct' ? 'them' : { name: newest.authorName }) : 'nobody',
   }
 }
 

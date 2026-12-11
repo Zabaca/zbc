@@ -94,6 +94,8 @@ export interface TreeItem {
   active: boolean
   /** A longer name for a title: a Client's name is cut with an ellipsis and never renamed. */
   title?: string
+  /** Drawn indented under the item above it. */
+  child?: boolean
 }
 
 export interface StatusLine {
@@ -239,7 +241,7 @@ function Counts({ item }: { item: TreeItem }) {
 
 function Item({ item, go, then, child }: { item: TreeItem; go: Go; then?: () => void; child?: boolean }) {
   return (
-    <a href={item.href} className={`t-item${item.active ? ' on' : ''}${child ? ' child' : ''}`} aria-current={item.active ? 'page' : undefined} data-testid="tree-item" data-key={item.key} title={item.title ?? item.label} onClick={(e) => follow(e, item.href, go, then)}>
+    <a href={item.href} className={`t-item${item.active ? ' on' : ''}${child || item.child ? ' child' : ''}`} aria-current={item.active ? 'page' : undefined} data-testid="tree-item" data-key={item.key} title={item.title ?? item.label} onClick={(e) => follow(e, item.href, go, then)}>
       <span className="t-label">{item.label}</span>
       <Counts item={item} />
     </a>
@@ -337,6 +339,16 @@ export function RailTree({ view, onList, go }: { view: ListView; onList: boolean
 
 const MEET_LABEL = { all: 'All', chat: 'Chat', channels: 'Channels', calls: 'Calls' } as const
 
+/** What the menu says of the view open: a fixed view's name, or the outside chat's own (the name it was last listed under). */
+const meetLabelOf = (view: MeetView, chats: readonly ConnectedChatItem[]): string => (view.startsWith('in:') ? (chats.find((c) => `in:${c.id}` === view)?.name ?? 'Chat') : MEET_LABEL[view as keyof typeof MEET_LABEL])
+
+/** An outside chat (a connected one) as Meet's menu lists it: its name and the unread messages in its rooms. */
+export interface ConnectedChatItem {
+  id: string
+  name: string
+  unread: number
+}
+
 /** Where a Meet view lives: the list, with the view in the address. The main list has no query. */
 export const meetViewHref = (view: MeetView): string => (view === 'all' ? MEET : `${MEET}?view=${view}`)
 
@@ -344,8 +356,11 @@ export const meetViewHref = (view: MeetView): string => (view === 'all' ? MEET :
  * Meet's items in the order it draws them: everything, the direct messages, the channels, the past calls, and the Phone for a person who has one. `onList` is whether the page is
  * Meet's list and `onPhone` whether it is the Phone's conversation (an item is the current one only there). Meet counts messages and not conversations, so no item carries a count.
  */
-export function meetTreeOf(current: MeetView, onList: boolean, phone: boolean, onPhone: boolean, calls = true): TreeItem[] {
-  const views = (calls ? (['all', 'chat', 'channels', 'calls'] as const) : (['all', 'chat', 'channels'] as const)).map((v): TreeItem => ({ key: v, label: MEET_LABEL[v], href: meetViewHref(v), unread: 0, count: null, active: onList && current === v }))
+export function meetTreeOf(current: MeetView, onList: boolean, phone: boolean, onPhone: boolean, calls = true, chats: readonly ConnectedChatItem[] = []): TreeItem[] {
+  const own = (v: 'all' | 'chat' | 'channels' | 'calls'): TreeItem => ({ key: v, label: MEET_LABEL[v], href: meetViewHref(v), unread: 0, count: null, active: onList && current === v })
+  // Each outside chat is an item of its own, indented under Channels, with the unread count of its rooms and a list of those rooms alone.
+  const chatItems = chats.map((c): TreeItem => ({ key: `in:${c.id}`, label: c.name, href: meetViewHref(`in:${c.id}`), unread: c.unread, count: null, active: onList && current === `in:${c.id}`, child: true, title: `${c.name}: its channels, direct messages and group chats` }))
+  const views = [own('all'), own('chat'), own('channels'), ...chatItems, ...(calls ? [own('calls')] : [])]
   return phone ? [...views, { key: 'phone', label: 'Phone', href: PHONE_PATH, unread: 0, count: null, active: onPhone }] : views
 }
 
@@ -358,6 +373,24 @@ export function setPhoneRow(present: boolean): void {
   phoneRow = present
   for (const l of phoneRowListeners) l()
 }
+// The outside chats Meet's list holds rooms of, for the menu in the rail (told by the list, as the Phone row is).
+let connectedChats: readonly ConnectedChatItem[] = []
+const connectedListeners = new Set<() => void>()
+export function setConnectedChats(next: readonly ConnectedChatItem[]): void {
+  if (connectedChats.length === next.length && connectedChats.every((c, i) => c.id === next[i]?.id && c.name === next[i]?.name && c.unread === next[i]?.unread)) return
+  connectedChats = next
+  for (const l of connectedListeners) l()
+}
+const useConnectedChats = (): readonly ConnectedChatItem[] =>
+  useSyncExternalStore(
+    (l) => {
+      connectedListeners.add(l)
+      return () => void connectedListeners.delete(l)
+    },
+    () => connectedChats,
+    () => connectedChats,
+  )
+
 const usePhoneRow = (): boolean =>
   useSyncExternalStore(
     (l) => {
@@ -373,10 +406,11 @@ export function MeetTreeBody({ view, onList, onPhone, go, then }: { view: MeetVi
   const row = usePhoneRow()
   const handle = usePhoneHandle()
   const switches = useSwitches()
+  const chats = useConnectedChats()
   const phone = switches.phone && (row || handle?.status != null)
   return (
     <div className="tree" data-testid="meet-tree">
-      {meetTreeOf(view, onList, phone, onPhone, switches.calls).map((i) => (
+      {meetTreeOf(view, onList, phone, onPhone, switches.calls, chats).map((i) => (
         <Item key={i.key} item={i} go={go} {...(then && { then })} />
       ))}
     </div>
@@ -454,7 +488,7 @@ export function ViewsSheet({ view, go }: { view: ListView; go: Go }): ReactNode 
 /** Meet's items on a phone. */
 export function MeetViewsSheet({ view, go }: { view: MeetView; go: Go }): ReactNode {
   return (
-    <Sheet label={MEET_LABEL[view]} count={null}>
+    <Sheet label={meetLabelOf(view, useConnectedChats())} count={null}>
       {(close) => <MeetTreeBody view={view} onList onPhone={false} go={go} then={close} />}
     </Sheet>
   )

@@ -237,13 +237,19 @@ export interface Request {
   body: Record<string, unknown>
 }
 
-/** The request for a send: an email in the thread the person chose (to everyone on it when it is shared), a post, or a draft as it stands. */
-export function requestFor(target: ReplyTarget, key: string, text: string): Request {
+/** A post that answers a message: the message (meet puts the reply under the first message of its thread), and whether it is also shown in the conversation. */
+export interface ThreadReply {
+  replyTo: number
+  alsoInChannel: boolean
+}
+
+/** The request for a send: an email in the thread the person chose (to everyone on it when it is shared), a post (a reply when `reply` is given, to a conversation only), or a draft as it stands. */
+export function requestFor(target: ReplyTarget, key: string, text: string, reply?: ThreadReply): Request {
   switch (target.via) {
     case 'email':
       return { url: '/api/email', body: { key, conversationId: target.conversationId, through: target.through, text, ...(target.copyEveryone && { copyEveryone: true }) } }
     case 'chat':
-      return { url: '/api/chat', body: { key, ...('personId' in target ? { personId: target.personId } : { conversationId: target.conversationId }), text } }
+      return { url: '/api/chat', body: { key, ...('personId' in target ? { personId: target.personId } : { conversationId: target.conversationId, ...(reply && { replyTo: reply.replyTo, ...(reply.alsoInChannel && { alsoInChannel: true }) }) }), text } }
     case 'draft':
       return { url: '/api/email', body: { key, draftId: target.draftId, rev: target.rev, through: target.through } }
     case 'new':
