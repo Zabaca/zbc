@@ -110,6 +110,7 @@ function meet() {
     changeChatDraft: async (...a) => ask('changeChatDraft', a, draft({ revision: 2, text: 'changed' })),
     discardChatDraft: async (...a) => ask('discardChatDraft', a, { conversationId: 3, draftId: 5 }),
     sendChatDraft: async (...a) => ask('sendChatDraft', a, { conversationId: 3, message: message() }),
+    changes: async (...a) => ask('changes', a, { number: 9, more: false, reset: false, items: [], chats: [] }),
   }
   return { face, calls, next }
 }
@@ -132,6 +133,63 @@ const audit = async (h: H) =>
 /** The audit lists newest first; a test reads it oldest first. */
 const chatAudit = async (h: H) => (await audit(h)).filter((a) => a.action.startsWith('chat.send')).reverse()
 const sends = async (h: H) => (await get(h, '/api/meet/sends')).json as ChatSend[]
+
+describe('what changed, for the watch', () => {
+  test('is Meet’s answer in ids, kinds and ISO times, asked from the number given, and a number that is not one is refused before Meet is asked', async () => {
+    const { h, calls, next } = world()
+    next.reply = answered({
+      number: 12,
+      more: false,
+      reset: false,
+      items: [
+        {
+          n: 11,
+          kind: 'mention',
+          conversationId: 3,
+          messageId: 40,
+          at: Date.parse('2026-12-05T10:00:00.000Z'),
+          mention: true,
+          thread: 9,
+          source: 'harbor-chat',
+          roomKind: 'group',
+        },
+      ],
+      chats: [{ chat: 'harbor-chat', state: 'paused', since: Date.parse('2026-12-05T09:00:00.000Z') }],
+    })
+    const res = await get(h, '/api/meet/changes?since=9')
+    expect(res.status).toBe(200)
+    expect(res.json).toEqual({
+      number: 12,
+      more: false,
+      reset: false,
+      items: [
+        {
+          n: 11,
+          kind: 'mention',
+          room: 3,
+          source: 'harbor-chat',
+          room_kind: 'group',
+          message: 40,
+          at: '2026-12-05T10:00:00.000Z',
+          mention: true,
+          thread: 9,
+        },
+      ],
+      chats: [{ chat: 'harbor-chat', state: 'paused', since: '2026-12-05T09:00:00.000Z' }],
+    })
+    expect(calls.at(-1)).toEqual({ method: 'changes', args: [9] })
+    expect((await get(h, '/api/meet/changes')).status).toBe(200)
+    expect(calls.at(-1)).toEqual({ method: 'changes', args: [null] })
+    const before = calls.length
+    expect((await get(h, '/api/meet/changes?since=x')).status).toBe(422)
+    expect(calls).toHaveLength(before)
+  })
+
+  test('needs no switch and no instruction, and asks Meet to mark nothing', async () => {
+    const { h } = world()
+    expect((await get(h, '/api/meet/changes')).status).toBe(200)
+  })
+})
 
 describe('the reads: the owner’s conversations, in Claude’s shapes', () => {
   test('the conversations come with ISO times on the company’s clock and nothing of the phone or the calls', async () => {
@@ -446,6 +504,8 @@ describe('the script', () => {
     expect(JSON.parse(sent.output).message.send).toBe('sending')
     await run('meet', 'discard', '5')
     expect(JSON.parse((await run('meet', 'sends')).output)).toHaveLength(1)
+    await run('meet', 'changes')
+    await run('meet', 'changes', '9')
     expect(requests.map((r) => `${r.method} ${r.url.replace(DOOR_URL, '')}`)).toEqual([
       'GET /api/meet/conversations',
       'GET /api/meet/conversations/3/messages?before=40',
@@ -457,6 +517,8 @@ describe('the script', () => {
       'POST /api/meet/drafts/5/send',
       'POST /api/meet/drafts/5/discard',
       'GET /api/meet/sends',
+      'GET /api/meet/changes',
+      'GET /api/meet/changes?since=9',
     ])
   })
 

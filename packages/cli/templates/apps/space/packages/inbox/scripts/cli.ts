@@ -255,7 +255,8 @@ export const USAGE = `usage: inbox.ts <command>
                                        counts and menu read it or the messages (and why: a build under way, or the switch off), how far a build has got, the
                                        conversations marked and not yet settled, the triggers that keep it (and the names of any missing), the change clock,
                                        and the counts of the last daily check that ended (all zero on a sound store). Numbers and names only. A read
-  watch [--state <file>] [--once]      print ONE LINE per change, for a session to be told by (hand it to anything that
+  watch [--state <file>] [--once] [--meet]
+                                       print ONE LINE per change, for a session to be told by (hand it to anything that
                                        delivers each line printed). Without --once it is a STREAM: it holds a connection to the inbox, reads what changed
                                        when told and at least every ten minutes, and prints a line for each conversation (changed conversation=<id> n=<number>
                                        mailbox=<address> state=<open|closed> unread=<0|1> drafts=<n> newest=<in|out|none>[+claude] from=<address> inbound_at=<time>
@@ -267,6 +268,15 @@ export const USAGE = `usage: inbox.ts <command>
                                        starts from now and prints nothing. A restored store is a line (reset), then it starts again from where the store stands.
                                        Lines go to stdout; what is wrong goes to stderr, and a stream that cannot reach the inbox for five minutes, or is
                                        refused, exits 1
+                                       --meet also watches the owner's Meet and connected chats and prints, after the inbox's lines, one line each for: a new
+                                       message from someone else in a room the owner is in, a mention of the owner, a new reply in a thread the owner took
+                                       part in, a send of the owner's that did not go or may not have, and a connected chat going paused or stale (and back to live):
+                                         meet kind=<message|mention|reply|send-failed|send-check> room=<id> source=<chat id|-> room_kind=<channel|group|direct> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>
+                                         meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-
+                                       never the words of a message, and none for the owner's own messages or for history. Left off, the lines are exactly the
+                                       inbox's. Meet's own number and each chat's last look are kept in the --state file; Meet is read every minute while the
+                                       socket is up (it is nudged for mail only). A space with no Meet feed (404) is said once on stderr; one that does not answer
+                                       (5xx) or one that says to slow down (429) is asked again after a growing wait. Meet's restore is meet-reset n=..., never reset
   calendar events <from> <to>          every event in the space's calendar store, across every connected Google account, between two times (from
                                        included, to not; ISO with an offset like 2026-11-17T09:00:00-08:00, or a day like 2026-11-17, which is
                                        that day's midnight on the company's clock; at most 62 days). Each has id, title, start and end (on the
@@ -306,6 +316,7 @@ export const USAGE = `usage: inbox.ts <command>
                                        their switch (see sending) is off, when anyone has written since you read, or since the owner spoke. The line is the owner's own and reads "sending" until the chat's service has
                                        it; do not send it again. A refused send leaves the draft where it was
   meet sends                           every send Claude asked for in a chat, newest first, with the instruction each went out on and what came of it
+  meet changes [since]                 what changed in the owner's Meet and chats after Meet's number (none: where it stands); ids, kinds and times, never words. watch --meet prints it
 
 draft fields: body (required); one of address, contactId or conversationId; name (for
 a new contact), subject, why (one line for the owner; required from Claude), copyEveryone
@@ -566,9 +577,11 @@ async function meetCommand(args: string[], ask: MeetAsk): Promise<unknown> {
       )
     case 'sends':
       return call('GET', '/api/meet/sends')
+    case 'changes':
+      return call('GET', `/api/meet/changes${rest[0] === undefined ? '' : `?since=${wholeId(rest[0], 'the number')}`}`)
     default:
       throw new UsageError(
-        'meet takes conversations, messages, thread, search, drafts, draft, edit, discard, send or sends',
+        'meet takes conversations, messages, thread, search, drafts, draft, edit, discard, send, sends or changes',
       )
   }
 }

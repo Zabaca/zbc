@@ -9,6 +9,7 @@
 import {
   isoAt,
   type MeetChatDraft,
+  type MeetClaudeChanges,
   type MeetConnectedConversation,
   type MeetMessage,
   type MeetNewest,
@@ -112,5 +113,30 @@ export function sentOut(m: MeetMessage, zone: string) {
   return {
     message: messageOut(m, zone),
     note: 'The line is queued for the chat’s bridge, which sends it at the service; it is "sending" until the service has it, and the owner sees it settle. Do not send it again.',
+  }
+}
+
+/**
+ * What the watch is told of Meet and the connected chats (the inbox's ADR 0001 decision 52; the space's ADR 0027, section 8): ids, kinds, times (UTC) and flags, never a word of a message. `scripts/watch.ts` makes the lines from it.
+ * The number is Meet's own feed's, kept apart from the inbox's.
+ */
+export function changesOut(c: MeetClaudeChanges) {
+  const utc = (ms: number | null) => (ms === null || ms <= 0 ? null : new Date(ms).toISOString())
+  return {
+    number: c.number,
+    more: c.more,
+    reset: c.reset,
+    items: c.items.map((i) => ({
+      n: i.n,
+      kind: i.kind,
+      room: i.conversationId,
+      source: i.source,
+      room_kind: i.roomKind,
+      message: i.messageId,
+      at: utc(i.at),
+      mention: i.mention,
+      thread: i.thread,
+    })),
+    chats: c.chats.map((x) => ({ chat: x.chat, state: x.state, since: utc(x.since) })),
   }
 }

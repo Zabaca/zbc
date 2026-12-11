@@ -650,8 +650,8 @@ describe('Connect Gmail in the space', () => {
 })
 
 describe('meet as Claude\'s door reaches it (the space\'s ADR 0027)', () => {
-  test('is a face of its own: nine methods, none of them the space\'s, and the space\'s face has none of the send in a connected chat that carries an instruction', () => {
-    expect([...MEET_FOR_CLAUDE_METHODS].sort()).toEqual(['changeChatDraft', 'chatDrafts', 'conversations', 'discardChatDraft', 'history', 'makeChatDraft', 'search', 'sendChatDraft', 'thread'])
+  test('is a face of its own: ten methods, none of them the space\'s, and the space\'s face has none of the send in a connected chat that carries an instruction', () => {
+    expect([...MEET_FOR_CLAUDE_METHODS].sort()).toEqual(['changeChatDraft', 'changes', 'chatDrafts', 'conversations', 'discardChatDraft', 'history', 'makeChatDraft', 'search', 'sendChatDraft', 'thread'])
     // Claude's send takes the draft, the revision it read, how far it read (through) and when the owner said it: it has no person, no key and no text, so nothing handed to it can name another person or carry words of Claude's own.
     const send: Parameters<MeetForClaude['sendChatDraft']>[0] = { draftId: 1, revision: 1, through: 1, instructedAt: 0 }
     expect(Object.keys(send).sort()).toEqual(['draftId', 'instructedAt', 'revision', 'through'])

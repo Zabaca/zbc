@@ -28,7 +28,7 @@ import {
 import { type Context, Hono } from 'hono'
 import type { Assistant } from './assistant/assistant'
 import { agendaOut, cancelledOut, madeOut, momentOf, OUTCOME_UNKNOWN, TIME_WORDS } from './claude-calendar'
-import { draftOut, messageOut, OUTCOME_UNKNOWN_CHAT, overviewOut, sentOut, throughOf } from './claude-meet'
+import { changesOut, draftOut, messageOut, OUTCOME_UNKNOWN_CHAT, overviewOut, sentOut, throughOf } from './claude-meet'
 import {
   type ClientsRead,
   checkLink,
@@ -1401,6 +1401,18 @@ export function createApp(deps: Deps) {
 
   const idOf = (raw: string | undefined): number | null => (raw !== undefined && WHOLE.test(raw) ? Number(raw) : null)
   const NO_SUCH_CONVERSATION = 'No such conversation.'
+
+  /**
+   * What changed in the owner's Meet and connected chats since a number of Meet's own feed (none: where the store stands now, nothing listed), for the watch: ids, kinds, times and flags, never a word. A read: it marks nothing read,
+   * needs no instruction and records nothing.
+   */
+  app.get('/api/meet/changes', (c) => {
+    const raw = c.req.query('since')
+    const since = raw === undefined ? null : idOf(raw)
+    if (raw !== undefined && since === null)
+      return c.json({ error: 'since is a number: the one the last answer gave.' }, 422)
+    return meetRead(c, (k) => k.changes(since), changesOut)
+  })
 
   /** The owner's conversations: direct messages, channels and connected rooms, with each one's newest message and unread count. */
   app.get('/api/meet/conversations', (c) =>

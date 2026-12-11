@@ -471,6 +471,34 @@ interface ChangeRow {
   data: string
 }
 
+/** One item of Claude's watch as the core says it (docs/adr/0013): `space-meet.ts` turns it into the contract's. */
+export interface WatchItemRaw {
+  n: number
+  kind: 'message' | 'mention' | 'reply' | 'send-failed' | 'send-check'
+  conv: number
+  message: number
+  at: number
+  mention: boolean
+  thread: number | null
+  /** The connected chat the room is in, or null for Meet's own. */
+  source: string | null
+  roomKind: 'channel' | 'group' | 'direct'
+}
+
+/** The most items one answer of Claude's watch holds. */
+const WATCH_PAGE = 100
+
+/**
+ * The words that mention a person: an @ and then their name as the space has it, its first word, or the start of their address, and nothing joined to its end (so `@Tessa` is a mention of Tessa Field and `@Tessara` is not, and an
+ * address that merely contains the name is not). The bridge writes a mention as @Name (chat-wire.ts).
+ */
+function mentionOf(p: PersonRow): RegExp {
+  const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const name = p.name.trim()
+  const alternatives = [name, name.split(/\s+/)[0] ?? '', p.email.split('@')[0] ?? ''].filter((w) => w.length >= 2).map((w) => escape(w).replace(/\s+/g, '\\s+'))
+  return new RegExp(`(^|[^\\p{L}\\p{N}_.@])@(?:${[...new Set(alternatives)].join('|')})(?![\\p{L}\\p{N}_])`, 'iu')
+}
+
 export interface NudgeDue {
   person: string
   email: string
@@ -1615,6 +1643,69 @@ export class WorkspaceCore {
       limit + 1,
     )
     return { sends: rows.slice(0, limit), more: rows.length > limit }
+  }
+
+  /**
+   * What Claude's watch is told of the owner's Meet and connected chats, after the number `since` (null: where the store stands now, listing nothing). One item per change the owner's session should hear of, oldest first, a page
+   * at most (docs/adr/0013, the space's ADR 0027): a new message from someone else in a room the owner is in (a mention, or a reply in a thread the owner took part in, say so), and the owner's own send that did not go or needs settling.
+   * It reads the feed meet already keeps for its pages and adds nothing to the store. Ids, times and flags only: a message's words are read here to find a mention and never leave. The change feed holds no history push (a history push
+   * writes no change), and the owner's own messages, edits, deletions, the Phone conversation and a conversation the owner is not in are left out.
+   */
+  spaceClaudeChanges(actor: Actor, since: unknown, now: number): { number: number; more: boolean; reset: boolean; items: WatchItemRaw[] } {
+    const owner = this.claudeOwner(actor, now)
+    if (since !== null && (typeof since !== 'number' || !Number.isInteger(since) || since < 0)) throw new RoomError(400, 'bad request')
+    const head = this.headSeq()
+    if (since === null) return { number: head, more: false, reset: false, items: [] }
+    if (since > head || since < this.meta('pruned_through')) return { number: head, more: false, reset: true, items: [] }
+    const rows = this.sql.all<ChangeRow>(
+      `SELECT * FROM changes WHERE seq > ? AND kind = 'message'
+         AND ((person_id IS NULL AND conv_id IN (SELECT conv_id FROM ${ALL_MEMBERS} WHERE person_id = ?)) OR person_id = ?)
+       ORDER BY seq LIMIT ?`,
+      since,
+      owner.id,
+      owner.id,
+      WATCH_PAGE + 1,
+    )
+    const more = rows.length > WATCH_PAGE
+    const page = more ? rows.slice(0, WATCH_PAGE) : rows
+    const mentioned = mentionOf(owner)
+    const items: WatchItemRaw[] = []
+    for (const r of page) {
+      const item = this.watchItem(owner, r, mentioned)
+      if (item) items.push(item)
+    }
+    return { number: more ? (page[page.length - 1] as ChangeRow).seq : head, more, reset: false, items }
+  }
+
+  /** One stored change as the item the watch is told, or null for a change it is not told. */
+  private watchItem(owner: PersonRow, r: ChangeRow, mentioned: RegExp): WatchItemRaw | null {
+    if (r.conv_id === null) return null
+    const conv = this.conv(r.conv_id)
+    if (!conv || conv.archived_at !== null || conv.kind === 'phone') return null
+    let m: WMessage
+    try {
+      m = (JSON.parse(r.data) as { message?: WMessage }).message as WMessage
+    } catch {
+      return null
+    }
+    if (!m || typeof m.id !== 'number') return null
+    // Where it is, for the line: the chat's id (an id of the install's own, no name) and the kind of room, never the room's title.
+    const where = { source: conv.kind === 'connected' ? (conv.source ?? null) : null, roomKind: conv.kind === 'connected' ? (conv.room_kind ?? 'channel') : conv.kind === 'dm' ? ('direct' as const) : ('channel' as const) }
+    if (r.person_id !== null) {
+      // The owner's own line, told to the owner alone: only a send that did not go (and that they did not themselves say did not) or may not have gone.
+      if (m.send !== 'failed' && m.send !== 'check') return null
+      if (m.send === 'failed' && this.sql.all<{ outcome: string | null }>('SELECT outcome FROM chat_sends WHERE message_id = ?', m.id)[0]?.outcome === 'did-not') return null
+      return { n: r.seq, kind: m.send === 'failed' ? 'send-failed' : 'send-check', conv: r.conv_id, message: m.id, at: r.at, mention: false, thread: null, ...where }
+    }
+    if (m.person === owner.id || m.deleted === true || m.send !== undefined) return null
+    const mention = mentioned.test(m.text)
+    let thread: number | null = null
+    let replied = false
+    if (typeof m.replyTo === 'number') {
+      thread = m.replyTo
+      replied = this.sql.all<{ n: number }>('SELECT 1 AS n FROM messages WHERE conv_id = ? AND person_id = ? AND id < ? AND (id = ? OR reply_to = ?) LIMIT 1', r.conv_id, owner.id, m.id, thread, thread).length > 0
+    }
+    return { n: r.seq, kind: mention ? 'mention' : replied ? 'reply' : 'message', conv: r.conv_id, message: m.id, at: m.at, mention, thread, ...where }
   }
 
   // --- Unread ------------------------------------------------------------------
@@ -2941,6 +3032,7 @@ export const WS_METHODS = [
   'spaceClaudeDraftChange',
   'spaceClaudeDraftDiscard',
   'spaceClaudeDraftSend',
+  'spaceClaudeChanges',
   'chatSentLog',
   'spaceMe',
   'spaceUpdateMe',

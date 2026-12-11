@@ -606,18 +606,19 @@ export class ChatsCore {
   // --- Settings ------------------------------------------------------------------------------------------------------------------
 
   /** The cards of the chats a person listens as (by work address), each with what it holds in numbers. */
-  cardsFor(workAddress: string | null, now: number): MeetConnectedChat[] {
+  cardsFor(workAddress: string | null, now: number, counts = true): MeetConnectedChat[] {
     if (workAddress === null) return []
     return this.install()
       .connectedChats()
       .filter((c) => c.person === workAddress)
-      .map((c) => this.cardOf(c, true, now))
+      .map((c) => this.cardOf(c, true, now, counts))
   }
 
-  cardOf(chat: ConnectedChat, mayPause: boolean, now: number): MeetConnectedChat {
+  /** A card. `counts` false leaves out what it holds in numbers (rooms and messages are 0 then): a read that wants the state alone (Claude's watch, every minute) does not count every message of a chat. */
+  cardOf(chat: ConnectedChat, mayPause: boolean, now: number, counts = true): MeetConnectedChat {
     const st = this.stateRow(chat.id)
-    const rooms = this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM conversations WHERE source = ?', chat.id)[0]?.n ?? 0
-    const messages = this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv_id WHERE c.source = ?', chat.id)[0]?.n ?? 0
+    const rooms = !counts ? 0 : (this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM conversations WHERE source = ?', chat.id)[0]?.n ?? 0)
+    const messages = !counts ? 0 : (this.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv_id WHERE c.source = ?', chat.id)[0]?.n ?? 0)
     const person = this.install().person(chat.person)
     let state: ChatStateWord
     let since: number | null = null
