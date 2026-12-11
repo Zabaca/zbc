@@ -78,7 +78,12 @@ export async function writeStamp(
   // owns only its half: an `update` of the engine must not forget which apps
   // the project pulled.
   const apps = await readAppStamps(projectRoot)
-  const whole = Object.keys(apps).length > 0 ? { ...body, apps } : body
+  const templates = await readTemplateStamps(projectRoot)
+  const whole = {
+    ...body,
+    ...(Object.keys(apps).length > 0 ? { apps } : {}),
+    ...(Object.keys(templates).length > 0 ? { templates } : {}),
+  }
   await Bun.write(stampPath(projectRoot), `${JSON.stringify(whole, null, 2)}\n`)
 }
 
@@ -120,6 +125,84 @@ export async function readAppStamps(projectRoot: string): Promise<Record<string,
   } catch {
     return {}
   }
+}
+
+/**
+ * Where one app template copied once came from. An app template (the Key
+ * Broker, the secret relay) is copied into the project's own folder by `zbc add`
+ * and is the project's from then on, so unlike a vendored app there is no
+ * upstream repository to pull from and no ref to ask for: the copy's source is
+ * the CLI that made it and the templates that CLI shipped. Written under
+ * `templates`, beside `apps`, so a reader of `apps` meets nothing new.
+ */
+export interface TemplateStamp {
+  /** The CLI version that copied it. */
+  cliVersion: string
+  /**
+   * The commit of Zabaca/zbc whose `packages/cli/templates/` the CLI shipped,
+   * when the CLI knew it (`template-source.ts`). A CLI built before that
+   * existed records none, and the survey says so.
+   */
+  commit?: string
+  /** Where it landed, relative to the project root. */
+  path: string
+  /** ISO timestamp of the copy. */
+  copiedAt: string
+}
+
+/** Every copied app template's stamp, by template name. A missing or unreadable file is none. */
+export async function readTemplateStamps(
+  projectRoot: string,
+): Promise<Record<string, TemplateStamp>> {
+  const file = Bun.file(stampPath(projectRoot))
+  if (!(await file.exists())) return {}
+  try {
+    const raw = (await file.json()) as { templates?: Record<string, Partial<TemplateStamp>> }
+    const out: Record<string, TemplateStamp> = {}
+    for (const [name, entry] of Object.entries(raw.templates ?? {})) {
+      if (typeof entry?.cliVersion !== 'string' || typeof entry.path !== 'string') continue
+      out[name] = {
+        cliVersion: entry.cliVersion,
+        ...(typeof entry.commit === 'string' ? { commit: entry.commit } : {}),
+        path: entry.path,
+        copiedAt: typeof entry.copiedAt === 'string' ? entry.copiedAt : '',
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Record one app template's copy, leaving the engine's stamp and the apps' as
+ * they are. A stamp that is there and cannot be read is refused, as
+ * `writeAppStamp` refuses it: writing over it would drop the engine's half.
+ */
+export async function writeTemplateStamp(
+  projectRoot: string,
+  name: string,
+  stamp: Omit<TemplateStamp, 'copiedAt'> & { copiedAt?: string },
+): Promise<void> {
+  const file = Bun.file(stampPath(projectRoot))
+  let whole: Record<string, unknown> = {}
+  if (await file.exists()) {
+    try {
+      whole = (await file.json()) as Record<string, unknown>
+    } catch {
+      throw new Error(
+        `${STAMP_FILE} is not valid JSON; fix or delete it, then run the command again`,
+      )
+    }
+  }
+  const templates = await readTemplateStamps(projectRoot)
+  templates[name] = {
+    cliVersion: stamp.cliVersion,
+    ...(stamp.commit ? { commit: stamp.commit } : {}),
+    path: stamp.path,
+    copiedAt: stamp.copiedAt ?? new Date().toISOString(),
+  }
+  await Bun.write(stampPath(projectRoot), `${JSON.stringify({ ...whole, templates }, null, 2)}\n`)
 }
 
 /**

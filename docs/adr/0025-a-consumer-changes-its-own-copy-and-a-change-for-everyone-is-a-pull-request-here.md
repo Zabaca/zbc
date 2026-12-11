@@ -1,0 +1,26 @@
+# A consumer changes its own copy; a change meant for every consumer is a pull request against this repository
+
+zbc reaches a consumer as copies: the engine and the built-in modules (a git subtree of zbc-core, or files copied into the project), a vendored app such as `space` (a git subtree of its own public copy, [ADR-0020](./0020-an-app-too-large-to-copy-is-a-subtree-of-its-own-public-copy.md)), and an app template copied once by `zbc add`. Every one of them is files in the consumer's repository, and the design intent of all three ([ADR-0005](./0005-subtree-distribution-zbc-core.md), ADR-0020) is that the consumer owns them and is never stuck waiting on us.
+
+The documents disagreed about what that means in practice. ADR-0005 said modules are consumer-editable and contributed back by `git subtree push`, and also that pull requests against zbc-core are closed on principle. zbc-core's own README said not to open pull requests there, then described a branch and a pull request there. The scaffold told copy-mode projects to re-vendor rather than edit. A consumer who fixed something in its copy could not tell where the fix should go, and a maintainer reading the fix could not tell why it was made.
+
+Decided:
+
+1. **A consumer changes its own copy when the need is its own or cannot wait**: an incident to fix, a setting the product lacks, a better fit. The change is a commit that touches only the copy (wholly inside the subtree prefix or the app's folder, wholly outside everything else), and its message says what failed or what was needed. A difference meant to last is also said once, in the header comment of the changed file, where the next person to edit it reads it.
+2. **An update merges over the change.** A subtree pull carries the consumer's edits as any merge does. In a copy-mode project `zbc update` keeps a built-in-named module whose files match no revision of ours (it is the consumer's edit) and names it, and stops before writing when an engine file is edited, until the operator chooses. A consumer's own new files stay outside the copy's folder: a file inside a prefix is named by `zbc update` as one upstream does not ship.
+3. **A change meant for every consumer is written upstream first**: a pull request against [Zabaca/zbc](https://github.com/Zabaca/zbc), editing the file where it is authored (`packages/cli/templates/`), naming the consumer's commit when there is one. It is never written twice, and it is never a pull request against a generated copy: zbc-core and zbc-space are produced by CI from this repository on every merge, and a change made there is overwritten by the next one. A branch pushed to a generated copy is not a way in either.
+4. **A product with no copy to change** (an npm package) takes a need upstream as an issue or a pull request, as before.
+5. **What a consumer changed is read.** The commit message and the header comment are the evidence of why, and they are what zbc's maintainers read in the copies they can see (`scripts/consumer-survey.ts`, driven by the `consumer-mining` skill) to decide what to build and what to change next. A change nobody reads is a fix that stays in one repository. Nothing is read from a repository its owner has not shared, and nothing leaves a consumer's machine.
+
+## Considered Options
+
+- **Every change goes upstream first, and the consumer pulls it back.** Keeps one source of truth, and makes every incident fix wait on a release. It is the lock-in this design exists to avoid. Kept only for what is meant for every consumer (3).
+- **A consumer may not edit its copy.** Reads as safe, and removes the property that makes a copy worth having: the consumer cannot fit it to itself. It also leaves the evidence unwritten, because the edits that show what the product lacks are never made.
+- **Contributions pushed to the generated copy as a branch.** The copy has no review and no tests of ours, and is regenerated from this repository, so a branch there is a second place a change can be and a second place it can be lost.
+
+## Consequences
+
+- The sentences of ADR-0005 that said contributions travel by `git subtree push` and that PRs against zbc-core "are closed on principle" are replaced by this decision; the first lines of `templates/infra/README.md` (zbc-core's README) and the scaffold's `CLAUDE.md` say the same as this ADR, in three lines and a pointer.
+- Commits stay purely inside or purely outside a copy's folder. The reason is now legibility, not delivery: a commit that touches only the copy is one change with one reason, which is what can be read, cherry-picked into a pull request, or reverted.
+- A new project is told the rule when `zbc init` writes its instructions.
+- Every copy records where it came from. The engine's stamp records the CLI version and the zbc-core ref, a vendored app's records the repository, the ref and the commit, and an app template copied once records the CLI version that copied it, the commit of the templates that CLI shipped (when the CLI was built from a known commit) and where it landed, under `templates` in `.zbc-vendor.json`. A survey tells a consumer's change from an older copy of ours by comparing files with every revision of the template, and reports each copy it reads that records no source.
