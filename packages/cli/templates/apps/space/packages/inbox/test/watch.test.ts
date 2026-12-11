@@ -780,12 +780,13 @@ function meetFeed() {
   const items: MeetClaudeChanges['items'] = []
   const chats: MeetClaudeChanges['chats'] = []
   const asked: (number | null)[] = []
-  const behaviour: { reply: 'ok' | 'refuse' | 'reset' } = { reply: 'ok' }
+  const behaviour: { reply: 'ok' | 'refuse' | 'limit' | 'reset' } = { reply: 'ok' }
   let head = 100
   const face = {
     changes: async (since: number | null) => {
       asked.push(since)
       if (behaviour.reply === 'refuse') return refused('not-found', 'Chat is not connected here.')
+      if (behaviour.reply === 'limit') return refused('limit', 'Slow down.')
       if (behaviour.reply === 'reset')
         return answered<MeetClaudeChanges>({ number: head, more: false, reset: true, items: [], chats })
       if (since === null)
@@ -935,6 +936,46 @@ describe('a chat going paused or silent', () => {
     expect(chatLines([], live.seen, false).seen).toEqual({})
   })
 
+  test('a chat that comes back through "catching up" is still told it is live: the last state worth telling apart is kept, not just the last seen', () => {
+    let seen: Record<string, string> = {}
+    const told: string[] = []
+    const steps = [
+      ['live', 't0'],
+      ['paused', 't1'],
+      ['catching-up', 't2'],
+      ['live', 't3'],
+      ['paused', 't4'],
+      ['waiting', 't5'],
+      ['live', 't6'],
+      ['silent', 't7'],
+      ['catching-up', 't8'],
+      ['live', 't9'],
+    ] as const
+    for (const [state, since] of steps) {
+      const r = chatLines([{ chat: 'harbor-chat', state, since }], seen, Object.keys(seen).length === 0)
+      told.push(r.lines.map((l) => (l.split(' ')[1] ?? '').replace('kind=', '')).join(',') || '-')
+      seen = r.seen
+    }
+    expect(told).toEqual([
+      '-',
+      'chat-paused',
+      '-',
+      'chat-live',
+      'chat-paused',
+      '-',
+      'chat-live',
+      'chat-stale',
+      '-',
+      'chat-live',
+    ])
+  })
+
+  test('a state file kept by the version before (a chat as state and time alone) is read as it was', () => {
+    const next = chatLines([{ chat: 'harbor-chat', state: 'paused', since: 't1' }], { 'harbor-chat': 'live|' }, false)
+    expect(next.lines).toHaveLength(1)
+    expect(next.seen).toEqual({ 'harbor-chat': 'paused|t1|paused' })
+  })
+
   test('a chat that goes paused again later is told again, because the time it began is not the same', () => {
     const one = chatLines([card('paused')], chatLines([card('live', null)], {}, false).seen, false)
     const back = chatLines([card('live', null)], one.seen, false)
@@ -1012,7 +1053,7 @@ describe('the watch with --meet', () => {
     )
     await runWatch(['--once', '--state', '/s.json', '--meet'], r.io)
     expect(r.out).toHaveLength(2)
-    expect(JSON.parse(r.files['/s.json'] ?? '{}').chats).toEqual({ 'harbor-chat': 'live|' })
+    expect(JSON.parse(r.files['/s.json'] ?? '{}').chats).toEqual({ 'harbor-chat': 'live||live' })
   })
 
   test('a store restored to an earlier point is a reset line for Meet, and the watch goes on from where Meet stands', async () => {
@@ -1069,6 +1110,24 @@ describe('the watch with --meet', () => {
     feed.say('message', { messageId: 90 })
     await r.advance(MEET_NET_EVERY_MS * 2)
     expect(r.out.filter((l) => l.startsWith('meet '))).toHaveLength(1)
+    r.stop.abort()
+    await r.advance(1000)
+    expect(await done).toBe(0)
+  })
+
+  test('a 429 backs off like a 5xx: said, not asked again at once, not taken for a missing feed', async () => {
+    const { r, feed } = world()
+    feed.behaviour.reply = 'limit'
+    const done = runWatch(['--state', '/s.json', '--meet'], r.io)
+    await r.advance(1000)
+    r.sockets[0]?.open()
+    await r.advance(1000)
+    expect(r.err.filter((l) => l.includes('did not answer (429)'))).toHaveLength(1)
+    expect(r.err.join(' ')).not.toContain('no Meet feed')
+    expect(meetRequests(r)).toHaveLength(1)
+    await r.advance(MEET_NET_EVERY_MS * 3)
+    expect(meetRequests(r).length).toBeGreaterThanOrEqual(2)
+    expect(meetRequests(r).length).toBeLessThanOrEqual(3)
     r.stop.abort()
     await r.advance(1000)
     expect(await done).toBe(0)

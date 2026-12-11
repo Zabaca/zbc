@@ -17,7 +17,7 @@
  * paused or stale (and back to live) `meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-`. NEVER the words of a message, a name or a room's title, for the same reason as above. None is made for the owner's own
  * messages or for a history push. It is OFF unless asked for, so the lines a consumer already reads are the lines it always read: one that does not pass `--meet` is told nothing new. Meet's number is kept beside the inbox's in the state
  * file (`meet`), and so is what each chat last looked like (`chats`), because a chat going paused or silent is not a stored change but a difference between two reads. The socket nudges for mail only, so Meet is read on its own every minute
- * (`MEET_NET_EVERY_MS`). A space whose Meet feed is not there (404) is said once on stderr and not asked again; one that does not answer (5xx) is said on stderr and asked again after a wait that grows to ten minutes; either way the inbox is watched as ever. Meet's reset is `meet-reset n=...`, never a line that starts with `reset`, which a consumer reads as the inbox's.
+ * (`MEET_NET_EVERY_MS`). A space whose Meet feed is not there (404) is said once on stderr and not asked again; one that does not answer (5xx) or says to slow down (429) is said on stderr and asked again after a wait that grows to ten minutes; either way the inbox is watched as ever. Meet's reset is `meet-reset n=...`, never a line that starts with `reset`, which a consumer reads as the inbox's.
  *
  * THE NUMBER. The state file (`--state`) keeps the number to ask from, written after the lines it covers are printed, so a restart misses nothing (a crash between the two prints a line once more: the same line, which a
  * poll's runner drops). With no file a stream keeps its number in memory only. A first run, with no number, reads where the store stands and prints nothing: it starts from now.
@@ -163,18 +163,21 @@ export function chatLines(
   const lines: string[] = []
   const now: Record<string, string> = {}
   for (const c of chats) {
-    const key = `${plain(c.state, 24)}|${c.since ?? ''}`
-    now[plain(c.chat, 64)] = key
-    if (seen[plain(c.chat, 64)] === key || first) continue
+    const id = plain(c.chat, 64)
+    const state = plain(c.state, 24)
+    // What is kept for a chat: its state, when that began, and the last state WORTH telling apart (paused, stale or live). The bridge says "catching up" between a pause and live, and that must not make the watch forget it was paused.
+    const [, , before = ''] = (seen[id] ?? '').split('|')
+    const worth = state === 'paused' || CHAT_STALE.has(state) || state === 'live' ? state : before
+    const key = `${state}|${c.since ?? ''}`
+    now[id] = `${key}|${worth}`
+    if (first || (seen[id] ?? '').startsWith(`${key}|`) || seen[id] === key) continue
     // Back to live after it was paused or stale is told too, so a session that was told of the one is told it is over.
-    const wasWorrying = (before: string | undefined) =>
-      before !== undefined && (before.startsWith('paused|') || CHAT_STALE.has(before.split('|')[0] ?? ''))
     const kind =
-      c.state === 'paused'
+      state === 'paused'
         ? 'chat-paused'
-        : CHAT_STALE.has(c.state)
+        : CHAT_STALE.has(state)
           ? 'chat-stale'
-          : c.state === 'live' && wasWorrying(seen[plain(c.chat, 64)])
+          : state === 'live' && (before === 'paused' || CHAT_STALE.has(before))
             ? 'chat-live'
             : null
     if (kind === null) continue
@@ -257,7 +260,7 @@ class Watcher {
   private chatSeen: Record<string, string> = {}
   /** The space has no Meet feed to ask (a 404: it predates the route): said once, and not asked again by this process. */
   private meetOff = false
-  /** Meet did not answer (a 5xx: not connected right now, or a fault): not asked again before this time, the wait growing from a minute to ten, and ended by an answer. */
+  /** Meet did not answer (a 5xx: not connected right now, or a fault; or a 429): not asked again before this time, the wait growing from a minute to ten, and ended by an answer. */
   private meetRetryAt = 0
   private meetBackoff = 0
   private pending = true
@@ -418,7 +421,7 @@ class Watcher {
       this.io.err('watch: this space has no Meet feed to watch (404: it predates it), so only the inbox is watched')
       return null
     }
-    if (res.status >= 500) {
+    if (res.status >= 500 || res.status === 429) {
       // Not connected right now, or a fault: the inbox is watched as ever, and Meet is asked again after a wait that grows, so a restart of Meet never switches its watch off for good.
       this.meetBackoff = Math.min(Math.max(this.meetBackoff * 2, MEET_NET_EVERY_MS), MEET_BACKOFF_MAX_MS)
       this.meetRetryAt = this.io.now() + this.meetBackoff

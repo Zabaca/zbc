@@ -276,7 +276,7 @@ export const USAGE = `usage: inbox.ts <command>
                                        never the words of a message, and none for the owner's own messages or for history. Left off, the lines are exactly the
                                        inbox's. Meet's own number and each chat's last look are kept in the --state file; Meet is read every minute while the
                                        socket is up (it is nudged for mail only). A space with no Meet feed (404) is said once on stderr; one that does not answer
-                                       (5xx) is asked again after a growing wait. Meet's restore is meet-reset n=..., never reset
+                                       (5xx) or one that says to slow down (429) is asked again after a growing wait. Meet's restore is meet-reset n=..., never reset
   calendar events <from> <to>          every event in the space's calendar store, across every connected Google account, between two times (from
                                        included, to not; ISO with an offset like 2026-11-17T09:00:00-08:00, or a day like 2026-11-17, which is
                                        that day's midnight on the company's clock; at most 62 days). Each has id, title, start and end (on the
