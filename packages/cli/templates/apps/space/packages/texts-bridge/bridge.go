@@ -1444,6 +1444,9 @@ func (b *bridge) wireMessages(chat Chat, msgs []TextMsg, since time.Time, live b
 		case m.File != nil && b.cfg.Media:
 			wm.File = &wireFile{Kind: m.File.Kind, Size: m.File.Size, Mime: m.File.Mime}
 			b.rememberFile(chat.ID, m.ID, m.File)
+			if m.File.copied() && !m.File.Ref.usable() {
+				b.count("files told by their type before the phone gave their handle", 1)
+			}
 		case m.File != nil && m.TextWithLabels != "":
 			// files are off: the words are what a bridge that copies no files pushes, with the file's label, and no file is named
 			wm.Text = clipUTF16(m.TextWithLabels, maxText)
