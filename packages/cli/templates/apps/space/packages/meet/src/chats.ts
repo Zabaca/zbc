@@ -54,6 +54,8 @@ export interface ChatsDesk {
   messageView(row: ChatMessageRow): WMessage
   /** Ask the chat's bridge, on its held socket, to ask now. */
   nudge(chat: string): void
+  /** The state a chat's card shows moved (paused or resumed, or the bridge reported another): Claude's watch, which tells of a chat going paused or stale, is nudged to read it. Not called for a chat's silence, which is the clock's and no change. */
+  stateMoved(): void
 }
 
 export interface ChatConvRow {
@@ -559,7 +561,10 @@ export class ChatsCore {
 
   private status(chat: ConnectedChat, s: ChatStatusReport, now: number): { state: string } {
     this.hold(chat, s.account.id, now)
-    this.sql.run('UPDATE chat_state SET state = ?, since = ?, reason = ? WHERE chat_id = ?', s.state, s.since === undefined ? null : ms(s.since), s.reason ?? null, chat.id)
+    const before = this.stateRow(chat.id)
+    const since = s.since === undefined ? null : ms(s.since)
+    this.sql.run('UPDATE chat_state SET state = ?, since = ?, reason = ? WHERE chat_id = ?', s.state, since, s.reason ?? null, chat.id)
+    if (before === null || before.state !== s.state || before.since !== since) this.stateMoved(chat)
     return { state: s.state }
   }
 
@@ -671,6 +676,12 @@ export class ChatsCore {
     this.sql.run('UPDATE chat_state SET paused_at = ?, paused_by = ? WHERE chat_id = ?', paused ? now : null, paused ? by : null, chat.id)
     this.audit(chat.id, by, paused ? 'pause' : 'resume', null, now)
     this.desk.nudge(chat.id)
+    this.stateMoved(chat)
+  }
+
+  /** The owner's own chats are what Claude's watch tells the state of (a chat another person listens as is not in its feed), so only theirs nudge it. */
+  private stateMoved(chat: ConnectedChat): void {
+    if (chat.person === this.install().owner().address) this.desk.stateMoved()
   }
 }
 

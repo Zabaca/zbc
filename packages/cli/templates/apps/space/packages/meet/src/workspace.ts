@@ -734,7 +734,7 @@ export class WorkspaceCore {
    * What the connected chats' rules may do here, and nothing else: find or make the person of an address on the list, record a change, show a message and nudge a bridge. Handed to the chats core by whoever builds both (the
    * Workspace object, or a test), and deliberately not among the methods the router can call by name (WS_METHODS).
    */
-  chatsDesk(nudge: (chat: string) => void = () => {}): ChatsDesk {
+  chatsDesk(nudge: (chat: string) => void = () => {}, stateMoved: () => void = () => {}): ChatsDesk {
     this.nudgeBridge = nudge
     return {
       teammate: (address, now) => {
@@ -753,6 +753,7 @@ export class WorkspaceCore {
       change: (kind, now, o) => this.change(kind, now, o),
       messageView: (row) => this.message(row),
       nudge,
+      stateMoved,
     }
   }
 

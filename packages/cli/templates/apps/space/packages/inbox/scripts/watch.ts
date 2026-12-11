@@ -3,7 +3,7 @@
  *
  * It is made to be handed to something that runs a command and delivers each line the command prints (a watcher that tells a session of each line), in either of two ways:
  *
- *   - A STREAM (no `--once`): the command holds its own connection to the space, `/api/socket` on Claude's door, which the company's live object nudges at every mail notice, and prints one line per change as it
+ *   - A STREAM (no `--once`): the command holds its own connection to the space, `/api/socket` on Claude's door, which the company's live object nudges at every mail notice (and, with `--meet`, at every change in Meet the watch reports), and prints one line per change as it
  *     is told. It also reads on its own every ten minutes (the net, as a page does), and every minute while the socket is down. It never ends by itself.
  *   - A POLL (`--once`): the command reads once from the number in its state file, prints a line for each change, writes the new number and exits. Whatever runs it every so often is told of each change once.
  *     A line is made of the change alone (its number among them), so the same change is always the same line, and a runner that remembers the lines it has seen never sends one twice.
@@ -16,8 +16,9 @@
  * attention, after the inbox's lines (`meetLine`): `meet kind=<message|mention|reply|send-failed|send-check> room=<id> source=<chat id|-> room_kind=<channel|group|direct> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>`, and for a connected chat the owner listens as that goes
  * paused or stale (and back to live) `meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-`. NEVER the words of a message, a name or a room's title, for the same reason as above. None is made for the owner's own
  * messages or for a history push. It is OFF unless asked for, so the lines a consumer already reads are the lines it always read: one that does not pass `--meet` is told nothing new. Meet's number is kept beside the inbox's in the state
- * file (`meet`), and so is what each chat last looked like (`chats`), because a chat going paused or silent is not a stored change but a difference between two reads. The socket nudges for mail only, so Meet is read on its own every minute
- * (`MEET_NET_EVERY_MS`). A space whose Meet feed is not there (404) is said once on stderr and not asked again; one that does not answer (5xx) or says to slow down (429) is said on stderr and asked again after a wait that grows to ten minutes; either way the inbox is watched as ever. Meet's reset is `meet-reset n=...`, never a line that starts with `reset`, which a consumer reads as the inbox's.
+ * file (`meet`), and so is what each chat last looked like (`chats`), because a chat going paused or silent is not a stored change but a difference between two reads. The socket is nudged for Meet too: the stream opens it as `/api/socket?meet=1`, and the space's live object sends it the same empty frame when Meet stores a message for the owner, a send that did not go, or a chat's state moves,
+ * so a line is printed within a couple of seconds of the message landing; a nudge and a read are one serial loop (a nudge while a read is under way makes one more read after it), so a nudge and the net together never print a line twice. The net stays, every minute
+ * (`MEET_NET_EVERY_MS`), for a nudge that was lost, a socket that was down, a space that predates the nudge (it ignores `?meet=1` and nudges for mail alone), and a chat going silent, which is the clock passing and nothing stored for anything to nudge about. A space whose Meet feed is not there (404) is said once on stderr and not asked again; one that does not answer (5xx) or says to slow down (429) is said on stderr and asked again after a wait that grows to ten minutes; either way the inbox is watched as ever. Meet's reset is `meet-reset n=...`, never a line that starts with `reset`, which a consumer reads as the inbox's.
  *
  * THE NUMBER. The state file (`--state`) keeps the number to ask from, written after the lines it covers are printed, so a restart misses nothing (a crash between the two prints a line once more: the same line, which a
  * poll's runner drops). With no file a stream keeps its number in memory only. A first run, with no number, reads where the store stands and prints nothing: it starts from now.
@@ -30,7 +31,7 @@
 import type { ChangedConversation, ChangedMailbox, Changes } from '../src/types'
 import { type CliIo, doorBase, doorTokenHeaders } from './cli'
 
-/** How often a stream with `--meet` reads Meet on its own: the socket is nudged for mail only, so a message in a chat is heard of within this. */
+/** How often a stream with `--meet` reads Meet on its own, the net under the nudge: a message is heard of at once when the space nudges the socket for Meet, and within this when the nudge is lost or the space predates it, and a chat going silent (the clock, not a change) is told within this. */
 export const MEET_NET_EVERY_MS = 60_000
 /** The longest wait between asks of a Meet that is not answering. */
 export const MEET_BACKOFF_MAX_MS = 10 * 60_000
@@ -512,7 +513,8 @@ class Watcher {
     let wait = RECONNECT_FROM_MS
     while (!this.stopped) {
       let openedAt: number | null = null
-      const url = `${this.base.replace(/^http/i, 'ws')}/api/socket`
+      // `?meet=1` asks the space to nudge this socket for Meet too; a space that predates it ignores it and nudges for mail alone, and the minute's read (`MEET_NET_EVERY_MS`) is then what finds a message.
+      const url = `${this.base.replace(/^http/i, 'ws')}/api/socket${this.options.meet ? '?meet=1' : ''}`
       let ended: () => void = () => {}
       const closed = new Promise<void>((resolve) => {
         ended = resolve

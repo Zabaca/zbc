@@ -2,8 +2,8 @@
 // space open, and that the socket closes when the person's sign-in ends. `cloudflare:workers` and the socket pair exist only in the Workers runtime, so they are stood in for (as worker-exports.test.ts does).
 // That a real page's real socket reaches this object through the Worker is a live check after a deploy.
 import { beforeAll, describe, expect, mock, test } from 'bun:test'
-import { EVERYONE, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, MACHINE_SOCKET_LIFE_MS, machineFrame } from '@space/workspace'
-import { CLAUDE_SOCKETS_MAX, type Attached, type LiveAttachment, type MachineAttachment, attachmentOf, audience, machineAttachmentOf, machinesOf, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from '../src/live-sockets'
+import { EVERYONE, LIVE_CLOSE_PROVE_AGAIN, LIVE_CLOSE_SIGNED_OUT, MACHINE_SOCKET_LIFE_MS, MACHINE_TOPICS_HEADER, MEET_TOPIC, machineFrame } from '@space/workspace'
+import { CLAUDE_SOCKETS_MAX, type Attached, type LiveAttachment, type MachineAttachment, attachmentOf, audience, machineAttachmentOf, machinesOf, meetWatchers, nextExpiry, peopleOpen, signInEnded, socketsToReplace } from '../src/live-sockets'
 
 mock.module('cloudflare:workers', () => ({
   DurableObject: class {
@@ -50,6 +50,7 @@ type LiveObject = {
   fetch(request: Request): Promise<Response>
   tell(raw: unknown): number
   nudge(raw: unknown): number
+  nudgeMeetWatchers(): number
   openPeople(): string[]
   webSocketMessage(ws: unknown, message: string): void
   webSocketClose(ws: unknown, code: number, reason: string): void
@@ -411,5 +412,71 @@ describe('Claude’s watchers’ sockets', () => {
     const expired = new FakeSocket(m('claude', Date.now() - 1))
     await made([expired]).object.alarm()
     expect(expired.closed).toEqual({ code: LIVE_CLOSE_PROVE_AGAIN, reason: 'Present the token again.' })
+  })
+})
+
+describe('Claude’s watchers that asked to hear of Meet', () => {
+  const watcher = (endsAt: number, meet = false): MachineAttachment => ({ machine: 'claude', endsAt, ...(meet && { meet: true as const }) })
+
+  test('a socket is a Meet watcher only when its upgrade named the topic and it is Claude’s; nothing else the request carries counts', () => {
+    const header = (machine: string, topics?: string) => new Headers({ 'x-live-machine': machine, ...(topics !== undefined && { [MACHINE_TOPICS_HEADER]: topics }) })
+    expect(machineAttachmentOf(header('claude', MEET_TOPIC), NOW)).toEqual({ machine: 'claude', endsAt: NOW + MACHINE_SOCKET_LIFE_MS, meet: true })
+    expect(machineAttachmentOf(header('claude'), NOW)).toEqual({ machine: 'claude', endsAt: NOW + MACHINE_SOCKET_LIFE_MS })
+    expect(machineAttachmentOf(header('claude', 'mail'), NOW)).toEqual({ machine: 'claude', endsAt: NOW + MACHINE_SOCKET_LIFE_MS })
+    // A bridge that somehow carried the topic is a bridge, nudged as it always was.
+    expect(machineAttachmentOf(header('telegram', MEET_TOPIC), NOW)).toEqual({ machine: 'telegram', endsAt: NOW + MACHINE_SOCKET_LIFE_MS })
+  })
+
+  test('a Meet nudge reaches the Claude watchers that asked, and not a watcher that asked for mail alone, a bridge, a page or a watcher whose hour is up', () => {
+    const asked = new FakeSocket(watcher(Date.now() + HOUR, true))
+    const mailOnly = new FakeSocket(watcher(Date.now() + HOUR))
+    const bridge = new FakeSocket({ machine: 'telegram', endsAt: Date.now() + HOUR })
+    const page = new FakeSocket({ person: TESSA, endsAt: Date.now() + HOUR })
+    const over = new FakeSocket(watcher(Date.now() - 1, true))
+    const { object } = made([asked, mailOnly, bridge, page, over])
+    expect(object.nudgeMeetWatchers()).toBe(1)
+    expect(asked.sent).toEqual([machineFrame()])
+    for (const quiet of [mailOnly, bridge, page, over]) expect(quiet.sent).toEqual([])
+    expect(meetWatchers([watcher(NOW + HOUR, true), watcher(NOW + HOUR), watcher(NOW - 1, true)], NOW)).toEqual([watcher(NOW + HOUR, true)])
+  })
+
+  test('a mail notice still reaches every watcher, the ones that asked for Meet among them, and a Meet nudge is the same frame', () => {
+    const asked = new FakeSocket(watcher(Date.now() + HOUR, true))
+    const mailOnly = new FakeSocket(watcher(Date.now() + HOUR))
+    const { object } = made([asked, mailOnly])
+    object.tell({ part: 'mail', people: EVERYONE })
+    expect(asked.sent).toEqual([machineFrame()])
+    expect(mailOnly.sent).toEqual([machineFrame()])
+    // A chat notice for the pages is not a Meet nudge: the stores tell it separately, after they know it is one the watch reports.
+    object.tell({ part: 'chat', people: EVERYONE })
+    expect(asked.sent).toHaveLength(1)
+    expect(object.nudgeMeetWatchers()).toBe(1)
+    expect(asked.sent).toEqual([machineFrame(), machineFrame()])
+    expect(mailOnly.sent).toHaveLength(1)
+  })
+
+  test('a socket that cannot be sent to is skipped, never an error', () => {
+    const gone = new FakeSocket(watcher(Date.now() + HOUR, true))
+    gone.close(1000, 'gone')
+    const live = new FakeSocket(watcher(Date.now() + HOUR, true))
+    const { object } = made([gone, live])
+    expect(object.nudgeMeetWatchers()).toBe(1)
+    expect(live.sent).toEqual([machineFrame()])
+  })
+
+  test('an upgrade that named the topic is kept with it on the socket, for the object to read after it sleeps', async () => {
+    const server = new FakeSocket({ machine: 'claude', endsAt: 0 })
+    ;(globalThis as Record<string, unknown>).WebSocketPair = class {
+      0 = {}
+      1 = server
+    }
+    const ctx = { getWebSockets: () => [server], setWebSocketAutoResponse: () => {}, acceptWebSocket: () => {}, storage: { setAlarm: async () => {} } }
+    server.serializeAttachment = (a: Attached) => server.attach(a)
+    try {
+      await new LiveDO(ctx, {}).fetch(new Request('https://space.northfield.example/agent/inbox/api/socket?meet=1', { headers: { upgrade: 'websocket', 'x-live-machine': 'claude', [MACHINE_TOPICS_HEADER]: MEET_TOPIC } }))
+    } catch {
+      // Bun cannot make a 101 response; what the object kept on the socket is what matters.
+    }
+    expect((server.deserializeAttachment() as MachineAttachment).meet).toBe(true)
   })
 })

@@ -274,8 +274,9 @@ export const USAGE = `usage: inbox.ts <command>
                                          meet kind=<message|mention|reply|send-failed|send-check> room=<id> source=<chat id|-> room_kind=<channel|group|direct> message=<id> at=<time> mention=<0|1> thread=<id|-> n=<number>
                                          meet kind=<chat-paused|chat-stale|chat-live> chat=<id> state=<state> room=- message=- at=<since> mention=0 thread=- n=-
                                        never the words of a message, and none for the owner's own messages or for history. Left off, the lines are exactly the
-                                       inbox's. Meet's own number and each chat's last look are kept in the --state file; Meet is read every minute while the
-                                       socket is up (it is nudged for mail only). A space with no Meet feed (404) is said once on stderr; one that does not answer
+                                       inbox's. Meet's own number and each chat's last look are kept in the --state file; the space nudges the held socket when
+                                       Meet has a change to tell of, so a line comes within seconds, and Meet is also read every minute (a nudge lost, an older
+                                       space, a chat going silent). A space with no Meet feed (404) is said once on stderr; one that does not answer
                                        (5xx) or one that says to slow down (429) is asked again after a growing wait. Meet's restore is meet-reset n=..., never reset
   calendar events <from> <to>          every event in the space's calendar store, across every connected Google account, between two times (from
                                        included, to not; ISO with an offset like 2026-11-17T09:00:00-08:00, or a day like 2026-11-17, which is
