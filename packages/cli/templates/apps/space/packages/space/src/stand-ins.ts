@@ -60,7 +60,12 @@ import {
   type InboxWho,
   type MailKind,
   type MeetBooking,
+  type MeetChatDraft,
+  type MeetChatDraftChange,
+  type MeetChatDraftSend,
   type MeetChatPause,
+  type MeetSendFacts,
+  type MeetSettle,
   type MeetConnectedChat,
   type MeetConnectedConversation,
   type MeetConnectedDetail,
@@ -1112,6 +1117,9 @@ export interface StandInChatMessage {
   /** A message of a connected chat: who it came from at the service, and that nothing can be done to it here. */
   from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
   readOnly?: true
+  /** A send of the person's own into a connected chat that the service has not confirmed (theirs alone to see), with the words for a failed one. */
+  send?: 'sending' | 'check' | 'failed'
+  sendNote?: string
 }
 
 /** What the next `post` does instead of the normal thing: refused for rate (`limit`), failed (`broken`), the binding failing (`throw`), or never answering (`hang`). */
@@ -1156,6 +1164,12 @@ export interface StandInMeet extends MeetForSpace {
   chatCards: MeetConnectedChat[]
   /** What the space asked meet for the connected chats: reads, and the pauses pressed, in order. */
   chatAsked: { reads: number; pauses: MeetChatPause[] }
+  /** What the space asked of meet about sends and drafts, in order. */
+  sendAsked: { settles: MeetSettle[]; draftChanges: MeetChatDraftChange[]; draftDiscards: number[]; draftSends: MeetChatDraftSend[] }
+  /** The drafts waiting above the composers of connected conversations, which a test may add to (Claude's) and a press changes. */
+  drafts: MeetChatDraft[]
+  /** The line a send is at, set by a test the way the bridge's answer would (the stand-in has no bridge): went (the service's own copy replaces it), failed with words, or unanswered ("check"). */
+  answerSend(messageId: number, how: 'went' | 'failed' | 'check', note?: string): void
 }
 
 /** The card a stand-in bridge feeds for Northfield's one declared chat: live, checked in a moment ago, with some rooms and messages held. */
@@ -1231,9 +1245,11 @@ export function standInMeet(
     ...(m.deleted === true ? { deleted: true as const } : {}),
     ...(m.from === undefined ? {} : { from: m.from }),
     ...(m.readOnly === true ? { readOnly: true as const } : {}),
+    ...(m.send === undefined ? {} : { send: m.send }),
+    ...(m.sendNote === undefined ? {} : { sendNote: m.sendNote }),
     ...(m.replyTo === undefined && (history.get(conversationId) ?? []).some((x) => x.replyTo === m.id) ? { replyCount: (history.get(conversationId) ?? []).filter((x) => x.replyTo === m.id).length } : {}),
     // What meet's rules let the person do with it: your own is edited and deleted, the owner deletes another's, a huddle's announcement included, as at /start.
-    may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
+    may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : m.send !== undefined ? { edit: false, delete: m.send === 'failed' } : { edit: m.mine ?? m.authorId === me.id, delete: (m.mine ?? m.authorId === me.id) || owner },
   })
 
   const live: MeetLiveCall[] = [...(options.calls ?? [])]
@@ -1287,6 +1303,9 @@ export function standInMeet(
   const admin = standInChannels(channels, asked.askers, { ...(options.channels ?? {}), me, now })
   const chatCards: MeetConnectedChat[] = (options.connectedChats ?? [standInChatCard(now())]).map((c) => ({ ...c, listensAs: { ...c.listensAs } }))
   const chatAsked: StandInMeet['chatAsked'] = { reads: 0, pauses: [] }
+  const sendAsked: StandInMeet['sendAsked'] = { settles: [], draftChanges: [], draftDiscards: [], draftSends: [] }
+  const drafts: MeetChatDraft[] = []
+  let nextDraft = 1
   /** Whom meet lets the person open a direct message with: any teammate, and a guest who shares a channel with them. */
   const reachable = (who: MeetPerson): boolean => who.kind === 'teammate' || [...admin.rooms.values()].some((r) => r.members.includes(who.id))
   /** The step a scripted write of messages or settings takes, or null to do it. */
@@ -1403,6 +1422,93 @@ export function standInMeet(
     },
     chatCards,
     chatAsked,
+    drafts,
+    sendAsked,
+    answerSend(messageId, how, note) {
+      for (const [conversationId, list] of history) {
+        const i = list.findIndex((x) => x.id === messageId)
+        if (i < 0) continue
+        const line = list[i] as StandInChatMessage
+        if (how === 'went') {
+          // The service's own copy comes back: the same words, read-only, from the service, and the pending line is gone (one line).
+          const { send: _send, sendNote: _note, ...copy } = line
+          list.splice(i, 1, { ...copy, mine: true, from: { kind: 'person', external: false }, readOnly: true })
+          const c = connected.find((x) => x.conversationId === conversationId)
+          if (c) c.newest = { messageId: line.id, at: line.at, text: line.text, authorId: me.id, authorName: me.name, mine: true }
+        } else {
+          line.send = how
+          if (how === 'failed') line.sendNote = note ?? 'The service did not take it.'
+          else delete line.sendNote
+        }
+        return
+      }
+    },
+    async settleChatSend(asker, settle) {
+      asked.askers.push(asker.person.address)
+      sendAsked.settles.push(settle)
+      const scripted = await stepWrite()
+      if (scripted) return scripted
+      for (const [conversationId, list] of history) {
+        const i = list.findIndex((x) => x.id === settle.messageId)
+        if (i < 0) continue
+        const line = list[i] as StandInChatMessage
+        if (line.send !== 'check') return refused('conflict', 'That message is not waiting for you to say whether it went.')
+        if (settle.went) {
+          line.from = { kind: 'person', external: false }
+          line.readOnly = true
+          delete line.send
+        } else {
+          line.send = 'failed'
+          line.sendNote = 'You said it did not go.'
+        }
+        return answered({ conversationId, messageId: settle.messageId, message: asMessage(conversationId, line) })
+      }
+      return refused('not-found', 'There is no such message.')
+    },
+    async chatDrafts(asker, conversationId) {
+      asked.askers.push(asker.person.address)
+      const room = connected.find((c) => c.conversationId === conversationId)
+      if (!room) return refused('not-found', 'No such conversation.')
+      return answered(room.send?.you === true ? drafts.filter((d) => d.conversationId === conversationId).map((d) => ({ ...d })) : [])
+    },
+    async changeChatDraft(asker, change) {
+      asked.askers.push(asker.person.address)
+      sendAsked.draftChanges.push(change)
+      const scripted = await stepWrite()
+      if (scripted) return scripted
+      const d = drafts.find((x) => x.id === change.draftId)
+      if (!d) return refused('not-found', 'That draft is gone.')
+      if (d.revision !== change.revision) return refused('conflict', 'Claude changed this draft while you were reading it. Read it again.')
+      d.text = change.text
+      d.revision += 1
+      d.changedBy = 'you'
+      d.changedAt = now()
+      return answered({ ...d })
+    },
+    async discardChatDraft(asker, draftId) {
+      asked.askers.push(asker.person.address)
+      sendAsked.draftDiscards.push(draftId)
+      const scripted = await stepWrite()
+      if (scripted) return scripted
+      const i = drafts.findIndex((x) => x.id === draftId)
+      if (i < 0) return refused('not-found', 'That draft is gone.')
+      const [gone] = drafts.splice(i, 1)
+      return answered({ conversationId: (gone as MeetChatDraft).conversationId, draftId })
+    },
+    async sendChatDraft(asker, send) {
+      asked.askers.push(asker.person.address)
+      sendAsked.draftSends.push(send)
+      const held = keys.get(send.key)
+      if (held) return repeated<MeetPosted>({ state: 'done', reply: answered(held) })
+      const scripted = await stepWrite()
+      if (scripted) return scripted
+      const d = drafts.find((x) => x.id === send.draftId)
+      if (!d) return refused('not-found', 'That draft is gone.')
+      if (d.revision !== send.revision) return refused('conflict', 'This draft changed while you were reading it. Read it again.')
+      const sent = await this.post(asker, { key: send.key, target: { conversationId: d.conversationId }, text: d.text, ...(d.threadId === null ? {} : { replyTo: d.threadId }) })
+      if (sent.ok) drafts.splice(drafts.indexOf(d), 1)
+      return sent
+    },
     channel: (asker, conversationId) => admin.channel(asker, conversationId),
     browseChannels: (asker) => admin.browseChannels(asker),
     createChannel: (asker, make) => admin.createChannel(asker, make),
@@ -1482,6 +1588,7 @@ export function standInMeet(
         members: [me, ...admin.people.filter((p) => p.id !== me.id && p.kind === 'teammate').slice(0, Math.max(0, room.memberCount - 1))].map((p) => ({ id: p.id, name: p.name, kind: p.kind, address: p.address })),
         listeningAs: me,
         mayChangePrivacy: owner && room.roomKind === 'channel',
+        ...(room.send === undefined ? {} : { send: room.send }),
       })
     },
     async thread(asker: SignedIn, conversationId: number, messageId: number): Promise<SpaceReply<MeetHistory>> {
@@ -1521,7 +1628,8 @@ export function standInMeet(
       if ('conversationId' in post.target) {
         conversationId = post.target.conversationId
         if (!known(conversationId)) return refused('not-found', 'No such conversation.')
-        if (connected.some((c) => c.conversationId === conversationId)) return refused('not-admitted', 'This conversation lives in another chat service. You can read it here; you cannot write to it from here yet.')
+        const room = connected.find((c) => c.conversationId === conversationId)
+        if (room && !(room.send?.you === true && room.send.on)) return refused('not-admitted', room.send?.you === false ? `Only ${room.send.who} can send here.` : 'This conversation lives in another chat service. You can read it here; sending is not switched on for it.')
       } else {
         const personId = post.target.personId
         let found = direct.find((d) => d.person.id === personId)
@@ -1541,7 +1649,10 @@ export function standInMeet(
         if (!answered_) return refused('not-found', 'There is no such message to answer.')
         replyTo = answered_.replyTo ?? answered_.id
       }
-      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true, ...(replyTo === undefined ? {} : { replyTo }), ...(post.alsoInChannel === true && replyTo !== undefined ? { alsoInChannel: true as const } : {}) }
+      const toService = connected.some((c) => c.conversationId === conversationId)
+      // A send retried replaces the line that did not go, as meet does.
+      if (post.retryOf !== undefined) history.set(conversationId, (history.get(conversationId) ?? []).filter((x) => !(x.id === post.retryOf && x.send === 'failed')))
+      const message: StandInChatMessage = { id: nextId++, at: now(), authorId: me.id, authorName: me.name, text: post.text, mine: true, ...(replyTo === undefined ? {} : { replyTo }), ...(post.alsoInChannel === true && replyTo !== undefined && !toService ? { alsoInChannel: true as const } : {}), ...(toService ? { send: 'sending' as const } : {}) }
       history.set(conversationId, [...(history.get(conversationId) ?? []), message])
       const newest = { messageId: message.id, at: message.at, text: message.text, authorId: me.id, authorName: me.name, mine: true }
       const d = direct.find((x) => x.conversationId === conversationId)
@@ -2386,7 +2497,7 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
   // A made-up outside chat (the one Northfield declares, "Harbor Chat"), as a stand-in bridge would have copied it: a private channel with a person, a bot, an edited and a deleted line and a file, an unread
   // direct message from someone outside the company, a group chat, and an Open channel the person made visible to the team. Read only: nothing in them can be written, edited or deleted here.
   const harbor = { id: 'harbor-chat', name: 'Harbor Chat' }
-  const harborRoom = (conversationId: number, roomKind: 'channel' | 'direct' | 'group', name: string, privacy: 'open' | 'private', memberCount: number, at: number | null, text: string, who: string, unread: number): MeetConnectedConversation => ({
+  const harborRoom = (conversationId: number, roomKind: 'channel' | 'direct' | 'group', name: string, privacy: 'open' | 'private', memberCount: number, at: number | null, text: string, who: string, unread: number, send: MeetSendFacts): MeetConnectedConversation => ({
     conversationId,
     chat: harbor,
     roomKind,
@@ -2398,12 +2509,15 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
     left: false,
     newest: at === null ? null : { messageId: conversationId * 10, at, text, authorId: 'chat:harbor-chat', authorName: who, mine: false },
     unread,
+    send,
   })
+  // Who may write in each: the person (Tessa) in the first two, a teammate's view of an Open channel in the third (only Tessa can send), and a chat whose bridge does not make sends in the fourth.
+  const youSend = { you: true, on: true, who: 'Tessa' }
   const harborRooms: MeetConnectedConversation[] = [
-    harborRoom(41, 'channel', 'dock-schedule', 'private', 2, ago(14), 'Berth 4 is free from nine.', 'Harbor Bot', 3),
-    harborRoom(42, 'direct', 'Rosa Alvarez', 'private', 1, ago(6), 'Can you send the permit photo?', 'Rosa Alvarez', 2),
-    harborRoom(43, 'channel', 'announcements', 'open', 2, ago(60 * 5), 'Tomorrow the ferry runs on the winter timetable.', 'Harbor Bot', 0),
-    harborRoom(44, 'group', 'Rosa, Pat, Jun', 'private', 1, ago(60 * 26), 'See you at the gate.', 'Pat Okoye', 0),
+    harborRoom(41, 'channel', 'dock-schedule', 'private', 2, ago(14), 'Berth 4 is free from nine.', 'Harbor Bot', 3, youSend),
+    harborRoom(42, 'direct', 'Rosa Alvarez', 'private', 1, ago(6), 'Can you send the permit photo?', 'Rosa Alvarez', 2, youSend),
+    harborRoom(43, 'channel', 'announcements', 'open', 2, ago(60 * 5), 'Tomorrow the ferry runs on the winter timetable.', 'Harbor Bot', 0, { you: false, on: true, who: 'Tessa' }),
+    harborRoom(44, 'group', 'Rosa, Pat, Jun', 'private', 1, ago(60 * 26), 'See you at the gate.', 'Pat Okoye', 0, { you: true, on: false, who: 'Tessa' }),
   ]
   const outside = (id: number, at: number, who: string, text: string, over: Partial<StandInChatMessage> = {}): StandInChatMessage => ({ id, at, authorId: 'chat:harbor-chat', authorName: who, text, mine: false, from: { kind: 'person', external: true }, readOnly: true, ...over })
   const bot = (id: number, at: number, text: string, over: Partial<StandInChatMessage> = {}) => outside(id, at, 'Harbor Bot', text, { from: { kind: 'bot', external: true }, ...over })
@@ -2416,7 +2530,14 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
       { ...outside(414, ago(30), 'Marta Ilves', ''), deleted: true },
       bot(415, ago(14), 'Berth 4 is free from nine.'),
     ],
-    42: [outside(420, ago(60 * 2), 'Rosa Alvarez', 'Hi, did the permit come through?'), outside(421, ago(6), 'Rosa Alvarez', 'Can you send the permit photo?')],
+    // Tessa's own lines in it: one the service has (sent), one it did not say whether it took ("Check Harbor Chat"), and one it refused ("Did not send").
+    42: [
+      outside(420, ago(60 * 2), 'Rosa Alvarez', 'Hi, did the permit come through?'),
+      outside(421, ago(6), 'Rosa Alvarez', 'Can you send the permit photo?'),
+      { id: 422, at: ago(5), authorId: 'p-tessa', authorName: 'Tessa', text: 'Yes, it came through this morning.', mine: true, from: { kind: 'person', external: false }, readOnly: true },
+      { id: 423, at: ago(4), authorId: 'p-tessa', authorName: 'Tessa', text: 'I will send the photo as soon as I find it.', mine: true, send: 'check' },
+      { id: 424, at: ago(3), authorId: 'p-tessa', authorName: 'Tessa', text: 'Is Thursday still good for the inspection?', mine: true, send: 'failed', sendNote: 'Harbor Chat refused it (429). Nothing was sent.' },
+    ],
     43: [bot(430, ago(60 * 5), 'Tomorrow the ferry runs on the winter timetable.')],
     44: [outside(440, ago(60 * 26), 'Pat Okoye', 'See you at the gate.')],
   }
@@ -2508,6 +2629,8 @@ export function fixtureApps(now: number, mode: FixtureMode = '1', options: { for
   }
   // The knowledge app, for the Knowledge tab; `knowledge-down` is the notice for a part that does not answer.
   const knowledge = standInKnowledge(fixtureKnowledge(now), { now: () => now })
+  // A draft Claude left above the composer of the direct message with Rosa Alvarez, for the person to send, change or discard.
+  meet.drafts.push({ id: 1, conversationId: 42, threadId: null, text: 'Hi Rosa, the permit photo is on its way. I will send it by noon.', revision: 1, madeBy: 'claude', changedBy: 'claude', at: ago(4), changedAt: ago(4) })
   if (mode === 'knowledge-down') {
     knowledge.methods.knowledge = async () => {
       throw new Error('stand-in knowledge app is down')

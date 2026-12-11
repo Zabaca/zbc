@@ -85,10 +85,11 @@ describe('the list and the conversation', () => {
     ])
   })
 
-  test('nothing is posted to one: meet refuses in its words and the page is told so', async () => {
+  test('a post to one where sending is not switched on is meet’s refusal in its words, and nothing is stored', async () => {
     const s = await asOwner()
     const res = await s.post('/api/chat', { key: 'compose-key-00000001', conversationId: 41, text: 'hello' })
     expect(await res.json()).toMatchObject({ result: 'refused', reason: 'not-admitted' })
+    expect(s.meet.posted).toHaveLength(0)
   })
 })
 
@@ -120,5 +121,91 @@ describe('the chat’s own list searches that chat', () => {
     expect(await hits('berth&chat=other-chat')).toBe(0)
     expect((await s.get('/api/meet/search?q=berth&chat=a%20b%2F')).status).toBe(400)
     expect(s.meet.searched.at(-1)).toMatchObject({ words: 'berth', chatId: 'other-chat' })
+  })
+})
+
+describe('sending into one', () => {
+  async function sender() {
+    const inbox = standInInbox([contact('c-dana', 'Dana Reyes', 'dana@harbor.example')], [])
+    const meet = standInMeet(
+      {
+        direct: [],
+        channels: [],
+        connected: [
+          room(41, 'channel', 'dock', { send: { you: true, on: true, who: 'Tessa' } }),
+          room(42, 'direct', 'Rosa Alvarez', { send: { you: false, on: true, who: 'Tessa' } }),
+          room(43, 'group', 'Gate crew', { send: { you: true, on: false, who: 'Tessa' } }),
+        ],
+      },
+      { history: { 41: [said(1, 'Berth 4 is free.')], 42: [said(2, 'Hi')], 43: [said(3, 'Gate')] }, channels: { owner: true, people: [], rooms: {}, open: [] } },
+    )
+    const w = await world(northfield(), NORTHFIELD_TEAM, { inbox, meet }, undefined, { answerWithinMs: 60, writeWithinMs: 200 })
+    const jwt = await w.signIn('tessa@northfield.example')
+    const post = (path: string, body: unknown, origin: string | null = ORIGIN) => w.call(path, { method: 'POST', jwt, headers: { ...(origin ? { origin } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const get = async <T>(path: string) => ((await w.call(path, { jwt })).json() as Promise<T>)
+    return { w, meet, post, get }
+  }
+
+  test('where the person may, the post is stored as a line still sending, once per key, and the conversation says so', async () => {
+    const s = await sender()
+    const first = await s.post('/api/chat', { key: 'compose-key-00000001', conversationId: 41, text: 'Berth 3 is mine' })
+    expect(await first.json()).toMatchObject({ result: 'done' })
+    expect(s.meet.posted).toHaveLength(1)
+    const again = await s.post('/api/chat', { key: 'compose-key-00000001', conversationId: 41, text: 'Berth 3 is mine' })
+    expect((await again.json()) as { result: string }).toMatchObject({ result: 'repeated' })
+    expect(s.meet.posted).toHaveLength(1)
+    const opened = await s.get<ConversationAnswer>('/api/conversation?key=chat%3Achannel%3A41&scope=chat')
+    const lines = opened.sources.flatMap((x) => (x.kind === 'chat' ? x.messages : []))
+    expect(lines.filter((m) => m.text === 'Berth 3 is mine').map((m) => [m.send, m.may?.edit, m.may?.delete])).toEqual([['sending', false, false]])
+    const list = await s.get<ConversationsAnswer>('/api/conversations?scope=chat')
+    const facts = Object.fromEntries(list.rows.flatMap((r) => (r.type === 'channel' ? [[r.key, r.connected?.send]] : [])))
+    expect(facts).toEqual({
+      'chat:channel:41': { you: true, on: true, who: 'Tessa' },
+      'chat:channel:42': { you: false, on: true, who: 'Tessa' },
+      'chat:channel:43': { you: true, on: false, who: 'Tessa' },
+    })
+  })
+
+  test('a person who is not the one the chat listens as, and a chat that makes no sends, are refused in words and nothing is stored', async () => {
+    const s = await sender()
+    const other = (await (await s.post('/api/chat', { key: 'compose-key-00000002', conversationId: 42, text: 'hello' })).json()) as { result: string; message: string }
+    expect(other).toMatchObject({ result: 'refused', reason: 'not-admitted' })
+    expect(other.message).toContain('Only Tessa can send here')
+    const off = await s.post('/api/chat', { key: 'compose-key-00000003', conversationId: 43, text: 'hello' })
+    expect(await off.json()).toMatchObject({ result: 'refused', reason: 'not-admitted' })
+    expect(s.meet.posted).toHaveLength(0)
+  })
+
+  test('the new writes and the drafts read are behind the sign-in and the origin check, and a malformed body is refused before meet is asked', async () => {
+    const s = await sender()
+    for (const path of ['send-settle', 'draft-change', 'draft-discard', 'draft-send']) {
+      expect((await s.w.call(`/api/meet/${path}`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: '{}' })).status).toBe(401)
+      expect((await s.post(`/api/meet/${path}`, {}, null)).status).toBe(403)
+      expect((await s.post(`/api/meet/${path}`, {})).status).toBe(400)
+    }
+    expect((await s.w.call('/api/meet/chat-drafts?conversation=41')).status).toBe(401)
+    expect((await s.w.call('/api/meet/chat-drafts', {})).status).toBe(401)
+    expect(s.meet.sendAsked).toEqual({ settles: [], draftChanges: [], draftDiscards: [], draftSends: [] })
+  })
+
+  test('a draft is sent only by the person’s press with a key, once, and the send is the post of its words', async () => {
+    const s = await sender()
+    s.meet.drafts.push({ id: 7, conversationId: 41, threadId: null, text: 'Berth 3 is free after noon.', revision: 1, madeBy: 'claude', changedBy: 'claude', at: ago(3), changedAt: ago(3) })
+    const read = await s.get<ViewAnswer<{ id: number }[]>>('/api/meet/chat-drafts?conversation=41')
+    expect(read).toMatchObject({ result: 'ok', value: [{ id: 7 }] })
+    expect((await s.post('/api/meet/draft-send', { draftId: 7, revision: 1 })).status).toBe(400)
+    expect(s.meet.posted).toHaveLength(0)
+    const sent = await s.post('/api/meet/draft-send', { key: 'compose-key-00000004', draftId: 7, revision: 1 })
+    expect(await sent.json()).toMatchObject({ result: 'ok' })
+    const twice = await s.post('/api/meet/draft-send', { key: 'compose-key-00000004', draftId: 7, revision: 1 })
+    expect(s.meet.posted).toHaveLength(1)
+    expect(s.meet.posted[0]).toMatchObject({ text: 'Berth 3 is free after noon.', target: { conversationId: 41 } })
+    expect(twice.status).toBe(200)
+  })
+
+  test('settling a send that is not waiting for the person, and a draft that is gone, are refused in words', async () => {
+    const s = await sender()
+    expect(await (await s.post('/api/meet/send-settle', { messageId: 1, went: true })).json()).toMatchObject({ result: 'refused' })
+    expect(await (await s.post('/api/meet/draft-discard', { draftId: 99 })).json()).toMatchObject({ result: 'refused', reason: 'not-found' })
   })
 })

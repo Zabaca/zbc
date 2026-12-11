@@ -26,6 +26,14 @@ export interface ChatTools {
   edit(messageId: number, text: string): Promise<string | null>
   remove(messageId: number): Promise<string | null>
   thread?: ThreadTools
+  /** A connected conversation the person may write in: the service's name (for "Check <service>"), the person's own lines it has not confirmed (settled with `settle`, sent again with `retry`), and Reply on the service's own lines. */
+  sends?: {
+    service: string
+    settle(messageId: number, went: boolean): Promise<string | null>
+    retry(message: ChatMessage): Promise<string | null>
+    /** A draft was sent: the conversation is read again. */
+    afterDraft(): void
+  }
 }
 
 /** The origin of meet's public address, or null where the page was not told one (a link to a call is then an ordinary link). */
@@ -78,6 +86,7 @@ export function ChatMessageRow({ message, name, at, tools, inThread = false, chi
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const may = tools ? message.may : undefined
+  const sends = tools?.sends
 
   async function save(e?: FormEvent) {
     e?.preventDefault()
@@ -90,6 +99,20 @@ export function ChatMessageRow({ message, name, at, tools, inThread = false, chi
       setError(null)
       setEditing(false)
     }
+  }
+  async function settle(went: boolean) {
+    if (!sends || busy) return
+    setBusy(true)
+    const bad = await sends.settle(message.id, went)
+    setBusy(false)
+    setError(bad)
+  }
+  async function retry() {
+    if (!sends || busy) return
+    setBusy(true)
+    const bad = await sends.retry(message)
+    setBusy(false)
+    setError(bad)
   }
   async function remove() {
     if (!tools || busy) return
@@ -134,6 +157,11 @@ export function ChatMessageRow({ message, name, at, tools, inThread = false, chi
             </span>
           )}
           {at}
+          {message.send === 'sending' && (
+            <span className="sub send-state" data-testid="send-state" data-state="sending">
+              Sending
+            </span>
+          )}
           {message.edited && (
             <span className="sub" data-testid="edited">
               edited
@@ -144,7 +172,7 @@ export function ChatMessageRow({ message, name, at, tools, inThread = false, chi
               {ALSO_IN_CHANNEL}
             </span>
           )}
-          {may && !editing && !asking && (may.edit || may.delete) && (
+          {may && !editing && !asking && (may.edit || may.delete) && message.send === undefined && (
             <span className="msg-acts">
               {may.edit && (
                 <button
@@ -183,13 +211,53 @@ export function ChatMessageRow({ message, name, at, tools, inThread = false, chi
         ) : (
           <ChatText text={message.text} origin={tools?.origin ?? null} />
         )}
-        {asking && <Ask question="Delete this message for everyone?" yes="Delete" no="Keep it" danger busy={busy} onYes={() => void remove()} onNo={() => setAsking(false)} />}
+        {message.send === 'check' && sends && (
+          <div className="send-check" data-testid="send-state" data-state="check">
+            <p className="sub">
+              <b>Check {sends.service}.</b> It did not say whether this went. It is not sent again by itself.
+            </p>
+            <div className="send-acts">
+              <button type="button" className="btn" disabled={busy} onClick={() => void settle(true)} data-testid="send-went">
+                It went
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => void settle(false)} data-testid="send-did-not">
+                It did not
+              </button>
+            </div>
+          </div>
+        )}
+        {message.send === 'failed' && sends && (
+          <div className="send-failed" data-testid="send-state" data-state="failed">
+            <p className="sub">
+              <b>Did not send.</b> {message.sendNote ?? ''}
+            </p>
+            <div className="send-acts">
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void retry()} data-testid="send-retry">
+                Send again
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => (setError(null), setAsking(true))} data-testid="send-discard">
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+        {asking && (
+          <Ask
+            question={message.send === 'failed' ? 'Discard this message? It was never sent.' : 'Delete this message for everyone?'}
+            yes={message.send === 'failed' ? 'Discard' : 'Delete'}
+            no="Keep it"
+            danger
+            busy={busy}
+            onYes={() => void remove()}
+            onNo={() => setAsking(false)}
+          />
+        )}
         {error && (
           <p className="cnotice error msg-error" role="alert" data-testid="msg-error">
             <span>{error}</span>
           </p>
         )}
-        {tools?.thread && !editing && message.readOnly !== true && (
+        {tools?.thread && !editing && message.send === undefined && (message.readOnly !== true || tools.sends !== undefined) && (
           <div className="msg-foot">
             <button type="button" className="linkish msg-reply" onClick={() => tools.thread?.reply(message)} data-testid="msg-reply">
               Reply

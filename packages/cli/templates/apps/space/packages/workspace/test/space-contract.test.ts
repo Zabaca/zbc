@@ -113,7 +113,12 @@ import {
   type MeetMe,
   type MeetMePatch,
   type MeetMessage,
+  type MeetChatDraft,
+  type MeetChatDraftChange,
+  type MeetChatDraftSend,
   type MeetMessageMay,
+  type MeetSendFacts,
+  type MeetSettle,
   type MeetPostTarget,
   type MailKind,
   type MeetBooking,
@@ -331,10 +336,12 @@ describe('what each app answers the space', () => {
     const connected = ['connectedChats', 'pauseConnectedChat']
     // Reads only, so none carries a key: one thread whole, a search over the conversations the asker is in, and a connected conversation's details (the one switch on it is `changeChannel`'s `privacy`).
     const reads = ['thread', 'search', 'connectedConversation']
+    // Sending into a connected conversation (the chat's own person only): settling a send that may have gone, and the drafts above the box (read, change, discard, send). The send of a draft carries the compose key; the rest name what they act on.
+    const sending = ['settleChatSend', 'chatDrafts', 'changeChatDraft', 'discardChatDraft', 'sendChatDraft']
     // And the operator's four, for a move of meet's stores: the owner's, on the two long-lived objects, touching no message, call or person.
     const operator = ['storeBookmark', 'restartStore', 'restoreStore', 'storeCounts']
     expect([...MEET_OPERATOR_METHODS] as string[]).toEqual(operator)
-    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...connected, ...reads, ...operator]))
+    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...connected, ...reads, ...sending, ...operator]))
     // Nothing is sent to anyone by meet but one thing: no method of the calls, the chat or a person's own settings is named for an email going out.
     for (const m of [...chat, ...calls, ...messages]) expect(m).not.toMatch(/send|invite|email|mail/i)
   })
@@ -355,7 +362,21 @@ describe('what each app answers the space', () => {
 
   test('meet’s channel admin: the invitation to a guest is the only email any method sends, and it is the only method named for one', () => {
     const named = [...MEET_FOR_SPACE_METHODS].filter((m) => /send|invite|email|mail/i.test(m))
-    expect(named).toEqual(['inviteGuest'])
+    // Besides it, and by their names only: the person's own press of Send on a connected chat's draft, and their word on whether a send went. Neither sends anything by itself (the first is a post, once per key; the second offers nothing to the bridge).
+    expect(named).toEqual(['settleChatSend', 'sendChatDraft', 'inviteGuest'])
+  })
+
+  test('sending into a connected conversation: a send and a draft’s send carry the compose key, a retry names the line that did not go, and settling, changing and discarding carry none', () => {
+    holds<Equal<MeetChatDraftSend['key'], string>>()
+    holds<Equal<keyof MeetChatDraftSend, 'key' | 'draftId' | 'revision'>>()
+    holds<Equal<keyof MeetChatDraftChange, 'draftId' | 'revision' | 'text'>>()
+    holds<Equal<keyof MeetSettle, 'messageId' | 'went'>>()
+    holds<Equal<'key' extends keyof MeetSettle ? true : false, false>>()
+    holds<Equal<MeetPost['retryOf'], number | undefined>>()
+    // What the page is told of a line that is the person's own and not yet the service's: sending, check, or did not go, each optional so an older meet is drawn as before.
+    holds<Equal<keyof MeetSendFacts, 'you' | 'on' | 'who'>>()
+    holds<Equal<NonNullable<MeetMessage['send']>, 'sending' | 'check' | 'failed'>>()
+    holds<Equal<MeetChatDraft['madeBy'], 'you' | 'claude'>>()
   })
 
   test('the writes of the channel admin that make something carry the compose key; a change names its channel and what it does', () => {

@@ -2,7 +2,7 @@
 // press things. The DOM itself is registered by each test file (beforeAll), so React is imported after it, here and there. The router, the sign-in and the POST guard are test/chat.test.ts's and test/channels.test.ts's.
 import { northfield, T0 } from '../../workspace/test/helpers'
 import { browse, changeChannel, channelOf, connectedOf, parseChange, parseChannelQuery } from '../src/channels'
-import { deleteMessage, editMessage, parseDelete, parseEdit, parseSearchQuery, parseThreadQuery, searchOf, threadOf } from '../src/chat'
+import { changeDraft, chatDraftsOf, deleteMessage, discardDraft, editMessage, parseDelete, parseDraftChange, parseDraftDiscard, parseDraftSend, parseDraftsQuery, parseEdit, parseSearchQuery, parseSettle, parseThreadQuery, searchOf, sendDraft, settleSend, threadOf } from '../src/chat'
 import { MAIN } from '../src/conversations'
 import { markRead, openConversation, parseChat, parseRead, postChat } from '../src/conversation'
 import { conversations, search } from '../src/list'
@@ -108,6 +108,26 @@ export function chatWorker(o: { history: Record<number, StandInChatMessage[]>; o
       case '/api/meet/message-edit': {
         const p = parseEdit(body)
         return p.ok ? json(await editMessage(ask, p.value)) : bad(p.message)
+      }
+      case '/api/meet/send-settle': {
+        const p = parseSettle(body)
+        return p.ok ? json(await settleSend(ask, p.value)) : bad(p.message)
+      }
+      case '/api/meet/chat-drafts': {
+        const q = parseDraftsQuery(url.searchParams)
+        return q.ok ? json(await chatDraftsOf(ask, q.value)) : bad(q.message)
+      }
+      case '/api/meet/draft-change': {
+        const p = parseDraftChange(body)
+        return p.ok ? json(await changeDraft(ask, p.value)) : bad(p.message)
+      }
+      case '/api/meet/draft-discard': {
+        const p = parseDraftDiscard(body)
+        return p.ok ? json(await discardDraft(ask, p.value)) : bad(p.message)
+      }
+      case '/api/meet/draft-send': {
+        const p = parseDraftSend(body)
+        return p.ok ? json(await sendDraft(ask, p.value)) : bad(p.message)
       }
       case '/api/meet/message-delete': {
         const p = parseDelete(body)

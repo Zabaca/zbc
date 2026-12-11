@@ -16,14 +16,15 @@
 // The routes are `/api/meet/people`, `/api/meet/me` and `/api/meet/unread` (GET), and `/api/meet/message-edit`, `/message-delete`, `/me-update` and `/privacy-ack` (POST, through the
 // space's one POST guard in app.ts: this host's Origin and a JSON body).
 
-import type { MeetDeleted, MeetHistory, MeetSearch, MeetEdit, MeetMe, MeetMePatch, MeetMessage, MeetOverview, MeetReachable } from '@space/workspace'
+import { COMPOSE_KEY } from '@space/workspace'
+import type { MeetChatDraft, MeetChatDraftChange, MeetChatDraftSend, MeetDeleted, MeetHistory, MeetSearch, MeetEdit, MeetMe, MeetMePatch, MeetMessage, MeetOverview, MeetPosted, MeetReachable, MeetSettle, MeetSettled } from '@space/workspace'
 import { MEET, MEET_PATH, type Parsed, ms, writeMs } from './calls'
 import { isBool, isCount, isList, isRecord, isText } from './guards'
 import type { Asking } from './list'
-import { isMeetHistory, isMeetMessage, isMeetOverview, isMeetSearch, isMeetPerson, notConnected, reach, reachWrite } from './reach'
+import { isMeetHistory, isMeetMessage, isMeetOverview, isMeetPosted, isMeetSearch, isMeetPerson, notConnected, reach, reachWrite } from './reach'
 import { type ViewAnswer, answerOf } from './views'
 
-export const CHAT_WRITES = ['message-edit', 'message-delete', 'me-update', 'privacy-ack'] as const
+export const CHAT_WRITES = ['message-edit', 'message-delete', 'me-update', 'privacy-ack', 'send-settle', 'draft-change', 'draft-discard', 'draft-send'] as const
 export type ChatWrite = (typeof CHAT_WRITES)[number]
 
 export const isChatWrite = (pathname: string): boolean => CHAT_WRITES.includes((MEET_PATH.exec(pathname)?.[1] ?? '') as ChatWrite)
@@ -155,4 +156,83 @@ export async function acknowledgePrivacy(ask: Asking): Promise<ViewAnswer<MeetMe
   const { meet } = ask.apps
   if (!meet) return answerOf(notConnected(MEET))
   return answerOf(await reachWrite(MEET, async () => meet.acknowledgePrivacy(ask.signedIn), isMeetMe, writeMs(ask)))
+}
+
+// ── Sending into a connected chat: settling, and the drafts waiting above the composer ────────────────────────────────────────────
+
+const isKey = (v: unknown): v is string => typeof v === 'string' && COMPOSE_KEY.test(v)
+
+/** `?conversation=<n>`: the drafts waiting in one conversation. */
+export function parseDraftsQuery(params: URLSearchParams): Parsed<number> {
+  const id = params.get('conversation')
+  return id !== null && /^\d{1,15}$/.test(id) ? { ok: true, value: Number(id) } : { ok: false, message: 'Ask for the drafts of one conversation by its number.' }
+}
+
+export const isMeetChatDraft = (v: unknown): v is MeetChatDraft =>
+  isRecord(v) &&
+  isCount(v.id) &&
+  isCount(v.conversationId) &&
+  (v.threadId === null || isCount(v.threadId)) &&
+  typeof v.text === 'string' &&
+  isCount(v.revision) &&
+  (v.madeBy === 'you' || v.madeBy === 'claude') &&
+  (v.changedBy === 'you' || v.changedBy === 'claude') &&
+  isCount(v.at) &&
+  isCount(v.changedAt)
+export const isMeetChatDrafts = (v: unknown): v is MeetChatDraft[] => isList(v) && v.every(isMeetChatDraft)
+export const isMeetSettled = (v: unknown): v is MeetSettled => isRecord(v) && isCount(v.conversationId) && isCount(v.messageId) && (v.message === null || isMeetMessage(v.message))
+const isDiscarded = (v: unknown): v is { conversationId: number; draftId: number } => isRecord(v) && isCount(v.conversationId) && isCount(v.draftId)
+
+/** The drafts waiting in a connected conversation: the listening person's, an empty list for anyone else. */
+export async function chatDraftsOf(ask: Asking, conversationId: number): Promise<ViewAnswer<MeetChatDraft[]>> {
+  const { meet } = ask.apps
+  return answerOf(await (meet ? reach(MEET, () => meet.chatDrafts(ask.signedIn, conversationId), isMeetChatDrafts, ms(ask)) : notConnected(MEET)))
+}
+
+export function parseSettle(body: unknown): Parsed<MeetSettle> {
+  if (!isRecord(body) || !isCount(body.messageId) || typeof body.went !== 'boolean') return { ok: false, message: 'Name the message, and say whether it went.' }
+  return { ok: true, value: { messageId: body.messageId, went: body.went } }
+}
+
+export function parseDraftChange(body: unknown): Parsed<MeetChatDraftChange> {
+  if (!isRecord(body) || !isCount(body.draftId) || !isCount(body.revision)) return { ok: false, message: 'Name the draft and the version you read.' }
+  if (!isText(body.text)) return { ok: false, message: 'A draft needs words.' }
+  if (body.text.length > TEXT_MAX) return { ok: false, message: 'A message is at most 4,000 characters.' }
+  return { ok: true, value: { draftId: body.draftId, revision: body.revision, text: body.text } }
+}
+
+export function parseDraftDiscard(body: unknown): Parsed<number> {
+  return isRecord(body) && isCount(body.draftId) ? { ok: true, value: body.draftId } : { ok: false, message: 'Name the draft to discard.' }
+}
+
+export function parseDraftSend(body: unknown): Parsed<MeetChatDraftSend> {
+  if (!isRecord(body) || !isKey(body.key)) return { ok: false, message: 'A send names a compose key of 16 to 128 letters, digits, "_" and "-".' }
+  if (!isCount(body.draftId) || !isCount(body.revision)) return { ok: false, message: 'Name the draft and the version you read.' }
+  return { ok: true, value: { key: body.key, draftId: body.draftId, revision: body.revision } }
+}
+
+/** The person says whether a send they were asked to check went. Never retried; the same word twice answers the line as it stands. */
+export async function settleSend(ask: Asking, settle: MeetSettle): Promise<ViewAnswer<MeetSettled>> {
+  const { meet } = ask.apps
+  if (!meet) return answerOf(notConnected(MEET))
+  return answerOf(await reachWrite(MEET, async () => meet.settleChatSend(ask.signedIn, settle), isMeetSettled, writeMs(ask)))
+}
+
+export async function changeDraft(ask: Asking, change: MeetChatDraftChange): Promise<ViewAnswer<MeetChatDraft>> {
+  const { meet } = ask.apps
+  if (!meet) return answerOf(notConnected(MEET))
+  return answerOf(await reachWrite(MEET, async () => meet.changeChatDraft(ask.signedIn, change), isMeetChatDraft, writeMs(ask)))
+}
+
+export async function discardDraft(ask: Asking, draftId: number): Promise<ViewAnswer<{ conversationId: number; draftId: number }>> {
+  const { meet } = ask.apps
+  if (!meet) return answerOf(notConnected(MEET))
+  return answerOf(await reachWrite(MEET, async () => meet.discardChatDraft(ask.signedIn, draftId), isDiscarded, writeMs(ask)))
+}
+
+/** Send a draft: the press is the person's, once per compose key, and a send is never retried by the space. */
+export async function sendDraft(ask: Asking, send: MeetChatDraftSend): Promise<ViewAnswer<MeetPosted>> {
+  const { meet } = ask.apps
+  if (!meet) return answerOf(notConnected(MEET))
+  return answerOf(await reachWrite(MEET, async () => meet.sendChatDraft(ask.signedIn, send), isMeetPosted, writeMs(ask)))
 }

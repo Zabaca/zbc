@@ -377,3 +377,61 @@
 .composer.connected-band .btn {
   flex: none;
 }
+
+/* Sending into a connected chat: a line the service has not confirmed (Sending, Check <service>, Did not send) and the drafts waiting above the box. */
+.send-state {
+  font-size: 12px;
+}
+.send-check,
+.send-failed {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+.send-check p,
+.send-failed p {
+  margin: 0;
+  line-height: 1.45;
+}
+.send-failed p b {
+  color: var(--bad);
+}
+.send-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-drafts {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+.chat-draft {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line2);
+  border-radius: 8px;
+  background: var(--raise);
+}
+.chat-draft-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 12px;
+}
+.chat-draft-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.chat-draft textarea {
+  width: 100%;
+  resize: vertical;
+}
+.chat-draft-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

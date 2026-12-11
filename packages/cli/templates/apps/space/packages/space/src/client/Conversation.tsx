@@ -4,7 +4,7 @@
 // `ConversationView` is pure: it draws an answer and the state of the compose, and the tests draw it with literal ones. `ConversationPane`
 // fetches, keeps the history fresh, marks it read in both apps, and sends. Every send carries a key made once for that message (compose.ts).
 import { type ClipboardEvent, Fragment, type KeyboardEvent, type MouseEvent, type Ref, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { InboxRead, InboxSpamResult, MeetDeleted, MeetHistory, MeetMessage } from '@space/workspace'
+import type { InboxRead, InboxSpamResult, MeetDeleted, MeetHistory, MeetMessage, MeetSettled } from '@space/workspace'
 import type { ConversationAnswer, DraftView, ReadOutcome } from '../conversation'
 import { type Scope, TEXTS_MAILBOX_NAME } from '../conversations'
 import { type ChatMessage, type HistorySource, type MailMessage, changeChat, mergeHistory, oldestId, refreshSources, sourceId, sourcesToPage, withEarlierPage } from '../history'
@@ -40,6 +40,7 @@ import { sendFromPath } from './day'
 import { DRAFT_BY, type Item, TELEGRAM_HEADING, blocksOf, chosenWay, newLineKey, documentsNotice, partNotices, profileFacts, replyLine, replyTarget, replyWays, senderAddress, senderName, stamp } from './convo'
 import { CallCard } from './CallCard'
 import { type ChatTools, ChatMessageRow, NewLine, meetOrigin } from './ChatMessage'
+import { ChatDrafts } from './ChatDrafts'
 import { ConversationSearch } from './ChatSearch'
 import { ThreadReplies } from './Thread'
 import { type OpenThread, type ThreadInfo, chatMessageOf, layoutThreads } from './threads'
@@ -445,13 +446,23 @@ function Composer(p: ViewProps) {
   }, [replyingTo])
   const ways = replyWays(p.answer)
   const { row } = p.answer
-  // A room of an outside chat is read here and written there: the band says where it lives and opens it at its service. (Sending from the space is a later slice.)
-  if (row.type === 'channel' && row.connected) {
-    const { chat, link, left } = row.connected
+  // A room of an outside chat is written in by the one person it listens as, while its bridge makes sends (the composer below, which sends as them); everyone else, and everyone where sending is off, reads it here and opens it at its service.
+  const mayWrite = row.type === 'channel' && row.connected !== undefined && row.connected.send?.you === true && row.connected.send.on && !row.connected.left
+  if (row.type === 'channel' && row.connected && !mayWrite) {
+    const { chat, link, left, send } = row.connected
     return (
-      <div className="composer connected-band" data-testid="connected-band" data-chat={chat.id}>
+      <div className="composer connected-band" data-testid="connected-band" data-chat={chat.id} data-who={send?.you === false ? 'other' : 'off'}>
         <p className="sub">
-          <Glyph name="lock" size={12} /> This lives in <b>{chat.name}</b>. You read it here; to write in it, open it there.
+          <Glyph name="lock" size={12} />{' '}
+          {send?.you === false ? (
+            <>
+              Only <b>{send.who}</b> can send here. This lives in <b>{chat.name}</b>, and you read it here.
+            </>
+          ) : (
+            <>
+              This lives in <b>{chat.name}</b>. You read it here; to write in it, open it there.
+            </>
+          )}
           {left && ' The account has left it, so it is no longer updated.'}
         </p>
         {link && (
@@ -482,7 +493,20 @@ function Composer(p: ViewProps) {
   // A Telegram group is written to by its whole title (its first word is not a name), a chat by the person's first name.
   // Answering a message is a post, so the bar is for a direct message or a channel and the person's chosen way is chat.
   const reply = way === 'chat' ? (p.reply ?? null) : null
-  const placeholder = reply ? `Reply to ${reply.to.name}` : telegramThread && thread?.telegramChat === 'group' ? `Message ${person}` : way === 'email' ? `Write to ${person.split(/\s+/)[0]}` : row.type === 'channel' ? `Message #${row.name}` : `Message ${person.split(/\s+/)[0]}`
+  const connected = row.type === 'channel' ? row.connected : undefined
+  const placeholder = reply
+    ? `Reply to ${reply.to.name}`
+    : telegramThread && thread?.telegramChat === 'group'
+      ? `Message ${person}`
+      : way === 'email'
+        ? `Write to ${person.split(/\s+/)[0]}`
+        : connected
+          ? connected.roomKind === 'channel'
+            ? `Message #${row.name} in ${connected.chat.name}`
+            : `Message ${row.name} in ${connected.chat.name}`
+          : row.type === 'channel'
+            ? `Message #${row.name}`
+            : `Message ${person.split(/\s+/)[0]}`
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
@@ -520,6 +544,7 @@ function Composer(p: ViewProps) {
   return (
     <>
     {schedule}
+    {row.type === 'channel' && connected && <ChatDrafts conversationId={row.conversationId} service={connected.chat.name} readOf={p.answer} onSent={() => p.chat?.sends?.afterDraft()} />}
     <form
       className="composer"
       data-testid="composer"
@@ -559,14 +584,19 @@ function Composer(p: ViewProps) {
           </select>
         )}
         {way === 'chat' && row.type === 'person' && <span className="sub">Direct message to {person}</span>}
-        {way === 'chat' && row.type === 'channel' && <span className="sub">Post in #{row.name}</span>}
+        {way === 'chat' && row.type === 'channel' && !connected && <span className="sub">Post in #{row.name}</span>}
+        {way === 'chat' && connected && (
+          <span className="sub" data-testid="send-as-you">
+            Sent as you in {connected.chat.name}
+          </span>
+        )}
       </div>
       {reply && (
         <div className="reply-bar" data-testid="reply-bar">
           <span className="reply-to">
             Replying to <b>{reply.to.name}</b>
           </span>
-          {row.type === 'channel' && (
+          {row.type === 'channel' && !connected && (
             <label className="reply-also">
               <input type="checkbox" checked={reply.also} onChange={(e) => reply.onAlso(e.target.checked)} disabled={locked} data-testid="reply-also" />
               Also send to the channel
@@ -596,7 +626,7 @@ function Composer(p: ViewProps) {
       {p.compose.notice && <Notice tone={p.compose.notice.tone}>{p.compose.notice.text}</Notice>}
       {p.calls?.notice && <Notice tone={p.calls.notice.tone} testid="calls-notice">{p.calls.notice.text}</Notice>}
       <div className="composer-bar">
-        {p.calls && !telegramThread && (
+        {p.calls && !telegramThread && !connected && (
           <span className="call-tools" role="group" aria-label="Calls">
             {way === 'chat' && p.calls.canHuddle && (
               <button type="button" className="btn" onClick={p.calls.startHuddle} disabled={p.calls.busy || locked} title="Start a huddle here: anyone in this conversation can join" data-testid="start-huddle">
@@ -1187,6 +1217,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, openT
   // EDIT and DELETE a chat message, with meet's rules and words (ChatMessage.tsx). Each is one call, never retried: what meet refuses is said under the message, and a call the space lost track of says
   // it may have been done. What was done is put right in the sources held here (the message may be older than the newest page, which a read of the conversation does not bring back), and the
   // conversation and the list are then read again.
+  const sendsHere = answer?.row.type === 'channel' && answer.row.connected?.send?.you === true && answer.row.connected.send.on && !answer.row.connected.left
   const chatTools: ChatTools = {
     origin: meetOrigin(me.origin),
     edit: async (messageId, text) => {
@@ -1224,6 +1255,37 @@ export function ConversationPane({ me, scope, convKey, startThread = null, openT
       if (kept) void load(true)
       return null
     },
+    ...(sendsHere && answer
+      ? {
+          sends: {
+            service: answer.row.type === 'channel' && answer.row.connected ? answer.row.connected.chat.name : 'the service',
+            // The person says whether a send they were asked to check went. The line is put right in what is held, and the conversation and the list are read again.
+            settle: async (messageId: number, went: boolean) => {
+              const got = await postView<MeetSettled>('meet/send-settle', { messageId, went })
+              if (!got.ok) return got.say.text
+              void load(true)
+              onChanged()
+              return null
+            },
+            // Sending again is a NEW send (a new key), which replaces the line that did not go; its words and thread are that line's.
+            retry: async (m: ChatMessage) => {
+              const conversationId = answer.row.type === 'channel' ? answer.row.conversationId : null
+              if (conversationId === null) return 'There is nothing to send this to.'
+              const outcome = outcomeFromResponse(await write('/api/chat', { key: mintKey(), conversationId, text: m.text, ...(m.replyTo === undefined ? {} : { replyTo: m.replyTo }), retryOf: m.id }))
+              if (outcome.result === 'refused' || outcome.result === 'failed') return outcome.message
+              // A send the page could not read the answer of is never pressed again here: the line stands as it is, and the next read says what became of it.
+              if (outcome.result === 'outcome-unknown') return `${outcome.message} It may have been sent: look before sending again.`
+              void load(true)
+              onChanged()
+              return null
+            },
+            afterDraft: () => {
+              void load(true)
+              onChanged()
+            },
+          },
+        }
+      : {}),
     thread: {
       open: openThreads,
       show: (rootId, conversationId) => void readThread(rootId, conversationId, false),
@@ -1378,7 +1440,7 @@ export function ConversationPane({ me, scope, convKey, startThread = null, openT
     const begun = begin(compose)
     setCompose(begun)
     // A post that answers a message goes with it (and, in a channel, with whether it is also shown in the conversation).
-    const answering = replying !== null && aim.way === 'chat' && 'conversationId' in aim.target ? { replyTo: replying.to.id, alsoInChannel: answer.row.type === 'channel' && replying.also } : undefined
+    const answering = replying !== null && aim.way === 'chat' && 'conversationId' in aim.target ? { replyTo: replying.to.id, alsoInChannel: answer.row.type === 'channel' && !answer.row.connected && replying.also } : undefined
     const req = requestFor(aim.target, begun.key, begun.text, answering)
     // Files go with an email reply only, and only from a business mailbox's thread. Chosen and then moved elsewhere (a direct message, another thread), they are not
     // dropped quietly from a send that goes without them: nothing is sent, and the person is told.
@@ -1401,7 +1463,10 @@ export function ConversationPane({ me, scope, convKey, startThread = null, openT
     const outcome = outcomeFromResponse(toSend.length > 0 ? await writeForm('/api/email/files', req.body, toSend) : await write(req.url, req.body))
     const viaTelegram = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.kind === 'telegram')
     const viaText = aim.target.via === 'email' && answer.threads.some((t) => t.conversationId === (aim.target as { conversationId: string }).conversationId && t.textChat === true)
-    setCompose(settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : viaText ? 'text' : undefined, gmail))
+    const after = settle(begun, outcome, aim.way, mintKey, viaTelegram ? 'telegram' : viaText ? 'text' : undefined, gmail)
+    // A send into a connected chat is not "Sent" yet: the line says Sending, and then says what became of it, so the box says nothing of its own.
+    const intoChat = answer.row.type === 'channel' && answer.row.connected !== undefined
+    setCompose(intoChat && (outcome.result === 'done' || outcome.result === 'repeated') ? { ...after, notice: null } : after)
     busy.current = false
     // Send and close: only an email that is known to have gone, in a thread Close would close (open and on screen), is followed by a close, at the
     // position its reply was written over (our own reply is not mail the inbox counts as arrived). Gmail not saying whether it went is a send to

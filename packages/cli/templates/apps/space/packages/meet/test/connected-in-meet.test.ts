@@ -97,14 +97,14 @@ describe('what the overview lists', () => {
   })
 })
 
-describe('nothing is written from the space', () => {
-  test('a post, an edit, a delete, a rename and an archive of a connected conversation are refused in words and change nothing', async () => {
+describe('what is not written from the space', () => {
+  test('a post while the chat’s bridge does not make sends, and an edit, a delete, a rename and an archive of the service’s own messages, are refused in words and change nothing (sending is chat-sends.test.ts)', async () => {
     s.push([s.room('C1')], [s.msg('C1')])
     const tessa = await s.as(OWNER)
     const conv = ok(await s.meet.conversations(tessa)).connected?.[0]?.conversationId as number
     const message = ok(await s.meet.history(tessa, conv)).messages[0]?.id as number
     const key = (w: string) => `${w}-key`.padEnd(24, 'x')
-    expect(refusal(await s.meet.post(tessa, { key: key('post'), target: { conversationId: conv }, text: 'hi' })).reason).toBe('not-admitted')
+    expect(refusal(await s.meet.post(tessa, { key: key('post'), target: { conversationId: conv }, text: 'hi' })).reason).toBe('conflict')
     expect(refusal(await s.meet.editMessage(tessa, { messageId: message, text: 'x' })).reason).toBe('not-admitted')
     expect(refusal(await s.meet.deleteMessage(tessa, message)).reason).toBe('not-admitted')
     for (const c of [{ do: 'archive' }, { do: 'rename', name: 'x' }, { do: 'leave' }] as const) expect([c.do, refusal(await s.meet.changeChannel(tessa, { ...c, conversationId: conv } as never)).ok]).toEqual([c.do, false])

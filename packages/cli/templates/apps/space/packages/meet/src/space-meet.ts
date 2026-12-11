@@ -43,7 +43,12 @@ import {
   type MeetCallPage,
   type MeetCallRef,
   type MeetCallStart,
+  type MeetChatDraft,
+  type MeetChatDraftChange,
+  type MeetChatDraftSend,
   type MeetChatPause,
+  type MeetSettle,
+  type MeetSettled,
   type MeetConnectedChat,
   type ChatDoorFace,
   CHAT_CALLS,
@@ -108,6 +113,7 @@ import {
   type SpaceCallRaw,
   type SpaceCallWhy,
   type SpaceChangeRaw,
+  type SpaceChatDraftRaw,
   type SpaceMeRaw,
   type SpaceChannelDetailRaw,
   type SpaceConnectedDetailRaw,
@@ -277,6 +283,7 @@ const toConnectedDetail = (c: SpaceConnectedDetailRaw): MeetConnectedDetail => (
   members: c.members.map(toPerson),
   listeningAs: toPerson(c.listeningAs),
   mayChangePrivacy: c.mayChangePrivacy,
+  send: c.send,
 })
 
 const toDetail = (c: SpaceChannelDetailRaw): MeetChannelDetail => ({
@@ -321,8 +328,13 @@ const toMessage = (m: WMessage, me: string, owner: boolean): MeetMessage => ({
   ...(m.huddle === undefined ? {} : { huddle: m.huddle }),
   ...(m.from === undefined ? {} : { from: m.from }),
   ...(m.readOnly === true ? { readOnly: true as const } : {}),
-  may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : mayOf(m, me, owner),
+  ...(m.send === undefined ? {} : { send: m.send }),
+  ...(m.sendNote === undefined ? {} : { sendNote: m.sendNote }),
+  // The service's own messages are changed there. A send of the person's that has not been confirmed cannot be edited, and is deleted ("Discard") only once it is known not to have gone.
+  may: m.deleted === true || m.readOnly === true ? { edit: false, delete: false } : m.send !== undefined ? { edit: false, delete: m.send === 'failed' } : mayOf(m, me, owner),
 })
+
+const toDraft = (me: string, d: SpaceChatDraftRaw): MeetChatDraft => ({ id: d.id, conversationId: d.conv, threadId: d.thread, text: d.text, revision: d.revision, madeBy: d.madeBy, changedBy: d.changedBy, at: d.at, changedAt: d.changedAt })
 
 /** Newest first; a conversation nobody has written in goes last, and ties keep meet's own order (the id). */
 const byNewest = (a: { newest: { at: number } | null; conversationId: number }, b: { newest: { at: number } | null; conversationId: number }) =>
@@ -447,6 +459,7 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
             left: r.left,
             newest: toNewest(r.newest, me),
             unread: r.unread,
+            send: r.send,
           }))
           .sort(byNewest)
         return { me: toPerson(raw.me), direct, channels, connected, phone, calls: refs }
@@ -477,7 +490,55 @@ export function spaceMeet(d: SpaceMeetDeps): MeetForSpace {
     post: (asker, post) =>
       keyedWrite(d, asker, async (actor) => {
         const asked = (post ?? {}) as Partial<MeetPost>
-        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now(), { replyTo: asked.replyTo, alsoInRoom: asked.alsoInChannel })
+        const raw = await d.workspace().spacePost(actor, asked.key, asked.target, asked.text, d.now(), { replyTo: asked.replyTo, alsoInRoom: asked.alsoInChannel, retryOf: asked.retryOf })
+        return { repeated: raw.repeated, value: { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) } satisfies MeetPosted }
+      }),
+
+    settleChatSend: (asker, settle) =>
+      asAsker(
+        d,
+        asker,
+        async (actor): Promise<MeetSettled> => {
+          const asked = (settle ?? {}) as Partial<MeetSettle>
+          const raw = await d.workspace().spaceSettleSend(actor, asked.messageId, asked.went, d.now())
+          return { conversationId: raw.conv, messageId: asked.messageId as number, message: raw.message === null ? null : toMessage(raw.message, raw.me, raw.owner) }
+        },
+        { unknownIsThrown: true },
+      ),
+
+    chatDrafts: (asker, conversationId) =>
+      asAsker(d, asker, async (actor): Promise<MeetChatDraft[]> => {
+        const raw = await d.workspace().spaceChatDrafts(actor, conversationId, d.now())
+        return raw.drafts.map((x) => toDraft(raw.me, x))
+      }),
+
+    changeChatDraft: (asker, change) =>
+      asAsker(
+        d,
+        asker,
+        async (actor): Promise<MeetChatDraft> => {
+          const asked = (change ?? {}) as Partial<MeetChatDraftChange>
+          const raw = await d.workspace().spaceChatDraftChange(actor, asked.draftId, asked.revision, asked.text, d.now())
+          return toDraft(raw.me, raw.draft)
+        },
+        { unknownIsThrown: true },
+      ),
+
+    discardChatDraft: (asker, draftId) =>
+      asAsker(
+        d,
+        asker,
+        async (actor) => {
+          const raw = await d.workspace().spaceChatDraftDiscard(actor, draftId, d.now())
+          return { conversationId: raw.conv, draftId: raw.id }
+        },
+        { unknownIsThrown: true },
+      ),
+
+    sendChatDraft: (asker, send) =>
+      keyedWrite(d, asker, async (actor) => {
+        const asked = (send ?? {}) as Partial<MeetChatDraftSend>
+        const raw = await d.workspace().spaceChatDraftSend(actor, asked.key, asked.draftId, asked.revision, d.now())
         return { repeated: raw.repeated, value: { conversationId: raw.conv, message: toMessage(raw.message, raw.me, raw.owner) } satisfies MeetPosted }
       }),
 

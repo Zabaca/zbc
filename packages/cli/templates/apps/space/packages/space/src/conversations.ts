@@ -449,7 +449,7 @@ function connectedRow(room: MeetConnectedConversation): ListedChannel {
   return {
     type: 'channel',
     key: `chat:channel:${room.conversationId}`,
-    connected: { chat: room.chat, roomKind: room.roomKind, link: room.link, left: room.left },
+    connected: { chat: room.chat, roomKind: room.roomKind, link: room.link, left: room.left, ...(room.send === undefined ? {} : { send: room.send }) },
     conversationId: room.conversationId,
     name: room.name,
     privacy: room.privacy,

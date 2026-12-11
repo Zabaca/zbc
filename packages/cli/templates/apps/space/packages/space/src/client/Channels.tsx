@@ -537,7 +537,7 @@ export function ConnectedPeople({ detail, busy, onChange, say }: { detail: MeetC
         <span className="sub">Lives in</span>
         <b>{d.chat.name}</b>
         <span className="sub">
-          A {kind} you read here. {d.left ? 'The account has left it, so it is no longer updated.' : 'Nothing you do here changes it there.'}
+          A {kind} you read here. {d.left ? 'The account has left it, so it is no longer updated.' : d.send?.on ? (d.send.you ? 'What you send here goes there as you. Nothing else you do here changes it there.' : `Only ${d.send.who} can send in it. Nothing you do here changes it there.`) : 'Nothing you do here changes it there.'}
         </span>
         {d.link && (
           <a href={d.link} target="_blank" rel="noopener noreferrer" data-testid="connected-link">

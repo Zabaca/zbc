@@ -199,6 +199,9 @@ const isNewest = (v: unknown): boolean =>
 export const isMeetPerson = (v: unknown): v is MeetPerson =>
   isRecord(v) && isText(v.id) && isText(v.name) && (v.kind === 'teammate' || v.kind === 'guest') && (v.address === null || isText(v.address))
 
+/** Who may write in a connected conversation, and whether sending is on. */
+export const isSendFacts = (v: unknown): boolean => isRecord(v) && typeof v.you === 'boolean' && typeof v.on === 'boolean' && isText(v.who)
+
 /** Meet's `conversations`, as far as the merge reads it. */
 export function isMeetOverview(v: unknown): v is MeetOverview {
   return (
@@ -239,7 +242,9 @@ export function isMeetOverview(v: unknown): v is MeetOverview {
             (c.link === null || isText(c.link)) &&
             typeof c.left === 'boolean' &&
             isCount(c.unread) &&
-            isNewest(c.newest),
+            isNewest(c.newest) &&
+            // Who may write in it: additive, absent from a meet that predates sending (the page then offers no composer).
+            (c.send === undefined || isSendFacts(c.send)),
         ))) &&
     // Both are additive: a meet that predates them leaves them out, and the list then has no Phone row and no row for a New call.
     (v.phone === undefined ||
@@ -489,6 +494,9 @@ export const isMeetMessage = (m: unknown): m is MeetMessage =>
   (m.alsoInChannel === undefined || m.alsoInChannel === true) &&
   (m.deleted === undefined || m.deleted === true) &&
   (m.readOnly === undefined || m.readOnly === true) &&
+  // A send of the person's own that the service has not confirmed (sending a message into a connected chat): additive, absent from a meet that predates it.
+  (m.send === undefined || m.send === 'sending' || m.send === 'check' || m.send === 'failed') &&
+  (m.sendNote === undefined || isText(m.sendNote)) &&
   (m.from === undefined || (isRecord(m.from) && (m.from.kind === 'person' || m.from.kind === 'bot' || m.from.kind === 'service') && typeof m.from.external === 'boolean')) &&
   // What the person may do with it: additive, absent from a meet that predates it (no buttons are then drawn).
   (m.may === undefined || (isRecord(m.may) && typeof m.may.edit === 'boolean' && typeof m.may.delete === 'boolean'))

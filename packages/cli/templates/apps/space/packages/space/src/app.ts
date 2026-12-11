@@ -25,7 +25,7 @@ import { BUILD_HEADER, buildId } from './build-id'
 import { type Context, Hono } from 'hono'
 import { GMAIL_RETURN_PATH, GMAIL_START_PATH, guestPrefixOf, HOME_TAB, type Http, identify, type InboxFile, type Install, LIVE_NAME, LIVE_SOCKET_PATH, parseByteRange, refusalStatus, type SignedIn, signedIn, type WaitUntil } from '@space/workspace'
 import { MEET_READS, bookMeeting, callChat, cards, deleteChat, isMeetWrite, meetName, parseAfter, parseCall, parseCards, parseHuddle, parseMeeting, parseName, pastCalls, phone, phoneRead, startCall, startHuddle, usage } from './calls'
-import { acknowledgePrivacy, deleteMessage, editMessage, isChatWrite, me as chatMe, parseDelete, parseEdit, parseMeUpdate, parseSearchQuery, parseThreadQuery, people as chatPeople, searchOf, threadOf, unread as chatUnread, updateMe } from './chat'
+import { acknowledgePrivacy, changeDraft, chatDraftsOf, deleteMessage, discardDraft, editMessage, isChatWrite, me as chatMe, parseDelete, parseDraftChange, parseDraftDiscard, parseDraftSend, parseDraftsQuery, parseEdit, parseMeUpdate, parseSearchQuery, parseSettle, parseThreadQuery, people as chatPeople, searchOf, sendDraft, settleSend, threadOf, unread as chatUnread, updateMe } from './chat'
 import { chats as connectedChats, isChatPauseWrite, parseChatPause, pauseChat } from './connected-chats'
 import { browse as browseChannels, changeChannel, channelOf, connectedOf, createChannel, inviteGuest, isChannelWrite, parseChange, parseChannelQuery, parseCreate, parseInvite } from './channels'
 import { isPhonePath, phoneAnswer, phoneRequest } from './phone'
@@ -632,7 +632,12 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
     const body = parseChatPause(raw.value)
     return body.ok ? c.json(await pauseChat(await asking(c), body.value), 200, NO_STORE) : c.json({ error: body.message }, 400)
   })
-  app.post('/api/meet/:name{(message-edit|message-delete|me-update|privacy-ack)}', async (c) => {
+  // The drafts waiting in a connected conversation (a read).
+  app.get('/api/meet/chat-drafts', async (c) => {
+    const q = parseDraftsQuery(new URL(c.req.url).searchParams)
+    return q.ok ? c.json(await chatDraftsOf(await asking(c), q.value), 200, NO_STORE) : c.json({ error: q.message }, 400)
+  })
+  app.post('/api/meet/:name{(message-edit|message-delete|me-update|privacy-ack|send-settle|draft-change|draft-discard|draft-send)}', async (c) => {
     const name = meetName(new URL(c.req.url).pathname)
     if (!isChatWrite(new URL(c.req.url).pathname)) return c.json({ error: 'Not found' }, 404)
     const raw = await bodyOf(c)
@@ -646,6 +651,22 @@ export function createApp(deps: Deps = { fetch: (u, i) => fetch(u, i), now: Date
     if (name === 'message-delete') {
       const body = parseDelete(raw.value)
       return body.ok ? c.json(await deleteMessage(await asking(c), body.value), 200, NO_STORE) : bad(body.message)
+    }
+    if (name === 'send-settle') {
+      const body = parseSettle(raw.value)
+      return body.ok ? c.json(await settleSend(await asking(c), body.value), 200, NO_STORE) : bad(body.message)
+    }
+    if (name === 'draft-change') {
+      const body = parseDraftChange(raw.value)
+      return body.ok ? c.json(await changeDraft(await asking(c), body.value), 200, NO_STORE) : bad(body.message)
+    }
+    if (name === 'draft-discard') {
+      const body = parseDraftDiscard(raw.value)
+      return body.ok ? c.json(await discardDraft(await asking(c), body.value), 200, NO_STORE) : bad(body.message)
+    }
+    if (name === 'draft-send') {
+      const body = parseDraftSend(raw.value)
+      return body.ok ? c.json(await sendDraft(await asking(c), body.value), 200, NO_STORE) : bad(body.message)
     }
     const body = parseMeUpdate(raw.value)
     return body.ok ? c.json(await updateMe(await asking(c), body.value), 200, NO_STORE) : bad(body.message)

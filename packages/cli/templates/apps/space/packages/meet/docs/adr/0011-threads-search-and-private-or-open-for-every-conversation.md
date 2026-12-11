@@ -30,6 +30,6 @@ One chat system serves the team and every connected chat: threads, search and th
 
 **The schema lists.** `WS_ADDED_TABLES`, `WS_ADDITIONS` and `WS_ADDED_INDEXES` were edited in place while connected chats were unreleased (nothing we run holds 0.4.24); each says so in its comment. From this release on they are append only.
 
-## For the sending slice (not built)
+## For the sending slice
 
-The Home bridge found that a restart between posting a send and reporting its outcome would post it twice if the space offered the same send again. So the space must never re-offer a send that got no outcome without the person settling it ("check <service>"), and a send carries its key so the bridge's own copy of the message, when it comes back in, is matched to it and not shown twice.
+Built in [0012](0012-sending-into-a-connected-chat-a-send-is-the-persons-press-offered-to-the-bridge-once-and-settled-only-by-an-answer-or-by-the-person.md): the space never re-offers a send that got no outcome ("check <service>", settled only by the person), and a send carries its key so the bridge's own copy is matched to it and shown once.
