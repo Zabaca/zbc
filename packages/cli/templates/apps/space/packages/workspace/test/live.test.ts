@@ -179,6 +179,13 @@ describe('a nudge to a bridge', () => {
     for (const other of ['mail', '', 7, null, undefined, {}]) expect([other, isLiveMachine(other)]).toEqual([other, false])
   })
 
+  test('a connected chat’s bridge is the machine chat:<id>, for a slug and nothing else', () => {
+    for (const ok of ['chat:harbor-chat', 'chat:ab', 'chat:a1-b2']) expect([ok, isLiveMachine(ok)]).toEqual([ok, true])
+    for (const bad of ['chat:', 'chat:a', 'chat:Harbor', 'chat:-x', 'chat:x-', 'chat:harbor chat', 'chat:harbor/x', 'chat:harbor:x', 'chats:harbor-chat', `chat:${'a'.repeat(30)}`]) expect([bad, isLiveMachine(bad)]).toEqual([bad, false])
+    // It is not one of the fixed machines, so the object's list of bridges is unchanged.
+    expect([...LIVE_MACHINES]).toEqual(['telegram', 'texts', 'claude'])
+  })
+
   test('goes to the company’s one object by its fixed name naming the bridge, and returns before the object has answered', async () => {
     const r = recorder({ nudge: () => new Promise(() => {}) })
     nudgeLive(r.ns, 'telegram')

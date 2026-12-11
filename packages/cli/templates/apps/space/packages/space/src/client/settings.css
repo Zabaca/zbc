@@ -103,6 +103,16 @@
 .s-fields dd {
   margin: 0;
 }
+.s-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  font-weight: 600;
+}
 .s-card.amber {
   border-color: rgba(224, 168, 90, 0.4);
   background: var(--warn-bg);

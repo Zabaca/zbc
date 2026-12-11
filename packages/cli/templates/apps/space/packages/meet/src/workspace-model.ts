@@ -82,7 +82,7 @@ export const PHONE_NAME = 'Phone'
 export interface ConversationView {
   id: number
   /** `phone` is the Phone conversation: every person of the company is in it, no guest ever is, and only the phone posts to it (docs/adr/0005). */
-  kind: 'channel' | 'dm' | 'phone'
+  kind: 'channel' | 'dm' | 'phone' | 'connected'
   /** A channel's name, or "Phone"; null for a direct message, which is named for the other person. */
   name: string | null
   privacy: Privacy | null
@@ -114,6 +114,12 @@ export interface WMessage {
   phone?: PhoneMessage
   /** Only on the message that announces a huddle: the call's name. The words carry its link, so a page that draws no card still shows "Join call". */
   huddle?: string
+  /** Only in a connected chat: who wrote it at the service when that is not a person of the space (a bot, the service's own post) or is from another organisation, and whether the line is a deleted one (its words removed, the line kept). */
+  from?: { kind: 'person' | 'bot' | 'service'; external: boolean }
+  deleted?: true
+  /** The first message of the thread this one answers (for any conversation), and whether the service also shows it in the room. */
+  replyTo?: number
+  alsoInRoom?: true
 }
 
 /** Whose workspace this is, for the words the page says: the company's name and the install's owner, whom a person is told to ask. Only a signed-in person is told the owner's address. */
@@ -139,7 +145,7 @@ export interface Bootstrap {
 }
 
 /** What a structure change was, so the page knows to ask again. */
-export type StructureWhy = 'created' | 'renamed' | 'archived' | 'added' | 'removed' | 'purged' | 'joined' | 'left' | 'person'
+export type StructureWhy = 'created' | 'renamed' | 'archived' | 'added' | 'removed' | 'purged' | 'joined' | 'left' | 'person' | 'copied' | 'privacy'
 
 export type Change =
   | { seq: number; at: number; kind: 'message'; data: { conv: number; message: WMessage } }

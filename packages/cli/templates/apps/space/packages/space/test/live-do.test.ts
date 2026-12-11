@@ -190,7 +190,7 @@ describe('the object', () => {
 })
 
 describe('a bridge’s socket', () => {
-  const m = (machine: 'telegram' | 'texts', endsAt: number): MachineAttachment => ({ machine, endsAt })
+  const m = (machine: MachineAttachment['machine'], endsAt: number): MachineAttachment => ({ machine, endsAt })
 
   test('the door’s one header makes a bridge’s attachment that ends a fixed hour from now, whatever any end header says; a page’s headers make a page’s, and a request with both or neither makes none', () => {
     const h = (o: Record<string, string>) => new Headers(o)
@@ -202,6 +202,10 @@ describe('a bridge’s socket', () => {
     for (const bad of [{} as Record<string, string>, { 'x-live-machine': 'mail' }, { 'x-live-machine': '' }, { 'x-live-ends': String(NOW) }]) {
       expect([bad, machineAttachmentOf(h(bad), NOW)]).toEqual([bad, null])
     }
+    // A connected chat's bridge is a machine of its own, held alone as the other bridges are.
+    expect(machineAttachmentOf(h({ 'x-live-machine': 'chat:harbor-chat' }), NOW)).toEqual({ machine: 'chat:harbor-chat', endsAt: NOW + MACHINE_SOCKET_LIFE_MS })
+    expect(machineAttachmentOf(h({ 'x-live-machine': 'chat:Harbor Chat' }), NOW)).toBeNull()
+    expect(socketsToReplace([m('chat:harbor-chat', NOW + HOUR), m('chat:dock-chat', NOW + HOUR)], 'chat:harbor-chat', NOW)).toEqual([m('chat:harbor-chat', NOW + HOUR)])
     // A header a page could send cannot make a page into a bridge, nor a bridge's request into a page.
     expect(attachmentOf(h({ 'x-live-machine': 'telegram', 'x-live-ends': String(NOW) }))).toBeNull()
     expect(machineAttachmentOf(h({ 'x-live-person': TESSA, 'x-live-ends': String(NOW) }), NOW)).toBeNull()

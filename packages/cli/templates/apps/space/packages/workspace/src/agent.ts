@@ -5,7 +5,7 @@
 // and no person (docs/adr/0002). The space answers that path before its person check, and the stand-ins that test the inbox's half use the same
 // function, so the path Claude's script is pointed at and the path the inbox answers cannot drift apart.
 
-import type { AgentDoor, Install } from './install'
+import type { AgentDoor, ConnectedChat, Install } from './install'
 
 /** What a path of the space is to Claude's door. */
 export type AgentRoute =
@@ -47,6 +47,18 @@ export function leadsRoute(install: Install, pathname: string): AgentRoute {
 /** The reads door, by the same rule again (`Install.readsDoor`). `forward` is the `/api/...` path under the door, which the space itself answers (packages/space/src/reads-door.ts). */
 export function readsRoute(install: Install, pathname: string): AgentRoute {
   return doorRoute(install.readsDoor(), pathname)
+}
+
+/** What a path of the space is to the connected chats' doors: not on one, or on one chat's (`forward` as for every door). The first chat whose path it is under; the declaration holds the chats' paths apart. */
+export type ChatRoute = { on: false } | { on: true; chat: ConnectedChat; forward: string | null }
+
+/** The connected chats' doors, by the same rule again, one door each (`Install.connectedChats`). `forward` is the `/api/...` path under the chat's door, which the space answers over meet's part (packages/space/src/chat-door.ts). */
+export function connectedChatRoute(install: Install, pathname: string): ChatRoute {
+  for (const chat of install.connectedChats()) {
+    const route = doorRoute(chat, pathname)
+    if (route.on) return { on: true, chat, forward: route.forward }
+  }
+  return { on: false }
 }
 
 function doorRoute(door: AgentDoor | null, pathname: string): AgentRoute {

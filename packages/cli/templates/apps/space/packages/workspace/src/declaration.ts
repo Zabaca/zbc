@@ -41,6 +41,7 @@ export const SWITCHES = [
   'telegram',
   'leads',
   'texts',
+  'connectedChats',
 ] as const
 export type Switch = (typeof SWITCHES)[number]
 
@@ -57,6 +58,7 @@ export const SWITCH_DEFAULTS: Readonly<Record<Switch, boolean>> = {
   telegram: false,
   leads: false,
   texts: false,
+  connectedChats: false,
 }
 
 export interface Company {
@@ -238,6 +240,34 @@ export interface ClientsDoorDeclaration extends AgentDeclaration {
  */
 export type ReadsDoorDeclaration = AgentDeclaration
 
+/** Most connected chats one install declares. */
+export const CONNECTED_CHATS_MAX = 10
+/** A connected chat's id: a slug, 2 to 24 characters, stable for the life of the chat. Its door's instance name, its Worker variables' names and its rows' source come from it, so it is never changed. */
+export const CONNECTED_CHAT_ID = /^[a-z][a-z0-9-]{0,22}[a-z0-9]$/
+export const CONNECTED_CHAT_NAME_MAX = 40
+/** A connected chat's icon is a file beside the declaration: an SVG or a PNG, by name. */
+export const CONNECTED_CHAT_ICON = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(svg|png)$/
+
+/**
+ * One connected chat (the space's Meet ADR on connected conversations): an account at an outside chat service whose rooms and direct messages a bridge copies into Meet. Nothing in the space names any service: the chat is an id, a name, an
+ * icon, the person it listens as, optionally the people who also see its channels, and a door of its own (a machine path like the other doors', with its own Access application and its own service token, so a leaked token reaches one chat).
+ * Present exactly where the `connectedChats` switch is on.
+ */
+export interface ConnectedChatDeclaration {
+  /** A slug (`CONNECTED_CHAT_ID`), stable for the life of the chat. */
+  id: string
+  /** One line of at most `CONNECTED_CHAT_NAME_MAX` characters: what the chat is called wherever it is named. */
+  name: string
+  /** A file beside the declaration (an SVG or a PNG): the chat's tile. Left out, a tile with the name's first letter. */
+  icon?: string
+  /** The work address of the person of this install the bridge listens as: whose account it is, the only one who sends in it and who opens its channels to the team. Left out, the install's owner. */
+  person: string
+  /** Other people of this install (work addresses) added to each of the chat's CHANNELS, never to its direct messages or group chats. */
+  people?: string[]
+  /** The door's path of the space's host ("/agent/chat-example"), held apart from every other machine's. */
+  path: string
+}
+
 /**
  * The company's leads: people who asked for something, each a request on a contact moving through the company's own stages (the inbox's `lead`). Present exactly where the `leads` switch is on.
  * Whoever is on `mailbox` sees and works the leads (the owner always), the same rule its mail follows; the stages and the fields are the company's words, never the space's.
@@ -392,6 +422,8 @@ export interface Declaration {
   leads?: LeadsDeclaration
   /** Present where the install lets a warehouse read its sent log and Clients list. */
   readsDoor?: ReadsDoorDeclaration
+  /** Present exactly where the `connectedChats` switch is on: at least one and at most `CONNECTED_CHATS_MAX`. */
+  connectedChats?: ConnectedChatDeclaration[]
   people: Person[]
   /** The public shared addresses (info@, estimates@) on the company's domain. */
   sharedAddresses: string[]
@@ -463,7 +495,7 @@ function readMailboxPeople(where: string, given: unknown, people: readonly Perso
 export function parseDeclaration(raw: unknown): Declaration {
   const problems: string[] = []
   if (!isObj(raw)) throw new DeclarationError(['the declaration is not an object'])
-  knownKeys('declaration', raw, ['company', 'access', 'space', 'forms', 'senders', 'formsService', 'gmailPush', 'googleApp', 'hostedMailboxes', 'cloudflareMailboxes', 'phone', 'agent', 'telegram', 'texts', 'clientsDoor', 'leads', 'readsDoor', 'people', 'sharedAddresses', 'businesses', 'switches'], problems)
+  knownKeys('declaration', raw, ['company', 'access', 'space', 'forms', 'senders', 'formsService', 'gmailPush', 'googleApp', 'hostedMailboxes', 'cloudflareMailboxes', 'phone', 'agent', 'telegram', 'texts', 'clientsDoor', 'leads', 'readsDoor', 'connectedChats', 'people', 'sharedAddresses', 'businesses', 'switches'], problems)
 
   // Company
   let company: Company = { id: '', name: '', domain: '', timeZone: '' }
@@ -1057,6 +1089,78 @@ export function parseDeclaration(raw: unknown): Declaration {
     }
   }
 
+  // The connected chats: each an account at an outside chat service, with a door of its own held apart from every other machine's and from the other chats'. Required where the switch is on.
+  let connectedChats: ConnectedChatDeclaration[] | undefined
+  if (raw.connectedChats !== undefined) {
+    if (!switches.connectedChats) problems.push('connectedChats: only where the connectedChats switch is on')
+    if (!Array.isArray(raw.connectedChats) || raw.connectedChats.length < 1 || raw.connectedChats.length > CONNECTED_CHATS_MAX) {
+      problems.push(`connectedChats: a list of 1 to ${CONNECTED_CHATS_MAX} chats, each { id, name, path, person?, people?, icon? }`)
+    } else {
+      const chats: ConnectedChatDeclaration[] = []
+      const machines = [agent, telegram, texts, clientsDoor, leads?.door, readsDoor].filter((d): d is AgentDeclaration => d !== undefined)
+      const owner = people.find((p) => p.role === 'owner')
+      for (const [n, c] of raw.connectedChats.entries()) {
+        const where = `connectedChats[${n}]`
+        if (!isObj(c)) {
+          problems.push(`${where}: an object`)
+          continue
+        }
+        knownKeys(where, c, ['id', 'name', 'icon', 'person', 'people', 'path'], problems)
+        const id = typeof c.id === 'string' ? c.id : null
+        const name = typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim() : ''
+        let ok = true
+        if (id === null || !CONNECTED_CHAT_ID.test(id)) {
+          problems.push(`${where}.id: a slug of 2 to 24 lower-case letters, digits and hyphens, starting with a letter, such as "harbor-chat"`)
+          ok = false
+        } else if (chats.some((o) => o.id === id)) {
+          problems.push(`${where}.id: ${id} is declared twice`)
+          ok = false
+        }
+        if (name === '' || name.length > CONNECTED_CHAT_NAME_MAX || /[\u0000-\u001f\u007f]/.test(name)) {
+          problems.push(`${where}.name: one line of at most ${CONNECTED_CHAT_NAME_MAX} characters`)
+          ok = false
+        }
+        if (c.icon !== undefined && (typeof c.icon !== 'string' || !CONNECTED_CHAT_ICON.test(c.icon))) {
+          problems.push(`${where}.icon: the name of an SVG or PNG file beside the declaration, or leave it out`)
+          ok = false
+        }
+        let person = owner?.address ?? ''
+        if (c.person !== undefined) {
+          const a = typeof c.person === 'string' ? c.person.trim().toLowerCase() : ''
+          if (!people.some((q) => q.address === a)) {
+            problems.push(`${where}.person: ${String(c.person)} is not a person of this install (people lists work addresses)`)
+            ok = false
+          } else person = a
+        }
+        let named: string[] | undefined
+        if (c.people !== undefined) {
+          const before = problems.length
+          named = readMailboxPeople(where, c.people, people, problems)
+          if (problems.length > before) ok = false
+          else if (named?.includes(person)) {
+            problems.push(`${where}.people: ${person} is the person the chat listens as, who is always on it`)
+            ok = false
+          }
+        }
+        const path = typeof c.path === 'string' ? c.path : null
+        if (path === null || !DOOR.test(path)) {
+          problems.push(`${where}.path: a path of the space such as "/agent/chat-example" with no trailing slash`)
+          ok = false
+        } else if (RESERVED_PATHS.some((r) => path === r || path.startsWith(`${r}/`))) {
+          problems.push(`${where}.path: ${path} is the space's own (its API or a tab), and no machine may be let in there`)
+          ok = false
+        } else if ([...machines, ...chats].some((d) => path === d.path || path.startsWith(`${d.path}/`) || d.path.startsWith(`${path}/`))) {
+          problems.push(`${where}.path: ${path} is another machine's door or inside it (or contains it); each machine and each chat has a path of its own`)
+          ok = false
+        }
+        if (ok && id !== null && path !== null) chats.push({ id, name, ...(c.icon !== undefined && { icon: c.icon as string }), person, ...(named !== undefined && { people: named }), path })
+      }
+      if (chats.length === raw.connectedChats.length) connectedChats = chats
+    }
+  } else if (switches.connectedChats) {
+    problems.push('connectedChats: the connectedChats switch is on, so at least one chat is required')
+  }
+
   if (problems.length > 0) throw new DeclarationError(problems)
   return {
     company,
@@ -1076,6 +1180,7 @@ export function parseDeclaration(raw: unknown): Declaration {
     ...(clientsDoor ? { clientsDoor } : {}),
     ...(leads ? { leads } : {}),
     ...(readsDoor ? { readsDoor } : {}),
+    ...(connectedChats ? { connectedChats } : {}),
     people,
     sharedAddresses,
     businesses,

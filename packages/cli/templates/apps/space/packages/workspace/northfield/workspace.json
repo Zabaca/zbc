@@ -61,6 +61,7 @@
     "notify": { "title": "New quote request", "field": "project" }
   },
   "readsDoor": { "path": "/agent/reads" },
+  "connectedChats": [{ "id": "harbor-chat", "name": "Harbor Chat", "person": "tessa@northfield.example", "path": "/agent/chat-harbor" }],
   "people": [{ "address": "tessa@northfield.example", "name": "Tessa", "mailName": "Tessa Marlow", "role": "owner" }],
   "businesses": [
     { "id": "northfield", "name": "Northfield Works", "mailboxes": ["tessa@northfield.example"] },
@@ -79,6 +80,7 @@
     "calls": true,
     "telegram": true,
     "texts": true,
-    "leads": true
+    "leads": true,
+    "connectedChats": true
   }
 }

@@ -11,6 +11,7 @@ import { BUNDLED_INSTALL } from './company'
 import { fakeRealtime } from './dev-realtime'
 import { LOCAL_HOSTS } from './door'
 import { type Mailer, type Outgoing, bindingMailer, devMailer } from './mail'
+import { chatsClient } from './chats'
 import { phoneClient } from './phone'
 import { type PhoneEnv, phoneRuntime } from './phone-runtime'
 import { cloudflareRealtime } from './realtime'
@@ -139,6 +140,10 @@ export function spaceMeetDepsFor(env: MeetPartEnv, install: Install = BUNDLED_IN
   return {
     install,
     workspace: () => workspaceOf(env),
+    chats: () => {
+      const s = workspaceObject(env)
+      return chatsClient((method, args) => s.invokeChats(method, args))
+    },
     room: (name) => roomOf(env, name),
     ledger: () => roomOf(env, LEDGER_NAME),
     object: (which) => objectOf(env, which),

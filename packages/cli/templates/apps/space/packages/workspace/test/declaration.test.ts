@@ -321,6 +321,7 @@ describe('a switch is allowed to any install that declares what it needs, and re
     raw.texts = { path: '/agent/texts' }
     raw.clientsDoor = { path: '/agent/clients', source: 'pinecrest.test' }
     raw.leads = { mailbox: 'desk@pinecrest.test', stages: [{ id: 'new', label: 'New' }, { id: 'done', label: 'Done', settled: true }], fields: { project: { label: 'Project', board: true } } }
+    raw.connectedChats = [{ id: 'bay-chat', name: 'Bay Chat', path: '/agent/chat-bay' }]
     raw.businesses = [{ id: 'lane', name: 'Pinecrest', mailboxes: ['info@pinecrest.test'] }]
     raw.switches = Object.fromEntries(SWITCHES.map((s) => [s, true]))
     return raw
@@ -351,6 +352,7 @@ describe('a switch is allowed to any install that declares what it needs, and re
       texts: [['texts'], 'texts: the texts switch is on'],
       clientDirectory: [['clientsDoor'], 'clientsDoor: the clientDirectory switch is on'],
       leads: [['leads'], 'leads: the leads switch is on'],
+      connectedChats: [['connectedChats'], 'connectedChats: the connectedChats switch is on'],
     }
     for (const [sw, [settings, say]] of Object.entries(needs)) {
       const raw = everything()

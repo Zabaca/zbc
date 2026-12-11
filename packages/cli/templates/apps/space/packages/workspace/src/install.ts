@@ -3,7 +3,7 @@
 // An Install is a parsed declaration with the questions the front door and the apps it runs ask of it. It holds no
 // state and does no I/O, so each Worker builds it once at start from the declaration its deploy bundled.
 
-import { type Business, type ClientFieldKind, type CloudflareMailboxDeclaration, type Company, type Declaration, type FormsServiceDeclaration, type GoogleAppDeclaration, type HostedMailboxDeclaration, type LeadStageDeclaration, type PhoneDeclaration, parseDeclaration, type PlaceName, type Person, SPACE, SWITCHES, type Switch } from './declaration'
+import { type Business, type ClientFieldKind, type ConnectedChatDeclaration, type CloudflareMailboxDeclaration, type Company, type Declaration, type FormsServiceDeclaration, type GoogleAppDeclaration, type HostedMailboxDeclaration, type LeadStageDeclaration, type PhoneDeclaration, parseDeclaration, type PlaceName, type Person, SPACE, SWITCHES, type Switch } from './declaration'
 
 /**
  * The space's eight tabs that an install may have, in the order they are drawn (Knowledge comes after People, packages/space/docs/adr/0008; Inbox and Meet
@@ -61,6 +61,15 @@ export interface AgentDoor {
   domain: string
   /** The whole address Claude's script is pointed at: "https://space.northfield.example/agent/inbox". */
   url: string
+}
+
+/** A connected chat as the install reads it: its door (an `AgentDoor` of its own), what it is called, its icon file (or null), the person it listens as and the people named on its channels, all by work address. */
+export interface ConnectedChat extends AgentDoor {
+  id: string
+  name: string
+  icon: string | null
+  person: string
+  people: string[]
 }
 
 /** The Clients door: an `AgentDoor` of its own, and the name of the source the Clients that arrive through it are from. */
@@ -161,6 +170,13 @@ export interface Install {
    */
   readsDoor(): AgentDoor | null
   /**
+   * The install's connected chats (the declaration's `connectedChats`), in the order declared; empty where the switch is off. Each has a machine door of its own, answered before the person check behind an Access application of its own that
+   * admits one service token and no person, never the same path or token as another machine's or another chat's. A copy.
+   */
+  connectedChats(): ConnectedChat[]
+  /** The connected chat with this id, or null. */
+  connectedChat(id: string): ConnectedChat | null
+  /**
    * The address an app's mail goes out from: Forms' signing mail or Meet's invitations and notices. On the company's own domain, declared (`senders`) or the company's `forms@` and `meet@`; the Worker's send
    * binding allows exactly these two.
    */
@@ -225,6 +241,16 @@ export function createInstall(input: unknown): Install {
   const firstOwner = people.find((p) => p.role === 'owner') as Person
   const businesses = declaration.businesses
   const byMailbox = new Map(businesses.flatMap((b) => b.mailboxes.map((m) => [m, b] as const)))
+  const chatOf = (c: ConnectedChatDeclaration): ConnectedChat => ({
+    id: c.id,
+    name: c.name,
+    icon: c.icon ?? null,
+    person: c.person,
+    people: [...(c.people ?? [])],
+    path: c.path,
+    domain: `${space.host}${c.path}`,
+    url: `https://${space.host}${c.path}`,
+  })
   const copy = (b: Business): Business => ({ ...b, mailboxes: [...b.mailboxes] })
 
   return {
@@ -305,6 +331,11 @@ export function createInstall(input: unknown): Install {
       const door = declaration.readsDoor
       if (door === undefined) return null
       return { path: door.path, domain: `${space.host}${door.path}`, url: `https://${space.host}${door.path}` }
+    },
+    connectedChats: () => (declaration.connectedChats ?? []).map(chatOf),
+    connectedChat: (id) => {
+      const found = (declaration.connectedChats ?? []).find((c) => c.id === id)
+      return found ? chatOf(found) : null
     },
     leadsDoor: () => {
       const door = declaration.leads?.door

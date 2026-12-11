@@ -60,6 +60,8 @@ import {
   type InboxWho,
   type MailKind,
   type MeetBooking,
+  type MeetChatPause,
+  type MeetConnectedChat,
   type MeetCall,
   type MeetCallChat,
   type MeetCallMessage,
@@ -1136,7 +1138,27 @@ export interface StandInMeet extends MeetForSpace {
   steps: { call: PostStep[] }
   /** The channel admin (stand-in-channels.ts): what the space asked of it, who it "emailed", and the people and channels it holds. */
   admin: StandInChannels
+  /** The connected chats' cards the stand-in answers (the Settings section), which a test may change; a press of Pause changes `paused` and `state` on the card. */
+  chatCards: MeetConnectedChat[]
+  /** What the space asked meet for the connected chats: reads, and the pauses pressed, in order. */
+  chatAsked: { reads: number; pauses: MeetChatPause[] }
 }
+
+/** The card a stand-in bridge feeds for Northfield's one declared chat: live, checked in a moment ago, with some rooms and messages held. */
+export const standInChatCard = (now: number): MeetConnectedChat => ({
+  id: 'harbor-chat',
+  name: 'Harbor Chat',
+  icon: null,
+  listensAs: { name: 'Tessa', address: 'tessa@northfield.example' },
+  state: 'live',
+  since: null,
+  reason: null,
+  checkedInAt: now - 5_000,
+  paused: false,
+  mayPause: true,
+  rooms: 12,
+  messages: 340,
+})
 
 export function standInMeet(
   overview: { me?: MeetPerson; direct: MeetDirect[]; channels: MeetChannel[]; phone?: MeetPhoneSummary | null; calls?: MeetCallRef[] },
@@ -1156,6 +1178,8 @@ export function standInMeet(
     phoneStatus?: Record<string, unknown>
     /** The people and channels behind the channel admin: who is in each channel of the overview, who else the person can see, the open channels to join, and whether they are the owner (default). */
     channels?: Omit<StandInChannelOptions, 'me' | 'now'>
+    /** The connected chats' cards (Settings): absent, one live card for Northfield's declared chat. */
+    connectedChats?: MeetConnectedChat[]
   } = {},
 ): StandInMeet {
   const forwarded: Request[] = []
@@ -1239,6 +1263,8 @@ export function standInMeet(
     return answered(call)
   }
   const admin = standInChannels(channels, asked.askers, { ...(options.channels ?? {}), me, now })
+  const chatCards: MeetConnectedChat[] = (options.connectedChats ?? [standInChatCard(now())]).map((c) => ({ ...c, listensAs: { ...c.listensAs } }))
+  const chatAsked: StandInMeet['chatAsked'] = { reads: 0, pauses: [] }
   /** Whom meet lets the person open a direct message with: any teammate, and a guest who shares a channel with them. */
   const reachable = (who: MeetPerson): boolean => who.kind === 'teammate' || [...admin.rooms.values()].some((r) => r.members.includes(who.id))
   /** The step a scripted write of messages or settings takes, or null to do it. */
@@ -1334,6 +1360,26 @@ export function standInMeet(
       settings.privacyAcked = true
       return answered({ ...settings })
     },
+    async connectedChats(asker) {
+      asked.askers.push(asker.person.address)
+      chatAsked.reads += 1
+      if (options.delayMs) await new Promise((r) => setTimeout(r, options.delayMs))
+      return answered(chatCards.map((c) => ({ ...c, listensAs: { ...c.listensAs } })))
+    },
+    async pauseConnectedChat(asker, pause) {
+      asked.askers.push(asker.person.address)
+      chatAsked.pauses.push(pause)
+      const scripted = await stepWrite()
+      if (scripted) return scripted
+      const card = chatCards.find((c) => c.id === pause.chat)
+      if (!card) return refused('not-found', 'There is no such chat.')
+      if (!card.mayPause) return refused('not-admitted', `Only ${card.listensAs.name} can pause this chat.`)
+      card.paused = pause.paused
+      card.state = pause.paused ? 'paused' : 'live'
+      return answered({ ...card, listensAs: { ...card.listensAs } })
+    },
+    chatCards,
+    chatAsked,
     channel: (asker, conversationId) => admin.channel(asker, conversationId),
     browseChannels: (asker) => admin.browseChannels(asker),
     createChannel: (asker, make) => admin.createChannel(asker, make),

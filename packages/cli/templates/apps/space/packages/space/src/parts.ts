@@ -45,7 +45,7 @@ import type { GuestParts } from './guests'
 import { repairFormsNames } from './clients-forms'
 import { clientsForInbox } from './inbox-clients'
 import { knowledgeForInbox } from './inbox-knowledge'
-import type { CalendarForSpace, ClientsForSource, ClientsForSpace, FormsClientNames, FormsForSpace, Http, InboxForSpace, Install, KnowledgeForSpace, SignedIn, WaitUntil } from '@space/workspace'
+import type { CalendarForSpace, ChatDoorFace, ClientsForSource, ClientsForSpace, FormsClientNames, FormsForSpace, Http, InboxForSpace, Install, KnowledgeForSpace, SignedIn, WaitUntil } from '@space/workspace'
 
 /** The bindings and secrets the parts read. All optional: a local run and a deploy mid-transfer have fewer, and the tab then says it is not connected. */
 export interface PartsEnv {
@@ -131,6 +131,8 @@ export interface Parts {
   clients?: ClientsForSpace | undefined
   /** The Clients part's face for the Clients door: what the one declared source may push (src/clients-door.ts). Absent where the store is not bound or the install declares no source. */
   clientsDoor?: ClientsForSource | undefined
+  /** A connected chat's door: meet's part, for the bridge whose token the door's own check verified (src/chat-door.ts). Absent where meet's stores are not bound. */
+  chatDoor?: ChatDoorFace | undefined
   /** The inbox part's entry for the leads door: a request from the company's site, made a lead (src/leads-door.ts). Absent where the inbox's store is not bound. */
   leadsDoor?: LeadsDoorFace | undefined
   /** What the reads door reaches: the inbox part's sent log and the Clients part's warehouse face, each present where its store is bound (src/reads-door.ts). Absent where neither is. */
@@ -154,6 +156,7 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
   return (env) => {
     const inbox = env.INBOX ? inboxPart(inboxEnvOf(env, deps.install)) : undefined
     const door = deps.install.clientsDoor()
+    const meet = env.WORKSPACE && env.ROOMS ? meetPart(meetEnvOf(env)) : undefined
     return {
     knowledge: env.KNOWLEDGE ? createSpaceKnowledge({ store: storeFor({ KNOWLEDGE: env.KNOWLEDGE as never }), object: objectFor({ KNOWLEDGE: env.KNOWLEDGE as never }), install: deps.install }) : undefined,
     calendar: env.CALENDAR ? createSpaceCalendar({ engine: engineFor({ CALENDAR: env.CALENDAR as never }), install: deps.install }) : undefined,
@@ -161,7 +164,8 @@ export function createParts(deps: { fetch: Http; now: () => number; install: Ins
     clientsDoor: env.CLIENTS_STORE && door ? createSourceClients({ store: clientsStoreFor({ CLIENTS_STORE: env.CLIENTS_STORE as never }), source: door.source }) : undefined,
     forms: env.FORMS_DB ? createSpaceForms({ db: env.FORMS_DB as never, install: deps.install }) : undefined,
     formsNames: formsNamesFor(env, deps.now, deps.install),
-    meet: env.WORKSPACE && env.ROOMS ? meetPart(meetEnvOf(env)) : undefined,
+    meet,
+    chatDoor: meet?.chatDoor,
     inbox,
     claude: inbox?.claude,
     telegram: inbox?.telegram,

@@ -327,10 +327,12 @@ describe('what each app answers the space', () => {
     const calls = ['startHuddle', 'startCall', 'bookMeeting', 'cards', 'calls', 'callChat', 'deleteCallChat', 'meetings', 'usage', 'phoneConversation', 'phoneRead']
     const admin = ['channel', 'browseChannels', 'createChannel', 'inviteGuest', 'changeChannel']
     const messages = ['peopleToMessage', 'editMessage', 'deleteMessage', 'me', 'updateMe', 'acknowledgePrivacy']
+    // The connected chats' cards in Settings: the chats the asker listens as, and the one switch they hold (pause).
+    const connected = ['connectedChats', 'pauseConnectedChat']
     // And the operator's four, for a move of meet's stores: the owner's, on the two long-lived objects, touching no message, call or person.
     const operator = ['storeBookmark', 'restartStore', 'restoreStore', 'storeCounts']
     expect([...MEET_OPERATOR_METHODS] as string[]).toEqual(operator)
-    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...operator]))
+    expect(sorted(MEET_FOR_SPACE_METHODS)).toEqual(sorted([...chat, ...calls, ...admin, ...messages, ...connected, ...operator]))
     // Nothing is sent to anyone by meet but one thing: no method of the calls, the chat or a person's own settings is named for an email going out.
     for (const m of [...chat, ...calls, ...messages]) expect(m).not.toMatch(/send|invite|email|mail/i)
   })

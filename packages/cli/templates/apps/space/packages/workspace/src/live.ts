@@ -34,7 +34,10 @@ export type LiveBridge = (typeof LIVE_BRIDGES)[number]
  * A machine's socket never hears a page's frame and a page never hears a machine's (`machineFrame`): the object keeps them apart by what each socket is.
  */
 export const LIVE_MACHINES = [...LIVE_BRIDGES, 'claude'] as const
-export type LiveMachine = (typeof LIVE_MACHINES)[number]
+export type LiveMachine = (typeof LIVE_MACHINES)[number] | `chat:${string}`
+
+/** A connected chat's bridge is the machine `chat:<id>`: it opens ONE socket on its own door like the other bridges. The id is a declared chat's (a slug), so a name from outside is checked against that shape. */
+export const CHAT_MACHINE = /^chat:[a-z][a-z0-9-]{0,22}[a-z0-9]$/
 
 /**
  * What a bridge's socket closes with when its hour is up: "present the token again". The bridge reconnects about a second later (its first backoff), presenting its service token to the door, which checks it afresh, so a token that has been revoked loses its
@@ -56,7 +59,7 @@ export const MACHINE_SOCKET_PATH = '/api/socket'
 export const machineFrame = (): string => JSON.stringify({ t: 'nudge' })
 
 /** Whether a name is one of the machines that hold a socket (a value from outside the Worker, as the object's `nudge` is an RPC method). */
-export const isLiveMachine = (raw: unknown): raw is LiveMachine => typeof raw === 'string' && (LIVE_MACHINES as readonly string[]).includes(raw)
+export const isLiveMachine = (raw: unknown): raw is LiveMachine => typeof raw === 'string' && ((LIVE_MACHINES as readonly string[]).includes(raw) || CHAT_MACHINE.test(raw))
 
 /** What the socket closes with when the person's sign-in has ended: the page then goes quiet and its reads show the sign-in notice. Meet's code, so the page knows one number. */
 export const LIVE_CLOSE_SIGNED_OUT = 4401

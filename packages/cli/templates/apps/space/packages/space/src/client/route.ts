@@ -130,6 +130,7 @@ export const SECTIONS = [
   { id: 'calendars', label: 'Calendars', glyph: 'calendar' },
   { id: 'clients', label: 'Clients', glyph: 'person' },
   { id: 'chat', label: 'Chat', glyph: 'chat' },
+  { id: 'connected-chats', label: 'Connected chats', glyph: 'chat' },
   { id: 'calls', label: 'Calls', glyph: 'video' },
   { id: 'phone', label: 'Phone', glyph: 'phone' },
   { id: 'restore', label: 'Restore', glyph: 'lock' },
@@ -138,7 +139,7 @@ export const SECTIONS = [
 export type SectionId = (typeof SECTIONS)[number]['id']
 
 /**
- * Whether the install has the part a Settings section is about (a switch is on, or a tab is there): Claude's sending needs Claude's script, Calendars a Google account, Calls and Phone their own switches, and Mailboxes and Restore
+ * Whether the install has the part a Settings section is about (a switch is on, or a tab is there): Claude's sending needs Claude's script, Calendars a Google account, Calls, Phone and Connected chats their own switches, and Mailboxes and Restore
  * (the inbox's store) the Inbox tab. Notifications, Clients and Chat are every install's.
  */
 export function sectionHeld(id: SectionId, switches: Record<string, boolean>, tabs: readonly { id: string }[]): boolean {
@@ -155,6 +156,8 @@ export function sectionHeld(id: SectionId, switches: Record<string, boolean>, ta
       return switches.calls === true
     case 'phone':
       return switches.phone === true
+    case 'connected-chats':
+      return switches.connectedChats === true
     default:
       return true
   }

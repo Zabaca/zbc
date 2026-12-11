@@ -79,6 +79,8 @@ export interface InstallFile {
     leads?: DoorNames
     /** The reads door's (`readsDoor`): the token a company's warehouse reads its sent log and Clients list with. */
     reads?: DoorNames
+    /** The connected chats' doors, by chat id: present exactly where the declaration lists connected chats, one entry for each declared id and no other. Each chat has an application and a token of its own, so a leaked token reaches one chat. */
+    chats?: Record<string, DoorNames>
     /** The open paths of the space: a call's guests (only where `calls` is on), a channel's guests, a document's signers, and the visitors of a booking link (only where `gmail` is on: the calendar comes with Google). */
     guests: { calls?: ApplicationNames; chat: ApplicationNames; signing: ApplicationNames; booking?: ApplicationNames }
   }
@@ -237,7 +239,7 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
   }
 
   // Access
-  const accessO = section('access', raw.access, true, 'for the Access applications', ['space', 'forms', 'agent', 'telegram', 'texts', 'clients', 'leads', 'reads', 'guests'], problems)
+  const accessO = section('access', raw.access, true, 'for the Access applications', ['space', 'forms', 'agent', 'telegram', 'texts', 'clients', 'leads', 'reads', 'chats', 'guests'], problems)
   const people = (where: string, v: unknown): ApplicationNames => {
     const o = section(where, v, true, 'for this Access application', ['application', 'policy'], problems)
     return o ? { application: line(where, o, 'application', problems), policy: line(where, o, 'policy', problems) } : { application: '', policy: '' }
@@ -270,6 +272,21 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     ...optional('reads', door('access.reads', accessO?.reads, d.readsDoor !== undefined, 'where the declaration gives the reads door (readsDoor)')),
     guests: { chat: { application: '', policy: '' }, signing: { application: '', policy: '' } },
   }
+  // The connected chats' doors: one for each declared chat, keyed by its id.
+  const chatIds = install.connectedChats().map((c) => c.id)
+  if (chatIds.length === 0) {
+    if (accessO?.chats !== undefined) problems.push('access.chats: only where the declaration lists connected chats (connectedChats)')
+  } else {
+    const chatsO = section('access.chats', accessO?.chats, true, 'where the declaration lists connected chats, one door for each', chatIds, problems)
+    if (chatsO) {
+      const chats: Record<string, DoorNames> = {}
+      for (const id of chatIds) {
+        const names = door(`access.chats.${id}`, chatsO[id], true, `for the connected chat ${id}`)
+        if (names) chats[id] = names
+      }
+      access.chats = chats
+    }
+  }
   const guestsO = section('access.guests', accessO?.guests, true, 'for the open paths', ['calls', 'chat', 'signing', 'booking'], problems)
   if (guestsO) {
     access.guests = {
@@ -282,12 +299,13 @@ export function parseInstallFile(raw: unknown, install: Install): InstallFile {
     if (!on('gmail') && guestsO.booking !== undefined) problems.push('access.guests.booking: only where the gmail switch is on')
   }
   // Each machine has a token of its own: one token on two doors is two doors with one key.
-  const tokens = [access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads].filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
+  const doors = [access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads, ...Object.values(access.chats ?? {})]
+  const tokens = doors.filter((x): x is DoorNames => x !== undefined).map((x) => x.token)
   if (new Set(tokens).size !== tokens.length) problems.push('access: each machine door has a token of its own, not another door\'s')
   // And each token's secret a name of its own: two doors under one name is the second mint overwriting the first.
-  const doorSecrets = [access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads].filter((x): x is DoorNames => x !== undefined).filter((x) => x.secret !== undefined && x.secret !== '').flatMap((x) => [`${x.secretEnvironment ?? ''}/${x.secret}`, ...(x.clientId !== undefined ? [`${x.secretEnvironment ?? ''}/${x.clientId}`] : [])])
+  const doorSecrets = doors.filter((x): x is DoorNames => x !== undefined).filter((x) => x.secret !== undefined && x.secret !== '').flatMap((x) => [`${x.secretEnvironment ?? ''}/${x.secret}`, ...(x.clientId !== undefined ? [`${x.secretEnvironment ?? ''}/${x.clientId}`] : [])])
   if (new Set(doorSecrets).size !== doorSecrets.length) problems.push('access: each machine door keeps its token\'s secret under a name of its own')
-  const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads, access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
+  const applications = [access.space, access.forms, access.agent, access.telegram, access.texts, access.clients, access.leads, access.reads, ...Object.values(access.chats ?? {}), access.guests.calls, access.guests.chat, access.guests.signing, access.guests.booking].filter((x) => x !== undefined).map((x) => x.application)
   if (new Set(applications).size !== applications.length) problems.push('access: two applications have the same name')
 
   // Secrets

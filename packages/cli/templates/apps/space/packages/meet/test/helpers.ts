@@ -82,6 +82,9 @@ export function installFor(emails: readonly string[]): Install {
     held = createInstall({
       ...declaration,
       people,
+      // The declaration's connected chat listens as Tessa, who is not on every list: these tests have none (test/chats.test.ts builds its own).
+      connectedChats: undefined,
+      switches: { ...declaration.switches, connectedChats: false },
       // The declaration's phone list names Tessa; with another list of people it names the owner instead (the phone core is given its own list in most tests).
       phone: { people: { [people.find((p) => p.role === 'owner')?.address as string]: { emergencyNumber: 'line' } } },
     })

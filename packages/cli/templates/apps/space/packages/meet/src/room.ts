@@ -171,7 +171,7 @@ export const ADDITIONS: ReadonlyArray<{ table: string; column: string; definitio
 
 export class RoomError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 502,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 422 | 423 | 429 | 502,
     message: string,
   ) {
     super(message)
