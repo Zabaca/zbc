@@ -149,7 +149,7 @@ export type StructureWhy = 'created' | 'renamed' | 'archived' | 'added' | 'remov
 
 export type Change =
   | { seq: number; at: number; kind: 'message'; data: { conv: number; message: WMessage } }
-  | { seq: number; at: number; kind: 'edit'; data: { conv: number; id: number; text: string; editedAt: number } }
+  | { seq: number; at: number; kind: 'edit'; data: { conv: number; id: number; text: string; editedAt: number; deleted?: true } }
   | { seq: number; at: number; kind: 'delete'; data: { conv: number; id: number; author: string } }
   | { seq: number; at: number; kind: 'read'; data: { conv: number; upTo: number; unread: number } }
   | { seq: number; at: number; kind: 'structure'; data: { conv: number | null; why: StructureWhy; person?: string } }

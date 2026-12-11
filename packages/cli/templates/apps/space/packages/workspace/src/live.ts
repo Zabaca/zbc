@@ -10,6 +10,7 @@
 //
 // Pure: no I/O, no Workers types. The stores pass their `DurableObjectNamespace` as it is (it is cast here to the two calls used), and a test passes a recorder.
 
+import { CONNECTED_CHAT_ID } from './declaration'
 import type { Install } from './install'
 
 /** The seven parts of the space a page draws, named for what the person sees. A message names exactly one. */
@@ -37,7 +38,7 @@ export const LIVE_MACHINES = [...LIVE_BRIDGES, 'claude'] as const
 export type LiveMachine = (typeof LIVE_MACHINES)[number] | `chat:${string}`
 
 /** A connected chat's bridge is the machine `chat:<id>`: it opens ONE socket on its own door like the other bridges. The id is a declared chat's (a slug), so a name from outside is checked against that shape. */
-export const CHAT_MACHINE = /^chat:[a-z][a-z0-9-]{0,22}[a-z0-9]$/
+export const CHAT_MACHINE = new RegExp(`^chat:${CONNECTED_CHAT_ID.source.slice(1, -1)}$`)
 
 /**
  * What a bridge's socket closes with when its hour is up: "present the token again". The bridge reconnects about a second later (its first backoff), presenting its service token to the door, which checks it afresh, so a token that has been revoked loses its

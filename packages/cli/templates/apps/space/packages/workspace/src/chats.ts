@@ -20,7 +20,10 @@ export const chatEnvNames = (id: string): { aud: string; clientId: string } => (
 export const CHAT_CALLS = ['push', 'events', 'work', 'outcomes', 'status'] as const
 export type ChatCall = (typeof CHAT_CALLS)[number]
 
-/** The most a bridge's body is read from, in bytes (the largest legal push is far under it). */
+/**
+ * The most a bridge's body is read from, in bytes: the bound a body must be under to be a legal one, whatever its counts (a push of 500 messages of 40,000 characters is far over it, and a bridge splits it). Meet's wire states
+ * the same number (`CHAT_LIMITS.body`, packages/meet/src/chat-wire.ts); a test holds the two equal.
+ */
 export const CHAT_BODY_MAX = 2_000_000
 
 /** A door's answer as the Worker returns it: a status and a JSON body, both meet's. */

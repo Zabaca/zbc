@@ -34,6 +34,7 @@ import {
   parseStatus,
   parseWorkRequest,
 } from './chat-wire'
+import { type InvokeResult, clientOf, invokeMethod } from './invoke'
 import { RoomError, type Sql } from './room'
 import type { Change, StructureWhy, WMessage } from './workspace-model'
 
@@ -50,8 +51,6 @@ export interface ChatsDesk {
   messageView(row: ChatMessageRow): WMessage
   /** Ask the chat's bridge, on its held socket, to ask now. */
   nudge(chat: string): void
-  /** Every active teammate's id. */
-  teammates(): string[]
 }
 
 export interface ChatConvRow {
@@ -84,7 +83,7 @@ export interface ChatMessageRow {
   author_external: number
   reply_to: number | null
   thread_ext: string | null
-  also_in_channel: number
+  also_in_room: number
   deleted_at: number | null
   history: number
 }
@@ -98,8 +97,11 @@ interface StateRow {
   reason: string | null
   paused_at: number | null
   paused_by: string | null
-  named_key: string | null
+  people_key: string | null
 }
+
+/** What the rooms of a chat were last brought in step with: the person it listens as and the people it names. */
+const peopleKey = (chat: ConnectedChat): string => `${chat.person}|${[...chat.people].sort().join(',')}`
 
 const NOT_ON_LIST = 'The person this chat listens as is not on the company list, so nothing was stored.'
 
@@ -133,21 +135,33 @@ export class ChatsCore {
 
   /**
    * The state row of a chat, made by the first call that names an account. The account is the one the bridge listens as and is held for the life of the chat's rows: a call that names another is refused (409) and
-   * nothing is stored, so a bridge pointed at the wrong account can write nothing.
+   * nothing is stored, so a bridge pointed at the wrong account can write nothing. A paused chat binds nothing: its first call after a pause (a pause makes the row, with no account) leaves the account unheld.
    */
   private hold(chat: ConnectedChat, account: string, now: number): StateRow {
     const held = this.stateRow(chat.id)
     if (!held) {
       // The people the chat names are put on its rooms as each is made, so they are in step from the first call; a change of the declaration after is what `syncPeople` follows.
-      this.sql.run(`INSERT INTO chat_state (chat_id, account_id, state, named_key, created_at) VALUES (?, ?, 'live', ?, ?)`, chat.id, account, [...chat.people].sort().join(','), now)
+      this.sql.run(`INSERT INTO chat_state (chat_id, account_id, state, people_key, created_at) VALUES (?, ?, 'live', ?, ?)`, chat.id, account, peopleKey(chat), now)
       return this.stateRow(chat.id) as StateRow
     }
-    if (held.account_id === null) {
+    if (held.account_id !== null && held.account_id !== account) throw new RoomError(409, 'This chat listens as another account than the one this call names.')
+    if (held.account_id === null && held.paused_at === null) {
       this.sql.run('UPDATE chat_state SET account_id = ? WHERE chat_id = ?', account, chat.id)
       return this.stateRow(chat.id) as StateRow
     }
-    if (held.account_id !== account) throw new RoomError(409, 'This chat listens as another account than the one this call names.')
     return held
+  }
+
+  /**
+   * What a call that stores or changes anything passes first: a paused chat is refused (423) before anything is made or bound, so a chat paused before its first push stores nothing and holds no account; then the people the
+   * chat names (made if they have not opened Meet), then the account.
+   */
+  private admit(chat: ConnectedChat, account: string, now: number): { st: StateRow; people: { listening: string; named: string[] } } {
+    const held = this.stateRow(chat.id)
+    if (held) this.notPaused(held)
+    const people = this.declaredPeople(chat, now)
+    if (!people) throw new RoomError(409, NOT_ON_LIST)
+    return { st: this.hold(chat, account, now), people }
   }
 
   private notPaused(st: StateRow): void {
@@ -183,6 +197,27 @@ export class ChatsCore {
     return { listening: listening.id, named }
   }
 
+  /**
+   * Bring one room's people in step with the declaration for its kind: the person the chat listens as, and on a channel the people it names. People added by the listening person are theirs and are never touched. With
+   * `addMissing` the declared people not on it are added (a room's first people, a change of the declaration, a room that became a channel); without it only those no longer declared are taken out.
+   */
+  private followDeclaration(convId: number, roomKind: string | null, people: { listening: string; named: string[] }, now: number, addMissing: boolean): void {
+    const wanted = new Set([people.listening, ...(roomKind === 'channel' ? people.named : [])])
+    const held = new Set(this.sql.all<{ person_id: string }>('SELECT person_id FROM chat_members WHERE conv_id = ?', convId).map((r) => r.person_id))
+    if (addMissing) {
+      for (const id of wanted) {
+        if (held.has(id)) continue
+        this.addMember(convId, id, null, now)
+        this.desk.change('structure', now, { conv: convId, subject: id, data: { conv: convId, why: 'added' satisfies StructureWhy, person: id } })
+      }
+    }
+    for (const m of this.sql.all<{ person_id: string }>('SELECT person_id FROM chat_members WHERE conv_id = ? AND added_by IS NULL', convId)) {
+      if (wanted.has(m.person_id)) continue
+      this.sql.run('DELETE FROM chat_members WHERE conv_id = ? AND person_id = ?', convId, m.person_id)
+      this.desk.change('structure', now, { conv: convId, subject: m.person_id, data: { conv: convId, why: 'removed' satisfies StructureWhy, person: m.person_id } })
+    }
+  }
+
   /** The room as a conversation: made the first time, brought up to date after. Its Private or Open is never touched here; a room arrives Private. */
   private upsertRoom(chat: ConnectedChat, room: ChatRoom, people: { listening: string; named: string[] }, now: number): ChatConvRow {
     const name = room.name !== '' ? room.name : room.kind === 'direct' ? 'Direct message' : room.id
@@ -194,6 +229,8 @@ export class ChatsCore {
         this.sql.run('UPDATE conversations SET name = ?, link = ?, left_at = ?, room_kind = ?, service_private = ? WHERE id = ?', name, room.link ?? null, left, room.kind, room.private === undefined ? null : room.private ? 1 : 0, held.id)
         if (changed) this.desk.change('structure', now, { conv: held.id, data: { conv: held.id, why: 'renamed' satisfies StructureWhy } })
       }
+      // A room that changed kind (a channel that became a direct message) takes the people its new kind has.
+      if (held.room_kind !== room.kind) this.followDeclaration(held.id, room.kind, people, now, true)
       return this.convOf(chat.id, room.id) as ChatConvRow
     }
     const row = this.sql.all<{ id: number }>(
@@ -208,8 +245,8 @@ export class ChatsCore {
       left,
       room.private === undefined ? null : room.private ? 1 : 0,
     )[0] as { id: number }
+    // The listening person is on every room; the people the install names are on a channel only, never on a direct message or a group chat.
     this.addMember(row.id, people.listening, null, now)
-    // The people the install names are on a channel's people, never on a direct message or a group chat.
     if (room.kind === 'channel') for (const id of people.named) this.addMember(row.id, id, null, now)
     this.desk.change('structure', now, { conv: row.id, data: { conv: row.id, why: 'created' satisfies StructureWhy } })
     return this.convOf(chat.id, room.id) as ChatConvRow
@@ -256,10 +293,7 @@ export class ChatsCore {
   }
 
   private push(chat: ConnectedChat, p: ChatPush, now: number): ChatPushResult {
-    const st = this.hold(chat, p.account.id, now)
-    this.notPaused(st)
-    const people = this.declaredPeople(chat, now)
-    if (!people) throw new RoomError(409, NOT_ON_LIST)
+    const { st, people } = this.admit(chat, p.account.id, now)
     const convs = new Map<string, ChatConvRow>()
     for (const r of p.rooms) convs.set(r.id, this.upsertRoom(chat, r, people, now))
     let stored = 0
@@ -310,7 +344,7 @@ export class ChatsCore {
     const reply = m.threadOf === undefined ? null : (this.sql.all<{ id: number }>('SELECT id FROM messages WHERE conv_id = ? AND ext_id = ?', conv.id, m.threadOf)[0]?.id ?? null)
     const at = Math.min(ms(m.at), now + 24 * 60 * 60_000)
     const row = this.sql.all<ChatMessageRow>(
-      `INSERT INTO messages (conv_id, person_id, text, at, edited_at, ext_id, author_id, author_name, author_kind, author_external, reply_to, thread_ext, also_in_channel, history)
+      `INSERT INTO messages (conv_id, person_id, text, at, edited_at, ext_id, author_id, author_name, author_kind, author_external, reply_to, thread_ext, also_in_room, history)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       conv.id,
       own ? listening : chatSender(chat.id),
@@ -331,10 +365,7 @@ export class ChatsCore {
   }
 
   private events(chat: ConnectedChat, e: ChatEvents, now: number): ChatEventsResult {
-    const st = this.hold(chat, e.account.id, now)
-    this.notPaused(st)
-    const people = this.declaredPeople(chat, now)
-    if (!people) throw new RoomError(409, NOT_ON_LIST)
+    const { people } = this.admit(chat, e.account.id, now)
     for (const r of e.rooms ?? []) this.upsertRoom(chat, r, people, now)
     let edited = 0
     let deleted = 0
@@ -366,7 +397,7 @@ export class ChatsCore {
         const at = Math.min(ms(d.at), now + 24 * 60 * 60_000)
         this.sql.run('UPDATE messages SET text = ?, deleted_at = ? WHERE id = ?', '', at, row.id)
         this.sql.run('DELETE FROM changes WHERE ref = ?', row.id)
-        this.desk.change('edit', now, { conv: conv.id, ref: row.id, data: { conv: conv.id, id: row.id, text: '', editedAt: at } })
+        this.desk.change('edit', now, { conv: conv.id, ref: row.id, data: { conv: conv.id, id: row.id, text: '', editedAt: at, deleted: true } })
         deleted += 1
       }
     }
@@ -408,31 +439,21 @@ export class ChatsCore {
   // --- Who is in a chat's channels, in step with the declaration --------------------------------------------------------------------
 
   /**
-   * Keep each chat's channels in step with the declaration: when the people it names change, the new ones are added to every channel of the chat and the ones no longer named are taken out, unless the person the chat listens
-   * as added them themself. Between changes the sweep leaves membership alone, so a person the listening person took out stays out. Run on every sweep (and so on the first start after an apply).
+   * Keep every room of each chat in step with the declaration: when the person a chat listens as or the people it names have changed since the rooms were last brought in step, the new ones are added to the rooms
+   * their kind gives them and the ones no longer declared are taken out, unless the person the chat listens as added them themself. Between changes it leaves membership alone, so a person the listening person took out stays
+   * out. Run on each start of the Workspace object (the first after an apply) and each sweep, and before each call at a chat's door.
    */
   syncPeople(now: number): void {
     for (const chat of this.install().connectedChats()) {
-      const key = [...chat.people].sort().join(',')
+      const key = peopleKey(chat)
       const st = this.stateRow(chat.id)
-      if (st === null || st.named_key === key) continue
-      const people = this.declaredPeople(chat, now)
-      if (!people) continue
-      const convs = this.sql.all<{ id: number }>(`SELECT id FROM conversations WHERE source = ? AND room_kind = 'channel'`, chat.id)
-      for (const c of convs) {
-        for (const id of people.named) {
-          const had = this.sql.all('SELECT 1 FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, id).length > 0
-          this.addMember(c.id, id, null, now)
-          if (!had) this.desk.change('structure', now, { conv: c.id, subject: id, data: { conv: c.id, why: 'added' satisfies StructureWhy, person: id } })
-        }
-        const keep = new Set([people.listening, ...people.named])
-        for (const m of this.sql.all<{ person_id: string }>('SELECT person_id FROM chat_members WHERE conv_id = ? AND added_by IS NULL', c.id)) {
-          if (keep.has(m.person_id)) continue
-          this.sql.run('DELETE FROM chat_members WHERE conv_id = ? AND person_id = ?', c.id, m.person_id)
-          this.desk.change('structure', now, { conv: c.id, subject: m.person_id, data: { conv: c.id, why: 'removed' satisfies StructureWhy, person: m.person_id } })
-        }
-      }
-      this.sql.run('UPDATE chat_state SET named_key = ? WHERE chat_id = ?', key, chat.id)
+      if (st === null || st.people_key === key) continue
+      const rooms = this.sql.all<{ id: number; room_kind: string | null }>('SELECT id, room_kind FROM conversations WHERE source = ?', chat.id)
+      // A chat with no rooms has nobody to move and nobody to make: the rooms its first push makes are in step from the start.
+      const people = rooms.length === 0 ? null : this.declaredPeople(chat, now)
+      if (!people && rooms.length > 0) continue
+      if (people) for (const c of rooms) this.followDeclaration(c.id, c.room_kind, people, now, true)
+      this.sql.run('UPDATE chat_state SET people_key = ? WHERE chat_id = ?', key, chat.id)
     }
   }
 
@@ -501,49 +522,21 @@ export class ChatsCore {
     this.audit(chat.id, by, paused ? 'pause' : 'resume', null, now)
     this.desk.nudge(chat.id)
   }
-
-  /** The chat a connected conversation belongs to, as the install declares it, or null (a conversation whose chat was taken out of the declaration). */
-  chatOfConv(c: { source: string | null }): ConnectedChat | null {
-    return c.source === null ? null : this.install().connectedChat(c.source)
-  }
-
-  record(chat: string, actor: string, action: string, detail: string | null, now: number): void {
-    this.audit(chat, actor, action, detail, now)
-  }
 }
 
 // ---------------------------------------------------------------------------
-// Crossing the Durable Object boundary, as in phone.ts: ONE method on the object, the core's methods by name, its refusals as data.
+// Crossing the Durable Object boundary (invoke.ts): the core's methods by name, its refusals as data.
 
 /** The core's methods the Worker may call: a bridge's call at its door, and the Settings card's read and Pause. */
 export const CHATS_METHODS = ['door', 'cardsFor', 'pauseBy'] as const satisfies ReadonlyArray<keyof ChatsCore>
 export type ChatsMethod = (typeof CHATS_METHODS)[number]
 
-export type ChatsInvokeResult = { ok: true; value: unknown } | { ok: false; status: RoomError['status']; message: string }
+export type ChatsInvokeResult = InvokeResult
 
-export function invokeChats(core: ChatsCore, method: string, args: unknown[]): ChatsInvokeResult {
-  if (!(CHATS_METHODS as readonly string[]).includes(method)) return { ok: false, status: 400, message: 'unknown method' }
-  try {
-    const fn = core[method as ChatsMethod] as (...a: unknown[]) => unknown
-    return { ok: true, value: fn.apply(core, args) }
-  } catch (err) {
-    if (err instanceof RoomError) return { ok: false, status: err.status, message: err.message }
-    throw err
-  }
-}
+export const invokeChats = (core: ChatsCore, method: string, args: unknown[]): ChatsInvokeResult => invokeMethod(core, CHATS_METHODS, method, args)
 
 export type ChatsClient = {
   [K in ChatsMethod]: (...args: Parameters<ChatsCore[K]>) => Promise<ReturnType<ChatsCore[K]>>
 }
 
-export function chatsClient(invoke: (method: ChatsMethod, args: unknown[]) => Promise<ChatsInvokeResult> | ChatsInvokeResult): ChatsClient {
-  const client = {} as Record<ChatsMethod, (...args: unknown[]) => Promise<unknown>>
-  for (const method of CHATS_METHODS) {
-    client[method] = async (...args) => {
-      const res = await invoke(method, args)
-      if (!res.ok) throw new RoomError(res.status, res.message)
-      return res.value
-    }
-  }
-  return client as unknown as ChatsClient
-}
+export const chatsClient = (invoke: (method: ChatsMethod, args: unknown[]) => Promise<ChatsInvokeResult> | ChatsInvokeResult): ChatsClient => clientOf(CHATS_METHODS, invoke) as unknown as ChatsClient

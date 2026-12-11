@@ -1,5 +1,6 @@
 // The wire a connected chat's bridge and meet share (src/chat-wire.ts): every size bounded, every shape checked, a wrong shape refused with the field named, a name mended and not refused.
 import { describe, expect, test } from 'bun:test'
+import { CHAT_BODY_MAX } from '@space/workspace'
 import { CHAT_LIMITS, CHAT_SEND_MAX, parseEvents, parseOutcomes, parsePush, parseStatus, parseWorkRequest } from '../src/chat-wire'
 
 const room = { id: 'C1', kind: 'channel' as const, name: 'general' }
@@ -128,5 +129,13 @@ describe('work, outcomes and status', () => {
 
   test('the largest send is 4,000 characters', () => {
     expect(CHAT_SEND_MAX).toBe(4000)
+  })
+})
+
+describe('the byte cap is the bound', () => {
+  test('the wire states the door’s own byte cap, and the counts of one call are only maxima under it', () => {
+    expect(CHAT_LIMITS.body).toBe(CHAT_BODY_MAX)
+    // 500 messages of 40,000 characters is the counts' own largest push, and it is far over the bytes: the cap is what a body must be under.
+    expect(CHAT_LIMITS.messagesPerPush * CHAT_LIMITS.text).toBeGreaterThan(CHAT_LIMITS.body)
   })
 })
