@@ -7,6 +7,10 @@ import {
   appCases,
   appPackageOf,
   buildAncestorIndex,
+  engineSource,
+  isUncopied,
+  sourcesOf,
+  surveyApps,
   buildAppIndex,
   classifyAppFile,
   gitBlobHash,
@@ -546,6 +550,231 @@ describe('a vendored app, file by file', () => {
     } finally {
       fs.rmSync(up.dir, { recursive: true, force: true })
     }
+  })
+})
+
+/** A consumer project on disk: its files, and the stamp a `zbc add` and `zbc update` leave at its root. */
+function project(files: Record<string, string>, stamp?: unknown): string {
+  const dir = appCopy(files)
+  if (stamp !== undefined)
+    fs.writeFileSync(path.join(dir, '.zbc-vendor.json'), JSON.stringify(stamp))
+  return dir
+}
+
+describe('an app template copied once', () => {
+  /** The app's folder as the CLI ships it, with the manifest `zbc add` never copies. */
+  function templateUpstream() {
+    const up = appUpstream()
+    up.write(appFile('registry.json'), '{ "name": "demo", "kind": "app" }\n')
+    up.git('add', '-A')
+    up.git('commit', '-qm', 'the manifest')
+    return up
+  }
+
+  test('is read where its stamp says it landed, file by file, like a pulled app', () => {
+    const up = templateUpstream()
+    const dir = project(
+      {
+        'package.json': '{}',
+        ...Object.fromEntries(Object.entries(NEWEST).map(([f, c]) => [`packages/demo/${f}`, c])),
+        'packages/demo/packages/one/b.ts': 'export const b = 1 // fitted\n',
+      },
+      {
+        templates: {
+          demo: { cliVersion: '0.33.0', commit: 'a'.repeat(40), path: 'packages/demo' },
+        },
+      },
+    )
+    try {
+      const [found, ...rest] = surveyApps(dir, up.dir)
+      expect(rest).toEqual([])
+      expect(found).toMatchObject({
+        app: 'demo',
+        copied: 'template',
+        path: 'packages/demo',
+        commit: 'a'.repeat(40),
+        cliVersion: '0.33.0',
+        verdict: 'edited',
+        edited: ['packages/one/b.ts'],
+        stale: [],
+        // registry.json is the one file of the folder `zbc add` never copies: not a missing file.
+        removed: [],
+      })
+    } finally {
+      fs.rmSync(up.dir, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a copy of an older revision of the template is stale, not the consumer’s idea', () => {
+    const up = templateUpstream()
+    const dir = project(
+      {
+        'packages/demo/packages/one/a.ts': 'export const a = 1\n',
+        'packages/demo/packages/one/b.ts': 'export const b = 1\n',
+        'packages/demo/zbc-app.json': '{ "name": "demo" }\n',
+      },
+      { templates: { demo: { cliVersion: '0.20.0', path: 'packages/demo' } } },
+    )
+    try {
+      expect(surveyApps(dir, up.dir)[0]).toMatchObject({
+        verdict: 'stale',
+        stale: ['packages/one/a.ts'],
+        removed: ['kit/c.ts'],
+      })
+    } finally {
+      fs.rmSync(up.dir, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a stamp for a folder that is gone, outside the project, or no template of ours reads nothing', () => {
+    const up = templateUpstream()
+    const dir = project(
+      { 'packages/other/x.ts': 'x\n' },
+      {
+        templates: {
+          demo: { cliVersion: '1', path: 'packages/demo' },
+          escape: { cliVersion: '1', path: '../elsewhere' },
+          whole: { cliVersion: '1', path: '' },
+          dot: { cliVersion: '1', path: '.' },
+          other: { cliVersion: '1', path: 'packages/other' },
+        },
+      },
+    )
+    try {
+      expect(surveyApps(dir, up.dir)).toEqual([])
+    } finally {
+      fs.rmSync(up.dir, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a stamp whose path is the whole project is skipped, not read as the template', () => {
+    const up = templateUpstream()
+    const dir = project(
+      { ...NEWEST, 'own.ts': 'x\n' },
+      { templates: { demo: { cliVersion: '1', path: '.' } } },
+    )
+    const empty = project(NEWEST, { templates: { demo: { cliVersion: '1', path: '' } } })
+    try {
+      expect(surveyApps(dir, up.dir)).toEqual([])
+      expect(surveyApps(empty, up.dir)).toEqual([])
+    } finally {
+      for (const d of [up.dir, dir, empty]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('a template copied once is one package of edits in a case, whatever folders it has', () => {
+    expect(
+      appCases([
+        {
+          id: 'one',
+          apps: [
+            finding({ app: 'key-broker', copied: 'template', edited: ['src/a.ts', 'test/b.ts'] }),
+          ],
+        },
+      ]),
+    ).toEqual([
+      {
+        app: 'key-broker',
+        package: '(root)',
+        consumers: 1,
+        implementations: [{ consumer: 'one', edited: ['src/a.ts', 'test/b.ts'], own: [] }],
+      },
+    ])
+  })
+
+  test('the files a copy is never given are not its missing files', () => {
+    expect(isUncopied('registry.json')).toBe(true)
+    expect(isUncopied('src/worker.test.ts')).toBe(true)
+    expect(isUncopied('node_modules/dep/index.js')).toBe(true)
+    expect(isUncopied('.wrangler/state/x')).toBe(true)
+    expect(isUncopied('src/worker.ts')).toBe(false)
+    expect(isUncopied('docs/registry.json')).toBe(false)
+  })
+})
+
+describe('what a copy records of where it came from', () => {
+  test('a copied template records its source only when its stamp has the commit', () => {
+    const up = appUpstream()
+    const dir = project(
+      {
+        'packages/a/zbc-app.json': '{ "name": "demo" }\n',
+        'packages/b/zbc-app.json': '{ "name": "demo" }\n',
+      },
+      {
+        templates: {
+          demo: { cliVersion: '0.33.0', path: 'packages/a' },
+        },
+      },
+    )
+    const withCommit = project(
+      { 'packages/a/zbc-app.json': '{ "name": "demo" }\n' },
+      { templates: { demo: { cliVersion: '0.34.0', commit: 'c'.repeat(40), path: 'packages/a' } } },
+    )
+    try {
+      expect(sourcesOf(dir, surveyApps(dir, up.dir))).toEqual([
+        { copy: 'template:demo', recorded: false, cliVersion: '0.33.0' },
+      ])
+      expect(sourcesOf(withCommit, surveyApps(withCommit, up.dir))).toEqual([
+        { copy: 'template:demo', recorded: true, commit: 'c'.repeat(40), cliVersion: '0.34.0' },
+      ])
+    } finally {
+      for (const d of [up.dir, dir, withCommit]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('a pulled app records its source when its stamp has the ref and the commit', () => {
+    const up = appUpstream()
+    const files = { 'vendor/demo/zbc-app.json': '{ "name": "demo" }\n' }
+    const pulled = project(files, {
+      apps: {
+        demo: { url: 'https://example.com/demo.git', ref: 'v1.0.0', commit: 'd'.repeat(40) },
+      },
+    })
+    const unstamped = project(files)
+    try {
+      expect(sourcesOf(pulled, surveyApps(pulled, up.dir))).toEqual([
+        {
+          copy: 'app:demo',
+          recorded: true,
+          repository: 'https://example.com/demo.git',
+          ref: 'v1.0.0',
+          commit: 'd'.repeat(40),
+        },
+      ])
+      expect(sourcesOf(unstamped, surveyApps(unstamped, up.dir))).toEqual([
+        { copy: 'app:demo', recorded: false },
+      ])
+    } finally {
+      for (const d of [up.dir, pulled, unstamped]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('an engine copy records its source as a subtree of zbc-core at a tag, and as a copy only by CLI version', () => {
+    expect(
+      engineSource(
+        { mode: 'subtree', cliVersion: '0.33.0', coreRef: 'zbc-core-v0.33.0' },
+        { subtree: true, copied: false },
+      ),
+    ).toEqual({
+      copy: 'engine',
+      recorded: true,
+      repository: 'zbc-core',
+      ref: 'zbc-core-v0.33.0',
+      cliVersion: '0.33.0',
+    })
+    expect(
+      engineSource({ mode: 'copy', cliVersion: '0.33.0' }, { subtree: false, copied: true }),
+    ).toEqual({ copy: 'engine', recorded: false, cliVersion: '0.33.0' })
+    // No stamp at all: a copy that says nothing.
+    expect(engineSource({}, { subtree: true, copied: false })).toEqual({
+      copy: 'engine',
+      recorded: false,
+    })
+    // No engine copy, nothing to record: a project that only has its own modules.
+    expect(engineSource({}, { subtree: false, copied: false })).toBeUndefined()
   })
 })
 

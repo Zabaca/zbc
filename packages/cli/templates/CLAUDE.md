@@ -11,9 +11,9 @@ writing a module. `.claude/settings.json` enables it. To install it by hand, run
 
 - `packages/infra/`: infrastructure code (zbc modules)
 - `packages/infra/environments/`: per-environment config (`production`, `preview`)
-- `packages/infra/modules/`: in copy mode, vendored infra modules (re-vendor with `zbc add`, don't edit); in subtree mode, your own modules (edit freely)
-- `vendor/zbc/`: in subtree mode only, the zbc engine + built-in modules as a git subtree of Zabaca/zbc-core. Update with `bunx @zabaca/zbc update`; never mix `vendor/zbc/` and other paths in one commit, and never write your own files under `vendor/zbc/`: the prefix is upstream's, a `subtree push` carries anything in it, and `zbc update` will name them
-- `.zbc-vendor.json`: which zbc engine this project vendored (mode, CLI version, core ref). Committed; refreshed by `zbc update`; `zbc apply` warns when it has drifted from the CLI running it
+- `packages/infra/modules/`: in copy mode, vendored infra modules (yours to change, see Changing zbc's code below); in subtree mode, your own modules (edit freely)
+- `vendor/zbc/`: in subtree mode only, the zbc engine + built-in modules as a git subtree of Zabaca/zbc-core. Update with `bunx @zabaca/zbc update`; the files in it are yours to change (see Changing zbc's code below), in commits that touch only `vendor/zbc/` so each change is one commit with one reason; write your own new files outside it, because `zbc update` names any file in the prefix that zbc-core does not ship
+- `.zbc-vendor.json`: where each zbc copy in this project came from: the engine (mode, CLI version, core ref), each vendored app (repository, ref, commit) and, under `templates`, each app template `zbc add` copied (CLI version, commit when known, folder). Committed; refreshed by `zbc update`; `zbc apply` warns when it has drifted from the CLI running it
 - `zbc.config.ts`: project-level zbc config
 - `.sops.yaml`: SOPS encryption rules for secrets
 
@@ -29,5 +29,11 @@ writing a module. `.claude/settings.json` enables it. To install it by hand, run
 
 ## Conventions
 
-- `packages/infra/modules/*` is vendored from `@zabaca/zbc`. Re-vendor with `zbc add` rather than editing in place.
+- `packages/infra/modules/*` in copy mode is vendored from `@zabaca/zbc`. `zbc update` refreshes the ones you have not edited and names the ones you have.
 - Secrets are SOPS-encrypted under `packages/infra/environments/<env>/`. Decrypt only when needed; never commit plaintext.
+
+## Changing zbc's code in this project
+
+- The engine, the modules and the apps zbc copied or pulled into this repository are yours to change when the need is your own or cannot wait. Commit a change that touches only the copy, say in the message what failed or was needed, and for a difference meant to last say why once in the changed file's header comment. `zbc update` merges over your change or names it and keeps it, and never discards it unasked; your own new files go outside the copy's folder.
+- A change meant for every zbc project goes upstream first, as a pull request against Zabaca/zbc, never against the generated Zabaca/zbc-core or Zabaca/zbc-space.
+- Why, and what an update does with your change: [ADR-0025](https://github.com/Zabaca/zbc/blob/main/docs/adr/0025-a-consumer-changes-its-own-copy-and-a-change-for-everyone-is-a-pull-request-here.md).

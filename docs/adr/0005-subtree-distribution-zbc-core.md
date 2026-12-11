@@ -8,7 +8,8 @@ moment it's created. Decided 2026-08-03: the standard consumer flow becomes a
 `vendor/zbc`. zbc-core is a generated split of `packages/cli/templates/infra/`
 (engine `src/` + built-in `modules/`), published by CI on every main push and
 tagged `zbc-core-v<cli version>`. Updates are `zbc update` (`git subtree pull`
-from a tag); contributions are `git subtree push` of prefix-scoped commits.
+from a tag); a change meant for every consumer is a pull request against
+Zabaca/zbc ([ADR-0025](./0025-a-consumer-changes-its-own-copy-and-a-change-for-everyone-is-a-pull-request-here.md)).
 Consumer-owned modules live **outside** the prefix (`packages/infra/modules/`),
 committed normally — the prefix boundary, not gitignore, is what separates
 "theirs" from "ours". Apps stay CLI-bundled: the split carries only infra.
@@ -27,10 +28,11 @@ committed normally — the prefix boundary, not gitignore, is what separates
 
 ## Consequences
 
-Consumers must keep commits purely inside or purely outside `vendor/zbc/` —
-a mixed commit gets half-split on `subtree push` upstream. `git subtree split`
+Consumers keep commits purely inside or purely outside `vendor/zbc/`, so that a
+change to the copy is one commit with one reason (ADR-0025 says why, and where a
+change meant for everyone goes). `git subtree split`
 determinism means CI publishes are fast-forward; rewriting zbc main history
 would break that and is now effectively forbidden. The engine exists in two
 import shapes (copied `packages/infra/src` vs `vendor/zbc/src`), so engine
-changes must stay path-relative. zbc-core is generated — PRs there are closed
-on principle; the authoring home stays `packages/cli/templates/infra/`.
+changes must stay path-relative. zbc-core is generated, so no change is made
+there; the authoring home stays `packages/cli/templates/infra/`.

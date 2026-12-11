@@ -681,9 +681,21 @@ export function appPackageOf(file: string): string {
 
 export interface AppFinding {
   app: string
+  /**
+   * `pulled`: a subtree of the app's public copy (`vendor/<app>`, stamped under
+   * `apps`). `template`: copied once by `zbc add` into the project's own folder
+   * (stamped under `templates`). Absent reads as `pulled`.
+   */
+  copied?: 'pulled' | 'template'
+  /** Where the copy sits, relative to the project root. */
+  path?: string
   /** What the consumer's stamp says it pulled, when it has one. */
   ref?: string
   commit?: string
+  /** A copied template's stamp: the CLI that copied it. */
+  cliVersion?: string
+  /** Whether the copy names the revision it came from; see `SourceRecord`. */
+  source?: SourceRecord
   /** `edited` when any shipped file is the consumer's own version; else `stale` when any is an older copy or is gone; else `current`. */
   verdict: 'current' | 'stale' | 'edited'
   files: number
@@ -696,10 +708,28 @@ export interface AppFinding {
   removed: string[]
 }
 
-/** Classify every file of a consumer's copy of an app against everything the app's folder ever shipped. */
+/**
+ * A file `zbc add` leaves out of an app template's copy (its `registry.json`,
+ * build debris) and the npm package leaves out of the CLI (tests). Not having
+ * one is not a stale copy.
+ */
+export function isUncopied(file: string): boolean {
+  return (
+    file === 'registry.json' ||
+    /(^|\/)(node_modules|\.wrangler)\//.test(file) ||
+    /(^|\/)\.DS_Store$/.test(file) ||
+    /\.test\.[cm]?[tj]sx?$/.test(file)
+  )
+}
+
+/**
+ * Classify every file of a consumer's copy of an app against everything the app's folder ever shipped.
+ * `uncopied` names the files the copy was never given, so their absence is not read as an old copy.
+ */
 export function surveyApp(
   appDir: string,
   index: AppIndex,
+  opts: { uncopied?: (file: string) => boolean } = {},
 ): Omit<AppFinding, 'app' | 'ref' | 'commit'> {
   const seen = new Set<string>()
   const stale: string[] = []
@@ -725,7 +755,9 @@ export function surveyApp(
     }
   }
   walk(appDir)
-  const removed = [...index.newest.keys()].filter((file) => !seen.has(file))
+  const removed = [...index.newest.keys()].filter(
+    (file) => !seen.has(file) && !opts.uncopied?.(file),
+  )
   return {
     verdict: edited.length > 0 ? 'edited' : stale.length + removed.length > 0 ? 'stale' : 'current',
     files: seen.size,
@@ -737,28 +769,146 @@ export function surveyApp(
   }
 }
 
-/** Every app this repository ships as a vendored app that the consumer holds under `vendor/`. */
-function surveyApps(dir: string, repoRoot = REPO_ROOT): AppFinding[] {
-  const vendor = path.join(dir, 'vendor')
-  if (!fs.existsSync(vendor)) return []
-  let stamps: Record<string, { ref?: string; commit?: string }> = {}
+/**
+ * Whether a copy says which revision of its source it is.
+ *
+ * Every copy a consumer holds is a copy of something of ours, and a reader can
+ * tell a consumer's change from an older copy only by knowing which revision it
+ * started from (ADR-0025). So each copy read is reported with what it records:
+ *
+ *   - the engine: a subtree stamp names the zbc-core tag it pulled, which is
+ *     a commit of zbc-core; a copy-mode stamp names only the CLI version and
+ *     no revision of any repository, so it records nothing here;
+ *   - a pulled app: the stamp's repository, ref and commit;
+ *   - a copied app template: the stamp's CLI version and, when that CLI knew it,
+ *     the commit of the templates it shipped. A version alone is not recorded:
+ *     it names a release, not the revision of the files.
+ */
+export interface SourceRecord {
+  /** `engine`, `app:<name>` (pulled) or `template:<name>` (copied once). */
+  copy: string
+  recorded: boolean
+  repository?: string
+  ref?: string
+  commit?: string
+  cliVersion?: string
+}
+
+export interface StampFile {
+  mode?: string
+  cliVersion?: string
+  coreRef?: string
+  apps?: Record<string, { url?: string; ref?: string; commit?: string }>
+  templates?: Record<string, { cliVersion?: string; commit?: string; path?: string }>
+}
+
+function readStampFile(dir: string): StampFile {
   try {
-    stamps = JSON.parse(fs.readFileSync(path.join(dir, '.zbc-vendor.json'), 'utf8')).apps ?? {}
+    return JSON.parse(fs.readFileSync(path.join(dir, '.zbc-vendor.json'), 'utf8')) as StampFile
   } catch {
-    stamps = {}
+    return {}
   }
+}
+
+/** What the engine's copy records, or undefined when the consumer holds no copy of the engine. */
+export function engineSource(
+  stamp: StampFile,
+  holds: { subtree: boolean; copied: boolean },
+): SourceRecord | undefined {
+  if (!holds.subtree && !holds.copied) return undefined
+  const recorded = holds.subtree && stamp.mode === 'subtree' && typeof stamp.coreRef === 'string'
+  return {
+    copy: 'engine',
+    recorded,
+    ...(recorded && { repository: 'zbc-core', ref: stamp.coreRef }),
+    ...(stamp.cliVersion && { cliVersion: stamp.cliVersion }),
+  }
+}
+
+/** Whether a copy of the engine's files was copied into the project (a symlink is this repository consuming itself). */
+function copiedEngine(dir: string): boolean {
+  try {
+    const src = path.join(dir, 'packages/infra/src')
+    return fs.existsSync(src) && !fs.lstatSync(src).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/** The source records a consumer's stamp gives its copies: the engine's, then each app's. */
+export function sourcesOf(dir: string, apps: AppFinding[]): SourceRecord[] {
+  const engine = engineSource(readStampFile(dir), {
+    subtree: fs.existsSync(path.join(dir, 'vendor/zbc/src')),
+    copied: copiedEngine(dir),
+  })
+  return [...(engine ? [engine] : []), ...apps.flatMap((a) => (a.source ? [a.source] : []))]
+}
+
+/**
+ * Every app of ours the consumer holds a copy of: pulled into `vendor/<app>` as
+ * a subtree, or copied once into a folder of its own (the stamp's `templates`).
+ * Each is read file by file against everything the app's folder ever shipped.
+ */
+export function surveyApps(dir: string, repoRoot = REPO_ROOT): AppFinding[] {
+  const stamp = readStampFile(dir)
   const findings: AppFinding[] = []
-  for (const entry of fs.readdirSync(vendor, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    // An app is a folder with the app's manifest; `vendor/zbc` is the engine and has none.
-    if (!fs.existsSync(path.join(vendor, entry.name, 'zbc-app.json'))) continue
-    const index = buildAppIndex(entry.name, repoRoot)
-    if (index.newest.size === 0) continue // not an app this repository ships
+
+  const vendor = path.join(dir, 'vendor')
+  if (fs.existsSync(vendor)) {
+    for (const entry of fs.readdirSync(vendor, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      // An app is a folder with the app's manifest; `vendor/zbc` is the engine and has none.
+      if (!fs.existsSync(path.join(vendor, entry.name, 'zbc-app.json'))) continue
+      const index = buildAppIndex(entry.name, repoRoot)
+      if (index.newest.size === 0) continue // not an app this repository ships
+      const stamped = stamp.apps?.[entry.name]
+      findings.push({
+        app: entry.name,
+        copied: 'pulled',
+        path: `vendor/${entry.name}`,
+        ...(stamped?.ref && { ref: stamped.ref }),
+        ...(stamped?.commit && { commit: stamped.commit }),
+        source: {
+          copy: `app:${entry.name}`,
+          recorded: Boolean(stamped?.ref && stamped.commit),
+          ...(stamped?.url && { repository: stamped.url }),
+          ...(stamped?.ref && { ref: stamped.ref }),
+          ...(stamped?.commit && { commit: stamped.commit }),
+        },
+        ...surveyApp(path.join(vendor, entry.name), index),
+      })
+    }
+  }
+
+  // A template copied once is read where its stamp says it landed, as a pulled app is.
+  for (const [name, stamped] of Object.entries(stamp.templates ?? {})) {
+    if (typeof stamped?.path !== 'string') continue
+    const where = path.join(dir, stamped.path)
+    // A stamp may not point outside the project it sits in, and a template is a folder of its own:
+    // a path of "" or "." is the whole project, and reading it would call every file the project's own.
+    const inside = path.relative(dir, where)
+    if (inside === '' || inside.startsWith('..')) {
+      console.error(
+        `  ${name}: the stamp's path ${JSON.stringify(stamped.path)} is not a folder of its own, skipped`,
+      )
+      continue
+    }
+    if (!fs.existsSync(where)) continue
+    const index = buildAppIndex(name, repoRoot)
+    if (index.newest.size === 0) continue // not an app template this repository ships
     findings.push({
-      app: entry.name,
-      ...(stamps[entry.name]?.ref && { ref: stamps[entry.name]!.ref }),
-      ...(stamps[entry.name]?.commit && { commit: stamps[entry.name]!.commit }),
-      ...surveyApp(path.join(vendor, entry.name), index),
+      app: name,
+      copied: 'template',
+      path: stamped.path,
+      ...(stamped.commit && { commit: stamped.commit }),
+      ...(stamped.cliVersion && { cliVersion: stamped.cliVersion }),
+      source: {
+        copy: `template:${name}`,
+        recorded: Boolean(stamped.commit),
+        ...(stamped.commit && { commit: stamped.commit }),
+        ...(stamped.cliVersion && { cliVersion: stamped.cliVersion }),
+      },
+      ...surveyApp(where, index, { uncopied: isUncopied }),
     })
   }
   return findings
@@ -773,7 +923,8 @@ export function appCases(
     for (const finding of survey.apps ?? []) {
       const byPackage = new Map<string, { edited: string[]; own: string[] }>()
       const put = (file: string, kind: 'edited' | 'own') => {
-        const name = appPackageOf(file)
+        // A template is one app's files in a folder of the project's own: its top folders are not packages.
+        const name = finding.copied === 'template' ? '(root)' : appPackageOf(file)
         if (!byPackage.has(name)) byPackage.set(name, { edited: [], own: [] })
         byPackage.get(name)![kind].push(file)
       }
@@ -834,6 +985,7 @@ function main() {
         ...m,
         path: path.posix.join(c.root ?? '', m.path),
       }))
+      const apps = surveyApps(dir)
       survey = {
         id: c.id,
         repo: c.repo,
@@ -844,7 +996,8 @@ function main() {
         surveyedAt: new Date().toISOString(),
         environments: surveyEnvironments(dir),
         modules,
-        apps: surveyApps(dir),
+        apps,
+        sources: sourcesOf(dir, apps),
         escapeHatches: findEscapeHatches(readTextFiles(checkout, hatchDirs(c.root)), ours),
       }
     } catch (err) {
@@ -883,9 +1036,16 @@ function main() {
 
   const vendored = rollup.flatMap((s) => (s.apps as AppFinding[] | undefined) ?? [])
   const ofApps = appCases(rollup as { id: unknown; apps?: AppFinding[] }[])
+  // Every copy read, and the ones that say nothing about the revision they came from.
+  const sources = rollup.flatMap((s) =>
+    ((s.sources as SourceRecord[] | undefined) ?? []).map((r) => ({ consumer: s.id, ...r })),
+  )
+  const unrecorded = sources
+    .filter((r) => !r.recorded)
+    .map((r) => ({ consumer: r.consumer, copy: r.copy }))
   fs.writeFileSync(
     path.join(WORK, 'index.json'),
-    `${JSON.stringify({ cases, appCases: ofApps }, null, 2)}\n`,
+    `${JSON.stringify({ cases, appCases: ofApps, copies: { read: sources.length, unrecorded } }, null, 2)}\n`,
   )
 
   const all = rollup.flatMap((s) => (s.modules as ModuleFinding[]) ?? [])
@@ -897,6 +1057,12 @@ function main() {
   const copies = (v: AppFinding['verdict']) => vendored.filter((a) => a.verdict === v).length
   console.error(
     `${vendored.length} vendored app copies: ${copies('current')} current, ${copies('stale')} stale, ${copies('edited')} edited`,
+  )
+  console.error(
+    `${sources.length} copies read, ${unrecorded.length} record no source revision` +
+      (unrecorded.length > 0
+        ? `: ${unrecorded.map((r) => `${r.consumer} ${r.copy}`).join(', ')}`
+        : ''),
   )
   console.error(
     `${cases.length} cases, ${ofApps.length} app cases → ${path.relative(REPO_ROOT, WORK)}/index.json`,

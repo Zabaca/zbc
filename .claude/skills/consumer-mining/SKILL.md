@@ -61,6 +61,15 @@ checkout behind its remote scores a consumer's newer copy of a vendored app as
 `edited`: on 2026-11-29 both copies of the space came back edited from a
 checkout ten commits behind, and were current and stale once it was pulled.
 
+Every copy a consumer holds is reported with whether it says which revision it
+came from (`sources` in each consumer's file, and `copies.unrecorded` in
+`index.json`): the engine by its stamp, a pulled app by its stamp's repository,
+ref and commit, an app template copied once (`zbc add key-broker`) by the
+`templates` entry of the stamp, which also says where the copy landed so the
+survey can read it against the template's history as it reads a pulled app. A
+copy that records no source can still be read; it is only harder to tell from an
+older copy of ours.
+
 A consumer the collector cannot read keeps its last survey, marked
 `fetchError`, and the run names it. Until 2026-11-29 it was dropped from the
 index while the totals printed as usual, which is how foundry and varnick left

@@ -11,7 +11,10 @@ import {
   copyTemplateFile,
 } from '../utils/copy-template'
 import { isVendorMode, VENDOR_PREFIX } from '../utils/subtree'
+import { templateCommit } from '../utils/template-source'
+import { STAMP_FILE, writeTemplateStamp } from '../utils/vendor-stamp'
 import { addVendoredApp, VENDORED_APPS, type VendoredApp } from '../utils/vendored-app'
+import pkg from '../../package.json' with { type: 'json' }
 
 interface RegistryFile {
   path: string
@@ -338,6 +341,23 @@ async function installApp(
     vars: { PROJECT_NAME: project },
     exclude: ['registry.json', 'node_modules', '.wrangler', '.DS_Store'],
   })
+
+  // 2b. Say where the copy came from. From here it is the project's own, to
+  //     change (ADR-0025); the stamp is what lets a reader tell its changes
+  //     from an older copy of ours. Written before the install below, so a
+  //     failed install does not leave a copy that says nothing. A stamp that
+  //     cannot be read is a warning, not a failure: `add` has never needed it.
+  try {
+    // Keyed by the template's folder, which is what a survey finds its history by.
+    await writeTemplateStamp(projectRoot, path.basename(sourceDir), {
+      cliVersion: pkg.version,
+      commit: templateCommit(),
+      path: registry.targetDir,
+    })
+    console.log(`  recorded where ${registry.name} came from in ${STAMP_FILE}`)
+  } catch (err) {
+    console.log(`  not recorded in ${STAMP_FILE}: ${(err as Error).message}`)
+  }
 
   // 3. Install workspace deps (the app ships its own package.json).
   await run(projectRoot, 'bun', ['install'])

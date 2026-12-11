@@ -165,8 +165,10 @@ to paste a value into the conversation.
 
 ## The vendor prefix (subtree mode)
 
-`vendor/zbc/` belongs to upstream, and `git subtree push` sends any commit that
-touches it to upstream.
+`vendor/zbc/` is a copy of upstream that the project may change (ADR-0025 in
+Zabaca/zbc): when the need is the project's own or cannot wait, in a commit that
+touches only the prefix, with the reason in the message and, for a lasting
+difference, in the changed file's header comment. `zbc update` merges over it.
 
 - Keep every commit wholly inside `vendor/zbc/` or wholly outside it. A mixed
   commit gets half-split.
@@ -176,9 +178,10 @@ touches it to upstream.
   It pulls the zbc-core tag matching that CLI version. Review the squash commit.
   It names any file under the prefix that zbc-core doesn't ship (`--strict`
   makes those fatal).
-- A fix to the engine or to a built-in module belongs upstream in
-  `Zabaca/zbc` (`packages/cli/templates/infra/`). Ask the user before pushing
-  anything upstream.
+- A fix meant for every zbc project goes upstream first, as a pull request
+  against `Zabaca/zbc` (`packages/cli/templates/infra/`), never against the
+  generated `Zabaca/zbc-core` or `Zabaca/zbc-space`. Ask the user before
+  opening it.
 
 In copy mode, `zbc update` re-copies the engine and the built-in modules the
 project already uses (clean tree required). Copy mode never receives updates on

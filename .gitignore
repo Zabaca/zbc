@@ -32,3 +32,6 @@ packages/c9s/screenshots/
 
 # Consumer survey: cloned repos are inputs, not ours to commit.
 .consumer-survey/repos/
+
+# Written by publish-npm.yml into the package it packs, never committed.
+packages/cli/templates/source.json

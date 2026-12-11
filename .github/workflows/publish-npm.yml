@@ -163,6 +163,15 @@ jobs:
         working-directory: ${{ matrix.dir }}
         run: ${{ matrix.build }}
 
+      # Which commit the templates in this tarball are. `zbc add` of an app
+      # template copies it into a project once and records where the copy came
+      # from (ADR-0025); a published CLI has no git to ask, so the commit is
+      # written here, into the package only. It is never committed
+      # (.gitignore), and a CLI without it records the copy without a commit.
+      - name: Record the commit the templates are
+        if: steps.state.outputs.published == 'no' && matrix.slug == 'zbc'
+        run: printf '{"commit":"%s"}\n' "${GITHUB_SHA}" > packages/cli/templates/source.json
+
       # `bun pm pack` is the packer `bun publish` used, so the tarball holds
       # what the token-era workflow shipped. A correct @zabaca/zbc is ~2 MB
       # unpacked; its file list is in this step's log.

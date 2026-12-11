@@ -42,8 +42,10 @@ Brings in a built-in module, library or app template. Required libraries are
 installed first. It prints the secrets the module reads, the provider signup and
 token URLs, and setup instructions. Afterwards it collects any missing
 registry-declared secrets through a Secret Request, unless `--no-prompt` is
-given or no relay exists. For an app it copies the package to `packages/<name>/`
-and runs `bun install`. With `--account-id` it generates the app's instance file
+given or no relay exists. For an app template it copies the package to `packages/<name>/`,
+records where the copy came from under `templates` in `.zbc-vendor.json` (the CLI
+version, the commit of the templates when the CLI knows it, and the folder), and
+runs `bun install`. Commit the stamp with the copy. With `--account-id` it generates the app's instance file
 when the app declares one.
 
 ```bash
