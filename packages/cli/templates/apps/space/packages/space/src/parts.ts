@@ -204,7 +204,12 @@ export function mergedSentLog(inbox: ReadsDoorFace['sentLog'] | undefined, meet:
   return async (query) => {
     const [a, b] = await Promise.all([inbox(query), meet(query)])
     if (!a.ok) return a
-    if (!b.ok) return b
+    // The log is the inbox's first: a fault in Meet's read does not take the inbox's sends away. The page then holds the inbox's rows alone (the shape has no way to say Meet's are missing), so the fault is logged for the one who reads it, and a
+    // reader that moves on from this page's last `at` reads Meet's sends from the next time Meet answers only if it asks again from before them.
+    if (!b.ok) {
+      console.error('sent log: the connected chats\' sends could not be read, so this page holds the inbox\'s alone')
+      return a
+    }
     const lists = [a.value, b.value]
     const horizon = lists.filter((l) => l.more && l.sends.length > 0).map((l) => (l.sends[l.sends.length - 1] as { at: string }).at).sort()[0]
     const all = lists.flatMap((l) => l.sends).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.id - y.id))

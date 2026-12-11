@@ -157,11 +157,16 @@ describe('the reads: the owner’s conversations, in Claude’s shapes', () => {
       mine: false,
     })
     expect((await get(h, '/api/meet/conversations/3/threads/9')).status).toBe(200)
+    // The newest id on the page is what a send's through names.
+    expect((await get(h, '/api/meet/conversations/3/messages')).json.through).toBe(7)
+    expect((await get(h, '/api/meet/conversations/3/threads/9')).json.through).toBe(7)
     expect(
       (await get(h, '/api/meet/search?words=on+my+way&conversation=3&chat=harbor-chat&before=5')).json,
     ).toMatchObject({ more: false, indexing: false })
     expect(calls.map((c) => [c.method, c.args])).toEqual([
       ['history', [3, 40]],
+      ['thread', [3, 9]],
+      ['history', [3, null]],
       ['thread', [3, 9]],
       ['search', [{ words: 'on my way', conversationId: 3, before: 5, chatId: 'harbor-chat' }]],
     ])
@@ -174,7 +179,7 @@ describe('the reads: the owner’s conversations, in Claude’s shapes', () => {
       expect([404, 422], path).toContain((await get(h, path)).status)
     }
     expect((await get(h, '/api/meet/conversations/3/messages?before=zz')).status).toBe(422)
-    expect(calls).toHaveLength(3)
+    expect(calls).toHaveLength(5)
   })
 
   test('a room meet says is not the owner’s is a 404, and reading changes and records nothing', async () => {
@@ -238,7 +243,7 @@ describe('the drafts', () => {
 describe('the rule: the owner’s instruction and the owner’s switch, for a send', () => {
   test('a send is refused while the switch is off (how it ships), and meet is not asked', async () => {
     const { h, calls } = world()
-    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })
+    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })
     expect(res.status).toBe(403)
     expect(res.json.error).toContain('switched off')
     expect(res.json.error).toContain('nothing was sent')
@@ -260,6 +265,7 @@ describe('the rule: the owner’s instruction and the owner’s switch, for a se
     ]) {
       const res = await post(h, '/api/meet/drafts/5/send', {
         rev: 1,
+        through: 40,
         ...(instruction !== undefined && { instruction }),
       })
       expect(res.status, JSON.stringify(instruction)).toBe(403)
@@ -280,7 +286,7 @@ describe('the rule: the owner’s instruction and the owner’s switch, for a se
       ['a transcript, not the words', { ...SAID, text: 'x'.repeat(2001) }, 422],
     ]
     for (const [what, instruction, status] of refusals) {
-      expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction })).status, what).toBe(status)
+      expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction })).status, what).toBe(status)
     }
     expect(calls).toEqual([])
   })
@@ -298,9 +304,9 @@ describe('the rule: the owner’s instruction and the owner’s switch, for a se
   test('the owner turning the switch off stops the next one; only the owner flips it', async () => {
     const { h, calls } = world()
     await allow(h)
-    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })).status).toBe(201)
+    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })).status).toBe(201)
     await allow(h, false)
-    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })).status).toBe(403)
+    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })).status).toBe(403)
     expect(calls.map((c) => c.method)).toEqual(['sendChatDraft'])
     expect((await h.request(AGENT, 'PUT', '/api/settings/claude-sending', { enabled: true })).status).toBe(404)
   })
@@ -337,7 +343,7 @@ describe('an accepted send', () => {
       }),
     })
     await allow(w)
-    const res = await post(w, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })
+    const res = await post(w, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })
     expect(res.status, JSON.stringify(res.json)).toBe(201)
     expect(res.json.message).toMatchObject({ id: 7, text: 'on my way', mine: true, send: 'sending' })
     expect(res.json.note).toContain('Do not send it again')
@@ -345,11 +351,14 @@ describe('an accepted send', () => {
       expect.objectContaining({
         actor: AGENT_ACTOR,
         subject: 'chat:5',
-        after: { instruction: { ...SAID, at: '2026-10-20T11:59:00.000Z' }, request: { draftId: 5, rev: 1 } },
+        after: {
+          instruction: { ...SAID, at: '2026-10-20T11:59:00.000Z' },
+          request: { draftId: 5, rev: 1, through: 40 },
+        },
       }),
     ])
     expect(m.calls).toEqual([
-      { method: 'sendChatDraft', args: [{ draftId: 5, revision: 1, instructedAt: ms(SAID.at) }] },
+      { method: 'sendChatDraft', args: [{ draftId: 5, revision: 1, through: 40, instructedAt: ms(SAID.at) }] },
     ])
     const entries = await chatAudit(w)
     expect(entries.map((a) => a.action)).toEqual(['chat.send', 'chat.send-done'])
@@ -359,7 +368,7 @@ describe('an accepted send', () => {
     expect(listed[0]).toMatchObject({
       subject: '5',
       instruction: { ...SAID, at: '2026-10-20T11:59:00.000Z' },
-      request: { draftId: 5, rev: 1 },
+      request: { draftId: 5, rev: 1, through: 40 },
       outcome: { state: 'done' },
     })
   })
@@ -368,7 +377,7 @@ describe('an accepted send', () => {
     const { h, next } = world()
     await allow(h)
     next.reply = refused('conflict', 'Harbor Chat is paused: nothing goes in or out until it is turned back on.')
-    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })
+    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })
     expect(res.status).toBe(409)
     expect(res.json.error).toContain('paused')
     expect((await chatAudit(h)).map((a) => a.action)).toEqual(['chat.send', 'chat.send-refused'])
@@ -379,21 +388,23 @@ describe('an accepted send', () => {
     const { h, next } = world()
     await allow(h)
     next.reply = new Error('the hop to the workspace failed')
-    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })
+    const res = await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })
     expect(res.status).toBe(502)
     expect(res.json.error).toBe(OUTCOME_UNKNOWN_CHAT)
     expect((await chatAudit(h)).map((a) => a.action)).toEqual(['chat.send', 'chat.send-unknown'])
     const broken = world()
     await allow(broken.h)
     broken.next.reply = failed('Chat could not answer.')
-    expect((await post(broken.h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })).status).toBe(502)
+    expect((await post(broken.h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })).status).toBe(
+      502,
+    )
     expect((await sends(broken.h))[0]?.outcome).toMatchObject({ state: 'unknown' })
   })
 
   test('chat not connected is a 503 before anything is recorded', async () => {
     const h = harness({ meet: () => null })
     await allow(h)
-    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, instruction: SAID })).status).toBe(503)
+    expect((await post(h, '/api/meet/drafts/5/send', { rev: 1, through: 40, instruction: SAID })).status).toBe(503)
     expect(await chatAudit(h)).toEqual([])
   })
 })
@@ -430,7 +441,7 @@ describe('the script', () => {
     const made = await run('meet', 'draft', '3', JSON.stringify({ text: 'on my way' }))
     expect(made.exitCode, made.output).toBe(0)
     await run('meet', 'edit', '5', JSON.stringify({ rev: 1, text: 'changed' }))
-    const sent = await run('meet', 'send', '5', JSON.stringify({ rev: 1, instruction: SAID }))
+    const sent = await run('meet', 'send', '5', JSON.stringify({ rev: 1, through: 40, instruction: SAID }))
     expect(sent.exitCode, sent.output).toBe(0)
     expect(JSON.parse(sent.output).message.send).toBe('sending')
     await run('meet', 'discard', '5')
@@ -449,16 +460,36 @@ describe('the script', () => {
     ])
   })
 
+  test('a send names how far Claude read: without a through, or with one that is no message id, it is a 422 before the instruction is recorded or meet is asked', async () => {
+    const { h, calls } = world()
+    await allow(h)
+    for (const through of [undefined, 0, -1, 'x', 1.5, null]) {
+      const res = await post(h, '/api/meet/drafts/5/send', {
+        rev: 1,
+        ...(through !== undefined && { through }),
+        instruction: SAID,
+      })
+      expect(res.status, String(through)).toBe(422)
+      expect(JSON.stringify(res.json)).toContain('through')
+    }
+    expect(calls.filter((c) => c.method === 'sendChatDraft')).toEqual([])
+    expect(await chatAudit(h)).toEqual([])
+    expect(await sends(h)).toEqual([])
+  })
+
   test('a send with no instruction, or with text of its own, or an id that is not a number, makes no request at all', async () => {
     const { h } = world()
     await allow(h)
     const { run, requests } = script(h)
     expect((await run('meet', 'send', '5', JSON.stringify({ rev: 1 }))).exitCode).toBe(1)
+    expect((await run('meet', 'send', '5', JSON.stringify({ rev: 1, instruction: SAID }))).output).toContain('through')
     expect(
       (await run('meet', 'send', '5', JSON.stringify({ rev: 1, text: 'mine', instruction: SAID }))).output,
     ).toContain('never text')
     expect((await run('meet', 'send', '5', JSON.stringify({ instruction: SAID }))).exitCode).toBe(1)
-    expect((await run('meet', 'send', '../5', JSON.stringify({ rev: 1, instruction: SAID }))).exitCode).toBe(1)
+    expect(
+      (await run('meet', 'send', '../5', JSON.stringify({ rev: 1, through: 40, instruction: SAID }))).exitCode,
+    ).toBe(1)
     expect((await run('meet', 'messages', 'x')).exitCode).toBe(1)
     expect((await run('meet', 'bogus')).exitCode).toBe(1)
     expect(requests).toEqual([])

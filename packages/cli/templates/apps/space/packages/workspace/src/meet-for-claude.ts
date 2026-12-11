@@ -21,10 +21,14 @@ export interface MeetClaudeDraftMake {
   text: string
 }
 
-/** Claude sends a draft of its own: the revision it read, and when the owner said to (milliseconds since the epoch, as the inbox read it from the instruction). */
+/**
+ * Claude sends a draft of its own: the revision it read, the newest message id it read in the room (or in the thread the draft answers; `through`), and when the owner said to (milliseconds since the epoch, as the inbox read it
+ * from the instruction). Meet refuses a send over a message Claude did not read, or one said after the owner spoke.
+ */
 export interface MeetClaudeDraftSend {
   draftId: number
   revision: number
+  through: number
   instructedAt: number
 }
 

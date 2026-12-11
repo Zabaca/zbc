@@ -46,7 +46,7 @@
  * MEET AND THE CONNECTED CHATS (the space's ADR 0027) ARE UNDER THE SAME RULE FOR A SEND. `meet conversations`, `messages`, `thread` and `search` READ what the OWNER may read (their direct messages, their channels, the rooms of the chats that
  * listen as them; never another person's), marking nothing read. `meet draft`, `edit` and `discard` leave, change and drop a DRAFT in a connected chat that listens as the owner, which they see above the composer: a draft sends nothing and
  * needs no instruction. `meet send <draft-id>` sends a draft Claude made, as the owner, and carries the owner's instruction as `send` does: it is refused without it and while the owner's switch is off, this script refusing before it asks, and
- * the inbox recording the instruction before the chat is asked (`meet sends` lists them). A send carries the draft's rev and the instruction and no text of its own.
+ * the inbox recording the instruction before the chat is asked (`meet sends` lists them). A send carries the draft's rev, the through it read to and the instruction, and no text of its own.
  *
  * LEADS (the inbox's ADR 0005 decision 6), where the space has them. `leads` and `contact-leads` read the board and one person's leads with the owner's eyes; `lead-move` moves a lead to another of the
  * space's stages at the revision that was read, recorded as Claude's. There is no command that makes a lead (the company's site does, through a door of its own), deletes one or changes its fields.
@@ -301,8 +301,9 @@ export const USAGE = `usage: inbox.ts <command>
                                        the owner sees it above the composer and sends, changes or discards it
   meet edit <draft-id> <@file|-|json>  change the words of a draft Claude made ({ rev, text }); refused if the owner changed it since the rev you read
   meet discard <draft-id>              drop a draft Claude made
-  meet send <draft-id> <@file|-|json>  send a draft Claude made, as the owner ({ rev, instruction }). Refused without the owner's instruction and while
-                                       their switch (see sending) is off. The line is the owner's own and reads "sending" until the chat's service has
+  meet send <draft-id> <@file|-|json>  send a draft Claude made, as the owner ({ rev, through, instruction }). through is the newest message id
+                                       you read in the room or thread (messages and thread print it). Refused without the owner's instruction, while
+                                       their switch (see sending) is off, when anyone has written since you read, or since the owner spoke. The line is the owner's own and reads "sending" until the chat's service has
                                        it; do not send it again. A refused send leaves the draft where it was
   meet sends                           every send Claude asked for in a chat, newest first, with the instruction each went out on and what came of it
 
@@ -499,18 +500,26 @@ function wholeId(value: string | undefined, what: string): string {
 }
 
 /**
- * What `meet send` asks of its argument before it asks the inbox anything: the draft's rev and the owner's instruction, and nothing else, so no text rides along with a send. The inbox checks all of it again.
+ * What `meet send` asks of its argument before it asks the inbox anything: the draft's rev, how far it read (through) and the owner's instruction, and nothing else, so no text rides along with a send. The inbox checks all of it again.
  */
-function meetSendBody(raw: unknown): { rev: number; instruction: Record<string, string> } {
+function meetSendBody(raw: unknown): { rev: number; through: number; instruction: Record<string, string> } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('the send is a JSON object')
   const given = raw as Record<string, unknown>
-  const extra = Object.keys(given).filter((k) => k !== 'rev' && k !== 'instruction')
+  const extra = Object.keys(given).filter((k) => k !== 'rev' && k !== 'through' && k !== 'instruction')
   if (extra.length > 0)
     throw new UsageError(
-      `a send carries rev and instruction only, never ${extra.join(', ')}: the words are the draft's`,
+      `a send carries rev, through and instruction only, never ${extra.join(', ')}: the words are the draft's`,
     )
   if (!isWhole(given.rev)) throw new UsageError('rev is the whole number `meet drafts` printed for this draft')
-  return { rev: given.rev, instruction: ownersInstruction(given.instruction, 'nothing is sent') }
+  if (!isWhole(given.through))
+    throw new UsageError(
+      'through is the newest message id you read in the room (or the thread the draft answers): `meet messages` and `meet thread` print it',
+    )
+  return {
+    rev: given.rev,
+    through: given.through,
+    instruction: ownersInstruction(given.instruction, 'nothing is sent'),
+  }
 }
 
 /**

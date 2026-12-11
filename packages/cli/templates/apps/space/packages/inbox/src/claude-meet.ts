@@ -31,6 +31,14 @@ const newestOut = (n: MeetNewest | null, zone: string) =>
       }
 
 /** One message: who wrote it, when, its words, whether it is the owner's, the thread it belongs to and, for a send that is not at the service yet, how it stands. */
+/**
+ * The newest message id on a page Claude read: the `through` a send of a draft in that room (or thread) names. A page of a room's history that was asked with `before` is an older page, whose newest is not the room's; read the
+ * first page (no `before`) for the room's. Null on a page with none.
+ */
+export function throughOf(messages: { id: number }[]): number | null {
+  return messages.reduce<number | null>((newest, m) => (newest === null || m.id > newest ? m.id : newest), null)
+}
+
 export function messageOut(m: MeetMessage, zone: string) {
   return {
     id: m.id,
