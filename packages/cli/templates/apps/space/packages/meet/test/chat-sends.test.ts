@@ -295,10 +295,10 @@ describe('what the bridge answers', () => {
   test('did not go: the line is "did not send" with the reason in words (not the bridge’s), and nothing offers it again', async () => {
     ok(await say(OWNER, 'refused'))
     const [owed] = s.work().body.owed
-    expect(s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'FREDRIN_403' }).body).toEqual({ settled: 1, unknown: 0 })
+    expect(s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'HARBOR_403' }).body).toEqual({ settled: 1, unknown: 0 })
     const line = (await linesFor(OWNER)).find((m) => m.text === 'refused') as MeetMessage
     expect(line).toMatchObject({ send: 'failed', sendNote: 'Harbor Chat refused it (403). Nothing was sent.', may: { edit: false, delete: true } })
-    expect(JSON.stringify(line)).not.toContain('FREDRIN')
+    expect(JSON.stringify(line)).not.toContain('HARBOR')
     expect(s.work().body.owed).toEqual([])
     expect((await linesFor(ANA)).map((m) => m.text)).not.toContain('refused')
   })
@@ -336,7 +336,7 @@ describe('what the bridge answers', () => {
     ok(await say(OWNER, 'known'))
     const [owed] = s.work().body.owed
     s.push([s.room('C1')], [s.msg('C1', { id: 'svc-k', text: 'known', author: { id: 'A1', name: 'Tessa', kind: 'person' }, key: owed.key })])
-    expect(s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'FREDRIN_500' }).body).toEqual({ settled: 0, unknown: 1 })
+    expect(s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'HARBOR_500' }).body).toEqual({ settled: 0, unknown: 1 })
     expect((await linesFor(OWNER)).find((m) => m.text === 'known')?.send).toBeUndefined()
   })
 })
@@ -444,7 +444,7 @@ describe('trying again and giving up', () => {
     const root = (await linesFor(OWNER))[0] as MeetMessage
     ok(await say(OWNER, 'try me twice', { replyTo: root.id }))
     const [first] = s.work().body.owed
-    s.outcome({ id: first.id, key: first.key, ok: false, reason: 'FREDRIN_500' })
+    s.outcome({ id: first.id, key: first.key, ok: false, reason: 'HARBOR_500' })
     const failed = (await linesFor(OWNER)).find((m) => m.send === 'failed') as MeetMessage
     ok(await say(OWNER, 'ignored', { retryOf: failed.id, replyTo: undefined }))
     expect((await linesFor(OWNER)).filter((m) => m.text === 'try me twice')).toHaveLength(1)
@@ -546,7 +546,7 @@ describe('the record', () => {
   test('who pressed is on record by id, with when, and never the words', async () => {
     ok(await say(OWNER, 'a secret sentence'))
     const [owed] = s.work().body.owed
-    s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'FREDRIN_403' })
+    s.outcome({ id: owed.id, key: owed.key, ok: false, reason: 'HARBOR_403' })
     const audit = rows<{ actor: string; action: string; detail: string | null }>(`SELECT actor, action, detail FROM chat_audit WHERE action = 'send'`)
     const tessa = rows<{ id: string }>(`SELECT id FROM people WHERE email = ?`, OWNER)[0]?.id
     expect(audit).toEqual([{ actor: tessa as string, action: 'send', detail: null }])
