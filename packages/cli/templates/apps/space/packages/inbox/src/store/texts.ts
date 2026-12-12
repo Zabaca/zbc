@@ -621,6 +621,8 @@ export class TextsStore extends TelegramStore {
       { name: current },
       { name: learned },
     )
+    // A group that lists this person by their number now has a name to show.
+    this.contactNamed(identity.contactId, [current])
   }
 
   // ─── filing ──────────────────────────────────────────────────────────
@@ -790,53 +792,92 @@ export class TextsStore extends TelegramStore {
   }
 
   /**
-   * A contact's name changed (a rename, or a merge into it): every text group whose title lists its members, and every group row that contact wrote, takes the contact's name, for past messages as for new ones. `was` is the
-   * names the contact went by until now, which a title may still show. A group the owner named is left as it is.
+   * A contact's name changed (a rename, or a merge into it): the text groups that contact is in (it wrote there, or the title shows its number) take its name, in the title when the title lists the members and on every row it
+   * wrote, for past messages as for new ones. `was` is the names the contact went by until now, which a title may still show; they count only for the group's own writer of that number, so a name two people share is never
+   * taken for the wrong one. A contact with no number is in no text group, and nothing is read for it.
    */
   protected override contactNamed(contactId: string, was: string[]): void {
     const own = this.sql
       .exec(`SELECT address FROM identity WHERE contact_id = ?1 AND kind = 'sms'`, contactId)
       .toArray()
       .map((r) => text(r.address))
-    this.renewTextGroups(own.map((address) => ({ address, names: was.map(collapse) })))
+    if (own.length === 0) return
+    this.renewTextGroups({ contactId, addresses: new Set(own), was: was.map(collapse) })
+  }
+
+  /** Whether the owner named a contact by hand (a rename, or a merge into it): a name given so is never rewritten from the phone's list. */
+  private namedByOwner(contactId: string): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM audit WHERE subject = ?1 AND action IN ('contact.rename', 'contact.merge') LIMIT 1`,
+          `contact:${contactId}`,
+        )
+        .toArray().length > 0
+    )
   }
 
   /**
-   * Make every text group's title and rows agree with the space's contacts: the title when it lists its members (`listedTitle`), then each row a member wrote, headed by their contact's name when that is a name. `extra`
-   * says more of what members went by (see `contactNamed`). Writes nothing for a group already so. Answers how many groups changed.
+   * Make text groups' titles and rows agree with the space's contacts: the title when it lists its members (`listedTitle`) and the owner did not name the group, then each row a member wrote, headed by their contact's name when
+   * that is a name. `only` limits it to the groups one contact is in (see `contactNamed`); without it every group is looked at. Writes nothing for a group already so. Answers how many groups changed.
    */
-  private renewTextGroups(extra: { address: string | null; names: string[] }[] = []): number {
+  private renewTextGroups(only?: { contactId: string; addresses: Set<string>; was: string[] }): number {
     let changed = 0
+    const wroteIn = new Set(
+      only
+        ? this.sql
+            .exec(
+              `SELECT DISTINCT m.conversation_id AS id FROM message m JOIN identity i ON i.id = m.identity_id WHERE i.contact_id = ?1`,
+              only.contactId,
+            )
+            .toArray()
+            .map((r) => text(r.id))
+        : [],
+    )
     const groups = this.sql
       .exec(
         `SELECT c.id AS id, i.id AS identity_id, ct.id AS contact_id, ct.name AS title
            FROM conversation c
            JOIN participant p ON p.conversation_id = c.id
-           JOIN identity i ON i.id = p.identity_id
+           JOIN identity i ON i.id = p.identity_id AND i.kind = 'manual' AND substr(i.address, 1, 11) = 'text-group:'
            JOIN contact ct ON ct.id = i.contact_id
           WHERE c.text_kind = 'group' AND c.text_chat_id IS NOT NULL`,
       )
       .toArray()
+      .filter(
+        (g) =>
+          !only ||
+          wroteIn.has(text(g.id)) ||
+          text(g.title)
+            .split(',')
+            .some((part) => {
+              const shown = phoneAddress(collapse(part))
+              return NUMBER_SHAPED.test(part) && shown !== null && only.addresses.has(shown)
+            }),
+      )
     for (const g of groups) {
       const conversationId = text(g.id)
       const writers = this.sql
         .exec(
           `SELECT i.address AS address, ct.name AS contact_name,
-                  (SELECT group_concat(DISTINCT m.from_header) FROM message m WHERE m.conversation_id = ?1 AND m.identity_id = i.id) AS headers
+                  (SELECT json_group_array(DISTINCT m.from_header) FROM message m WHERE m.conversation_id = ?1 AND m.identity_id = i.id) AS headers
              FROM identity i JOIN contact ct ON ct.id = i.contact_id
             WHERE i.kind = 'sms' AND i.id IN (SELECT DISTINCT identity_id FROM message WHERE conversation_id = ?1)`,
           conversationId,
         )
         .toArray()
-      const people = [
-        ...writers.map((w) => ({
-          address: text(w.address),
-          names: [collapse(text(w.contact_name)), ...text(w.headers).split(',').map(collapse)],
-        })),
-        ...extra,
-      ]
+      // Who a name may be taken for: this group's own writers, by the names on their rows and their contact's name, and (a name the contact went by until now) the writer of that very number. A member who never wrote is
+      // told by the number the title shows and by nothing else.
+      const people = writers.map((w) => ({
+        address: text(w.address),
+        names: [
+          collapse(text(w.contact_name)),
+          ...(JSON.parse(text(w.headers)) as string[]).map(collapse),
+          ...(only?.addresses.has(text(w.address)) ? only.was : []),
+        ],
+      }))
       const title = text(g.title)
-      const retitled = this.listedTitle(title, people)
+      const retitled = this.namedByOwner(text(g.contact_id)) ? null : this.listedTitle(title, people)
       let did = false
       if (retitled !== null) {
         this.sql.exec(

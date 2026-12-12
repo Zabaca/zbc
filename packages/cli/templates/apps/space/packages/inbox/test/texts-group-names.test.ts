@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { TextsChat } from '../src/texts/wire'
 import { AGENT, harness, TEXTS_BRIDGE } from '../test-support/harness'
 import { OWNER_EMAIL } from '../test-support/owner'
-import { ELI, group, groupMessage, MINA, person, push } from '../test-support/texts'
+import { ELI, group, groupMessage, MINA, named, person, push } from '../test-support/texts'
 
 /**
  * A GROUP SHOWS THE SPACE'S NAMES. A group the phone named by listing its members ("Eli Park, (555) 555-0125, (555) 555-0126": a number for each member the phone has no name for) is shown with each member under the name
@@ -162,5 +162,131 @@ describe('a group stored before its title followed the contacts', () => {
     h.db.run(`UPDATE contact SET name = 'Mina D' WHERE id = '${contactId(h, MINA_ADDR)}'`)
     expect(h.inbox.healTextGroups()).toBe(0)
     expect(headers(h)).toEqual(['Eli Park', 'Mina C'])
+  })
+})
+
+const A1 = '+15555550131'
+const A2 = '+15555550132'
+const BEN = '+15555550133'
+const direct = (chatId: string, id: string, at: string) => ({ chatId, id, at, out: false, read: false, text: 'hi' })
+
+/** Two people both known as "Ana" (A1 and A2); the group "Ana, Ben" has A2, who never wrote there, and Ben, who did. */
+async function twoAnas(h: H) {
+  await feed(h, push([person({ id: 'c-1', name: 'Ana', address: A1 })], [direct('c-1', 'm1', '2026-11-05T09:00:00Z')]))
+  await feed(h, push([person({ id: 'c-2', name: 'Ana', address: A2 })], [direct('c-2', 'm2', '2026-11-05T09:01:00Z')]))
+  await feed(
+    h,
+    push(
+      [
+        {
+          id: 'g-2',
+          kind: 'group',
+          name: 'Ana, Ben',
+          members: [
+            { address: A2, name: 'Ana' },
+            { address: BEN, name: 'Ben' },
+          ],
+        },
+      ],
+      [groupMessage({ chatId: 'g-2', id: 'g1', sender: { address: BEN, name: 'Ben' }, at: '2026-11-05T10:00:00Z' })],
+    ),
+  )
+}
+
+describe('a name two people share is taken only for the member of that group', () => {
+  test('renaming another person called the same does not rewrite the group', async () => {
+    const h = harness()
+    await twoAnas(h)
+    expect(await title(h)).toContain('Ana, Ben')
+    rename(h, A1, 'Ana Lee')
+    expect(await title(h)).toContain('Ana, Ben')
+  })
+
+  test('nor does a merge of another person called the same', async () => {
+    const h = harness()
+    await twoAnas(h)
+    await feed(
+      h,
+      push([person({ id: 'c-4', name: 'Cy', address: ZED })], [direct('c-4', 'm3', '2026-11-05T09:02:00Z')]),
+    )
+    const merged = h.inbox.mergeContacts(contactId(h, A1), contactId(h, ZED), OWNER_EMAIL)
+    expect(merged.ok, JSON.stringify(merged)).toBe(true)
+    expect(await title(h)).toContain('Ana, Ben')
+  })
+})
+
+describe('a group named by hand, or by a contact with no number', () => {
+  test('a title the owner gave that reads like a list is not rewritten by a member’s rename', async () => {
+    const h = harness()
+    await feed(
+      h,
+      push(
+        [
+          {
+            id: 'g-3',
+            kind: 'group',
+            name: 'Family',
+            members: [
+              { address: A1, name: 'Mom' },
+              { address: A2, name: 'Dad' },
+            ],
+          },
+        ],
+        [
+          groupMessage({ chatId: 'g-3', id: 'g1', sender: { address: A1, name: 'Mom' }, at: '2026-11-05T10:00:00Z' }),
+          groupMessage({ chatId: 'g-3', id: 'g2', sender: { address: A2, name: 'Dad' }, at: '2026-11-05T10:01:00Z' }),
+        ],
+      ),
+    )
+    const family = (rows<{ id: string }>(h, `SELECT id FROM contact WHERE name = 'Family'`)[0] as { id: string }).id
+    expect(h.inbox.renameContact(family, 'Mom, Dad', OWNER_EMAIL).ok).toBe(true)
+    rename(h, A1, 'Mother')
+    expect(await title(h)).toContain('Mom, Dad')
+  })
+
+  test('the rename of a contact with no number leaves every group as it is', async () => {
+    const h = harness()
+    await listedGroup(h)
+    await feed(h, push([named()], [direct('c-6601', 'm1', '2026-11-05T09:00:00Z')]))
+    const sender = (rows<{ id: string }>(h, "SELECT id FROM contact WHERE name = 'Example Bank'")[0] as { id: string })
+      .id
+    expect(h.inbox.renameContact(sender, 'Example Bank 2', OWNER_EMAIL).ok).toBe(true)
+    expect(await title(h)).toContain(LISTED)
+    expect(headers(h)).toEqual(['Eli Park', MINA_ADDR])
+  })
+})
+
+describe('a name the phone gives a number later', () => {
+  test('is shown by a group that listed the number', async () => {
+    const h = harness()
+    await listedGroup(h)
+    await feed(
+      h,
+      push(
+        [person({ id: 'c-3003', name: 'Mina Cho', address: MINA_ADDR })],
+        [direct('c-3003', 'm1', '2026-11-05T09:00:00Z')],
+      ),
+    )
+    expect(headers(h)).toEqual(['Eli Park', 'Mina Cho'])
+    expect(await title(h)).toContain('Eli Park, Mina Cho, (555) 555-0126')
+  })
+})
+
+describe('a merge undone', () => {
+  test('puts the group back under the names the two contacts had', async () => {
+    const h = harness()
+    await listedGroup(h)
+    await feed(
+      h,
+      push([person({ id: 'c-3003', name: 'Zed Ray', address: A1 })], [direct('c-3003', 'm1', '2026-11-05T09:00:00Z')]),
+    )
+    const merged = h.inbox.mergeContacts(contactId(h, A1), contactId(h, ELI_ADDR), OWNER_EMAIL)
+    expect(merged.ok, JSON.stringify(merged)).toBe(true)
+    expect(headers(h)).toEqual(['Zed Ray', MINA_ADDR])
+    expect(await title(h)).toContain('Zed Ray, (555) 555-0125, (555) 555-0126')
+    const undone = h.inbox.undoMerge((merged as { value: { mergeId: number } }).value.mergeId, OWNER_EMAIL)
+    expect(undone.ok, JSON.stringify(undone)).toBe(true)
+    expect(headers(h)).toEqual(['Eli Park', MINA_ADDR])
+    expect(await title(h)).toContain(LISTED)
   })
 })
