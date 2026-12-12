@@ -203,6 +203,13 @@ export class InboxDO extends DurableObject<Env> {
       // The conversations a write marked and no read has settled since (a call cut off before its own settle) are brought up to date before a request is served, so no page's read pays for them. A failure is logged and does not
       // stop the start: every read settles first.
       this.settleSummary()
+      // Text groups stored before a title and a row followed the contact's name are set right once (a setting row says it is done, so every later start reads that one row). A failure is logged and does not stop the start.
+      try {
+        const healed = this.inbox.healTextGroups()
+        if (healed > 0) console.log(`inbox: ${healed} text groups named by their contacts`)
+      } catch (error) {
+        console.error('inbox: the text groups could not be named by their contacts', error)
+      }
       // The first start after migration 24 (and the first after a rule changed) makes the summaries in steps: a bounded number here, the rest in the alarm's turns (`stepSummary`), the reads answering from the messages
       // until it is done. The migration itself made nothing, so a start is as long as this bound whatever the store's size.
       try {

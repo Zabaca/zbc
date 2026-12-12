@@ -265,6 +265,18 @@ const collapse = (s: string): string => s.replace(/\s+/g, ' ').trim()
 /** A phone gives a chat with no contact its number as its name; that is no name to learn. */
 const NUMBER_SHAPED = /^[+\d\s().-]*$/
 
+/** The setting row that says the one-time pass over the text groups stored before their titles and rows followed the contacts' names was done (`TextsStore.healTextGroups`). */
+const TEXT_GROUPS_HEALED = 'text_groups_healed'
+
+/** The number a phone shows ("(555) 010-0100", "+44 20 7946 0958") as an `sms` identity holds it (E.164), or null when its digits do not say one. A bare 10 digits, or 11 with a leading 1, is a US number. */
+const phoneAddress = (shown: string): string | null => {
+  const digits = shown.replace(/\D/g, '')
+  if (shown.trim().startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null
+  if (digits.length === 10) return `+1${digits}`
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`
+  return null
+}
+
 /** What one push has settled so far, shared by its messages. */
 interface Filing {
   mailboxId: string
@@ -719,18 +731,168 @@ export class TextsStore extends TelegramStore {
       sender = { id: made.id, name: named }
       f.senders.set(address, sender)
     }
-    return { identityId: sender.id, from: learned !== '' && !NUMBER_SHAPED.test(learned) ? learned : sender.name }
+    // The contact's name heads the row whenever it is a name (an owner's rename stands over the phone's); the phone's own name only while the contact is still just the number.
+    const from = !NUMBER_SHAPED.test(sender.name) ? sender.name : !NUMBER_SHAPED.test(learned) ? learned : sender.name
+    return { identityId: sender.id, from }
   }
 
-  /** The name a group is shown under when the phone gives it none: its members' names, as many as fit, else a plain one. */
+  /**
+   * The name a group is shown under: the phone's, else its members' names, as many as fit, else a plain one. A name the phone made by listing the members (Google Messages does, with the number of each member it has no name
+   * for) is shown with each member under the name of their contact in the space, where the contact has a name that is not just the number (`listedTitle`). A name the phone was given is the group's own and stays.
+   */
   private groupName(chat: TextsChat): string {
     const named = collapse(chat.name)
-    if (named !== '') return named
-    const members = (chat.members ?? [])
-      .map((x) => collapse(x.name))
+    if (named !== '') {
+      const members = (chat.members ?? []).map((x) => ({ address: x.address ?? null, names: [collapse(x.name)] }))
+      return this.listedTitle(named, members) ?? named
+    }
+    const shown = (chat.members ?? [])
+      .map((x) => this.contactShownAs(x.address ?? null) ?? collapse(x.name))
       .filter((n) => n !== '' && !NUMBER_SHAPED.test(n))
       .slice(0, 3)
-    return members.length > 0 ? members.join(', ') : 'Group text'
+    return shown.length > 0 ? shown.join(', ') : 'Group text'
+  }
+
+  /** The name of the contact that holds a number (an `sms` identity) when it is a name and not just a number; else null. */
+  private contactShownAs(address: string | null): string | null {
+    if (address === null) return null
+    const r = this.sql
+      .exec(
+        `SELECT ct.name AS name FROM identity i JOIN contact ct ON ct.id = i.contact_id WHERE i.kind = 'sms' AND i.address = ?1`,
+        address,
+      )
+      .toArray()[0]
+    const name = r ? collapse(text(r.name)) : ''
+    return name === '' || NUMBER_SHAPED.test(name) ? null : name
+  }
+
+  /**
+   * A group title the phone made by listing its members ("Ana Lee, (555) 010-0100"), written again with each member under the name of their contact; null when the title is not such a list (a name the phone was given, or
+   * a list with a part that is nobody known: left exactly as it is) or when nothing in it would change. A part is a member by the number it shows (the phone shows `(555) 010-0100` where the identity holds `+15550100100`: a
+   * number is joined by its digits and never by a name) or by a name the member went by: `people` gives those (the name the phone gave them, the names on their rows in this group, the names a contact had just before a rename).
+   * Two parts at least: a title of one word is a name, not a list.
+   */
+  private listedTitle(title: string, people: { address: string | null; names: string[] }[]): string | null {
+    const parts = title.split(',').map(collapse)
+    if (parts.length < 2 || parts.some((p) => p === '')) return null
+    const shown: string[] = []
+    for (const part of parts) {
+      if (NUMBER_SHAPED.test(part)) {
+        shown.push(this.contactShownAs(phoneAddress(part)) ?? part)
+        continue
+      }
+      const who = people.find((p) => p.names.some((n) => n !== '' && n.toLowerCase() === part.toLowerCase()))
+      if (!who) return null
+      shown.push(this.contactShownAs(who.address) ?? part)
+    }
+    const listed = shown.join(', ')
+    return listed === collapse(title) ? null : listed
+  }
+
+  /**
+   * A contact's name changed (a rename, or a merge into it): every text group whose title lists its members, and every group row that contact wrote, takes the contact's name, for past messages as for new ones. `was` is the
+   * names the contact went by until now, which a title may still show. A group the owner named is left as it is.
+   */
+  protected override contactNamed(contactId: string, was: string[]): void {
+    const own = this.sql
+      .exec(`SELECT address FROM identity WHERE contact_id = ?1 AND kind = 'sms'`, contactId)
+      .toArray()
+      .map((r) => text(r.address))
+    this.renewTextGroups(own.map((address) => ({ address, names: was.map(collapse) })))
+  }
+
+  /**
+   * Make every text group's title and rows agree with the space's contacts: the title when it lists its members (`listedTitle`), then each row a member wrote, headed by their contact's name when that is a name. `extra`
+   * says more of what members went by (see `contactNamed`). Writes nothing for a group already so. Answers how many groups changed.
+   */
+  private renewTextGroups(extra: { address: string | null; names: string[] }[] = []): number {
+    let changed = 0
+    const groups = this.sql
+      .exec(
+        `SELECT c.id AS id, i.id AS identity_id, ct.id AS contact_id, ct.name AS title
+           FROM conversation c
+           JOIN participant p ON p.conversation_id = c.id
+           JOIN identity i ON i.id = p.identity_id
+           JOIN contact ct ON ct.id = i.contact_id
+          WHERE c.text_kind = 'group' AND c.text_chat_id IS NOT NULL`,
+      )
+      .toArray()
+    for (const g of groups) {
+      const conversationId = text(g.id)
+      const writers = this.sql
+        .exec(
+          `SELECT i.address AS address, ct.name AS contact_name,
+                  (SELECT group_concat(DISTINCT m.from_header) FROM message m WHERE m.conversation_id = ?1 AND m.identity_id = i.id) AS headers
+             FROM identity i JOIN contact ct ON ct.id = i.contact_id
+            WHERE i.kind = 'sms' AND i.id IN (SELECT DISTINCT identity_id FROM message WHERE conversation_id = ?1)`,
+          conversationId,
+        )
+        .toArray()
+      const people = [
+        ...writers.map((w) => ({
+          address: text(w.address),
+          names: [collapse(text(w.contact_name)), ...text(w.headers).split(',').map(collapse)],
+        })),
+        ...extra,
+      ]
+      const title = text(g.title)
+      const retitled = this.listedTitle(title, people)
+      let did = false
+      if (retitled !== null) {
+        this.sql.exec(
+          `UPDATE contact SET name = ?2, profile_rev = profile_rev + 1 WHERE id = ?1`,
+          text(g.contact_id),
+          retitled,
+        )
+        this.sql.exec(
+          `UPDATE message SET from_header = ?2 WHERE conversation_id = ?1 AND identity_id = ?3 AND from_header = ?4`,
+          conversationId,
+          retitled,
+          text(g.identity_id),
+          title,
+        )
+        this.audit(
+          TEXTS_ACTOR,
+          'contact.name-learned',
+          `contact:${text(g.contact_id)}`,
+          { name: title },
+          { name: retitled },
+        )
+        did = true
+      }
+      for (const w of writers) {
+        const name = this.contactShownAs(text(w.address))
+        if (name === null) continue
+        const moved = this.sql.exec(
+          `UPDATE message SET from_header = ?3 WHERE conversation_id = ?1 AND from_header <> ?3
+              AND identity_id IN (SELECT id FROM identity WHERE kind = 'sms' AND address = ?2)`,
+          conversationId,
+          text(w.address),
+          name,
+        )
+        if (moved.rowsWritten > 0) did = true
+      }
+      if (did) {
+        this.touchConversation(conversationId)
+        changed += 1
+      }
+    }
+    return changed
+  }
+
+  /** The one-time pass over the groups stored before a title and a row followed the contact's name: done once (a setting row says so). Answers how many groups changed. */
+  healTextGroups(): number {
+    if (this.sql.exec(`SELECT 1 FROM setting WHERE key = ?1`, TEXT_GROUPS_HEALED).toArray()[0] !== undefined) return 0
+    return this.ports.transaction(() => {
+      const changed = this.renewTextGroups()
+      this.sql.exec(
+        `INSERT INTO setting (key, value, updated_at, updated_by) VALUES (?1, 'done', ?2, ?3) ON CONFLICT(key) DO NOTHING`,
+        TEXT_GROUPS_HEALED,
+        this.now(),
+        TEXTS_ACTOR,
+      )
+      return changed
+    })
   }
 
   /** The conversation of a chat, made when it is new, with the chat's one other side (made when new) as its only participant; a group's is the contact that stands for it. */
