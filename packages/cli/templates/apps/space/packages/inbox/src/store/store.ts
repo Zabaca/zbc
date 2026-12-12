@@ -1066,9 +1066,16 @@ export class Inbox {
       }
       this.sql.exec(`UPDATE contact SET name = ?2, profile_rev = profile_rev + 1 WHERE id = ?1`, id, clean)
       this.audit(actor, 'contact.rename', `contact:${id}`, { name: text(before.name) }, { name: clean })
+      this.contactNamed(id, [text(before.name)])
       return ok(this.contactRow(id) as ContactRow)
     })
   }
+
+  /**
+   * A contact's name changed (a rename, or the merge of another contact into it); `was` is the names it went by until now. A kind of mailbox that keeps the name somewhere else than on the contact (a text group's
+   * title and its rows' headers) follows it here, in the same transaction. The base keeps no such copy.
+   */
+  protected contactNamed(_contactId: string, _was: string[]): void {}
 
   /** One contact as a row, or null: its name, its addresses and its Client. */
   protected contactRow(id: string): ContactRow | null {
@@ -1188,6 +1195,7 @@ export class Inbox {
         .map((r) => text(r.id))
       this.sql.exec(`UPDATE lead SET contact_id = ?1 WHERE contact_id = ?2`, survivorId, absorbedId)
       this.sql.exec(`DELETE FROM contact WHERE id = ?1`, absorbedId)
+      this.contactNamed(survivorId, [survivor.name, absorbed.name])
       const after = this.contactRow(survivorId) as ContactRow
       const mergeId = this.audit(
         actor,

@@ -652,6 +652,9 @@ export class SpaceStore extends AssistStore {
           was.survivor.clientSetAt,
         )
       }
+      // The two contacts are named again as they were: a text group's title and rows follow the names (`contactNamed`).
+      this.contactNamed(survivor.id, [survivor.name, was.absorbed.name])
+      this.contactNamed(was.absorbed.id, [survivor.name, was.absorbed.name])
       const after = {
         survivor: this.contactRow(survivor.id) as ContactRow,
         restored: this.contactRow(was.absorbed.id) as ContactRow,
