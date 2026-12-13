@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { stringify as stringifyYaml } from 'yaml'
@@ -26,6 +27,7 @@ import {
 } from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
+import { passthrough } from '../utils/passthrough'
 import { isVendorMode, VENDOR_PREFIX } from '../utils/subtree'
 
 const POLL_INTERVAL_MS = 250
@@ -330,6 +332,138 @@ const getCommand = defineCommand({
     // `write`, not `console.log`: the value is data, and nothing may be
     // appended to it but the newline a shell substitution strips.
     process.stdout.write(`${value}\n`)
+  },
+})
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/**
+ * The variables `exec` adds to the child's environment. Without `only`, every
+ * key of the file that can be an environment variable and holds a value; with
+ * it, exactly those keys, each under `resolveSecret`'s rules (a missing or
+ * blank one is an error that names the key). Returns the names it left out so
+ * the caller can say so; a value is never part of a message.
+ */
+export function execEnvironment(
+  secrets: Record<string, unknown>,
+  only?: string[],
+): { vars: Record<string, string>; skipped: string[] } {
+  const vars: Record<string, string> = {}
+  const skipped: string[] = []
+  if (only) {
+    for (const key of only) {
+      if (!ENV_NAME.test(key)) throw new Error(`"${key}" cannot be an environment variable name`)
+      vars[key] = resolveSecret(secrets as Record<string, string>, key)
+    }
+    return { vars, skipped }
+  }
+  for (const [key, value] of Object.entries(secrets)) {
+    const scalar =
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    if (!ENV_NAME.test(key) || !scalar || String(value) === '') {
+      skipped.push(key)
+      continue
+    }
+    vars[key] = String(value)
+  }
+  return { vars, skipped }
+}
+
+/**
+ * Run a command with an environment's decrypted secrets in its environment.
+ *
+ * The values go from the decrypted file to the child's environment block and
+ * nowhere else: not to a file, not to this process's argv, stdout, stderr or an
+ * error message (the ones here name keys, never values). The command is run as
+ * given, not through a shell; `-- sh -c '...'` is how to use one. Its exit code
+ * is this command's; a child ended by a signal exits 128 plus the signal's
+ * number, as a shell reports it. SIGTERM and SIGHUP sent here are forwarded to
+ * the child, and so is SIGINT unless a terminal is attached, where Ctrl-C has
+ * already reached the child's process group and a second one would cut short a
+ * clean shutdown.
+ */
+const execCommand = defineCommand({
+  meta: {
+    name: 'exec',
+    description:
+      "Run a command with an environment's decrypted secrets in its environment: zbc secret exec <env> [--only A,B] -- <command>",
+  },
+  args: {
+    env: {
+      type: 'positional',
+      description: 'Environment to read (e.g., production, preview)',
+      required: true,
+    },
+    only: {
+      type: 'string',
+      description: 'Comma-separated secret names to pass; every other secret stays out',
+    },
+  },
+  async run({ args }) {
+    const command = passthrough()
+    if (command.length === 0) {
+      console.error('usage: zbc secret exec <env> [--only NAME,NAME] -- <command> [args...]')
+      process.exit(1)
+    }
+
+    const projectRoot = await findProjectRoot()
+    const config = await loadConfig(projectRoot)
+    if (!config.environments.includes(args.env)) {
+      console.error(
+        `Unknown environment: "${args.env}". Available: ${config.environments.join(', ')}`,
+      )
+      process.exit(1)
+    }
+
+    const only = args.only
+      ? args.only
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean)
+      : undefined
+    if (args.only !== undefined && only?.length === 0) {
+      console.error('--only needs at least one secret name')
+      process.exit(1)
+    }
+
+    const envDir = path.join(projectRoot, 'packages/infra/environments', args.env)
+    const secrets = await loadSecrets(envDir)
+    let vars: Record<string, string>
+    try {
+      const built = execEnvironment(secrets, only)
+      vars = built.vars
+      if (built.skipped.length > 0) {
+        console.error(`zbc: not passed (not a usable variable): ${built.skipped.join(', ')}`)
+      }
+    } catch (err) {
+      console.error((err as Error).message)
+      process.exit(1)
+    }
+
+    let child: ReturnType<typeof Bun.spawn>
+    try {
+      child = Bun.spawn(command, {
+        env: { ...process.env, ...vars },
+        stdin: 'inherit',
+        stdout: 'inherit',
+        stderr: 'inherit',
+      })
+    } catch {
+      // The runtime's own message is not used: only argv[0] is ours to name.
+      console.error(`zbc: could not run "${command[0]}" (not found or not executable)`)
+      process.exit(127)
+    }
+
+    const forwarded: NodeJS.Signals[] = ['SIGTERM', 'SIGHUP']
+    if (!process.stdin.isTTY) forwarded.push('SIGINT')
+    for (const signal of forwarded) process.on(signal, () => child.kill(signal))
+
+    const code = await child.exited
+    if (child.signalCode) {
+      const number = os.constants.signals[child.signalCode as NodeJS.Signals] ?? 0
+      process.exit(128 + number)
+    }
+    process.exit(code)
   },
 })
 
@@ -693,11 +827,12 @@ const brokerCommand = defineCommand({
 export const secretCommand = defineCommand({
   meta: {
     name: 'secret',
-    description: 'Manage environment secrets (request, get, open, list, edit, broker)',
+    description: 'Manage environment secrets (request, get, exec, open, list, edit, broker)',
   },
   subCommands: {
     request: requestCommand,
     get: getCommand,
+    exec: execCommand,
     open: openCommand,
     list: listCommand,
     edit: editCommand,

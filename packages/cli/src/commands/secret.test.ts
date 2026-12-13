@@ -14,6 +14,7 @@ import { parse as parseYamlDoc } from 'yaml'
 
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
 import { cleanupProjects, makeProject, runCli, spawnCli } from './fixtures'
+import { execEnvironment } from './secret'
 import {
   decryptWithDocumentKey,
   encryptForChannel,
@@ -730,5 +731,259 @@ describe('zbc secret get', () => {
 
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toContain('staging')
+  })
+})
+
+/**
+ * `zbc secret exec`: a command run with an environment's decrypted secrets in
+ * its environment. Every value here is invented. The tests that matter most are
+ * the ones about absence: a value must reach the child and no other place.
+ */
+describe('zbc secret exec', () => {
+  const FIRST = 'inv-first-7f3a91c2'
+  const SECOND = 'inv-second-b84d0e55'
+  const secrets = `FIRST_TOKEN: ${FIRST}\nSECOND_TOKEN: ${SECOND}\n`
+
+  function listFiles(dir: string): string[] {
+    return fs
+      .readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name))
+      .toSorted()
+  }
+
+  test('the child sees every secret of the environment, and the project is unchanged', async () => {
+    const root = makeProject({ secrets })
+    const before = listFiles(root)
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'printf "%s,%s" "$FIRST_TOKEN" "$SECOND_TOKEN"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(`${FIRST},${SECOND}`)
+    expect(listFiles(root)).toEqual(before)
+  })
+
+  test('zbc itself prints no value and has none in its own command line', async () => {
+    const root = makeProject({ secrets })
+
+    // The child reads its parent's (zbc's) argv, which is what `ps` would show.
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'ps -o args= -p $PPID >&2; true',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr).toContain('secret exec')
+    expect(result.stderr).not.toContain(FIRST)
+    expect(result.stderr).not.toContain(SECOND)
+    expect(result.stdout).not.toContain(FIRST)
+    expect(result.stdout).not.toContain(SECOND)
+  })
+
+  test('--only passes the named secrets and keeps the rest out', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--only',
+      'SECOND_TOKEN',
+      '--',
+      'sh',
+      '-c',
+      'printf "[%s][%s]" "${FIRST_TOKEN-unset}" "$SECOND_TOKEN"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(`[unset][${SECOND}]`)
+  })
+
+  test('--only takes a comma separated list', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--only',
+      'FIRST_TOKEN,SECOND_TOKEN',
+      '--',
+      'sh',
+      '-c',
+      'printf "%s,%s" "$FIRST_TOKEN" "$SECOND_TOKEN"',
+    ])
+
+    expect(result.stdout).toBe(`${FIRST},${SECOND}`)
+  })
+
+  test('--only naming an absent key fails by name, runs nothing and prints no value', async () => {
+    const root = makeProject({ secrets })
+    const marker = path.join(root, 'ran')
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--only',
+      'FIRST_TOKEN,ABSENT_TOKEN',
+      '--',
+      'sh',
+      '-c',
+      `touch ${marker}`,
+    ])
+
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('ABSENT_TOKEN')
+    expect(result.stdout + result.stderr).not.toContain(FIRST)
+    expect(fs.existsSync(marker)).toBe(false)
+  })
+
+  test('the child exit code is the command exit code', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, ['secret', 'exec', 'production', '--', 'sh', '-c', 'exit 7'])
+
+    expect(result.exitCode).toBe(7)
+  })
+
+  test('a child ended by a signal exits as a shell reports it', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'kill -TERM $$',
+    ])
+
+    expect(result.exitCode).toBe(143)
+  })
+
+  test('a SIGTERM sent to zbc reaches the child', async () => {
+    const root = makeProject({ secrets })
+    const run = spawnCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'trap "echo got-term; exit 9" TERM; echo ready; while :; do sleep 0.1; done',
+    ])
+
+    await run.waitForStdout(/ready/)
+    run.proc.kill('SIGTERM')
+    const result = await run.result
+
+    expect(result.stdout).toContain('got-term')
+    expect(result.exitCode).toBe(9)
+  })
+
+  test('the words after -- go to the command, even --help', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'echo',
+      '--help',
+      '-h',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe('--help -h\n')
+  })
+
+  test('a command that is not there exits 127 and names only the command', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, ['secret', 'exec', 'production', '--', 'zbc-no-such-command'])
+
+    expect(result.exitCode).toBe(127)
+    expect(result.stderr).toContain('zbc-no-such-command')
+    expect(result.stdout + result.stderr).not.toContain(FIRST)
+    expect(result.stdout + result.stderr).not.toContain(SECOND)
+  })
+
+  test('keys that cannot be variables are named as left out, and their values are not', async () => {
+    const hidden = 'inv-hidden-1c9e5a07'
+    const root = makeProject({
+      secrets: `${secrets}not-a-name: ${hidden}\nBLANK:\nNESTED:\n  inner: ${hidden}\n`,
+    })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'printf "%s" "$FIRST_TOKEN"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(FIRST)
+    expect(result.stderr).toContain('not-a-name')
+    expect(result.stderr).toContain('BLANK')
+    expect(result.stderr).toContain('NESTED')
+    expect(result.stderr).not.toContain(hidden)
+  })
+
+  test('without a command it says how to use it and runs nothing', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, ['secret', 'exec', 'production'])
+
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('zbc secret exec')
+    expect(result.stdout + result.stderr).not.toContain(FIRST)
+  })
+
+  test('an environment the project does not declare is refused by name', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, ['secret', 'exec', 'staging', '--', 'true'])
+
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('staging')
+  })
+})
+
+describe('execEnvironment', () => {
+  test('a name that cannot be a variable is refused under --only without its value', () => {
+    expect(() => execEnvironment({ 'bad-name': 'inv-value-aa11' }, ['bad-name'])).toThrow(
+      /"bad-name"/,
+    )
+    try {
+      execEnvironment({ 'bad-name': 'inv-value-aa11' }, ['bad-name'])
+    } catch (err) {
+      expect((err as Error).message).not.toContain('inv-value-aa11')
+    }
+  })
+
+  test('numbers and booleans are passed as text; blanks are left out', () => {
+    expect(execEnvironment({ PORT: 8080, FLAG: true, EMPTY: '' })).toEqual({
+      vars: { PORT: '8080', FLAG: 'true' },
+      skipped: ['EMPTY'],
+    })
   })
 })

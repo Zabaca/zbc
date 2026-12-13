@@ -106,6 +106,7 @@ zbc list <env>                              # list what an environment declares,
 zbc run <env> <instance> <action>           # run one operator-invoked module action (--yes if irreversible)
 zbc destroy <env>                           # tear down every instance that defines destroy
 zbc secret get <env> <key>                  # print one decrypted secret value on stdout
+zbc secret exec <env> [--only A,B] -- <cmd> # run a command with that environment's decrypted secrets in its environment, nothing written to disk
 zbc secret open <file> [--extract <path>]   # print any sops file (or one value) decrypted, through the Key Broker if no local key opens it
 zbc secret broker keys                      # the Key Broker's keys and recipients (also: create-key <name>, log)
 zbc update                                  # bring the vendored engine + built-in modules up to this CLI's version
@@ -123,7 +124,7 @@ zbc update space                            # pull a newer copy of the space ove
 
 **A consumer changes its own copy** ([ADR-0025](./docs/adr/0025-a-consumer-changes-its-own-copy-and-a-change-for-everyone-is-a-pull-request-here.md)): when the need is its own or cannot wait, in a commit that touches only the copy, with what failed or was needed in the message and, for a difference meant to last, in the changed file's header comment. A change meant for every consumer is a pull request against this repository, never against zbc-core or zbc-space, which CI generates. Commits stay purely inside or purely outside `vendor/zbc/` so that a change to the copy is one commit with one reason. Consumer-owned modules belong outside the prefix (`packages/infra/modules/`), committed normally.
 
-**Getting things back out.** Four surfaces exist because consumers kept
+**Getting things back out.** Five surfaces exist because consumers kept
 rebuilding them in shell:
 
 - **`zbc secret get <env> <key>`** prints one decrypted value and nothing else,
@@ -131,6 +132,18 @@ rebuilding them in shell:
   instead of `sops -d … | grep`. Absence and blankness are `ctx.secret`'s rules,
   not new ones: a missing key exits non-zero with the key named and writes
   nothing to stdout, and a present-but-empty one needs `--allow-blank`.
+- **`zbc secret exec <env> [--only NAME,NAME] -- <command> [args...]`** runs a
+  command with the environment's decrypted secrets in its environment, so a
+  secret is never pasted into a shell or kept in a `.env`. The values go from
+  the decrypted file to the child's environment and nowhere else: not to disk,
+  not to zbc's argv, output or errors. Without `--only` every key that can be a
+  variable name and has a value is passed (the ones left out are named on
+  stderr); with it only those named, each a hard error by name when missing or
+  blank. The command is run as given, not through a shell (`-- sh -c '...'` for
+  that), and everything after `--` goes to it untouched, `--help` included. Its
+  exit code is the command's; a child ended by a signal exits 128 plus the
+  signal's number. SIGTERM and SIGHUP sent to zbc are forwarded, and SIGINT too
+  when no terminal is attached.
 - **`zbc secret open <file> [--extract <path>] [--broker <url>]`** prints any
   age-encrypted sops YAML or JSON file, decrypted, in or out of a zbc project:
   it needs no `zbc.config.ts`. An age key on the machine that opens the file is

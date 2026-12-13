@@ -168,6 +168,16 @@ exits non-zero with nothing on stdout. A key that is present but empty needs
 `--allow-blank`.
 
 ```bash
+zbc secret exec <env> [--only NAME,NAME] -- <command> [args...]
+```
+
+Runs a command with the environment's decrypted secrets in its environment,
+nothing written to disk and no value in zbc's output or arguments. Without
+`--only` every key that can be a variable name and has a value is passed; with
+it, only those named (a missing or blank one fails by name). The command is not
+run through a shell; use `-- sh -c '...'` for that. Its exit code is returned.
+
+```bash
 zbc secret open <file> [--extract '<path>'] [--broker <url>]
 ```
 
