@@ -126,9 +126,12 @@ export async function revocationOf(
   try {
     since = await reader.validSince(store, claims.repo)
   } catch (error) {
+    // The store's own words (an endpoint, a bucket) are the operator's, not
+    // the token holder's: logged here, and left out of what is answered.
+    console.error(`walgit: could not check token revocation: ${(error as Error).message}`)
     return {
       kind: 'unknown',
-      reason: `walgit: could not check token revocation: ${(error as Error).message}`,
+      reason: 'walgit: token revocation could not be checked; try again in a moment',
     }
   }
   return since !== null && tokenRevoked(claims.iat, since)

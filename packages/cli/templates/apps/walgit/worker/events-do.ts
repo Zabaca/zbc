@@ -283,7 +283,8 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
       } catch (error) {
         // Never read as permission. A verdict that did not arrive is not a
         // verdict of yes, and the client may retry.
-        ws.send(encode({ error: `could not check read access: ${(error as Error).message}` }))
+        console.error(`walgit: could not check read access: ${(error as Error).message}`)
+        ws.send(encode({ error: 'could not check read access; try again in a moment' }))
         return
       }
       const allowed = authorizeSubscribe({
@@ -340,11 +341,8 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
     try {
       refsByRepo = await this.currentRefs(watchedRepos(parsed.value))
     } catch (error) {
-      ws.send(
-        encode({
-          error: `could not read current refs: ${(error as Error).message}`,
-        }),
-      )
+      console.error(`walgit: could not read current refs: ${(error as Error).message}`)
+      ws.send(encode({ error: 'could not read current refs; try again in a moment' }))
       return
     }
 

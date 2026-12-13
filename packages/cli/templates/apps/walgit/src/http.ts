@@ -411,6 +411,20 @@ const UNAUTHORIZED = () =>
 const NOT_FOUND = () => reject(404, 'not-found', 'not found\n')
 
 /**
+ * A 503's body: what the caller can act on, with the detail kept for the log.
+ *
+ * The message of whatever threw is the object store's or the filesystem's
+ * (an endpoint, a bucket, a path), and a tenant asking for its own repository
+ * has no use for any of them. The operator reads them here.
+ */
+function fault(context: string, err: unknown): string {
+  if (!process.env.WALGIT_QUIET) {
+    console.error(`walgit: ${context}: ${(err as Error)?.message ?? String(err)}`)
+  }
+  return `walgit: ${context}; try again in a moment\n`
+}
+
+/**
  * A JSON answer, with the newline every other body here ends in.
  *
  * `no-store` because every browse answer is derived from where refs point
@@ -690,7 +704,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       // is: a repository reported as holding no refs, read out of an Index we
       // could not reach, is a wrong answer a reader cannot tell from a right
       // one.
-      return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+      return reject(503, 'unavailable', fault('the repository index could not be read', err))
     }
     // No Index is a name nobody has pushed to. 404, and nothing created.
     if (!index) return NOT_FOUND()
@@ -766,7 +780,11 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         // Serving a tree from a Cache we could not verify against the log would
         // show a directory that may already have been superseded. Refuse, as
         // the git path does.
-        return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+        return reject(
+          503,
+          'unavailable',
+          fault('the repository could not be checked against the log', err),
+        )
       }
     }
 
@@ -912,7 +930,11 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         try {
           await deps.syncRepo(repo)
         } catch (err) {
-          return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+          return reject(
+            503,
+            'unavailable',
+            fault('the repository could not be checked against the log', err),
+          )
         }
       }
 
@@ -1080,7 +1102,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     } catch (err) {
       // The store, most often. Refused rather than thrown past the router, so
       // the answer carries the `served` stamp and a reason.
-      return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+      return reject(503, 'unavailable', fault('the admin request could not be completed', err))
     }
   }
 
@@ -1133,7 +1155,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     } catch (err) {
       // The store or the Cache. Nothing moved: every way a merge moves a ref
       // is a push that succeeded, and a push that succeeded returns.
-      return mergeError(503, 'unavailable', `walgit: ${(err as Error).message}`)
+      return mergeError(503, 'unavailable', fault('the merge could not be completed', err).trim())
     }
     return mergeAnswer(result)
   }
@@ -1310,11 +1332,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         try {
           since = await deps.tokensValidSince(scoped.claims.repo)
         } catch (err) {
-          return reject(
-            503,
-            'unavailable',
-            `walgit: could not check token revocation: ${(err as Error).message}\n`,
-          )
+          return reject(503, 'unavailable', fault('token revocation could not be checked', err))
         }
         if (since !== null && tokenRevoked(scoped.claims.iat, since)) {
           return reject(401, 'unauthorized', revokedMessage(scoped.claims.repo, since), {
@@ -1437,7 +1455,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         // ordinary answer, but "this repository has no Proposals" read out of an
         // Index we could not reach is a wrong answer a client cannot tell from a
         // right one — and one an agent would act on by pushing a duplicate.
-        return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+        return reject(503, 'unavailable', fault('the repository could not be read', err))
       }
       return new Response(`${JSON.stringify({ repo: repoId, proposals })}\n`, {
         headers: {
@@ -1586,7 +1604,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         // Serving a repo we could not verify against the log would hand out
         // refs that may already have been superseded, which for a fetch is
         // indistinguishable from data loss. Refuse instead.
-        return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+        return reject(503, 'unavailable', fault('the repository could not be read', err))
       }
     }
 

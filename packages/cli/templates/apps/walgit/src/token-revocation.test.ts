@@ -477,4 +477,18 @@ describe('deleting a repository ends its tokens, and the end outlives the reposi
     const verdict = await revocationOf({ repo: 'alpha', iat: START_MS / 1000 }, store, reader)
     expect(verdict.kind).toBe('unknown')
   })
+
+  test('a store that fails is "unknown" without the store\'s own words', async () => {
+    const store = new MemoryStore()
+    store.get = async () => {
+      throw new Error('GET https://account.r2.example/tenants-bucket/repos/alpha/index.json: 500')
+    }
+    const verdict = await revocationOf(
+      { repo: 'alpha', iat: START_MS / 1000 },
+      store,
+      new TokenRevocationReader(),
+    )
+    expect(verdict.kind).toBe('unknown')
+    expect(JSON.stringify(verdict)).not.toContain('r2.example')
+  })
 })
