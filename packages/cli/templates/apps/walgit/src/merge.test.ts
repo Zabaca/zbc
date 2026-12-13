@@ -17,7 +17,7 @@ import { loadIndex } from '../shared/wal-index'
 import { ensureBareRepo } from './cache'
 import { runGitHttpBackend } from './git-backend'
 import { createHttpHandler } from './http'
-import { createMergeOps, parseMergeRequest } from './merge'
+import { createMergeOps, parseMergeRequest, verdictFromPushOutput } from './merge'
 import { FileStore } from './store'
 import { syncRepo } from './sync'
 import { commitIndex } from './wal-index'
@@ -664,4 +664,84 @@ describe('the manual', () => {
 test('every merge leaves no scratch repository behind', () => {
   const left = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('walgit-merge-'))
   expect(left).toEqual([])
+})
+
+describe('what a failed merge push meant', () => {
+  test('a rule saying no is a refusal, in its own words', () => {
+    const said = verdictFromPushOutput(
+      'refs/heads/main',
+      'remote: walgit: this repository takes signed pushes only\n',
+      false,
+    )
+    expect(said).toEqual({
+      kind: 'refused',
+      message: 'walgit: this repository takes signed pushes only',
+    })
+  })
+
+  test('a hook that FAILED is an outage to retry, never a 422', () => {
+    const verdict = verdictFromPushOutput(
+      'refs/heads/main',
+      'remote: walgit: internal error: connect ETIMEDOUT 203.0.113.9:443\n',
+      false,
+    )
+    expect(verdict.kind).toBe('unavailable')
+    // …and nothing of the fault's detail reaches the caller.
+    expect(JSON.stringify(verdict)).not.toContain('203.0.113.9')
+  })
+
+  test('a lost race is contended', () => {
+    for (const output of [
+      'remote: walgit: refs/heads/main moved under this push (index has abc, push expected def)',
+      'error: failed to lock',
+      ' ! [rejected] main -> main (stale info)',
+    ]) {
+      expect(verdictFromPushOutput('refs/heads/main', output, false).kind).toBe('contended')
+    }
+  })
+
+  test('a push that never finished is unavailable, and says it may still land', () => {
+    const verdict = verdictFromPushOutput(
+      'refs/heads/main',
+      'walgit: the push did not finish',
+      true,
+    )
+    expect(verdict.kind).toBe('unavailable')
+    expect((verdict as { message: string }).message).toContain('may still land')
+  })
+
+  test('the per-push size cap git enforces is a refusal', () => {
+    const verdict = verdictFromPushOutput(
+      'refs/heads/main',
+      'fatal: pack exceeds maximum allowed size',
+      false,
+    )
+    expect(verdict.kind).toBe('refused')
+  })
+})
+
+describe("an author git would refuse is the caller's mistake, found up front", () => {
+  const squash = (name: string) =>
+    parseMergeRequest(
+      JSON.stringify({
+        source: 'a',
+        target: 'main',
+        method: 'squash',
+        expected: 'a'.repeat(40),
+        message: 'm',
+        author: { name, email: 'ada@example.com' },
+      }),
+    )
+
+  test('a name that is only punctuation or whitespace is refused', () => {
+    for (const name of ['.', ',', '...', ' . ', '; ;', '"', "'"]) {
+      expect(squash(name).ok).toBe(false)
+    }
+  })
+
+  test('an ordinary name with punctuation in it is fine', () => {
+    for (const name of ['Ada Example', 'A. Lovelace', "O'Brien", 'ada.l']) {
+      expect(squash(name).ok).toBe(true)
+    }
+  })
 })

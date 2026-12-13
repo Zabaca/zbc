@@ -150,7 +150,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function identPart(value: unknown): value is string {
   return (
-    typeof value === 'string' && value.trim() !== '' && !/[<>]/.test(value) && !hasControl(value)
+    typeof value === 'string' &&
+    value.trim() !== '' &&
+    !/[<>]/.test(value) &&
+    !hasControl(value) &&
+    // git strips whitespace and these from an ident and refuses one that is
+    // nothing but them (`commit-tree: name consists only of disallowed
+    // characters`), a caller's mistake, so it is caught here as a 400 and not
+    // met halfway through a merge as a failure that reads as retryable.
+    /[^\s.,:;"'\\]/.test(value)
   )
 }
 

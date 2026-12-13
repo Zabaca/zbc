@@ -18,7 +18,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
-import { REFUSE_ENV, ZERO_OID } from '../shared/protocol'
+import { HOOK_FAULT_PREFIX, REFUSE_ENV, ZERO_OID } from '../shared/protocol'
 import { publishConfigFromEnv } from './announce'
 import { appendOnlyEnabled, checkAppendOnly } from './append-only'
 import { configuredThreshold, isCompactionDue } from './compact'
@@ -396,7 +396,8 @@ async function main(): Promise<number> {
 try {
   process.exit(await main())
 } catch (err) {
-  process.stderr.write(`walgit: ${(err as Error).message}\n`)
+  // A fault, not a refusal: marked so the host's own merge can tell them apart.
+  process.stderr.write(`${HOOK_FAULT_PREFIX}${(err as Error).message}\n`)
   process.exit(1)
 }
 

@@ -33,6 +33,7 @@ import type { ObjectStore } from '../shared/store'
 import { loadIndex } from '../shared/wal-index'
 import { identPart } from './admin'
 import { compareRevs } from './browse'
+import { HOOK_FAULT_PREFIX } from '../shared/protocol'
 import { gitAsync, gitAsyncWithin, type GitOptions } from './git'
 import type { ResolvedRepo } from './repo'
 
@@ -60,6 +61,21 @@ const MERGE_SUMMARY_TIMEOUT_MS = 10_000
  * meets.
  */
 const MERGE_BUILD_TIMEOUT_MS = 20_000
+
+/**
+ * How long the push that PUBLISHES a merge may take: two minutes.
+ *
+ * It used to have no deadline, on the argument that a push killed between its
+ * upload and its publish is the one interruption the hooks are not built to
+ * survive, and with `idleTimeout: 0` a hung object store then held the request
+ * and its rate-limit slot for as long as the Durable Object's in-flight cap
+ * allowed. Two minutes is an order of magnitude past any push the size caps
+ * admit; past it the push is killed, the Index is read again to see whether it
+ * landed anyway (a merge that did is answered as one), and otherwise the answer
+ * is 503 with the caller told the merge may still land: read the target before
+ * retrying.
+ */
+const MERGE_PUSH_TIMEOUT_MS = 120_000
 
 /** The build deadline passed. Caught in `mergeInCache`, never thrown past it. */
 class MergeTimedOut extends Error {}
@@ -405,7 +421,7 @@ async function mergeInCache(
     // there, and the publish in `reference-transaction` refuses it again if
     // the Index has moved. Every refusal a client's push could meet, this
     // push meets in the same words.
-    const pushed = await gitAsync(
+    const pushed = await gitAsyncWithin(
       [
         'push',
         '--porcelain',
@@ -413,14 +429,18 @@ async function mergeInCache(
         repo.dir,
         `${commit}:${at.target}`,
       ],
+      MERGE_PUSH_TIMEOUT_MS,
       { gitDir },
     )
-    if (pushed.status !== 0) {
+    if (pushed.status !== 0 || pushed.timedOut) {
       const refusal = await refusalOf(
         deps,
         repo,
         { target: at.target, expected: request.expected, commit },
-        scrub(`${pushed.stdout}\n${pushed.stderr}`),
+        pushed.timedOut
+          ? 'walgit: the push did not finish'
+          : scrub(`${pushed.stdout}\n${pushed.stderr}`),
+        pushed.timedOut,
       )
       // `landed`: the Index already holds this merge's commit, so the push
       // published and failed after — the merge stands, and is answered as one.
@@ -485,6 +505,7 @@ async function refusalOf(
   repo: ResolvedRepo,
   at: { target: string; expected: string; commit: string },
   output: string,
+  timedOut = false,
 ): Promise<MergeResult | 'landed'> {
   try {
     const { index } = await loadIndex(deps.store, repo.repoId)
@@ -504,13 +525,42 @@ async function refusalOf(
   } catch {
     // The store is what decides; unread, git's words are all there is.
   }
+  const verdict = verdictFromPushOutput(at.target, output, timedOut)
+  // An outage is answered without its detail (an endpoint, a bucket, a path
+  // are no use to the caller), so the detail goes where the operator reads.
+  if (verdict.kind === 'unavailable' && !process.env.WALGIT_QUIET) {
+    console.error(`walgit: merge push for ${repo.repoId} failed: ${output.trim()}`)
+  }
+  return verdict
+}
+
+/**
+ * What a failed merge push meant, from what git and the hooks said. This is
+ * the part of `refusalOf` that needs no store, so it can be asked about on its
+ * own.
+ *
+ * Three answers, and the line between them is the one a caller acts on:
+ *
+ *   - `contended`: a lost race. Read the target again and retry.
+ *   - `refused`: a rule said no, in its own words. A retry changes nothing.
+ *   - `unavailable`: the push failed or never finished for a reason that is
+ *     not the request's (the store, a disk). A retry is exactly right.
+ *
+ * A hook that FAILED prints `HOOK_FAULT_PREFIX`, which is how an outage is
+ * kept out of the second answer.
+ */
+export function verdictFromPushOutput(
+  target: string,
+  output: string,
+  timedOut: boolean,
+): Extract<MergeResult, { kind: 'contended' | 'refused' | 'unavailable' }> {
   const lost =
     /stale info|failed to lock|cannot lock|unable to lock|moved under this push|stayed contended|fetch first|non-fast-forward/i
   if (lost.test(output)) {
     return {
       kind: 'contended',
-      ref: at.target,
-      message: `${at.target} was being moved by another write while this merge was in flight — read it again and retry`,
+      ref: target,
+      message: `this repository was being written to by another push while this merge was in flight, so ${target} could not be moved; read it again and retry`,
     }
   }
   // A rule's words: a hook's `walgit:` line, or git's own refusal of a pack
@@ -519,7 +569,18 @@ async function refusalOf(
   const said = output
     .split('\n')
     .map((line) => line.replace(/^remote:\s?/, '').trim())
-    .filter((line) => line.startsWith('walgit:') || /pack exceeds maximum allowed size/.test(line))
-  if (said.length > 0) return { kind: 'refused', message: said.join(' ') }
-  return { kind: 'unavailable', message: `the merge push failed: ${output}` }
+    .filter(
+      (line) =>
+        // A hook that FAILED (the store was unreachable, a disk was full) is not
+        // a rule that refused: it is an outage, and says so by its prefix.
+        (line.startsWith('walgit:') && !line.startsWith(HOOK_FAULT_PREFIX.trim())) ||
+        /pack exceeds maximum allowed size/.test(line),
+    )
+  if (said.length > 0 && !timedOut) return { kind: 'refused', message: said.join(' ') }
+  return {
+    kind: 'unavailable',
+    message: timedOut
+      ? 'the merge push did not finish in time and may still land; read the target before retrying'
+      : 'the merge push failed; retry it',
+  }
 }
