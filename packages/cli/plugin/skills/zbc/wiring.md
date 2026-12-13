@@ -46,7 +46,7 @@ export default cloudflareModule.instance({
 | A binding's id (`database_id`, `bucket_name`, a queue, a KV namespace…) | `bindings` | `type` is the wrangler key holding the array (dotted when nested: `queues.producers`). `binding` matches the entry. `field` is the key to set |
 | An R2 bucket binding | `r2Bindings` | Shorthand for `bindings` with `r2_buckets` / `bucket_name` |
 | The deploy credential | `apiToken: { from, output }` | Optional. Default is `CLOUDFLARE_API_TOKEN` from secrets.yaml. Point it at a `cloudflare-token` instance's `tokenValue` to deploy with a minted, per-apply token |
-| A hostname | `routes` | Needs a DNS record. Declare the record in a `cloudflare-zone` instance and import that instance so the record exists first |
+| A hostname | `routes` | Needs a DNS record. Declare the record in a `cloudflare-zone` instance and import that instance so the record exists first. An entry is a pattern, or `{ pattern, zoneName }` / `{ pattern, zoneId }` for a route that has to name its zone |
 
 ## Bindings are filled in, never added
 
@@ -74,6 +74,27 @@ Routes therefore live only in the production instance's `routes`. A wrangler
 "custom domain" creates a managed DNS record that a `cloudflare-zone` instance
 then reports as drift, so use `routes` plus a zone record. Cloudflare's
 placeholder origin for an edge-only hostname is `AAAA 100::`, proxied.
+
+A route may name its zone, which is wrangler's zone name route and zone id
+route:
+
+```ts
+routes: [
+  'api.example.com/*',                                           // wrangler finds the zone from the host
+  { pattern: 'app.example.com/*', zoneName: 'example.com' },     // zone_name
+  { pattern: 'www.example.com/*', zoneId: { from: 'zone', output: 'zoneId' } }, // zone_id, from a cloudflare-zone import
+],
+```
+
+`zoneName` and `zoneId` each take the value or a `{ from, output }` reference,
+and an entry has one of them, never both. Use one when Cloudflare refuses a
+route that does not say which zone it is in (seen on a zone that also carries
+custom hostnames for other domains, Cloudflare for SaaS, as code 10082). That
+is still not a reason to put the route in `wrangler.jsonc`. `--route` cannot
+carry a zone, so when any entry names one zbc writes the whole list into the
+generated copy of the config it deploys (the copy bindings are filled into),
+which needs a `wrangler.jsonc`/`wrangler.json`. Either way the instance's list
+replaces any `routes` the file declares.
 
 ## Preview workers
 
