@@ -113,6 +113,8 @@ export const CONTAINER_ENV = [
   // Host merges (docs/adr/0022). A plain flag: the merge route and the push it
   // makes are both the container's, so it is the container that must know.
   'WALGIT_MERGE',
+  // Whether a squash merge's commit names who asked for it (src/merge.ts).
+  'WALGIT_MERGE_REQUESTED_BY',
   // The admin routes (`src/admin.ts`). A plain flag: the routes and the Index
   // writes they make are the container's, so it is the container that must know.
   'WALGIT_ADMIN',

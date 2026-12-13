@@ -20,6 +20,7 @@ import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
 import { HOOK_FAULT_PREFIX, REFUSE_ENV, ZERO_OID } from '../shared/protocol'
+import { detachedStdio } from './detached-log'
 import { publishConfigFromEnv } from './announce'
 import { appendOnlyEnabled, checkAppendOnly } from './append-only'
 import { configuredThreshold, isCompactionDue } from './compact'
@@ -378,12 +379,18 @@ async function main(): Promise<number> {
       // open until it exits, so this hook must exit now, not when the repack
       // finishes. The lease in `compact.ts` is what keeps two of these from
       // repacking the same repository at once.
-      const child = spawn(
-        process.execPath,
-        [path.join(import.meta.dir, 'compact-main.ts'), gitDir, repoId],
-        { detached: true, stdio: 'ignore' },
-      )
-      child.unref()
+      // Its log lines go where an operator can read them (`detached-log.ts`).
+      const log = detachedStdio()
+      try {
+        const child = spawn(
+          process.execPath,
+          [path.join(import.meta.dir, 'compact-main.ts'), gitDir, repoId],
+          { detached: true, stdio: log.stdio },
+        )
+        child.unref()
+      } finally {
+        log.close()
+      }
     } catch (err) {
       process.stderr.write(`walgit: compaction not scheduled: ${(err as Error).message}\n`)
     }
@@ -463,9 +470,8 @@ async function mergedForAnnounce(changes: readonly RefChange[]): Promise<Record<
  * `post-receive` holds the client's connection until it exits, so the
  * announcement must not be awaited here: a fan-out that is slow or unreachable
  * would be paid for by the pusher, on the path this project keeps fast. The
- * refs are passed as one JSON argument — a push moves a handful of them, and
- * the alternative (a pipe to a disowned child) would keep this process alive to
- * write it.
+ * refs are handed over in a file the announcer reads and deletes; a pipe to a
+ * disowned child would keep this process alive to write it.
  *
  * A spawn that fails is logged and dropped, like every other failure in
  * `post-receive`: the push is already durable and `index.json` already holds
@@ -490,11 +496,24 @@ function spawnAnnounce(
       `walgit-announce-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`,
     )
     fs.writeFileSync(file, JSON.stringify({ repo, changes, merged }), { mode: 0o600 })
-    const child = spawn(process.execPath, [path.join(import.meta.dir, 'announce-main.ts'), file], {
-      detached: true,
-      stdio: 'ignore',
-    })
-    child.unref()
+    // Its streams are not this hook's (that pipe is the pusher's terminal, and
+    // holding it would hold the push): what it logs, a webhook given up on or
+    // a delivery budget spent, is appended where the server forwards it to the
+    // container's log (`detached-log.ts`).
+    const log = detachedStdio()
+    try {
+      const child = spawn(
+        process.execPath,
+        [path.join(import.meta.dir, 'announce-main.ts'), file],
+        {
+          detached: true,
+          stdio: log.stdio,
+        },
+      )
+      child.unref()
+    } finally {
+      log.close()
+    }
   } catch (err) {
     if (file) fs.rmSync(file, { force: true })
     process.stderr.write(`walgit: ref-event announce not spawned: ${(err as Error).message}\n`)

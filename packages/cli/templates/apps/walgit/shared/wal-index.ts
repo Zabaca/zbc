@@ -310,7 +310,18 @@ export async function readRevocationFloor(
   return parsed.since
 }
 
-/** Record that no token issued before `since` is good for this name, ever again. */
+/**
+ * Record that no token issued before `since` is good for this name.
+ *
+ * Read, then written, with no compare-and-swap between them, and nothing is
+ * lost by that. The one writer is a collection, and a collection has already
+ * won the compare-and-swap that claims its repository's Index
+ * (`collecting_at`), so two writes for one name are never concurrent: the next
+ * can only come from a later repository of the same name, collected in its
+ * turn. And each write keeps the later of what it found and what it brings, so
+ * a collection that is retried, or one that starts from an older Index, never
+ * moves the floor back.
+ */
 export async function writeRevocationFloor(
   store: ObjectStore,
   repoId: string,

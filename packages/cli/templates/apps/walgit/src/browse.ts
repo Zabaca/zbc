@@ -243,6 +243,11 @@ export interface CompareLimits {
   maxDiffBytes: number
   /** Wall-clock budget for every git command of one compare, together. */
   timeoutMs: number
+  /**
+   * Aborted when the caller stopped waiting (the request's own signal): git is
+   * killed at once and the compare answers as one that ran out of time.
+   */
+  signal?: AbortSignal
 }
 
 /** A comparison, with the two commits it was read at. */
@@ -298,7 +303,11 @@ export async function compareRevs(
   const run = (args: string[], limit: number, opts: Parameters<typeof gitBoundedAsync>[2] = {}) =>
     gitBoundedAsync(
       args,
-      { limit, timeoutMs: Math.max(1, deadline - Date.now()) },
+      {
+        limit,
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        ...(limits.signal ? { signal: limits.signal } : {}),
+      },
       { gitDir, ...opts },
     )
 

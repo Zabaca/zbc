@@ -32,6 +32,7 @@ import {
   encode,
   handshake,
   socketLimitsFromEnv,
+  socketSourceOf,
   parseAnnounce,
   parseWatch,
   watchCovers,
@@ -77,10 +78,10 @@ export interface EventsEnv extends ContainerBindings {
   WALGIT_HTTP_TOKENS?: string
   /**
    * How many event sockets this object holds, in all (default 1000) and for
-   * one credential (default 25). Read here and nowhere else.
+   * one source (default 25; `socketSourceOf`). Read here and nowhere else.
    */
   WALGIT_MAX_EVENT_SOCKETS?: string
-  WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL?: string
+  WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE?: string
   /**
    * The object store, read for one thing only: whether a scoped token's
    * repository has revoked its tokens since it was issued
@@ -182,18 +183,35 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
       return new Response('expected a websocket upgrade\n', { status: 426 })
     }
     // Bounded before anything is allocated: this object is one for the whole
-    // deployment and every announcement walks every socket it holds.
-    const credential = request.headers.get('authorization')
+    // deployment and every announcement walks every socket it holds. Counted
+    // by who the opener was VERIFIED to be, or by address where nothing was
+    // verified (`socketSourceOf` says why the header itself is not counted).
+    // This re-verifies the token the edge already let through, to name a
+    // source and nothing else: no decision about access is made here.
+    const authorization = request.headers.get('authorization')
+    const tokens = parseTokens(this.env.WALGIT_HTTP_TOKENS)
+    const source = await socketSourceOf({
+      authorization,
+      address: request.headers.get('cf-connecting-ip'),
+      tokens,
+      scoped: await scopedAccessOf(authorization, {
+        keys: this.env.WALGIT_TOKEN_PUBLIC_KEYS,
+        known: [...tokens, ...(this.env.WALGIT_EVENTS_TOKEN ? [this.env.WALGIT_EVENTS_TOKEN] : [])],
+        maxLifetimeSeconds: scopedTokenMaxLifetime(this.env.WALGIT_TOKEN_MAX_LIFETIME_SECONDS),
+      }),
+    })
+    // No await between the count and the accept below, so two upgrades cannot
+    // both be admitted into the last slot.
     const admitted = admitSocket(
-      this.ctx.getWebSockets().map((ws) => readSubscription(ws).credential),
-      credential,
+      this.ctx.getWebSockets().map((ws) => readSubscription(ws).source ?? UNCOUNTED_SOURCE),
+      source,
       socketLimitsFromEnv(this.env),
     )
     if (!admitted.ok) {
       return new Response(
         admitted.reason === 'full'
           ? 'walgit: this host is holding as many event sockets as it will; try again shortly\n'
-          : 'walgit: this credential already holds as many event sockets as it may; one socket can watch many repositories\n',
+          : 'walgit: this client already holds as many event sockets as it may; one socket can watch many repositories\n',
         { status: 503, headers: { 'retry-after': '30' } },
       )
     }
@@ -208,7 +226,8 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
     // judged here: what it proves is the container's answer (docs/adr/0013),
     // and this object still makes no decision.
     server.serializeAttachment({
-      credential: request.headers.get('authorization'),
+      credential: authorization,
+      source,
       watch: null,
     } satisfies Subscription)
     return new Response(null, { status: 101, webSocket: client })
@@ -245,7 +264,7 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
       return
     }
 
-    const credential = readSubscription(ws).credential
+    const { credential, source } = readSubscription(ws)
 
     // A scoped token (docs/adr/0021) may watch its own repository and nothing
     // else. Judged here, on the message that names the repositories, with the
@@ -355,6 +374,9 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
     // serving it when the token would have stopped being accepted anywhere else.
     ws.serializeAttachment({
       credential,
+      // Carried forward: what the socket is counted against was settled at
+      // the upgrade, and dropping it here would free its slot in the count.
+      ...(source === undefined ? {} : { source }),
       watch: parsed.value,
       ...(scoped.kind === 'scoped'
         ? { expires: scoped.claims.exp, issued: scoped.claims.iat, scopedRepo: scoped.claims.repo }
@@ -638,6 +660,11 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
  */
 interface Subscription {
   credential: string | null
+  /**
+   * Who this socket is counted against (`socketSourceOf`), settled once at the
+   * upgrade. Absent on a socket attached before the count existed.
+   */
+  source?: string
   /** Null until the client sends a valid `watch`. */
   watch: WatchEntry[] | null
   /** A scoped token's `exp`, in seconds, when the watch was accepted on one. */
@@ -648,6 +675,13 @@ interface Subscription {
   scopedRepo?: string
 }
 
+/**
+ * What a socket with no recorded source counts as: one attached by a version
+ * of this code older than the count. Such sockets fill the total and are no
+ * new socket's source, so they can refuse nobody but by the total.
+ */
+const UNCOUNTED_SOURCE = 'uncounted'
+
 /** What this socket carries, whatever vintage of this code attached it. */
 function readSubscription(ws: WebSocket): Subscription {
   try {
@@ -657,9 +691,11 @@ function readSubscription(ws: WebSocket): Subscription {
     // credential — which, on a Private deployment, is an unproven reader.
     if (Array.isArray(attachment)) return { credential: null, watch: attachment as WatchEntry[] }
     if (attachment && typeof attachment === 'object') {
-      const { credential, watch, expires, issued, scopedRepo } = attachment as Partial<Subscription>
+      const { credential, source, watch, expires, issued, scopedRepo } =
+        attachment as Partial<Subscription>
       return {
         credential: typeof credential === 'string' ? credential : null,
+        ...(typeof source === 'string' ? { source } : {}),
         watch: Array.isArray(watch) ? watch : null,
         ...(typeof expires === 'number' ? { expires } : {}),
         ...(typeof issued === 'number' ? { issued } : {}),

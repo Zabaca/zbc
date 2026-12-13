@@ -375,7 +375,7 @@ export type BrowseReads = {
     repo: ResolvedRepo,
     base: string,
     head: string,
-    limits: { maxFiles: number; maxDiffBytes: number; timeoutMs: number },
+    limits: { maxFiles: number; maxDiffBytes: number; timeoutMs: number; signal?: AbortSignal },
   ) => Promise<
     (Comparison & { peeled: { base: string; head: string } }) | 'unrelated' | 'too-large' | null
   >
@@ -983,7 +983,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       return reject(
         429,
         'unavailable',
-        'walgit: too many comparisons are being computed right now, retry in a moment\n',
+        'walgit: too many comparisons are being computed right now; retry in a moment\n',
         { 'retry-after': '2' },
       )
     }
@@ -1007,6 +1007,9 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         maxFiles: COMPARE_MAX_FILES,
         maxDiffBytes: COMPARE_MAX_DIFF_BYTES,
         timeoutMs: COMPARE_TIMEOUT_MS,
+        // A client that disconnects stops git and frees its slot at once,
+        // instead of holding both for the rest of the budget.
+        signal: request.signal,
       })
     } finally {
       release()

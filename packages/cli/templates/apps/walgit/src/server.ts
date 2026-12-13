@@ -12,10 +12,11 @@
  */
 
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
-import { EDGE_BODY_LIMIT_BYTES, positiveNumber, pushCapAdvice } from '../shared/policy'
+import { EDGE_BODY_LIMIT_BYTES, flagEnabled, positiveNumber, pushCapAdvice } from '../shared/policy'
 import { BOOT_MARKER } from '../shared/container-snapshot'
 import { parseTokens } from '../shared/credentials'
 import { scopedTokenMaxLifetime, tokenPublicKeysConfigError } from '../shared/scoped-token'
@@ -26,6 +27,7 @@ import { announceConfigFromEnv, announceTokensRevoked } from './announce'
 import { TokenRevocationReader } from '../shared/token-revocation'
 import { archiveRev, compareRevs, listCommits, listTree, readBlob, statBlob } from './browse'
 import { clearBootResidue } from './boot-residue'
+import { forwardDetachedLog } from './detached-log'
 import { ensureBareRepo } from './cache'
 import { ensureCacheRoom, roomOptionsFromEnv, touchUsed } from './cache-evict'
 import { archiveLimitsFromEnv, compareLimitsFromEnv } from './compute-gate'
@@ -328,6 +330,7 @@ try {
             ensureRepo: ensureCachedRepo,
             syncRepo: (repo) => syncRepo(store, repo),
             signerLists: signerListsEnabled(),
+            recordRequester: flagEnabled(process.env.WALGIT_MERGE_REQUESTED_BY),
           })
         : undefined,
     // Only when there is both a log to sweep and a window to sweep by. An
@@ -452,6 +455,15 @@ try {
 // (src/boot-residue.ts). Logged only when it found something, which on a disk
 // that was not restored is never.
 const residue = clearBootResidue(reposDir)
+// What the processes `post-receive` disowns have to say (a webhook given up on,
+// a delivery budget spent, a failed compaction) reaches this process's log,
+// which is the container's: they append to one file and this reads it
+// (`src/detached-log.ts`). Named in the environment the hooks inherit; in the
+// temp directory, so it is no part of the cache and no reason for a snapshot.
+const detachedLog =
+  process.env.WALGIT_DETACHED_LOG ?? path.join(os.tmpdir(), `walgit-detached-${process.pid}.log`)
+process.env.WALGIT_DETACHED_LOG = detachedLog
+forwardDetachedLog(detachedLog)
 // After the residue goes, so clearing it does not read as a change: the stop
 // compares the cache against this marker to decide whether a new snapshot is
 // worth taking (`needsNewSnapshot`, shared/container-snapshot.ts).

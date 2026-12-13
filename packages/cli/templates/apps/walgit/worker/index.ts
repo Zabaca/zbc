@@ -279,6 +279,12 @@ export interface Env extends ContainerBindings {
    */
   WALGIT_MERGE?: string
   /**
+   * `1` writes who asked for a squash merge (the token's `sub`) into its
+   * commit as a `Requested-by` trailer. Off by default: a commit message is
+   * permanent and as public as its repository. Forwarded to the container.
+   */
+  WALGIT_MERGE_REQUESTED_BY?: string
+  /**
    * The admin routes (`src/admin.ts`): create, delete, usage and token
    * revocation for a server holding the admin credential. Off unless set, and
    * then they do not exist. Only forwarded: the routes are the container's.
@@ -286,10 +292,10 @@ export interface Env extends ContainerBindings {
   WALGIT_ADMIN?: string
   /**
    * How many event sockets the deployment holds, in all (default 1000) and
-   * for one credential (default 25). Edge-only: read by the events object.
+   * for one source (default 25). Edge-only: read by the events object.
    */
   WALGIT_MAX_EVENT_SOCKETS?: string
-  WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL?: string
+  WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE?: string
   WALGIT_EVENTS: DurableObjectNamespace<WalgitEvents>
 }
 

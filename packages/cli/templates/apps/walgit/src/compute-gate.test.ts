@@ -61,9 +61,11 @@ describe('createComputeGate', () => {
 })
 
 describe('compareLimitsFromEnv', () => {
-  test('unset means four in all and two for one source', () => {
+  test('unset means six in all and two for one source, which leaves a third source room', () => {
     expect(compareLimitsFromEnv({})).toEqual(DEFAULT_COMPARE_LIMITS)
-    expect(DEFAULT_COMPARE_LIMITS).toEqual({ total: 4, perSource: 2 })
+    expect(DEFAULT_COMPARE_LIMITS).toEqual({ total: 6, perSource: 2 })
+    // Two sources at their full share do not hold every slot.
+    expect(DEFAULT_COMPARE_LIMITS.total).toBeGreaterThan(2 * DEFAULT_COMPARE_LIMITS.perSource)
   })
 
   test('a whole positive number is used', () => {

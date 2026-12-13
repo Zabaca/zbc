@@ -68,12 +68,19 @@ export function createComputeGate(limits: ComputeGateLimits): ComputeGate {
 }
 
 /**
- * How many compares may be computed at once: four in all, two for one source.
+ * How many compares may be computed at once: six in all, two for one source.
  * git does not block the event loop while it works (`gitBoundedAsync`), but
  * every compare still spends the one container's CPU, and a review screen
  * opened by many people at once must not become a fork bomb.
+ *
+ * Two for one source because one review asks two things at once (the diff
+ * and, where the deployment offers it, whether the branch merges). Six in all
+ * so that two sources at their full share still leave a third its own: with a
+ * total of twice the share, two busy tenants hold every slot and everyone
+ * else is refused for as long as they keep asking. A smaller container lowers
+ * the total; it should lower the share with it and keep that room.
  */
-export const DEFAULT_COMPARE_LIMITS: ComputeGateLimits = { total: 4, perSource: 2 }
+export const DEFAULT_COMPARE_LIMITS: ComputeGateLimits = { total: 6, perSource: 2 }
 
 /**
  * The compare gate this process was configured with

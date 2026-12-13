@@ -240,6 +240,11 @@ export function gitBounded(
  * `timeoutMs` it is killed and the answer is `timed-out`), run through
  * `Bun.spawn` so the loop keeps serving while git works.
  *
+ * `signal`, when given, ends the wait the way the deadline does: the caller
+ * stopped listening (a client that disconnected), so git is killed at once and
+ * the answer is `timed-out`. Without it a compare nobody will read would hold
+ * its slot in the gate, and the CPU, for the rest of its budget.
+ *
  * Stderr is drained and kept only up to `STDERR_KEEP` bytes: a child that fills
  * an unread pipe blocks, which here would read as a timeout, and an unbounded
  * read of it would be the memory bound this function exists to provide.
@@ -248,13 +253,15 @@ const STDERR_KEEP = 64 * 1024
 
 export async function gitBoundedAsync(
   args: readonly string[],
-  bounds: { limit: number; timeoutMs: number },
+  bounds: { limit: number; timeoutMs: number; signal?: AbortSignal },
   opts: GitOptions = {},
 ): Promise<{
   outcome: 'ok' | 'overflowed' | 'timed-out' | 'failed'
   stdout: Uint8Array
   stderr: string
 }> {
+  // Nobody is waiting: do not start git only to kill it.
+  if (bounds.signal?.aborted) return { outcome: 'timed-out', stdout: new Uint8Array(), stderr: '' }
   const child = Bun.spawn(['git', ...argv(args, opts)], {
     env: childEnv(opts),
     stdin: opts.input === undefined ? 'ignore' : new TextEncoder().encode(opts.input),
@@ -274,13 +281,12 @@ export async function gitBoundedAsync(
     void outReader.cancel().catch(() => undefined)
     void errReader.cancel().catch(() => undefined)
   }
-  const timer = setTimeout(
-    () => {
-      timedOut = true
-      stop()
-    },
-    Math.max(1, bounds.timeoutMs),
-  )
+  const giveUp = () => {
+    timedOut = true
+    stop()
+  }
+  const timer = setTimeout(giveUp, Math.max(1, bounds.timeoutMs))
+  bounds.signal?.addEventListener('abort', giveUp, { once: true })
 
   const readStdout = async (): Promise<Uint8Array> => {
     const chunks: Uint8Array[] = []
@@ -331,6 +337,7 @@ export async function gitBoundedAsync(
     return { outcome: 'ok', stdout, stderr }
   } finally {
     clearTimeout(timer)
+    bounds.signal?.removeEventListener('abort', giveUp)
   }
 }
 

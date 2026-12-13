@@ -751,11 +751,11 @@ describe('compare does not block the process that serves pushes', () => {
           { headers: { 'cf-connecting-ip': address } },
         ),
       )
-    // Four distinct sources fill the total of four; a fifth, a fifth source, is refused.
-    const running = ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'].map(ask)
+    // Six distinct sources fill the total of six; a seventh source is refused.
+    const running = [1, 2, 3, 4, 5, 6].map((n) => ask(`198.51.100.${n}`))
     await Bun.sleep(50)
-    const fifth = await ask('198.51.100.5')
-    expect(fifth.status).toBe(429)
+    const seventh = await ask('198.51.100.7')
+    expect(seventh.status).toBe(429)
     finish()
     await Promise.all(running)
   })
@@ -800,6 +800,98 @@ describe('the compare gate is a setting', () => {
     finish()
     await first
     expect((await ask('192.0.2.2')).status).not.toBe(429)
+  })
+})
+
+describe('a compare nobody is waiting for', () => {
+  test('git is killed as soon as its signal aborts, long before its budget', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    setTimeout(() => controller.abort(), 100)
+    const res = await gitBoundedAsync(['-c', 'alias.slow=!sleep 5', 'slow'], {
+      limit: 1024,
+      timeoutMs: 10_000,
+      signal: controller.signal,
+    })
+    expect(res.outcome).toBe('timed-out')
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  test('git is not started at all for a signal that has already aborted', async () => {
+    const started = Date.now()
+    const res = await gitBoundedAsync(['-c', 'alias.slow=!sleep 5', 'slow'], {
+      limit: 1024,
+      timeoutMs: 10_000,
+      signal: AbortSignal.abort(),
+    })
+    expect(res.outcome).toBe('timed-out')
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
+  test('a client that disconnects frees its slot at once', async () => {
+    // The one slot is held by a compare of real git that would run for five
+    // seconds. The read is `compareRevs` in everything but the command, so the
+    // signal the handler passes is what stops it.
+    const gated = createHttpHandler({
+      reposDir: '/srv/repos',
+      tokens: [],
+      public: true,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      compareLimits: { total: 1, perSource: 1 },
+      ensureRepo: (repo) => repo,
+      runBackend: async () => new Response('backend ran'),
+      browse: {
+        readIndex: async () => ({ refs: { 'refs/heads/main': oids.main! }, lastPush: null }),
+        listTree: async () => [],
+        statBlob: async () => null,
+        readBlob: async () => null,
+        listCommits: async () => [],
+        compare: async (_repo, _base, _head, limits) => {
+          const res = await gitBoundedAsync(['-c', 'alias.slow=!sleep 5', 'slow'], {
+            limit: 1024,
+            timeoutMs: limits.timeoutMs,
+            ...(limits.signal ? { signal: limits.signal } : {}),
+          })
+          return res.outcome === 'timed-out' ? 'too-large' : null
+        },
+      },
+    })
+    // A real server and a real client, so the signal is the one Bun raises
+    // when the connection goes away, not one this test handed the handler.
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: gated })
+    try {
+      const ask = (address: string, signal?: AbortSignal) =>
+        fetch(
+          `http://127.0.0.1:${server.port}${BROWSE_PATH}?repo=alpha&op=compare&base=main&head=${oids.feature!}`,
+          { headers: { 'cf-connecting-ip': address }, ...(signal ? { signal } : {}) },
+        )
+      const client = new AbortController()
+      const abandoned = ask('192.0.2.1', client.signal).catch(() => null)
+      await Bun.sleep(100)
+      // Held: another source is refused while the first is being computed.
+      expect((await ask('192.0.2.2')).status).toBe(429)
+
+      const hungUp = Date.now()
+      client.abort()
+      await abandoned
+      // Freed by the disconnect, not by the five seconds git would have taken:
+      // the next caller is let in (and is itself cut off, to end the test).
+      let admitted = false
+      for (let i = 0; i < 100 && !admitted; i++) {
+        const next = new AbortController()
+        const res = await Promise.race([
+          ask('192.0.2.2', next.signal).catch(() => null),
+          Bun.sleep(150).then(() => 'computing' as const),
+        ])
+        if (res === 'computing') admitted = true
+        next.abort()
+        if (!admitted) await Bun.sleep(20)
+      }
+      expect(admitted).toBe(true)
+      expect(Date.now() - hungUp).toBeLessThan(2500)
+    } finally {
+      await server.stop(true)
+    }
   })
 })
 
