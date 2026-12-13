@@ -41,7 +41,7 @@ export default cloudflareModule.instance({
 
 | Need | Key | Notes |
 | --- | --- | --- |
-| A secret the Worker reads as `env.X` | `workerSecrets` | Pushed with `wrangler secret put` over stdin. An entry is a plain secrets.yaml key, `{ name, secret }` to rename one, `{ name, from, output }` for an import's output, or `{ name, value }` for a literal |
+| A secret the Worker reads as `env.X` | `workerSecrets` | Uploaded with the deploy (`wrangler deploy --secrets-file`, a file removed when it returns, fails or is cancelled), so a container the deploy rolls has them; a wrangler without that flag gets `wrangler secret put` over stdin after the deploy. An entry is a plain secrets.yaml key, `{ name, secret }` to rename one, `{ name, from, output }` for an import's output, or `{ name, value }` for a literal |
 | Non-sensitive config as `env.X` | `workerVars` | Same entry shapes. Passed as `--var` on the command line, so it is visible to anyone who can see the process. Sensitive values belong in `workerSecrets` |
 | A binding's id (`database_id`, `bucket_name`, a queue, a KV namespace…) | `bindings` | `type` is the wrangler key holding the array (dotted when nested: `queues.producers`). `binding` matches the entry. `field` is the key to set |
 | An R2 bucket binding | `r2Bindings` | Shorthand for `bindings` with `r2_buckets` / `bucket_name` |
