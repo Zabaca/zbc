@@ -39,6 +39,7 @@ import {
   scopeTargetOf,
   scopedAccessOf,
   scopedEdgeAnswer,
+  scopedTokenMaxLifetime,
 } from '../shared/scoped-token'
 import { authorizeAnnounce, authorizeSubscribe } from '../shared/events'
 import { renderLanding, wantsLanding } from '../shared/landing'
@@ -246,6 +247,12 @@ export interface Env extends ContainerBindings {
    */
   WALGIT_TOKEN_PUBLIC_KEYS?: string
   /**
+   * The longest a scoped token may be good for, `exp` minus `iat`, in seconds.
+   * Default 2592000 (30 days). Judged here and again in the container, so it
+   * is forwarded.
+   */
+  WALGIT_TOKEN_MAX_LIFETIME_SECONDS?: string
+  /**
    * `1` to let the host merge a branch on request — fast-forward or squash, as
    * a compare-and-swap (`src/merge.ts`, docs/adr/0022). Off unless set, and
    * then `POST /_walgit/merge` does not exist. Only forwarded: the route and the
@@ -443,6 +450,7 @@ export default {
         ...parseTokens(env.WALGIT_HTTP_TOKENS),
         ...(env.WALGIT_EVENTS_TOKEN ? [env.WALGIT_EVENTS_TOKEN] : []),
       ],
+      maxLifetimeSeconds: scopedTokenMaxLifetime(env.WALGIT_TOKEN_MAX_LIFETIME_SECONDS),
     })
     const scoped: ScopedClaims | null = access.kind === 'scoped' ? access.claims : null
     const scopedRefusal = scopedEdgeAnswer(

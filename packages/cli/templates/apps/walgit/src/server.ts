@@ -16,7 +16,7 @@ import * as fs from 'node:fs'
 import { capabilitiesFrom } from '../shared/capabilities'
 import { BOOT_MARKER } from '../shared/container-snapshot'
 import { parseTokens } from '../shared/credentials'
-import { tokenPublicKeysConfigError } from '../shared/scoped-token'
+import { scopedTokenMaxLifetime, tokenPublicKeysConfigError } from '../shared/scoped-token'
 import { createAdminOps } from './admin'
 import { createMergeOps } from './merge'
 import { signerListsEnabled } from './signers'
@@ -231,9 +231,21 @@ try {
     tokens,
     public: isPublic,
     scopedTokenKeys: process.env.WALGIT_TOKEN_PUBLIC_KEYS,
+    scopedTokenMaxLifetimeSeconds: scopedTokenMaxLifetime(
+      process.env.WALGIT_TOKEN_MAX_LIFETIME_SECONDS,
+    ),
     // A scoped token is refused once its repository's tokens are revoked
     // (`shared/token-revocation.ts`), read from the Index on every request.
-    ...(store ? { tokensValidSince: revocationLookup(store) } : {}),
+    //
+    // With no store the check cannot be made, and a token that cannot be checked
+    // is refused (503) rather than waved through: the lookup says so.
+    tokensValidSince: store
+      ? revocationLookup(store)
+      : async () => {
+          throw new Error(
+            'no object store is configured here, so token revocation cannot be checked',
+          )
+        },
     ensureRepo: ensureBareRepo,
     syncRepo: (repo) => syncRepo(store, repo),
     runBackend: runGitHttpBackend,

@@ -115,6 +115,9 @@ export const CONTAINER_ENV = [
   // container, and the container verifies again on what reaches it, so both
   // halves need the public keys — never a private one; walgit holds none.
   'WALGIT_TOKEN_PUBLIC_KEYS',
+  // The longest lifetime a scoped token may have. Both halves verify, so both
+  // must apply the same cap.
+  'WALGIT_TOKEN_MAX_LIFETIME_SECONDS',
   // Per-source rate limits (src/rate-limit.ts). The verdict is reached in the
   // container's own HTTP handler — the only place that sees both the source the
   // edge attributed the request to and the repository it names — so the numbers

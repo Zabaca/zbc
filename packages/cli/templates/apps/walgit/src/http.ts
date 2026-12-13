@@ -221,6 +221,11 @@ export type HttpHandlerDeps = {
    * credential is judged exactly as before.
    */
   scopedTokenKeys?: string
+  /**
+   * The longest scoped-token lifetime accepted, in seconds
+   * (`WALGIT_TOKEN_MAX_LIFETIME_SECONDS`). Absent means the default, 30 days.
+   */
+  scopedTokenMaxLifetimeSeconds?: number
   /** The clock scoped tokens are checked against; injectable for tests. */
   tokenNow?: () => number
   /**
@@ -1255,6 +1260,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       keys: deps.scopedTokenKeys,
       known: [...deps.tokens, ...(priv?.announceSecret ? [priv.announceSecret] : [])],
       now: deps.tokenNow,
+      maxLifetimeSeconds: deps.scopedTokenMaxLifetimeSeconds,
     })
     if (scoped.kind === 'invalid') {
       return reject(401, 'unauthorized', `walgit: ${scoped.reason}\n`, {

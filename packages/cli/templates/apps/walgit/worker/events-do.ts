@@ -37,7 +37,12 @@ import {
 } from '../shared/events'
 import { Outbox } from '../shared/outbox'
 import { parseTokens } from '../shared/credentials'
-import { scopedAccessOf, scopedTokenExpired, scopedWatchRefusal } from '../shared/scoped-token'
+import {
+  scopedAccessOf,
+  scopedTokenExpired,
+  scopedTokenMaxLifetime,
+  scopedWatchRefusal,
+} from '../shared/scoped-token'
 import { INTERNAL_HEADER, READ_VERDICT_PATH, REFS_PATH } from '../shared/protocol'
 import { RefCache } from '../shared/ref-cache'
 import { s3StoreFrom } from '../shared/store'
@@ -66,6 +71,7 @@ export interface EventsEnv extends ContainerBindings {
    * against, and the deployment's own secrets, which are never judged as one.
    */
   WALGIT_TOKEN_PUBLIC_KEYS?: string
+  WALGIT_TOKEN_MAX_LIFETIME_SECONDS?: string
   WALGIT_HTTP_TOKENS?: string
   /**
    * The object store, read for one thing only: whether a scoped token's
@@ -227,6 +233,7 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
         ...parseTokens(this.env.WALGIT_HTTP_TOKENS),
         ...(this.env.WALGIT_EVENTS_TOKEN ? [this.env.WALGIT_EVENTS_TOKEN] : []),
       ],
+      maxLifetimeSeconds: scopedTokenMaxLifetime(this.env.WALGIT_TOKEN_MAX_LIFETIME_SECONDS),
     })
     let scopeRefused = scopedWatchRefusal(scoped, watchedRepos(parsed.value))
     // Revoked since it was issued (`shared/token-revocation.ts`): read from

@@ -1002,7 +1002,9 @@ gating.
 
 Limits that have a default, where unset means the default and not "off":
 `WALGIT_MAX_CONCURRENT_COMPARES` (4) and
-`WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above.
+`WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above;
+`WALGIT_TOKEN_MAX_LIFETIME_SECONDS` (2592000, 30 days), the longest a scoped
+token may be good for.
 
 `WALGIT_OPERATOR` and `WALGIT_CONTACT` name **who runs this deployment** and
 where to write about it — a takedown, an abuse report, anything else. They are
@@ -1504,6 +1506,16 @@ work. Other repositories' tokens and the admin credential are unaffected. Absent
   works. A floor that cannot be read refuses (503) rather than being
   forgotten. To end every token for every repository, rotate the signing key
   (`WALGIT_TOKEN_PUBLIC_KEYS`); keep lifetimes short regardless.
+- **A token's lifetime is at most 30 days** (`exp` minus `iat`); a longer one is
+  refused as invalid. A token is revocable only by a repository-wide instant, so
+  a lifetime an issuer could set to the end of time would be a credential that
+  can never be taken back one at a time. `WALGIT_TOKEN_MAX_LIFETIME_SECONDS`
+  sets another cap, shorter or longer; the edge and the container both apply
+  it. Tokens are still honoured 60 seconds past `exp` (the clock skew); keep
+  real lifetimes to minutes or hours.
+- **Without an object store no scoped token is accepted.** Revocation is read
+  from the Index, so a node that cannot reach one answers a scoped token `503`
+  rather than waving it through unchecked.
 - **Rolling back** to a walgit older than this field ignores it, which makes
   every revoked token valid again until `exp`.
 - **It only moves forward.** An older `since` than the one stored leaves the
