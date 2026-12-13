@@ -9,6 +9,7 @@ import { listCommand } from './commands/list'
 import { runCommand } from './commands/run'
 import { secretCommand } from './commands/secret'
 import { updateCommand } from './commands/update'
+import { splitPassthrough } from './utils/passthrough'
 
 const main = defineCommand({
   meta: {
@@ -28,4 +29,4 @@ const main = defineCommand({
   },
 })
 
-runMain(main)
+runMain(main, { rawArgs: splitPassthrough(process.argv.slice(2)) })
