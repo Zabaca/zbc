@@ -975,6 +975,33 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     name: string,
     suffix: string | undefined,
   ): Promise<Response> {
+    // Not a browser's business. The admin 401 offers Basic, so a browser that
+    // was once given the credential would attach it to a form posted from any
+    // site; a server-to-server caller sends no `Origin` and no `Sec-Fetch-Site`,
+    // so refusing both costs it nothing and closes that door.
+    if (request.headers.has('origin') || request.headers.get('sec-fetch-site') === 'cross-site') {
+      return reject(403, 'unauthorized', 'walgit: the admin routes are not for browsers\n')
+    }
+    // A body, when there is one, is JSON, and JSON is what a cross-origin form
+    // cannot send without a preflight this server does not answer.
+    if (request.method === 'POST') {
+      const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+      const hasBody =
+        Number(request.headers.get('content-length') ?? '0') > 0 || request.body !== null
+      if (hasBody && type !== 'application/json') {
+        return reject(415, 'invalid', 'walgit: an admin request with a body is application/json\n')
+      }
+    }
+    // The canonical id only, as a token claim is: `foo.git` is `foo` to a git
+    // client and would be `foo` here too, so a delete of "foo.git" would delete
+    // "foo" and a create of "foo.git.git" would make a name nothing can address.
+    if (name.endsWith('.git')) {
+      return reject(
+        400,
+        'invalid',
+        `walgit: ${JSON.stringify(name)} ends in .git; name the repository without it\n`,
+      )
+    }
     let resolved: ResolvedRepo
     try {
       resolved = resolveRepo(deps.reposDir, name)

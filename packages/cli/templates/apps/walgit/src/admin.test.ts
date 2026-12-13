@@ -418,6 +418,42 @@ describe('at the edge', () => {
   })
 })
 
+describe('the admin routes keep browsers and odd names out', () => {
+  test('a name ending in .git is refused for create and delete, naming the repository nobody addresses', async () => {
+    expect((await admin('POST', 'foo.git.git')).status).toBe(400)
+    expect((await admin('DELETE', 'foo.git')).status).toBe(400)
+    expect((await admin('GET', 'foo.git/usage')).status).toBe(400)
+  })
+
+  test('a request carrying an Origin, or marked cross-site, is refused 403', async () => {
+    const cases: Record<string, string>[] = [
+      { origin: 'https://evil.example' },
+      { 'sec-fetch-site': 'cross-site' },
+    ]
+    for (const headers of cases) {
+      const res = await fetch(`${base()}/_walgit/admin/repos/browser-made`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ADMIN}`, ...headers },
+      })
+      expect(res.status).toBe(403)
+    }
+    // …and nothing was created.
+    expect((await admin('GET', 'browser-made/usage')).status).toBe(404)
+  })
+
+  test('a body that is not JSON is a 415, the shape a cross-site form posts', async () => {
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded']) {
+      const res = await fetch(`${base()}/_walgit/admin/repos/form-made`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ADMIN}`, 'content-type': type },
+        body: '{"files":{}}',
+      })
+      expect(res.status).toBe(415)
+    }
+    expect((await admin('GET', 'form-made/usage')).status).toBe(404)
+  })
+})
+
 describe('with WALGIT_ADMIN off', () => {
   test('the routes do not exist, even for the admin credential, and nothing is created', async () => {
     // A deployment that upgrades without asking: the credential that used to
