@@ -1066,7 +1066,7 @@ push's webhook deliveries may take together; `WALGIT_CACHE_MIN_FREE_BYTES`
 (1 GiB) and `WALGIT_CACHE_MIN_IDLE_SECONDS` (600), the disk cache's floor and
 idle time above; `WALGIT_EDGE_BODY_LIMIT_BYTES` (100000000), the request-body
 limit in front of the deployment; `WALGIT_MAX_EVENT_SOCKETS` (1000) and
-`WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL` (25), the event sockets below.
+`WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE` (25), the event sockets below.
 
 **Set `WALGIT_MAX_PUSH_BYTES` under the request-body limit in front of you.**
 With no cap walgit accepts whatever it is sent, so a push larger than the
@@ -1358,14 +1358,20 @@ key).
 
 One Durable Object holds every socket for the deployment, and every announcement
 walks all of them, so sockets are bounded: at most **1,000** in all
-(`WALGIT_MAX_EVENT_SOCKETS`) and at most **25** per credential
-(`WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL`), each a `503` with
-`Retry-After: 30` past its limit. A subscriber needs one socket (a `watch`
-names up to 64 repositories), so a credential holding 25 is leaking them. A
-credential here is what the socket presented: anonymous subscribers on a
-public deployment share one credential's share, and so do subscribers a host
-connects with one shared token, which is the case for raising the second
-setting. Both are edge-only settings, so changing one restarts no container.
+(`WALGIT_MAX_EVENT_SOCKETS`) and at most **25** for one source
+(`WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE`), each a `503` with `Retry-After: 30`
+past its limit. A subscriber needs one socket (a `watch` names up to 64
+repositories), so a source holding 25 is leaking them. A source is who the
+opener was verified to be, never the header it sent: a scoped token counts as
+its tenant (`sub`, or its repository where the issuer names none), a deployment
+secret counts as that secret however it is spelled, and everything else (every
+subscriber of a public deployment that presents nothing the edge can verify)
+counts as the client's address. So one holder cannot get past its share by
+varying a username or minting a token per socket, and a stranger cannot fill
+the total by typing headers. Raise the second setting where one source really
+is many subscribers: a host that connects them all with one shared secret, or
+a public deployment whose readers sit behind one address. Both are edge-only
+settings, so changing one restarts no container.
 
 An agent working in a sandbox cannot be told anything: it has no ingress, no
 stable address and often no listening port, so a webhook has nowhere to go.
@@ -1667,7 +1673,7 @@ one place (the sections above say why). Secrets belong in the instance's
 | `WALGIT_WEBHOOK_URL` | var | the host's push receiver | Optional; needs the secret below. |
 | `WALGIT_WEBHOOK_SECRET` | secret | random | The HMAC key for the webhook. |
 | `WALGIT_EVENTS_URL`, `WALGIT_EVENTS_TOKEN` | var, secret | the deployment's own origin, random | Optional ref-event stream. |
-| `WALGIT_MAX_EVENT_SOCKETS`, `WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL` | var | defaults (1000, 25) | Raise the second when every subscriber presents one shared token. |
+| `WALGIT_MAX_EVENT_SOCKETS`, `WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE` | var | defaults (1000, 25) | A source is the token's tenant, the deployment secret, or the client's address. Raise the second when every subscriber presents one shared secret. |
 | `WALGIT_CACHE_MIN_FREE_BYTES`, `WALGIT_CACHE_MIN_IDLE_SECONDS` | var | defaults (1 GiB, 600 s) | The disk cache's floor. |
 
 **Leave unset:** `WALGIT_PUBLIC` (a host with tenants is token-gated),

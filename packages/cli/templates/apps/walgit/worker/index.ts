@@ -278,10 +278,10 @@ export interface Env extends ContainerBindings {
   WALGIT_ADMIN?: string
   /**
    * How many event sockets the deployment holds, in all (default 1000) and
-   * for one credential (default 25). Edge-only: read by the events object.
+   * for one source (default 25). Edge-only: read by the events object.
    */
   WALGIT_MAX_EVENT_SOCKETS?: string
-  WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL?: string
+  WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE?: string
   WALGIT_EVENTS: DurableObjectNamespace<WalgitEvents>
 }
 
