@@ -59,6 +59,10 @@ export const CONTAINER_ENV = [
   'WALGIT_COMPACTION_THRESHOLD',
   'WALGIT_GC_GRACE_MS',
   'WALGIT_DELETE_GRACE_MS',
+  // The disk cache's floor and idle time (`src/cache-evict.ts`). Read in the
+  // container, which owns the disk.
+  'WALGIT_CACHE_MIN_FREE_BYTES',
+  'WALGIT_CACHE_MIN_IDLE_SECONDS',
   'WALGIT_PUBLIC',
   'WALGIT_APPEND_ONLY',
   'WALGIT_RETENTION_HOURS',

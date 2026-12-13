@@ -12,6 +12,7 @@
  */
 
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
 import { BOOT_MARKER } from '../shared/container-snapshot'
@@ -25,6 +26,7 @@ import { TokenRevocationReader } from '../shared/token-revocation'
 import { compareRevs, listCommits, listTree, readBlob, statBlob } from './browse'
 import { clearBootResidue } from './boot-residue'
 import { ensureBareRepo } from './cache'
+import { ensureCacheRoom, roomOptionsFromEnv, touchUsed } from './cache-evict'
 import { compareLimitsFromEnv } from './compute-gate'
 import { configuredDeleteGraceMs } from './delete-repo'
 import { publishUploadPackAtBoot } from './edge-refs'
@@ -32,7 +34,7 @@ import { configuredClaimedExpiryMs, configuredExpiryMs, expireRepos } from './ex
 import { createHttpHandler, type SweepOptions } from './http'
 import { privateReposConfigError, privateReposEnabled, privateReposSeed } from './private'
 import { gitAncestry, isProposalRef, listProposals } from './proposals'
-import { resolveRepo } from './repo'
+import { type ResolvedRepo, resolveRepo } from './repo'
 import { sshReadVerifier } from './ssh-signature'
 import { runGitHttpBackend } from './git-backend'
 import type { ObjectStore } from '../shared/store'
@@ -42,6 +44,44 @@ import { lastPushOf } from '../shared/repo-list'
 import { loadIndex } from '../shared/wal-index'
 
 const reposDir = process.env.WALGIT_REPOS_DIR ?? '/srv/walgit/repos'
+
+/**
+ * `ensureBareRepo`, for a request: it also keeps the disk from filling.
+ *
+ * Here and not in `ensureBareRepo` because that function is shared with the
+ * operator CLI, which materializes into a directory the operator chose, and
+ * evicting "idle `*.git` directories beside it" there could remove somebody's
+ * own repositories. This process owns `reposDir`, so this is the one place it is
+ * safe to. Checked when a repository is first brought onto the disk (the moment
+ * it grows) and otherwise at most every 30 seconds, one `statfs` each time.
+ */
+let lastRoomCheck = 0
+function ensureCachedRepo(repo: ResolvedRepo): ResolvedRepo {
+  const cold = !fs.existsSync(path.join(repo.dir, 'HEAD'))
+  const at = Date.now()
+  if (cold || at - lastRoomCheck > 30_000) {
+    lastRoomCheck = at
+    try {
+      const made = ensureCacheRoom({
+        reposDir,
+        keep: path.basename(repo.dir),
+        ...roomOptionsFromEnv(process.env),
+      })
+      if (made.evicted.length > 0 && !process.env.WALGIT_QUIET) {
+        console.error(
+          `walgit: the disk cache was low; removed ${made.evicted.length} idle repositor${made.evicted.length === 1 ? 'y' : 'ies'} (${made.evicted.slice(0, 5).join(', ')}${made.evicted.length > 5 ? ', …' : ''}), they are rebuilt from the log on next use`,
+        )
+      }
+    } catch (err) {
+      // Making room is a courtesy to the next request; this request goes on.
+      if (!process.env.WALGIT_QUIET)
+        console.error(`walgit: cache eviction failed: ${(err as Error).message}`)
+    }
+  }
+  const ensured = ensureBareRepo(repo)
+  touchUsed(ensured.dir)
+  return ensured
+}
 const port = Number(process.env.PORT ?? 8080)
 
 // Comma-separated so one deployment can rotate a credential without a window
@@ -246,7 +286,7 @@ try {
             'no object store is configured here, so token revocation cannot be checked',
           )
         },
-    ensureRepo: ensureBareRepo,
+    ensureRepo: ensureCachedRepo,
     syncRepo: (repo) => syncRepo(store, repo),
     runBackend: runGitHttpBackend,
     capabilities: caps,
@@ -259,7 +299,7 @@ try {
       store && caps.admin
         ? createAdminOps({
             store,
-            ensureRepo: ensureBareRepo,
+            ensureRepo: ensureCachedRepo,
             syncRepo: (repo) => syncRepo(store, repo),
             graceMs: configuredDeleteGraceMs(),
             ...(announceTo
@@ -279,7 +319,7 @@ try {
       store && caps.merge
         ? createMergeOps({
             store,
-            ensureRepo: ensureBareRepo,
+            ensureRepo: ensureCachedRepo,
             syncRepo: (repo) => syncRepo(store, repo),
             signerLists: signerListsEnabled(),
           })
@@ -332,7 +372,7 @@ try {
           // `ensureBareRepo` creating a directory for whatever name was asked
           // about. It is also the common case: most repositories hold none.
           if (!Object.keys(index.refs).some(isProposalRef)) return []
-          const repo = ensureBareRepo(resolveRepo(reposDir, repoId))
+          const repo = ensureCachedRepo(resolveRepo(reposDir, repoId))
           await syncRepo(store, repo)
           return listProposals(index.refs, index.provenance ?? {}, gitAncestry(repo.dir))
         }

@@ -126,6 +126,9 @@ export interface Env extends ContainerBindings {
   WALGIT_COMPACTION_THRESHOLD?: string
   WALGIT_GC_GRACE_MS?: string
   WALGIT_DELETE_GRACE_MS?: string
+  /** Free disk to keep (bytes, default 1 GiB) and how long a repository must be idle to be evicted (seconds, default 600). */
+  WALGIT_CACHE_MIN_FREE_BYTES?: string
+  WALGIT_CACHE_MIN_IDLE_SECONDS?: string
   /**
    * The policy the documents state and the push path enforces. Read ONLY
    * through `capabilitiesFrom` (`shared/capabilities.ts`) — a second read here

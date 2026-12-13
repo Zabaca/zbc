@@ -386,6 +386,39 @@ in entry count, so exceeding the target means the WAL is replaying too many
 entries and the knob is the compaction threshold — not this code. A real bucket
 adds one round trip per entry on top, which moves the knob but not the shape.
 
+## The disk cache stays within the disk
+
+The bare repositories on a node's disk are a cache, and nothing used to remove
+one: on a `standard-1` container's 8 GB a repository may be 250 MiB and a
+compaction briefly doubles it, so a few dozen distinct active repositories fill
+the disk and every request for every tenant then fails (a push that meets it is
+unacknowledged, so safe, but so is everyone else's).
+
+When free space on the repositories' disk falls below
+**`WALGIT_CACHE_MIN_FREE_BYTES`** (default 1 GiB), the repositories used longest
+ago are removed, oldest first, until there is room (`src/cache-evict.ts`). It
+is checked when a repository is first brought onto the disk and otherwise at
+most every 30 seconds, one `statfs` each time. A removed repository is rebuilt
+from the log on its next use, which is the ordinary restore path (above), so
+this costs a cold read and nothing else.
+
+What it will not touch: a repository used within
+**`WALGIT_CACHE_MIN_IDLE_SECONDS`** (default 600), because the disk cannot say
+whether a request is working in one right now; the repository the current
+request names; and anything in the directory that is not a `<repo id>.git`
+folder. If everything on the disk is that recent the disk is simply full, and
+the failure is the honest one (`ENOSPC`) rather than live work deleted. Where
+the platform cannot report free space nothing is removed. "Used" is a marker
+file (`walgit-used`) touched on every access, not the directory's own
+modification time, which git moves for reasons that have nothing to do with a
+request; the marker moving does not count as a change to the cache when a
+stopping container decides whether to take a new snapshot. The operator CLI
+never evicts: it can materialize into a directory the operator chose.
+
+A request that works in one repository for longer than the idle time (a very
+slow clone) is not protected by it. Raise `WALGIT_CACHE_MIN_IDLE_SECONDS` on a
+deployment whose clones can run longer than ten minutes.
+
 ## Compaction
 
 Restore replays every entry above `compaction_frontier`, so without compaction
@@ -1029,7 +1062,9 @@ Limits that have a default, where unset means the default and not "off":
 `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above;
 `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` (2592000, 30 days), the longest a scoped
 token may be good for; `WALGIT_WEBHOOK_BUDGET_SECONDS` (300), how long one
-push's webhook deliveries may take together.
+push's webhook deliveries may take together; `WALGIT_CACHE_MIN_FREE_BYTES`
+(1 GiB) and `WALGIT_CACHE_MIN_IDLE_SECONDS` (600), the disk cache's floor and
+idle time above.
 
 `WALGIT_OPERATOR` and `WALGIT_CONTACT` name **who runs this deployment** and
 where to write about it — a takedown, an abuse report, anything else. They are
