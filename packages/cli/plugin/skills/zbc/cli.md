@@ -173,9 +173,14 @@ zbc secret exec <env> [--only NAME,NAME] -- <command> [args...]
 
 Runs a command with the environment's decrypted secrets in its environment,
 nothing written to disk and no value in zbc's output or arguments. Without
-`--only` every key that can be a variable name and has a value is passed; with
-it, only those named (a missing or blank one fails by name). The command is not
-run through a shell; use `-- sh -c '...'` for that. Its exit code is returned.
+`--only` every key that can be a variable name and has a single text value is
+passed; with it, only those named (a missing, blank or structured one fails by
+name), and `--only` with no names, or an unknown option, is refused. A secret
+named `PATH`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `NODE_OPTIONS` or
+`BUN_OPTIONS` is passed with a warning. With no local age key named and no
+cached sign-in, a project with a Key Broker waits for a browser sign-in, so an
+unattended run names its key (`SOPS_AGE_KEY_FILE`). The command is not run
+through a shell; use `-- sh -c '...'` for that. Its exit code is returned.
 
 ```bash
 zbc secret open <file> [--extract '<path>'] [--broker <url>]

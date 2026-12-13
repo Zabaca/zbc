@@ -14,7 +14,7 @@ import { parse as parseYamlDoc } from 'yaml'
 
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
 import { cleanupProjects, makeProject, runCli, spawnCli } from './fixtures'
-import { execEnvironment } from './secret'
+import { execEnvironment, forwardedSignals, parseExecArgs } from './secret'
 import {
   decryptWithDocumentKey,
   encryptForChannel,
@@ -22,6 +22,8 @@ import {
   generateChannelKeypair,
   pairingCode,
 } from '../../templates/apps/secret-relay/src/crypto'
+
+const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 afterEach(() => {
   cleanupProjects()
@@ -898,6 +900,91 @@ describe('zbc secret exec', () => {
     expect(result.exitCode).toBe(9)
   })
 
+  test('a SIGTERM that arrives before the child is ready does not leave it running', async () => {
+    const root = makeProject({ secrets })
+    const marker = path.join(root, 'child-got-ready')
+    const run = spawnCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      // Not ready for a second: zbc has started it, and its handlers are in,
+      // well before then. A child that outlived zbc would write the marker.
+      `sleep 1; touch ${marker}; sleep 5`,
+    ])
+
+    await sleepMs(400)
+    run.proc.kill('SIGTERM')
+    const result = await run.result
+    await sleepMs(1500)
+
+    expect(result.exitCode).toBe(143)
+    expect(fs.existsSync(marker)).toBe(false)
+  })
+
+  test('Ctrl-C at a terminal reaches the child once, and zbc waits for its shutdown and exit code', async () => {
+    const root = makeProject({ secrets })
+    let output = ''
+    const proc = Bun.spawn(
+      [
+        'bun',
+        path.join(import.meta.dir, '../index.ts'),
+        'secret',
+        'exec',
+        'production',
+        '--',
+        'sh',
+        '-c',
+        'trap "echo got-int; sleep 0.5; echo cleaned-up; exit 4" INT; echo ready; i=0; while [ $i -lt 100 ]; do i=$((i+1)); sleep 0.1; done; exit 3',
+      ],
+      {
+        cwd: root,
+        terminal: {
+          cols: 80,
+          rows: 24,
+          data(_terminal, data) {
+            output += new TextDecoder().decode(data)
+          },
+        },
+      },
+    )
+
+    const deadline = Date.now() + 4000
+    while (!output.includes('ready') && Date.now() < deadline) await sleepMs(20)
+    expect(output).toContain('ready')
+    proc.terminal!.write('\x03')
+    const exitCode = await proc.exited
+
+    // The terminal sent the one SIGINT to the child's process group; zbc did
+    // not send a second one, did not end ahead of the child's shutdown, and
+    // returned the child's own exit code.
+    expect(output.match(/got-int/g)?.length).toBe(1)
+    expect(output).toContain('cleaned-up')
+    expect(exitCode).toBe(4)
+  })
+
+  test('with no terminal, SIGINT sent to zbc reaches the child and its exit code comes back', async () => {
+    const root = makeProject({ secrets })
+    const run = spawnCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'trap "echo got-int; exit 4" INT; echo ready; i=0; while [ $i -lt 100 ]; do i=$((i+1)); sleep 0.1; done; exit 3',
+    ])
+
+    await run.waitForStdout(/ready/)
+    run.proc.kill('SIGINT')
+    const result = await run.result
+
+    expect(result.stdout).toContain('got-int')
+    expect(result.exitCode).toBe(4)
+  })
+
   test('the words after -- go to the command, even --help', async () => {
     const root = makeProject({ secrets })
 
@@ -960,6 +1047,125 @@ describe('zbc secret exec', () => {
     expect(result.stdout + result.stderr).not.toContain(FIRST)
   })
 
+  async function refused(args: string[], projectSecrets = secrets) {
+    const root = makeProject({ secrets: projectSecrets })
+    const marker = path.join(root, 'ran')
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      ...args,
+      '--',
+      'sh',
+      '-c',
+      `touch ${marker}; printf "%s" "$FIRST_TOKEN"`,
+    ])
+    expect(fs.existsSync(marker)).toBe(false)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).not.toContain(FIRST)
+    expect(result.stdout + result.stderr).not.toContain(SECOND)
+    return result
+  }
+
+  test('an empty --only is refused and never widens to every secret', async () => {
+    for (const args of [['--only', ''], ['--only='], ['--only', ' , '], ['--only']]) {
+      const result = await refused(args)
+      expect(result.stderr).toContain('--only')
+    }
+  })
+
+  test('an option zbc does not know is refused before the command runs', async () => {
+    const result = await refused(['--onyl', 'FIRST_TOKEN'])
+    expect(result.stderr).toContain('--onyl')
+  })
+
+  test('a second word before -- is refused', async () => {
+    const result = await refused(['FIRST_TOKEN'])
+    expect(result.stderr).toContain('FIRST_TOKEN')
+  })
+
+  test('--only given twice passes both lists', async () => {
+    const root = makeProject({ secrets })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--only',
+      'FIRST_TOKEN',
+      '--only=SECOND_TOKEN',
+      '--',
+      'sh',
+      '-c',
+      'printf "%s,%s" "$FIRST_TOKEN" "$SECOND_TOKEN"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(`${FIRST},${SECOND}`)
+    expect(result.stderr).not.toContain('at ')
+  })
+
+  test('a value holding a NUL byte is refused by key, not as a missing command', async () => {
+    const nul = 'inv-nul-5d2b'
+    const result = await refused(['--only', 'BROKEN'], `${secrets}BROKEN: "${nul}\\0tail"\n`)
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('BROKEN')
+    expect(result.stderr).toContain('NUL')
+    expect(result.stderr).not.toContain(nul)
+  })
+
+  test('without --only a NUL value is left out by name and the rest is passed', async () => {
+    const nul = 'inv-nul-5d2b'
+    const root = makeProject({ secrets: `${secrets}BROKEN: "${nul}\\0tail"\n` })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--',
+      'sh',
+      '-c',
+      'printf "%s" "$FIRST_TOKEN"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(FIRST)
+    expect(result.stderr).toContain('BROKEN')
+    expect(result.stderr).not.toContain(nul)
+  })
+
+  test('--only naming a structured value is refused by name', async () => {
+    const hidden = 'inv-nested-3e8f'
+    const result = await refused(['--only', 'NESTED'], `${secrets}NESTED:\n  inner: ${hidden}\n`)
+
+    expect(result.stderr).toContain('NESTED')
+    expect(result.stderr).not.toContain(hidden)
+    expect(result.stderr).not.toContain('[object')
+  })
+
+  test('a secret that changes how the command starts is passed with a warning by name', async () => {
+    const loaderValue = 'inv-loader-value-91'
+    const root = makeProject({ secrets: `${secrets}NODE_OPTIONS: ${loaderValue}\n` })
+
+    const result = await runCli(root, [
+      'secret',
+      'exec',
+      'production',
+      '--only',
+      'NODE_OPTIONS',
+      '--',
+      '/bin/sh',
+      '-c',
+      'printf "%s" "$NODE_OPTIONS"',
+    ])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(loaderValue)
+    expect(result.stderr).toContain('NODE_OPTIONS')
+    expect(result.stderr).not.toContain(loaderValue)
+  })
+
   test('an environment the project does not declare is refused by name', async () => {
     const root = makeProject({ secrets })
 
@@ -986,6 +1192,54 @@ describe('execEnvironment', () => {
     expect(execEnvironment({ PORT: 8080, FLAG: true, EMPTY: '' })).toEqual({
       vars: { PORT: '8080', FLAG: 'true' },
       skipped: ['EMPTY'],
+      loader: [],
     })
+  })
+
+  test('the names that change how a command starts are reported, whichever way they got in', () => {
+    const secrets = {
+      PATH: 'a',
+      LD_PRELOAD: 'b',
+      DYLD_INSERT_LIBRARIES: 'c',
+      NODE_OPTIONS: 'd',
+      BUN_OPTIONS: 'e',
+      FINE: 'f',
+    }
+    expect(execEnvironment(secrets).loader.toSorted()).toEqual(
+      ['BUN_OPTIONS', 'DYLD_INSERT_LIBRARIES', 'LD_PRELOAD', 'NODE_OPTIONS', 'PATH'].toSorted(),
+    )
+    expect(execEnvironment(secrets, ['PATH', 'FINE']).loader).toEqual(['PATH'])
+  })
+
+  test('a structured value or a NUL byte is refused under --only, by key', () => {
+    expect(() => execEnvironment({ A: { b: 'inv-1' } }, ['A'])).toThrow(/"A"/)
+    expect(() => execEnvironment({ A: 'inv\0two' }, ['A'])).toThrow(/"A".*NUL/)
+  })
+})
+
+describe('parseExecArgs', () => {
+  test('reads the environment and every --only, in either spelling', () => {
+    expect(parseExecArgs(['production', '--only', 'A,B', '--only=C'])).toEqual({
+      env: 'production',
+      only: ['A', 'B', 'C'],
+    })
+    expect(parseExecArgs(['production'])).toEqual({ env: 'production', only: undefined })
+  })
+
+  test('refuses an empty list, an unknown option and a stray word', () => {
+    expect(() => parseExecArgs(['production', '--only', ''])).toThrow(/--only/)
+    expect(() => parseExecArgs(['production', '--only='])).toThrow(/--only/)
+    expect(() => parseExecArgs(['production', '--only'])).toThrow(/--only/)
+    expect(() => parseExecArgs(['production', '--only', '--other'])).toThrow(/--only/)
+    expect(() => parseExecArgs(['production', '--onyl', 'A'])).toThrow(/--onyl/)
+    expect(() => parseExecArgs(['production', 'A'])).toThrow(/"A"/)
+    expect(() => parseExecArgs([])).toThrow(/environment/)
+  })
+})
+
+describe('forwardedSignals', () => {
+  test('SIGINT goes on to the child only when no terminal delivers it already', () => {
+    expect(forwardedSignals(true)).toEqual(['SIGTERM', 'SIGHUP'])
+    expect(forwardedSignals(false)).toEqual(['SIGTERM', 'SIGHUP', 'SIGINT'])
   })
 })

@@ -137,13 +137,22 @@ rebuilding them in shell:
   secret is never pasted into a shell or kept in a `.env`. The values go from
   the decrypted file to the child's environment and nowhere else: not to disk,
   not to zbc's argv, output or errors. Without `--only` every key that can be a
-  variable name and has a value is passed (the ones left out are named on
-  stderr); with it only those named, each a hard error by name when missing or
-  blank. The command is run as given, not through a shell (`-- sh -c '...'` for
+  variable name and has a single text value is passed (the ones left out are
+  named on stderr); with it only those named, each a hard error by name when
+  missing, blank, structured or holding a NUL byte. `--only` with no names, or
+  any option zbc does not know, is refused before anything runs, so an unset
+  shell variable never widens what the command receives. A secret called
+  `PATH`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `NODE_OPTIONS` or
+  `BUN_OPTIONS` is passed with a warning on stderr (its name only), because it
+  changes how the command starts. Keys are found as for `secret get`: with no
+  local key named (`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_KEY_CMD`) and
+  no cached sign-in, a project with a Key Broker waits for a browser sign-in,
+  so an unattended run names its key. The command is run as given, not through a shell (`-- sh -c '...'` for
   that), and everything after `--` goes to it untouched, `--help` included. Its
   exit code is the command's; a child ended by a signal exits 128 plus the
   signal's number. SIGTERM and SIGHUP sent to zbc are forwarded, and SIGINT too
-  when no terminal is attached.
+  when no terminal is attached; at a terminal Ctrl-C already reaches the
+  command, so zbc does not send it again and waits for the command's own exit.
 - **`zbc secret open <file> [--extract <path>] [--broker <url>]`** prints any
   age-encrypted sops YAML or JSON file, decrypted, in or out of a zbc project:
   it needs no `zbc.config.ts`. An age key on the machine that opens the file is
