@@ -94,7 +94,12 @@ function makeProject(): string {
   return dir
 }
 
-const appAt = (url: string): VendoredApp => ({ name: 'demo', url, prefix: 'vendor/demo' })
+const appAt = (url: string): VendoredApp => ({
+  name: 'demo',
+  url,
+  prefix: 'vendor/demo',
+  description: 'A demo app.',
+})
 
 describe('newestTag', () => {
   test('is the highest version read as numbers, not as text', () => {

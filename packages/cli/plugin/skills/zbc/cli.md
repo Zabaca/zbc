@@ -49,6 +49,15 @@ runs `bun install`. Commit the stamp with the copy. With `--account-id` it gener
 when the app declares one.
 
 ```bash
+zbc add --list
+```
+
+Lists every module, app and library `zbc add` accepts, one line each: its name, its
+kind and the first sentence of its `registry.json` description. In a project with a
+vendored engine it reads `vendor/zbc/modules/` first, as `zbc add` does; outside a
+project it lists the CLI's bundled templates.
+
+```bash
 zbc update [--strict] [--core-url <url>] [--core-ref <ref>]
 zbc update [--overwrite-engine-edits] [--overwrite-edits] [--overwrite-module <name>[,<name>]]   # copy mode
 ```
