@@ -103,10 +103,11 @@ export function compareLimitsFromEnv(
  * How many archives (`op=archive`) may be built at once, in all and for one
  * source, when a deployment sets nothing. Lower than the compare's, because an
  * archive is HELD in memory up to its cap before it is answered (so a refusal
- * can be a status): two of them at the default 150 MiB is the most one
- * container should hold for downloads.
+ * can be a status): three of them at the default 150 MiB is the most one
+ * container should hold for downloads. Three and not two, so that two sources
+ * at their share leave a third its own (`DEFAULT_COMPARE_LIMITS` says why).
  */
-export const DEFAULT_ARCHIVE_LIMITS: ComputeGateLimits = { total: 2, perSource: 1 }
+export const DEFAULT_ARCHIVE_LIMITS: ComputeGateLimits = { total: 3, perSource: 1 }
 
 /**
  * The archive gate this process was configured with

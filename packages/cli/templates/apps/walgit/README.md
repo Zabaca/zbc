@@ -875,12 +875,13 @@ nothing. A fast-forward can still be refused as not one after a `clean`
 answer; the check does not model it.
 
 - **Bounded as a compare, by the compare's gate.** The check takes a slot in
-  the same in-flight gate a compare does (by default at most **4** at once
+  the same in-flight gate a compare does (by default at most **6** at once
   and **2** per tenant or address, `WALGIT_MAX_CONCURRENT_COMPARES` and
   `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE`; `429` with `Retry-After: 2`
   past that, nothing queued), and every git command of one check shares the
   same **10-second** budget; past it the answer is `503` (`unavailable`), and
-  the merge is one to check in a clone.
+  the merge is one to check in a clone. A client that disconnects stops the
+  check and frees its slot at once.
 - **Not a push.** Unlike `/_walgit/merge` it is **not** counted against the
   per-source push window (`WALGIT_MAX_PUSHES_PER_SOURCE`): nothing is pushed,
   and re-checking every open branch after a push to main must not spend the
@@ -912,13 +913,15 @@ optional, or a full oid) and is peeled to its commit, which the answer names in
   half way: past **`WALGIT_MAX_ARCHIVE_BYTES`** of gzip (default **150 MiB**)
   the answer is `413` (`size-cap`), and the repository is one to clone. Its
   git commands share a **60-second** budget; past it, or when `git archive`
-  itself fails, the answer is `503`, to retry. At most **2** archives are built
+  itself fails, the answer is `503`, to retry. At most **3** archives are built
   at once (`WALGIT_MAX_CONCURRENT_ARCHIVES`), and at most **1** for one tenant
   (the token's `sub`) or, with none, one address
   (`WALGIT_MAX_CONCURRENT_ARCHIVES_PER_SOURCE`); past that the answer is `429`
   with `Retry-After: 5`. Lower than the compare's gate because each one is held
-  in memory up to the cap: size the three together against the container's
-  memory.
+  in memory up to the cap (three at 150 MiB is 450 MiB): size the three
+  settings together against the container's memory, and keep the total above
+  twice the share so two tenants cannot hold every slot. A client that
+  disconnects stops its archive and frees its slot at once.
 - **Refusals.** A request naming no `ref` is `400`; an unknown ref, or an oid
   the Cache does not hold, is `404`.
 - **A tree that would unpack outside its folder is refused, not archived.**
@@ -1190,7 +1193,7 @@ push's webhook deliveries may take together; `WALGIT_CACHE_MIN_FREE_BYTES`
 idle time above; `WALGIT_EDGE_BODY_LIMIT_BYTES` (100000000), the request-body
 limit in front of the deployment; `WALGIT_MAX_EVENT_SOCKETS` (1000) and
 `WALGIT_MAX_EVENT_SOCKETS_PER_SOURCE` (25), the event sockets below;
-`WALGIT_MAX_ARCHIVE_BYTES` (157286400), `WALGIT_MAX_CONCURRENT_ARCHIVES` (2)
+`WALGIT_MAX_ARCHIVE_BYTES` (157286400), `WALGIT_MAX_CONCURRENT_ARCHIVES` (3)
 and `WALGIT_MAX_CONCURRENT_ARCHIVES_PER_SOURCE` (1), the tarball download.
 
 **Set `WALGIT_MAX_PUSH_BYTES` under the request-body limit in front of you.**
@@ -1805,7 +1808,7 @@ one place (the sections above say why). Secrets belong in the instance's
 | `WALGIT_MERGE_REQUESTED_BY` | var | unset, or `1` | Writes the token's `sub` into each squash commit. Leave unset if `sub` could identify a person. |
 | `WALGIT_WEB` | var | `1` | The browse routes, including compare. |
 | `WALGIT_MAX_CONCURRENT_COMPARES`, `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` | var | defaults (6, 2) | How many compares are computed at once, in all and for one tenant. Keep the total above twice the share. |
-| `WALGIT_MAX_ARCHIVE_BYTES`, `WALGIT_MAX_CONCURRENT_ARCHIVES`, `WALGIT_MAX_CONCURRENT_ARCHIVES_PER_SOURCE` | var | defaults (150 MiB, 2, 1) | The largest tarball download and how many are built at once; each is held in memory up to the cap. |
+| `WALGIT_MAX_ARCHIVE_BYTES`, `WALGIT_MAX_CONCURRENT_ARCHIVES`, `WALGIT_MAX_CONCURRENT_ARCHIVES_PER_SOURCE` | var | defaults (150 MiB, 3, 1) | The largest tarball download and how many are built at once; each is held in memory up to the cap. |
 | `WALGIT_MAX_PUSH_BYTES` | var | `94371840` (90 MiB) | Behind a 100 MB request-body limit a bigger push dies at the edge after the whole upload; boot warns when this is unset or too high. |
 | `WALGIT_MAX_REPO_BYTES` | var | for example `262144000` (250 MiB) | One repository must not be able to fill the disk. |
 | `WALGIT_MAX_PUSHES_PER_SOURCE`, `WALGIT_MAX_NEW_REPOS_PER_SOURCE`, `WALGIT_RATE_WINDOW_SECONDS` | var | tune to traffic | Counted per token `sub` (the tenant), else per address. |

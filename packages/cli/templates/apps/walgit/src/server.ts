@@ -418,7 +418,7 @@ try {
           compare: (repo, base, head, limits) => compareRevs(repo.dir, base, head, limits),
           archive: (repo, rev, limits) => archiveRev(repo.dir, rev, limits),
           mergeable: (repo, base, head, limits) =>
-            checkMergeable(repo.dir, base, head, limits.timeoutMs),
+            checkMergeable(repo.dir, base, head, limits.timeoutMs, limits.signal),
         }
       : undefined,
     // Read gating, and only where all three halves exist (docs/adr/0013): the

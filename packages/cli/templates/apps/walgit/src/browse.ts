@@ -513,6 +513,8 @@ export interface ArchiveLimits {
   maxBytes: number
   /** Wall-clock budget for every git command of one archive, together. */
   timeoutMs: number
+  /** Aborted when the caller stopped waiting: git is killed at once. */
+  signal?: AbortSignal
 }
 
 /** One commit's tree as a gzipped tarball, with the commit it was read at. */
@@ -605,10 +607,11 @@ export async function archiveRev(
 ): Promise<ArchiveResult | ArchiveRefusal | 'too-large' | 'timed-out' | 'failed' | null> {
   const deadline = Date.now() + limits.timeoutMs
   const left = () => Math.max(1, deadline - Date.now())
+  const signal = limits.signal ? { signal: limits.signal } : {}
 
   const peel = await gitBoundedAsync(
     ['rev-parse', '--verify', '--quiet'],
-    { limit: 4096, timeoutMs: left() },
+    { limit: 4096, timeoutMs: left(), ...signal },
     { gitDir, operands: [`${rev}^{commit}`] },
   )
   if (peel.outcome === 'timed-out') return 'timed-out'
@@ -618,7 +621,7 @@ export async function archiveRev(
   // The whole tree's paths, before a byte of it is packed (`archiveRefusal`).
   const listing = await gitBoundedAsync(
     ['ls-tree', '-r', '-z', '--full-tree'],
-    { limit: ARCHIVE_LISTING_MAX_BYTES, timeoutMs: left() },
+    { limit: ARCHIVE_LISTING_MAX_BYTES, timeoutMs: left(), ...signal },
     { gitDir, operands: [commit] },
   )
   if (listing.outcome === 'timed-out') return 'timed-out'
@@ -632,7 +635,7 @@ export async function archiveRev(
   // work tree, and only the commit's own `.gitattributes` may shape its archive.
   const res = await gitBoundedAsync(
     ['archive', '--format=tar.gz'],
-    { limit: limits.maxBytes, timeoutMs: left() },
+    { limit: limits.maxBytes, timeoutMs: left(), ...signal },
     { gitDir, operands: [commit] },
   )
   if (res.outcome === 'timed-out') return 'timed-out'

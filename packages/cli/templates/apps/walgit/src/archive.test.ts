@@ -378,16 +378,18 @@ describe('archives are bounded in flight', () => {
     expect(second.status).toBe(429)
     expect(second.headers.get('retry-after')).toBe('5')
 
-    // Another source still has room, up to the instance total of two.
+    // Two more sources still have room, up to the instance total of three.
     const other = ask(ARCHIVE(), { address: '203.0.113.2' })
+    const another = ask(ARCHIVE(), { address: '203.0.113.3' })
     await Bun.sleep(50)
-    expect(started).toBe(2)
-    const third = await ask(ARCHIVE(), { address: '203.0.113.3' })
-    expect(third.status).toBe(429)
+    expect(started).toBe(3)
+    const fourth = await ask(ARCHIVE(), { address: '203.0.113.4' })
+    expect(fourth.status).toBe(429)
 
     finish()
     expect((await first).status).toBe(200)
     expect((await other).status).toBe(200)
+    expect((await another).status).toBe(200)
     expect((await ask(ARCHIVE(), { address: '203.0.113.1' })).status).toBe(200)
   })
 })
@@ -500,5 +502,42 @@ describe('a tree that must not be unpacked is refused, not archived', () => {
       ),
     ).toContain('"docs/current"')
     expect(archiveRefusal(record('100644', 'blob', 'a//b'))).toContain('will not carry')
+  })
+
+  test('a client that disconnects stops its archive: the handler hands its signal on', async () => {
+    const controller = new AbortController()
+    let sawAbort = false
+    const handler = createHttpHandler({
+      reposDir: '/srv/repos',
+      tokens: [],
+      public: true,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      ensureRepo: (repo) => repo,
+      runBackend: async () => new Response('backend ran'),
+      browse: reads({
+        archive: async (_repo, rev, limits) => {
+          await new Promise<void>((resolve) => {
+            limits.signal!.addEventListener('abort', () => resolve(), { once: true })
+            controller.abort()
+          })
+          sawAbort = limits.signal!.aborted
+          // The real reader, with the signal it was handed: git is not run.
+          return archiveRev(gitDir, rev, limits)
+        },
+      }),
+    })
+    const res = await handler(
+      new Request(`https://walgit.test${BROWSE_PATH}${ARCHIVE()}`, { signal: controller.signal }),
+    )
+    expect(sawAbort).toBe(true)
+    expect(res.status).toBe(503)
+  })
+
+  test('a client that has gone is not built an archive', async () => {
+    const result = await archiveRev(gitDir, oids.second!, {
+      ...LIMITS,
+      signal: AbortSignal.abort(),
+    })
+    expect(result).toBe('timed-out')
   })
 })

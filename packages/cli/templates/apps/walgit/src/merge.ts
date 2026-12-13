@@ -766,6 +766,7 @@ export async function checkMergeable(
   base: string,
   head: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<Mergeability | 'unrelated' | 'too-large' | null> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'walgit-mergeable-'))
   const scrub = (text: string) =>
@@ -774,8 +775,9 @@ export async function checkMergeable(
   const deadline = Date.now() + timeoutMs
   const timed = async (args: string[], operands: string[]) => {
     // Spent already: no point starting git only to kill it.
-    if (Date.now() >= deadline) throw new MergeTimedOut()
-    const res = await gitAsyncWithin(args, deadline - Date.now(), { gitDir, operands })
+    // (Or nobody is waiting any more: the same answer, and git is not run.)
+    if (Date.now() >= deadline || signal?.aborted) throw new MergeTimedOut()
+    const res = await gitAsyncWithin(args, deadline - Date.now(), { gitDir, operands }, signal)
     if (res.timedOut) throw new MergeTimedOut()
     return res
   }

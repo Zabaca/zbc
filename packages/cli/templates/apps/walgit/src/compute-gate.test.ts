@@ -90,9 +90,10 @@ describe('compareLimitsFromEnv', () => {
 })
 
 describe('archiveLimitsFromEnv', () => {
-  test('unset means two in all and one for one source', () => {
+  test('unset means three in all and one for one source, which leaves a third source room', () => {
     expect(archiveLimitsFromEnv({})).toEqual(DEFAULT_ARCHIVE_LIMITS)
-    expect(DEFAULT_ARCHIVE_LIMITS).toEqual({ total: 2, perSource: 1 })
+    expect(DEFAULT_ARCHIVE_LIMITS).toEqual({ total: 3, perSource: 1 })
+    expect(DEFAULT_ARCHIVE_LIMITS.total).toBeGreaterThan(2 * DEFAULT_ARCHIVE_LIMITS.perSource)
   })
 
   test('a whole positive number is used, and junk falls back to the default', () => {

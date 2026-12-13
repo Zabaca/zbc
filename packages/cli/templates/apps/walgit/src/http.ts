@@ -391,7 +391,7 @@ export type BrowseReads = {
     repo: ResolvedRepo,
     base: string,
     head: string,
-    limits: { timeoutMs: number },
+    limits: { timeoutMs: number; signal?: AbortSignal },
   ) => Promise<Mergeability | 'unrelated' | 'too-large' | null>
   /**
    * One commit's tree as a `tar.gz` with no wrapper folder (`archiveRev` in
@@ -403,7 +403,7 @@ export type BrowseReads = {
   archive?: (
     repo: ResolvedRepo,
     rev: string,
-    limits: { maxBytes: number; timeoutMs: number },
+    limits: { maxBytes: number; timeoutMs: number; signal?: AbortSignal },
   ) => Promise<
     | { bytes: Uint8Array; commit: string }
     | { refused: string }
@@ -1138,7 +1138,11 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         }
       }
       try {
-        result = await reads.mergeable(repo, base, head, { timeoutMs: COMPARE_TIMEOUT_MS })
+        result = await reads.mergeable(repo, base, head, {
+          timeoutMs: COMPARE_TIMEOUT_MS,
+          // As a compare: a client that disconnects frees its slot at once.
+          signal: request.signal,
+        })
       } catch (err) {
         return reject(
           503,
@@ -1229,6 +1233,9 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       result = await reads.archive(repo, rev, {
         maxBytes: maxArchiveBytes,
         timeoutMs: ARCHIVE_TIMEOUT_MS,
+        // A client that disconnects stops git and frees its slot (and the
+        // memory the archive was being held in) at once.
+        signal: request.signal,
       })
     } finally {
       release()

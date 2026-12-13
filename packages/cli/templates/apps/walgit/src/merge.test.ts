@@ -16,6 +16,7 @@ import { base64UrlEncode, mintScopedToken } from '../shared/scoped-token'
 import { loadIndex } from '../shared/wal-index'
 import { compareRevs } from './browse'
 import { ensureBareRepo } from './cache'
+import { gitAsyncWithin } from './git'
 import { runGitHttpBackend } from './git-backend'
 import { createHttpHandler, type BrowseReads } from './http'
 import {
@@ -1326,9 +1327,10 @@ describe('op=mergeable: would this branch merge, without writing anything', () =
     expect(third.status).toBe(429)
     expect(third.headers.get('retry-after')).toBe('2')
 
-    // The instance: two more sources fill the total of four (one of them a
-    // compare), and a fifth source is refused.
+    // The instance: four more sources fill the total of six (one of them a
+    // compare), and a seventh source is refused.
     const fourth = check(gated, q, from('203.0.113.2'))
+    const more = [check(gated, q, from('203.0.113.5')), check(gated, q, from('203.0.113.6'))]
     const compare = gated(
       new Request(
         `http://walgit.test${BROWSE_PATH}?repo=mergeable-gate&op=compare&base=${main}&head=${feature}`,
@@ -1337,23 +1339,69 @@ describe('op=mergeable: would this branch merge, without writing anything', () =
         },
       ),
     )
-    await inside(4)
+    await inside(6)
     expect((await check(gated, q, from('203.0.113.4'))).status).toBe(429)
-    expect(started).toBe(4)
+    expect(started).toBe(6)
 
     finish()
     expect((await first).status).toBe(200)
     expect((await second).status).toBe(200)
     expect((await fourth).status).toBe(200)
+    for (const res of await Promise.all(more)) expect(res.status).toBe(200)
     await compare
     // Released: the slots come back.
     expect((await check(gated, q, from('203.0.113.1'))).status).toBe(200)
   }, 30_000)
 
+  test('a client that disconnects stops the check: the handler hands its signal on', async () => {
+    const { main, feature } = await makeRepo('mergeable-gone')
+    const controller = new AbortController()
+    let sawAbort = false
+    const gated = handlerWith(
+      {},
+      {
+        mergeable: async (_repo, _base, _head, limits) => {
+          // What `checkMergeable` does with it is the next test; here, that
+          // the request's own signal is the one that arrives.
+          await new Promise<void>((resolve) => {
+            limits.signal!.addEventListener('abort', () => resolve(), { once: true })
+            controller.abort()
+          })
+          sawAbort = limits.signal!.aborted
+          return 'too-large'
+        },
+      },
+    )
+    const res = await gated(
+      new Request(
+        `http://walgit.test${BROWSE_PATH}?op=mergeable&repo=mergeable-gone&base=${main}&head=${feature}`,
+        { headers: { authorization: `Bearer ${ADMIN}` }, signal: controller.signal },
+      ),
+    )
+    expect(sawAbort).toBe(true)
+    expect(res.status).toBe(503)
+  }, 30_000)
+
+  test('git run under a deadline is killed when its signal aborts, long before the deadline', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    setTimeout(() => controller.abort(), 100)
+    const res = await gitAsyncWithin(
+      ['-c', 'alias.slow=!sleep 5', 'slow'],
+      10_000,
+      {},
+      controller.signal,
+    )
+    expect(res.timedOut).toBe(true)
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
   test('a check past its budget is a 503, and leaves nothing behind', async () => {
     const { main, feature } = await makeRepo('mergeable-budget', { diverge: 'conflict' })
     const dir = path.join(reposDir, 'mergeable-budget.git')
     expect(await checkMergeable(dir, main, feature, 0)).toBe('too-large')
+    // A caller that has gone is answered the same way, without git being run.
+    expect(await checkMergeable(dir, main, feature, 10_000, AbortSignal.abort())).toBe('too-large')
     const res = await check(
       handlerWith({}, { mergeable: async () => 'too-large' }),
       `repo=mergeable-budget&base=${main}&head=${feature}`,

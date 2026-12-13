@@ -154,7 +154,7 @@ export interface Env extends ContainerBindings {
   WALGIT_MAX_REPO_BYTES?: string
   /**
    * The largest `op=archive` answer, in bytes (default 157286400), and how
-   * many archives are built at once, in all (default 2) and for one source
+   * many archives are built at once, in all (default 3) and for one source
    * (default 1). Forwarded to the container.
    */
   WALGIT_MAX_ARCHIVE_BYTES?: string
