@@ -344,12 +344,6 @@ export function gitOrThrow(args: readonly string[], opts: GitOptions = {}): GitR
 }
 
 /**
- * `git` without blocking the event loop, for the one caller that runs git on
- * the request path of a process also serving pushes: an admin seed
- * (`src/admin.ts`), whose push runs the hooks and their network round trips.
- * Same environment and argv rules as `git`; `input` is written to stdin.
- */
-/**
  * `gitAsync` under a deadline: the child is killed once `timeoutMs` passes and
  * the answer says so (`timedOut`), with whatever it had written by then.
  *
@@ -388,6 +382,12 @@ export async function gitAsyncWithin(
   }
 }
 
+/**
+ * `git` without blocking the event loop, for the one caller that runs git on
+ * the request path of a process also serving pushes: an admin seed
+ * (`src/admin.ts`), whose push runs the hooks and their network round trips.
+ * Same environment and argv rules as `git`; `input` is written to stdin.
+ */
 export async function gitAsync(args: readonly string[], opts: GitOptions = {}): Promise<GitResult> {
   const child = Bun.spawn(['git', ...argv(args, opts)], {
     env: childEnv(opts),

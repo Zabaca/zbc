@@ -14,6 +14,7 @@ import { renderLlms } from '../shared/llms'
 import { MERGE_PATH } from '../shared/protocol'
 import { base64UrlEncode, mintScopedToken } from '../shared/scoped-token'
 import { loadIndex } from '../shared/wal-index'
+import { compareRevs } from './browse'
 import { ensureBareRepo } from './cache'
 import { runGitHttpBackend } from './git-backend'
 import { createHttpHandler } from './http'
@@ -914,4 +915,69 @@ describe("an author git would refuse is the caller's mistake, found up front", (
       expect(squash(name).ok).toBe(true)
     }
   })
+})
+
+describe('the Cache is only a cache', () => {
+  /** A handler with the web view on and the real readers, over the same store. `reposDir` is assigned in `beforeAll`, so it is built per request. */
+  const askWeb = (query: string) => {
+    const handler = createHttpHandler({
+      reposDir,
+      tokens: [ADMIN],
+      public: false,
+      ensureRepo: ensureBareRepo,
+      syncRepo: (repo) => syncRepo(store, repo),
+      runBackend: runGitHttpBackend,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      browse: {
+        readIndex: async (repoId) => {
+          const { index, etag } = await loadIndex(store, repoId)
+          return etag === null ? null : { refs: index.refs, lastPush: null }
+        },
+        listTree: async () => [],
+        statBlob: async () => null,
+        readBlob: async () => null,
+        listCommits: async () => [],
+        compare: (repo, base, head, limits) => compareRevs(repo.dir, base, head, limits),
+      },
+    })
+    return handler(
+      new Request(`http://walgit.test/_walgit/browse?${query}`, {
+        headers: { authorization: `Bearer ${ADMIN}` },
+      }),
+    )
+  }
+
+  test('a compare and a merge on a wiped Cache rebuild it from the log, and the merge survives another wipe', async () => {
+    const { main, feature } = await makeRepo('cold', { diverge: 'clean' })
+    const dir = path.join(reposDir, 'cold.git')
+
+    // The container slept and its disk was wiped.
+    fs.rmSync(dir, { recursive: true, force: true })
+    expect(fs.existsSync(dir)).toBe(false)
+    const compared = await askWeb(`repo=cold&op=compare&base=main&head=${feature}`)
+    expect(compared.status).toBe(200)
+    const answer = (await compared.json()) as { files: { path: string }[] }
+    expect(answer.files.map((f) => f.path).toSorted()).toEqual(['feature.txt', 'shared.txt'])
+
+    fs.rmSync(dir, { recursive: true, force: true })
+    const merged = await merge('cold', {
+      source: 'feature',
+      target: 'main',
+      method: 'squash',
+      expected: main,
+      message: 'Land it',
+      author: AUTHOR,
+    })
+    expect(merged.status).toBe(200)
+    const { commit } = (await merged.json()) as Merged
+
+    // Wiped again: the squash commit must come back from the log, not from the
+    // disk it was built on, which is what "durable before acknowledged" means.
+    fs.rmSync(dir, { recursive: true, force: true })
+    const clone = path.join(scratch, 'cold-clone')
+    await run(scratch, 'clone', '-q', remote('cold'), clone)
+    expect(await run(clone, 'rev-parse', 'HEAD')).toBe(commit)
+    expect(await run(clone, 'log', '-1', '--format=%B')).toContain(`${MERGED_FROM}: ${feature}`)
+    expect(await run(clone, 'fsck', '--no-dangling')).toBe('')
+  }, 60_000)
 })

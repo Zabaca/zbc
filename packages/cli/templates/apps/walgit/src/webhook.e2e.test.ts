@@ -201,3 +201,48 @@ test('a push that moves thousands of refs delivers every event (the payload no l
   expect(new Set(all.map((e) => e.push)).size).toBe(1)
   expect(all.every((e) => e.sha === sha)).toBe(true)
 }, 90_000)
+
+test('a receiver that never answers does not slow the push', async () => {
+  // The announcer is detached so nobody waits on it: a receiver that accepts the
+  // connection and then says nothing must cost the pusher nothing. Proved by
+  // timing a real push to a repository whose webhook points at one, and by the
+  // hung receiver having been dialled at all, or this would pass for any reason.
+  let hits = 0
+  const hang = Bun.serve({
+    port: 0,
+    fetch: () => {
+      hits += 1
+      return new Promise<Response>(() => {})
+    },
+  })
+  const saved = process.env.WALGIT_WEBHOOK_URL
+  process.env.WALGIT_WEBHOOK_URL = `http://127.0.0.1:${hang.port}/hook`
+  try {
+    const work = path.join(scratch, 'hung')
+    fs.mkdirSync(work)
+    await git(work, 'init', '-q', '.')
+    fs.writeFileSync(path.join(work, 'README'), 'hung\n')
+    await git(work, 'add', 'README')
+    await git(work, '-c', 'user.email=a@example.test', '-c', 'user.name=a', 'commit', '-qm', 'one')
+
+    const started = Date.now()
+    const pushed = await git(
+      work,
+      'push',
+      `http://walgit:${TOKEN}@127.0.0.1:${server.port}/hung.git`,
+      'HEAD:refs/heads/main',
+    )
+    const took = Date.now() - started
+    expect(pushed.status).toBe(0)
+    // A per-attempt timeout is five seconds; a push that waited on even one
+    // attempt could not have finished this fast.
+    expect(took).toBeLessThan(4_000)
+
+    // …and the receiver really was dialled, by the detached announcer.
+    await until(() => (hits > 0 ? true : undefined), 15_000)
+  } finally {
+    if (saved === undefined) delete process.env.WALGIT_WEBHOOK_URL
+    else process.env.WALGIT_WEBHOOK_URL = saved
+    hang.stop(true)
+  }
+}, 40_000)
