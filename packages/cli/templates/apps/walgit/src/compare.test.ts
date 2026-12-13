@@ -23,7 +23,7 @@ import { capabilitiesFrom } from '../shared/capabilities'
 import { BROWSE_PATH, READ_CHALLENGE_SCHEME } from '../shared/protocol'
 import { base64UrlEncode, mintScopedToken, type ScopedClaims } from '../shared/scoped-token'
 import { compareRevs } from './browse'
-import { git, gitBounded } from './git'
+import { git, gitBounded, gitBoundedAsync } from './git'
 import { createHttpHandler, type BrowseReads, type HttpHandlerDeps } from './http'
 
 let work = ''
@@ -589,5 +589,215 @@ describe('who may compare', () => {
       expect(res.headers.get('www-authenticate')).toContain(READ_CHALLENGE_SCHEME)
     }
     expect(created).toEqual([])
+  })
+})
+
+describe('compare does not block the process that serves pushes', () => {
+  test('the event loop keeps running while git works', async () => {
+    // The defect this pins: `spawnSync` held the one process that also pipes
+    // every clone and push body for as long as git ran. A timer that fires while
+    // a slow command is in flight is the observable difference.
+    let ticks = 0
+    const timer = setInterval(() => {
+      ticks += 1
+    }, 10)
+    try {
+      const res = await gitBoundedAsync(['-c', 'alias.slow=!sleep 0.4', 'slow'], {
+        limit: 1024,
+        timeoutMs: 5000,
+      })
+      expect(res.outcome).toBe('ok')
+    } finally {
+      clearInterval(timer)
+    }
+    expect(ticks).toBeGreaterThanOrEqual(10)
+  })
+
+  test('past the time budget git is killed, promptly, and says so', async () => {
+    const started = Date.now()
+    const res = await gitBoundedAsync(['-c', 'alias.slow=!sleep 5', 'slow'], {
+      limit: 1024,
+      timeoutMs: 100,
+    })
+    expect(res.outcome).toBe('timed-out')
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  test('stdout overrunning is a truncation; stderr overrunning is only bounded', async () => {
+    const out = await gitBoundedAsync(['-c', 'alias.loud=!yes hello | head -c 100000', 'loud'], {
+      limit: 1000,
+      timeoutMs: 5000,
+    })
+    expect(out.outcome).toBe('overflowed')
+    expect(out.stdout.byteLength).toBe(1000)
+    // Unlike `spawnSync`, whose shared maxBuffer made a chatty stderr look like
+    // a failure, a command that succeeds stays one: stderr is drained, and only
+    // a bounded amount of it is kept.
+    const err = await gitBoundedAsync(
+      ['-c', 'alias.noisy=!yes hello | head -c 200000 >&2', 'noisy'],
+      { limit: 1000, timeoutMs: 5000 },
+    )
+    expect(err.outcome).toBe('ok')
+    expect(err.stdout.byteLength).toBe(0)
+    expect(err.stderr.length).toBe(64 * 1024)
+  })
+
+  test('an answer that is exactly the limit is complete, not truncated', async () => {
+    const res = await gitBoundedAsync(['-c', 'alias.five=!printf 12345', 'five'], {
+      limit: 5,
+      timeoutMs: 5000,
+    })
+    expect(res.outcome).toBe('ok')
+    expect(new TextDecoder().decode(res.stdout)).toBe('12345')
+  })
+
+  test('a non-zero exit is a failure and its output still comes back', async () => {
+    const res = await gitBoundedAsync(['-c', 'alias.bad=!echo partial; exit 3', 'bad'], {
+      limit: 1024,
+      timeoutMs: 5000,
+    })
+    expect(res.outcome).toBe('failed')
+    expect(new TextDecoder().decode(res.stdout).trim()).toBe('partial')
+  })
+
+  test('compares past the in-flight limit are refused with a retryable 429, and slots come back', async () => {
+    // A compare that does not finish until told to, so slots stay held.
+    let finish: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let started = 0
+    const gated = createHttpHandler({
+      reposDir: '/srv/repos',
+      tokens: [],
+      public: true,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      ensureRepo: (repo) => repo,
+      runBackend: async () => new Response('backend ran'),
+      browse: {
+        readIndex: async () => ({ refs: { 'refs/heads/main': oids.main! }, lastPush: null }),
+        listTree: async () => [],
+        statBlob: async () => null,
+        readBlob: async () => null,
+        listCommits: async () => [],
+        compare: async (_repo, base, head, limits) => {
+          started += 1
+          await held
+          return compareRevs(gitDir, base, head, limits)
+        },
+      },
+    })
+    const ask = (address: string) =>
+      gated(
+        new Request(
+          `https://walgit.test${BROWSE_PATH}?repo=alpha&op=compare&base=main&head=${oids.feature!}`,
+          { headers: { 'cf-connecting-ip': address } },
+        ),
+      )
+
+    // One source may hold two slots; the third is refused while they are held.
+    const first = ask('203.0.113.1')
+    const second = ask('203.0.113.1')
+    await Bun.sleep(50)
+    expect(started).toBe(2)
+    const third = await ask('203.0.113.1')
+    expect(third.status).toBe(429)
+    expect(third.headers.get('retry-after')).toBe('2')
+    expect(started).toBe(2)
+
+    // A different source is not penalised for the first one's share.
+    const other = ask('203.0.113.2')
+    await Bun.sleep(50)
+    expect(started).toBe(3)
+
+    finish()
+    expect((await first).status).toBe(200)
+    expect((await second).status).toBe(200)
+    expect((await other).status).toBe(200)
+
+    // Released: the same source can compare again.
+    expect((await ask('203.0.113.1')).status).toBe(200)
+  })
+
+  test('the whole instance is capped too, whoever asks', async () => {
+    let finish: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const gated = createHttpHandler({
+      reposDir: '/srv/repos',
+      tokens: [],
+      public: true,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      ensureRepo: (repo) => repo,
+      runBackend: async () => new Response('backend ran'),
+      browse: {
+        readIndex: async () => ({ refs: { 'refs/heads/main': oids.main! }, lastPush: null }),
+        listTree: async () => [],
+        statBlob: async () => null,
+        readBlob: async () => null,
+        listCommits: async () => [],
+        compare: async () => {
+          await held
+          return null
+        },
+      },
+    })
+    const ask = (address: string) =>
+      gated(
+        new Request(
+          `https://walgit.test${BROWSE_PATH}?repo=alpha&op=compare&base=main&head=${oids.feature!}`,
+          { headers: { 'cf-connecting-ip': address } },
+        ),
+      )
+    // Four distinct sources fill the total of four; a fifth, a fifth source, is refused.
+    const running = ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'].map(ask)
+    await Bun.sleep(50)
+    const fifth = await ask('198.51.100.5')
+    expect(fifth.status).toBe(429)
+    finish()
+    await Promise.all(running)
+  })
+})
+
+describe('the compare gate is a setting', () => {
+  test('a deployment that sets one compare at a time refuses the second', async () => {
+    let finish: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const gated = createHttpHandler({
+      reposDir: '/srv/repos',
+      tokens: [],
+      public: true,
+      capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+      compareLimits: { total: 1, perSource: 1 },
+      ensureRepo: (repo) => repo,
+      runBackend: async () => new Response('backend ran'),
+      browse: {
+        readIndex: async () => ({ refs: { 'refs/heads/main': oids.main! }, lastPush: null }),
+        listTree: async () => [],
+        statBlob: async () => null,
+        readBlob: async () => null,
+        listCommits: async () => [],
+        compare: async () => {
+          await held
+          return null
+        },
+      },
+    })
+    const ask = (address: string) =>
+      gated(
+        new Request(
+          `https://walgit.test${BROWSE_PATH}?repo=alpha&op=compare&base=main&head=${oids.feature!}`,
+          { headers: { 'cf-connecting-ip': address } },
+        ),
+      )
+    const first = ask('192.0.2.1')
+    await Bun.sleep(50)
+    expect((await ask('192.0.2.2')).status).toBe(429)
+    finish()
+    await first
+    expect((await ask('192.0.2.2')).status).not.toBe(429)
   })
 })

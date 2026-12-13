@@ -153,6 +153,12 @@ export interface Env extends ContainerBindings {
   WALGIT_MAX_PUSHES_PER_SOURCE?: string
   WALGIT_MAX_PUSH_BYTES_PER_SOURCE?: string
   /**
+   * How many compares may be computed at once, in all (default 4) and for one
+   * tenant or address (default 2). Only forwarded: git runs in the container.
+   */
+  WALGIT_MAX_CONCURRENT_COMPARES?: string
+  WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE?: string
+  /**
    * Where request-level telemetry goes — the half of observability the log
    * cannot produce (shared/telemetry.ts). Optional: a deployment without the
    * binding simply records nothing, and serves exactly as before.

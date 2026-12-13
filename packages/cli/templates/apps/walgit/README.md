@@ -755,9 +755,16 @@ alongside the ref list every browse answer carries. `status` is `added`,
   subprocess rather than buffered. Hitting either sets `truncated: true`;
   `totals` still counts every changed file.
   Every git command of one compare also runs under a shared **10-second**
-  budget, because git is synchronous in the process that serves pushes; a
-  comparison that needs longer, or whose summary alone runs past 16 MiB, is
-  `503` (`unavailable`) rather than a partial answer — compare it in a clone.
+  budget; a comparison that needs longer, or whose summary alone runs past
+  16 MiB, is `503` (`unavailable`) rather than a partial answer; compare it in
+  a clone. git runs without blocking the process that serves pushes, and the
+  work is gated: at most **4** compares are computed at once
+  (`WALGIT_MAX_CONCURRENT_COMPARES`), and at most **2** for one tenant (the
+  token's `sub`) or, with none, one address
+  (`WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE`). Past that the answer is `429`
+  with `Retry-After: 2`; nothing queues. A client that shows the same
+  comparison repeatedly should keep the answer, keyed by the two commits it
+  names (`base.oid`, `head.oid`), rather than ask again.
   When the file cap is hit, only the listed files' sections are kept in the
   diff.
 - **Refusals.** An unknown ref, or an oid the Cache does not hold, is `404`; a
@@ -987,6 +994,10 @@ secret) turn on the ref-event stream below, `WALGIT_WEBHOOK_URL` and
 `WALGIT_PUSH_CERT_SEED` (a secret)
 turns on signed pushes, and `WALGIT_PRIVATE_REPOS` (a secret) turns on read
 gating.
+
+Limits that have a default, where unset means the default and not "off":
+`WALGIT_MAX_CONCURRENT_COMPARES` (4) and
+`WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above.
 
 `WALGIT_OPERATOR` and `WALGIT_CONTACT` name **who runs this deployment** and
 where to write about it — a takedown, an abuse report, anything else. They are

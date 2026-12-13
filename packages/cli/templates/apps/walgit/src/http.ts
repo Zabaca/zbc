@@ -52,6 +52,7 @@ import {
   SMART_HTTP,
   type ContainerRejectKind,
 } from '../shared/protocol'
+import { createComputeGate, DEFAULT_COMPARE_LIMITS, type ComputeGateLimits } from './compute-gate'
 import { MAX_MERGE_BODY_BYTES, parseMergeRequest, type MergeOps, type MergeResult } from './merge'
 import { MAX_SEED_BYTES, parseRevoke, parseSeed, type AdminOps } from './admin'
 import { revokedMessage, tokenRevoked } from '../shared/token-revocation'
@@ -122,6 +123,11 @@ export type HttpHandlerDeps = {
    * direction for a document about what is offered.
    */
   capabilities?: Capabilities
+  /**
+   * How many compares may be computed at once, in all and for one source
+   * (`src/compute-gate.ts`). Optional: a handler given none uses the defaults.
+   */
+  compareLimits?: ComputeGateLimits
   /**
    * Run one expiry sweep. Optional: an instance that is not given one simply
    * does not answer the endpoint, which is what a deployment with no timer in
@@ -568,6 +574,9 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
    */
   const rateLimits = rateLimitsOf(deps.capabilities ?? ADVERTISES_NOTHING)
   const limiter = rateLimitsEnforced(rateLimits) ? createSourceLimiter(rateLimits, deps.now) : null
+  // Held here for the same reason as the limiter: a gate built per request would
+  // count one request and refuse nobody.
+  const compareGate = createComputeGate(deps.compareLimits ?? DEFAULT_COMPARE_LIMITS)
 
   /**
    * Does this push bring a name into existence?
@@ -639,7 +648,12 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
    * reading it — the defect `src/empty-read.ts` exists to prevent on the git
    * path, arriving by a different door.
    */
-  async function browse(reads: BrowseReads, request: Request, url: URL): Promise<Response> {
+  async function browse(
+    reads: BrowseReads,
+    request: Request,
+    url: URL,
+    claims: ScopedClaims | null,
+  ): Promise<Response> {
     let resolved: ResolvedRepo
     try {
       resolved = resolveRepo(deps.reposDir, url.searchParams.get('repo') ?? '')
@@ -690,7 +704,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
 
     const op = url.searchParams.get('op')
     if (op === 'refs') return json(common)
-    if (op === 'compare') return compare(reads, request, url, resolved, index.refs, common)
+    if (op === 'compare') return compare(reads, request, url, resolved, index.refs, common, claims)
     if (op !== 'tree' && op !== 'blob' && op !== 'raw' && op !== 'log') return NOT_FOUND()
 
     // The history cursor, checked before anything else this request would do.
@@ -849,6 +863,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     resolved: ResolvedRepo,
     refs: Record<string, string>,
     common: Record<string, unknown>,
+    claims: ScopedClaims | null,
   ): Promise<Response> {
     if (!reads.compare) return NOT_FOUND()
     const baseName = url.searchParams.get('base') ?? ''
@@ -864,20 +879,46 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     const baseOid = refs[base] ?? base
     const headOid = refs[head] ?? head
 
-    const repo = deps.ensureRepo(resolved)
-    if (deps.syncRepo) {
-      try {
-        await deps.syncRepo(repo)
-      } catch (err) {
-        return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
-      }
+    // A slot, before the Cache is touched: rematerialising a repository from the
+    // log is as much of this request's cost as the diff. Refused rather than
+    // queued, a queue here is held connections, and spoken as a 429 the
+    // client can retry, with the same sentence for the total and the share.
+    const source = rateSourceOf(request, claims)
+    const release = compareGate.enter(
+      source === null
+        ? null
+        : source.per === 'tenant'
+          ? `tenant:${source.sub}`
+          : `address:${source.address}`,
+    )
+    if (release === null) {
+      return reject(
+        429,
+        'unavailable',
+        'walgit: too many comparisons are being computed right now, retry in a moment\n',
+        { 'retry-after': '2' },
+      )
     }
 
-    const result = await reads.compare(repo, baseOid, headOid, {
-      maxFiles: COMPARE_MAX_FILES,
-      maxDiffBytes: COMPARE_MAX_DIFF_BYTES,
-      timeoutMs: COMPARE_TIMEOUT_MS,
-    })
+    let result: Awaited<ReturnType<NonNullable<BrowseReads['compare']>>>
+    try {
+      const repo = deps.ensureRepo(resolved)
+      if (deps.syncRepo) {
+        try {
+          await deps.syncRepo(repo)
+        } catch (err) {
+          return reject(503, 'unavailable', `walgit: ${(err as Error).message}\n`)
+        }
+      }
+
+      result = await reads.compare(repo, baseOid, headOid, {
+        maxFiles: COMPARE_MAX_FILES,
+        maxDiffBytes: COMPARE_MAX_DIFF_BYTES,
+        timeoutMs: COMPARE_TIMEOUT_MS,
+      })
+    } finally {
+      release()
+    }
     // An oid the Cache does not hold: absent, as an unknown ref is.
     if (result === null) return NOT_FOUND()
     // Refused rather than answered partially: past the deadline there is no
@@ -1299,7 +1340,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     if (url.pathname === BROWSE_PATH) {
       const offered = (deps.capabilities ?? ADVERTISES_NOTHING).web
       if (!offered || !deps.browse || request.method !== 'GET') return NOT_FOUND()
-      return browse(deps.browse, request, url)
+      return browse(deps.browse, request, url, scoped.kind === 'scoped' ? scoped.claims : null)
     }
 
     // A merge the host performs (docs/adr/0022). Below the credential gate, so

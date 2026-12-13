@@ -25,6 +25,7 @@ import { TokenRevocationReader } from '../shared/token-revocation'
 import { compareRevs, listCommits, listTree, readBlob, statBlob } from './browse'
 import { clearBootResidue } from './boot-residue'
 import { ensureBareRepo } from './cache'
+import { compareLimitsFromEnv } from './compute-gate'
 import { configuredDeleteGraceMs } from './delete-repo'
 import { publishUploadPackAtBoot } from './edge-refs'
 import { configuredClaimedExpiryMs, configuredExpiryMs, expireRepos } from './expire'
@@ -237,6 +238,7 @@ try {
     syncRepo: (repo) => syncRepo(store, repo),
     runBackend: runGitHttpBackend,
     capabilities: caps,
+    compareLimits: compareLimitsFromEnv(process.env),
     // Create, delete and measure one repository for a server holding the admin
     // credential (`src/admin.ts`). Absent without a store, where there is no
     // Index to claim a name in; the handler also withholds the routes from a

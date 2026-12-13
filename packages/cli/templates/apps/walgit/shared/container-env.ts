@@ -120,6 +120,10 @@ export const CONTAINER_ENV = [
   'WALGIT_MAX_NEW_REPOS_PER_SOURCE',
   'WALGIT_MAX_PUSHES_PER_SOURCE',
   'WALGIT_MAX_PUSH_BYTES_PER_SOURCE',
+  // How many compares are computed at once (src/compute-gate.ts). Counted in
+  // the container's HTTP handler, where git runs.
+  'WALGIT_MAX_CONCURRENT_COMPARES',
+  'WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE',
 ] as const
 
 export type ContainerEnvName = (typeof CONTAINER_ENV)[number]
