@@ -440,7 +440,18 @@ const execCommand = defineCommand({
       process.exit(1)
     }
 
-    let child: ReturnType<typeof Bun.spawn>
+    // The handlers go in before the child exists: a signal that lands between
+    // the spawn and a later `process.on` would take zbc down with the default
+    // action and leave the child running on its own. One that arrives before
+    // there is a child to send it to is sent as soon as there is.
+    let child: ReturnType<typeof Bun.spawn> | undefined
+    const early: NodeJS.Signals[] = []
+    const forwarded: NodeJS.Signals[] = ['SIGTERM', 'SIGHUP']
+    if (!process.stdin.isTTY) forwarded.push('SIGINT')
+    for (const signal of forwarded) {
+      process.on(signal, () => (child ? child.kill(signal) : early.push(signal)))
+    }
+
     try {
       child = Bun.spawn(command, {
         env: { ...process.env, ...vars },
@@ -453,10 +464,7 @@ const execCommand = defineCommand({
       console.error(`zbc: could not run "${command[0]}" (not found or not executable)`)
       process.exit(127)
     }
-
-    const forwarded: NodeJS.Signals[] = ['SIGTERM', 'SIGHUP']
-    if (!process.stdin.isTTY) forwarded.push('SIGINT')
-    for (const signal of forwarded) process.on(signal, () => child.kill(signal))
+    for (const signal of early) child.kill(signal)
 
     const code = await child.exited
     if (child.signalCode) {

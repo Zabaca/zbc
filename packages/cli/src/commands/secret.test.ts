@@ -885,7 +885,9 @@ describe('zbc secret exec', () => {
       '--',
       'sh',
       '-c',
-      'trap "echo got-term; exit 9" TERM; echo ready; while :; do sleep 0.1; done',
+      // Ends by itself after about ten seconds, so a lost signal fails the
+      // assertions below rather than leaving the child running.
+      'trap "echo got-term; exit 9" TERM; echo ready; i=0; while [ $i -lt 100 ]; do i=$((i+1)); sleep 0.1; done; exit 3',
     ])
 
     await run.waitForStdout(/ready/)
