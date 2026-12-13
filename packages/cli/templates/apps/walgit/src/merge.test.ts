@@ -4,7 +4,7 @@
  * Index moves under the publish's compare-and-swap, and a clone afterwards
  * reads the result back like any other commit.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterEach, afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -93,9 +93,16 @@ function handlerFor(env: CapabilityEnv) {
       ensureRepo: ensureBareRepo,
       syncRepo: (repo) => syncRepo(store, repo),
       signerLists: true,
+      // Read at merge time, so one test can turn it on (`WALGIT_MERGE_REQUESTED_BY`).
+      get recordRequester() {
+        return recordRequester
+      },
     }),
   })
 }
+
+/** Whether squash merges name who asked; off, as a deployment's is, unless a test asks. */
+let recordRequester = false
 
 beforeAll(() => {
   reposDir = fs.mkdtempSync(path.join(os.tmpdir(), 'walgit-repos-'))
@@ -752,8 +759,45 @@ describe('a replay of a merge that already landed', () => {
   }, 30_000)
 })
 
-describe('a squash records who asked', () => {
+describe('a squash records what was merged, and who asked only where the deployment says so', () => {
+  afterEach(() => {
+    recordRequester = false
+  })
+
+  test('by default the commit names the source commit and nobody', async () => {
+    const { main, feature } = await makeRepo('trailers-default', { diverge: 'clean' })
+    const token = await mintScopedToken(pair.privateKey, {
+      repo: 'trailers-default',
+      mode: 'write',
+      iat: now - 10,
+      exp: now + 600,
+      sub: 'ada@example.com',
+    })
+    const res = await merge(
+      'trailers-default',
+      {
+        source: 'feature',
+        target: 'main',
+        method: 'squash',
+        expected: main,
+        message: 'Land it',
+        author: AUTHOR,
+      },
+      token,
+    )
+    expect(res.status).toBe(200)
+    const { commit } = (await res.json()) as Merged
+    const clone = path.join(scratch, 'trailers-default-clone')
+    await run(scratch, 'clone', '-q', remote('trailers-default'), clone)
+    const message = await run(clone, 'log', '-1', '--format=%B', commit)
+    expect(message).toContain(`${MERGED_FROM}: ${feature}`)
+    // The token's `sub` is not written into history unless asked for.
+    expect(message).not.toContain(REQUESTED_BY)
+    expect(message).not.toContain('ada@example.com')
+  }, 30_000)
+
   test('Merged-from is the source commit and Requested-by is the verified credential', async () => {
+    recordRequester = true
     const { main, feature } = await makeRepo('trailers', { diverge: 'clean' })
     const res = await merge('trailers', {
       source: 'feature',
@@ -783,6 +827,7 @@ describe('a squash records who asked', () => {
   }, 30_000)
 
   test('a scoped token with a sub names the tenant, not the request body', async () => {
+    recordRequester = true
     const { main } = await makeRepo('trailers-sub', { diverge: 'clean' })
     const token = await mintScopedToken(pair.privateKey, {
       repo: 'trailers-sub',

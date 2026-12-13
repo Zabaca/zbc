@@ -246,6 +246,14 @@ export interface MergeDeps {
   syncRepo: (repo: ResolvedRepo) => Promise<unknown>
   /** `WALGIT_SIGNER_LISTS`, read once by the caller. */
   signerLists: boolean
+  /**
+   * `WALGIT_MERGE_REQUESTED_BY`: write who asked for a squash merge into its
+   * commit, as a `Requested-by` trailer. Off unless asked for, because what it
+   * writes is the token's `sub`, which is whatever the issuer put there (an
+   * account id, perhaps a person's email), and a commit message is permanent
+   * and as public as its repository.
+   */
+  recordRequester?: boolean
   now?: () => Date
 }
 
@@ -535,14 +543,14 @@ async function mergeInCache(
       // Author and committer are the one ident the request named, as a seed's
       // are: the caller asked for this commit, and it should say who did.
       const date = `${Math.floor(at.when.getTime() / 1000)} +0000`
-      // The host adds two trailers, so the commit records what the request's
+      // The host adds a trailer, so the commit records what the request's
       // word cannot: which commit was merged (which is also what makes a
-      // replay recognisable, `alreadyLanded`) and who asked. The author line
-      // is the request's claim; `Requested-by` is the credential the host
-      // verified.
+      // replay recognisable, `alreadyLanded`). Where the deployment asks for
+      // it, a second says who asked: the author line is the request's claim,
+      // `Requested-by` is the credential the host verified.
       const message = withTrailers(request.message!, [
         `${MERGED_FROM}: ${sourceCommit}`,
-        `${REQUESTED_BY}: ${trailerValue(at.requestedBy)}`,
+        ...(deps.recordRequester ? [`${REQUESTED_BY}: ${trailerValue(at.requestedBy)}`] : []),
       ])
       commit = (
         await run(['commit-tree', tree, '-p', targetCommit, '-F', '-'], {

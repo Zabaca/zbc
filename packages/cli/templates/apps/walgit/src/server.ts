@@ -16,7 +16,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
-import { EDGE_BODY_LIMIT_BYTES, positiveNumber, pushCapAdvice } from '../shared/policy'
+import { EDGE_BODY_LIMIT_BYTES, flagEnabled, positiveNumber, pushCapAdvice } from '../shared/policy'
 import { BOOT_MARKER } from '../shared/container-snapshot'
 import { parseTokens } from '../shared/credentials'
 import { scopedTokenMaxLifetime, tokenPublicKeysConfigError } from '../shared/scoped-token'
@@ -325,6 +325,7 @@ try {
             ensureRepo: ensureCachedRepo,
             syncRepo: (repo) => syncRepo(store, repo),
             signerLists: signerListsEnabled(),
+            recordRequester: flagEnabled(process.env.WALGIT_MERGE_REQUESTED_BY),
           })
         : undefined,
     // Only when there is both a log to sweep and a window to sweep by. An

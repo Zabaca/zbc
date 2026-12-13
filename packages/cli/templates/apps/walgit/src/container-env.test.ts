@@ -299,6 +299,7 @@ describe('every setting the container reads is one the Worker forwards', () => {
       'WALGIT_WEBHOOK_SECRET',
       'WALGIT_WEBHOOK_BUDGET_SECONDS',
       'WALGIT_MERGE',
+      'WALGIT_MERGE_REQUESTED_BY',
       'WALGIT_ADMIN',
       'WALGIT_CACHE_MIN_FREE_BYTES',
       'WALGIT_CACHE_MIN_IDLE_SECONDS',
