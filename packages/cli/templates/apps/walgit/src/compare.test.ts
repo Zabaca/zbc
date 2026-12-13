@@ -17,6 +17,7 @@ import * as path from 'node:path'
 import {
   COMPARE_MAX_DIFF_BYTES,
   COMPARE_MAX_FILES,
+  resolveRef,
   type BrowseCompareAnswer,
 } from '../shared/browse'
 import { capabilitiesFrom } from '../shared/capabilities'
@@ -799,5 +800,21 @@ describe('the compare gate is a setting', () => {
     finish()
     await first
     expect((await ask('192.0.2.2')).status).not.toBe(429)
+  })
+})
+
+describe('resolveRef names only refs', () => {
+  const refs = { 'refs/heads/main': 'a'.repeat(40), 'refs/tags/v1': 'b'.repeat(40) }
+
+  test('a ref, with or without its prefix, resolves', () => {
+    expect(resolveRef(refs, 'main')).toBe('refs/heads/main')
+    expect(resolveRef(refs, 'v1')).toBe('refs/tags/v1')
+    expect(resolveRef(refs, 'refs/heads/main')).toBe('refs/heads/main')
+  })
+
+  test('the names every object inherits are not refs', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+      expect(resolveRef(refs, name)).toBeNull()
+    }
   })
 })
