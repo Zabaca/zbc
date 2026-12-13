@@ -233,6 +233,14 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H 'content-type: application/jso
   https://<host>/_walgit/admin/repos/my-thing/revoke-tokens --data '{ "since": "2026-11-11T12:00:00Z" }'
 ```
 
+- **For servers, not browsers.** A request that carries an `Origin` header, or
+  `Sec-Fetch-Site: cross-site`, is a **403** whatever its credential: a
+  browser holding the credential must not be made to spend it by a page on
+  another site, and a server-to-server caller sends neither header. A `POST`
+  with a body that is not `application/json` is a **415**. A name ending in
+  `.git` is a **400**: name the repository without the suffix (`my-thing`,
+  never `my-thing.git`), as a token's `repo` claim does. A caller that sent
+  any of these before the routes checked must stop.
 - **Create** claims the name by writing an empty `index.json` under an
   if-absent compare-and-swap, so of two creates racing for one name exactly one
   wins. A name that already has an Index — including one tombstoned and not yet
@@ -857,11 +865,19 @@ curl -X POST "https://$HOST/_walgit/merge?repo=my-thing" \
   is `expected` and whose message carries this source's `Merged-from`
   trailer. Once anything else has moved the target, the retry is the honest
   `409` `stale`.
-- **A squash commit says what was merged and who asked.** The host appends
-  two trailers to `message`: `Merged-from: <the source commit>` and
-  `Requested-by: <the token's sub, or what names the credential>`. The author
-  line is the request's claim; `Requested-by` is the credential the host
-  verified. Trailers the message already ends with stay trailers.
+- **A squash commit says what was merged, and who asked only if you turn that
+  on.** The host appends a trailer to `message`: `Merged-from: <the source
+  commit>`. With **`WALGIT_MERGE_REQUESTED_BY=1`** it appends a second,
+  `Requested-by: <the token's sub, or what names the credential>`: the author
+  line is the request's claim, `Requested-by` is the credential the host
+  verified. That is off by default because it writes the token's `sub` into
+  the commit message, where it stays for the life of the history and is read
+  by everyone who can read the repository, a public one included; turn it on
+  only if `sub` is an identifier you are content to publish (an account id,
+  not a person's email). Trailers the message already ends with stay
+  trailers. Neither trailer is proof of anything: anyone who may push to the
+  target can write a commit carrying the same lines, so read them as the
+  host's note on its own merges, not as provenance (a signed push is that).
 - **A merge is a push.** The host builds the result in a scratch repository
   and pushes it into its own Cache, so every rule a push meets applies — the
   size caps, `WALGIT_APPEND_ONLY`, the Index compare-and-swap that publishes it
@@ -1051,7 +1067,8 @@ Optional instance configuration (plain env, not secrets): `WALGIT_APPEND_ONLY`,
 `WALGIT_MAX_PUSH_BYTES_PER_SOURCE`, `WALGIT_RATE_WINDOW_SECONDS`,
 `WALGIT_RETENTION_HOURS`, `WALGIT_CLAIMED_RETENTION_HOURS`,
 `WALGIT_PUBLIC`, `WALGIT_SIGNER_LISTS`, `WALGIT_WEB` (the web view above),
-`WALGIT_MERGE` (host merges, above), `WALGIT_ADMIN` (the admin routes, above):
+`WALGIT_MERGE` (host merges, above), `WALGIT_MERGE_REQUESTED_BY` (naming who
+asked in a squash commit, above), `WALGIT_ADMIN` (the admin routes, above):
 each unset means the behaviour is off
 and `GET /` does not claim it. `WALGIT_EVENTS_URL` and `WALGIT_EVENTS_TOKEN` (a
 secret) turn on the ref-event stream below, `WALGIT_WEBHOOK_URL` and
@@ -1606,21 +1623,29 @@ work. Other repositories' tokens and the admin credential are unaffected. Absent
   `walgit delete`) every scoped token for it is refused, whenever it was
   issued, with a message saying the repository is being deleted. A repository
   marked by retention expiry keeps its tokens until it is collected, because a
-  push lifts that mark and a scoped token must be able to make the push. When
+  push lifts that mark and a scoped token must be able to make the push. An
+  operator's delete of a repository the sweep had already marked replaces that
+  mark with the operator's own: the tokens end at once, the operator's grace
+  period applies, and no push lifts it. When
   a repository is collected, either way, the revocation floor is written to
   `walgit/revocations/<name>.json`, outside `repos/` and so outside every
   repository walk, *before* the Index goes; a repository later created under
   the same name (an admin create, or a first push) starts from that floor, so
   a token issued before the deletion is still refused and one issued after
   works. A floor that cannot be read refuses (503) rather than being
-  forgotten. To end every token for every repository, rotate the signing key
+  forgotten. Floors do not pile up: one is removed once it is older than the
+  longest any token can live (366 days, below) plus a day, when no token it
+  refused can still be unexpired; collections and the expiry sweep clear the
+  old ones as they go. To end every token for every repository, rotate the signing key
   (`WALGIT_TOKEN_PUBLIC_KEYS`); keep lifetimes short regardless.
 - **A token's lifetime is at most 30 days** (`exp` minus `iat`); a longer one is
   refused as invalid. A token is revocable only by a repository-wide instant, so
   a lifetime an issuer could set to the end of time would be a credential that
   can never be taken back one at a time. `WALGIT_TOKEN_MAX_LIFETIME_SECONDS`
-  sets another cap, shorter or longer; the edge and the container both apply
-  it. Tokens are still honoured 60 seconds past `exp` (the clock skew); keep
+  sets another cap, shorter or longer, up to **366 days**: a larger value is
+  read as 366 days, and that ceiling is not a setting, because it is what
+  lets a deleted repository's revocation record be removed safely. The edge
+  and the container both apply it. Tokens are still honoured 60 seconds past `exp` (the clock skew); keep
   real lifetimes to minutes or hours.
 - **Without an object store no scoped token is accepted.** Revocation is read
   from the Index, so a node that cannot reach one answers a scoped token `503`
@@ -1669,9 +1694,10 @@ one place (the sections above say why). Secrets belong in the instance's
 | `WALGIT_HTTP_TOKENS` | secret | one or more random tokens | The admin credential. Not for tenants. |
 | `WALGIT_S3_ENDPOINT`, `WALGIT_S3_BUCKET`, `WALGIT_S3_ACCESS_KEY_ID`, `WALGIT_S3_SECRET_ACCESS_KEY` | secret | the bucket's S3 API | Without them the host refuses every push and every scoped token. |
 | `WALGIT_TOKEN_PUBLIC_KEYS` | var | the issuer's Ed25519 public key(s), base64url | Turns on scoped tokens. The private key never reaches walgit. |
-| `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` | var | default 2592000 (30 days) | The longest a scoped token may be good for. |
+| `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` | var | default 2592000 (30 days), at most 366 days | The longest a scoped token may be good for. |
 | `WALGIT_ADMIN` | var | `1` | The create, delete, usage and revoke routes. Off otherwise. |
 | `WALGIT_MERGE` | var | `1` | Server-side merge, for review without a checkout. |
+| `WALGIT_MERGE_REQUESTED_BY` | var | unset, or `1` | Writes the token's `sub` into each squash commit. Leave unset if `sub` could identify a person. |
 | `WALGIT_WEB` | var | `1` | The browse routes, including compare. |
 | `WALGIT_MAX_CONCURRENT_COMPARES`, `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` | var | defaults (6, 2) | How many compares are computed at once, in all and for one tenant. Keep the total above twice the share. |
 | `WALGIT_MAX_PUSH_BYTES` | var | `94371840` (90 MiB) | Behind a 100 MB request-body limit a bigger push dies at the edge after the whole upload; boot warns when this is unset or too high. |
