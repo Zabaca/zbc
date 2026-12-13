@@ -68,6 +68,9 @@ export const CONTAINER_ENV = [
   'WALGIT_RETENTION_HOURS',
   'WALGIT_CLAIMED_RETENTION_HOURS',
   'WALGIT_MAX_PUSH_BYTES',
+  // The request-body limit in front of this deployment, for the boot-time
+  // check of the cap above (`pushCapAdvice`). The container boots, so it asks.
+  'WALGIT_EDGE_BODY_LIMIT_BYTES',
   'WALGIT_MAX_REPO_BYTES',
   // The ref-event stream's two halves. The push path announces from inside the
   // container, so it needs both where to announce (the Worker's own public

@@ -145,6 +145,12 @@ export interface Env extends ContainerBindings {
   WALGIT_RETENTION_HOURS?: string
   WALGIT_CLAIMED_RETENTION_HOURS?: string
   WALGIT_MAX_PUSH_BYTES?: string
+  /**
+   * The request-body limit in front of this deployment, in bytes (default
+   * 100000000, Cloudflare's on Free and Pro). Only forwarded: the container
+   * warns at boot when the cap above is unset or too close to it.
+   */
+  WALGIT_EDGE_BODY_LIMIT_BYTES?: string
   WALGIT_MAX_REPO_BYTES?: string
   /**
    * What one source may spend in a window (src/rate-limit.ts). All off unless

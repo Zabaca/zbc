@@ -1064,7 +1064,17 @@ Limits that have a default, where unset means the default and not "off":
 token may be good for; `WALGIT_WEBHOOK_BUDGET_SECONDS` (300), how long one
 push's webhook deliveries may take together; `WALGIT_CACHE_MIN_FREE_BYTES`
 (1 GiB) and `WALGIT_CACHE_MIN_IDLE_SECONDS` (600), the disk cache's floor and
-idle time above.
+idle time above; `WALGIT_EDGE_BODY_LIMIT_BYTES` (100000000), the request-body
+limit in front of the deployment.
+
+**Set `WALGIT_MAX_PUSH_BYTES` under the request-body limit in front of you.**
+With no cap walgit accepts whatever it is sent, so a push larger than the
+edge's limit (100 MB on Cloudflare's Free and Pro plans) is refused there,
+after the whole upload, and a client reads the closed connection as a dropped
+network. 94371840 (90 MiB) fits under 100 MB with room for the ref commands.
+The server says so at boot when the cap is unset or within a MiB of the
+limit; on another plan or behind another proxy, name its limit with
+`WALGIT_EDGE_BODY_LIMIT_BYTES` and the check uses that.
 
 `WALGIT_OPERATOR` and `WALGIT_CONTACT` name **who runs this deployment** and
 where to write about it — a takedown, an abuse report, anything else. They are

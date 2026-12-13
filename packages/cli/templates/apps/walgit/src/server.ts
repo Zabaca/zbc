@@ -15,6 +15,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
+import { EDGE_BODY_LIMIT_BYTES, positiveNumber, pushCapAdvice } from '../shared/policy'
 import { BOOT_MARKER } from '../shared/container-snapshot'
 import { parseTokens } from '../shared/credentials'
 import { scopedTokenMaxLifetime, tokenPublicKeysConfigError } from '../shared/scoped-token'
@@ -477,4 +478,10 @@ process.on('SIGTERM', () => {
   console.log('walgit: SIGTERM, draining and exiting')
   void server.stop().finally(() => process.exit(0))
 })
+// Said once, at boot, where the configuration lives (`pushCapAdvice`).
+const capAdvice = pushCapAdvice(
+  caps.maxPushBytes,
+  positiveNumber(process.env.WALGIT_EDGE_BODY_LIMIT_BYTES) ?? EDGE_BODY_LIMIT_BYTES,
+)
+if (capAdvice && !process.env.WALGIT_QUIET) console.warn(capAdvice)
 console.log(`walgit smart-HTTP listening on :${port} (repos: ${reposDir})`)
