@@ -3,6 +3,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
   "description": "zbc Key Broker: holds the age keys a project's secrets are encrypted to and unwraps a file's data key for a caller it can name",
   "dependencies": {
     "age-encryption": "^0.2.4",
