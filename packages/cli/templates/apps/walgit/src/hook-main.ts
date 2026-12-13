@@ -15,6 +15,7 @@
 
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { capabilitiesFrom } from '../shared/capabilities'
@@ -476,19 +477,26 @@ function spawnAnnounce(
   changes: readonly RefChange[],
   merged: Readonly<Record<string, string[]>>,
 ): void {
+  // The payload travels in a file, not in argv. It used to be one JSON
+  // argument, and Linux caps a single argument at 128 KiB: a push that moved
+  // ~900 refs (`git push --mirror` of a repository with many tags) made the
+  // spawn fail with E2BIG, the catch below logged it, and every ref-event and
+  // every webhook for that push was silently lost. A file has no such limit;
+  // the announcer reads it and deletes it first thing.
+  let file: string | null = null
   try {
-    const child = spawn(
-      process.execPath,
-      [
-        path.join(import.meta.dir, 'announce-main.ts'),
-        repo,
-        JSON.stringify(changes),
-        JSON.stringify(merged),
-      ],
-      { detached: true, stdio: 'ignore' },
+    file = path.join(
+      os.tmpdir(),
+      `walgit-announce-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`,
     )
+    fs.writeFileSync(file, JSON.stringify({ repo, changes, merged }), { mode: 0o600 })
+    const child = spawn(process.execPath, [path.join(import.meta.dir, 'announce-main.ts'), file], {
+      detached: true,
+      stdio: 'ignore',
+    })
     child.unref()
   } catch (err) {
+    if (file) fs.rmSync(file, { force: true })
     process.stderr.write(`walgit: ref-event announce not spawned: ${(err as Error).message}\n`)
   }
 }

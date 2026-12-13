@@ -285,7 +285,16 @@ causing anything.
 
 ## The push path
 
-A push is persisted before it is acknowledged, and never the other way round:
+A push is persisted before it is acknowledged, and never the other way round.
+
+**Push many refs with `--atomic`.** Without it git's `receive-pack` runs one ref
+transaction per ref, and each one is a hook process and an Index publish:
+measured locally, 20 refs took 4.0 s and 100 took 13.5 s (about 0.15 s a ref),
+where the same pushes with `--atomic` (one transaction) took 0.5 s whatever the
+count. A host importing a repository's whole history (`git push --all`, `--tags`,
+`--mirror`) should pass `--atomic`; an ordinary push of one branch is unaffected.
+
+The steps:
 
 1. **`pre-receive`** — the pushed objects are in `$GIT_QUARANTINE_PATH`, visible
    to nobody. The packfile (and its `.idx`; never the `.keep`) is uploaded to

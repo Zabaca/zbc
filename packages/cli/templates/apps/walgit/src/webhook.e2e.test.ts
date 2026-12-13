@@ -153,3 +153,51 @@ test('a push delivers a signed POST, retried after a 5xx, that the receiver can 
   expect(await verify(second.body)).toBe(true)
   expect(await verify(second.body.replace(sha, '0'.repeat(40)))).toBe(false)
 }, 30_000)
+
+test('a push that moves thousands of refs delivers every event (the payload no longer rides in argv)', async () => {
+  // Linux caps one argument at 128 KiB. ~140 bytes a ref puts 1,500 of them
+  // past it: the announcer used to be spawned with the whole push as ONE JSON
+  // argument, the spawn failed with E2BIG, and nothing at all was announced.
+  const REFS = 1_500
+  const work = path.join(scratch, 'mirror')
+  fs.mkdirSync(work)
+  await git(work, 'init', '-q', '.')
+  fs.writeFileSync(path.join(work, 'README'), 'mirror\n')
+  await git(work, 'add', 'README')
+  await git(work, '-c', 'user.email=a@example.test', '-c', 'user.name=a', 'commit', '-qm', 'one')
+  const sha = (await git(work, 'rev-parse', 'HEAD')).out.trim()
+
+  const refs = Array.from({ length: REFS }, (_, n) => `create refs/tags/t${n} ${sha}`).join('\n')
+  const made = Bun.spawn(['git', 'update-ref', '--stdin'], {
+    cwd: work,
+    stdin: new TextEncoder().encode(`${refs}\n`),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  expect(await made.exited).toBe(0)
+
+  const before = received.length
+  const pushed = await git(
+    work,
+    'push',
+    `http://walgit:${TOKEN}@127.0.0.1:${server.port}/mirrored.git`,
+    // Atomic: one ref transaction for all 1,500. Without it receive-pack runs
+    // one per ref, a hook process and an Index publish each, which is its own
+    // (slow) story and not the one this test is about.
+    '--atomic',
+    'refs/tags/*:refs/tags/*',
+  )
+  expect(pushed.status).toBe(0)
+
+  const events = () =>
+    received
+      .slice(before)
+      .map((r) => JSON.parse(r.body) as { ref: string; id: string; push: string; sha: string })
+      .filter((e) => e.ref.startsWith('refs/tags/'))
+  const all = await until(() => (events().length >= REFS ? events() : undefined), 60_000)
+  expect(new Set(all.map((e) => e.ref)).size).toBe(REFS)
+  // One push, one id: the events are delivered concurrently and in no order, and
+  // this is how a receiver knows they belong together.
+  expect(new Set(all.map((e) => e.push)).size).toBe(1)
+  expect(all.every((e) => e.sha === sha)).toBe(true)
+}, 90_000)
