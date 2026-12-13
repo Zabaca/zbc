@@ -893,12 +893,6 @@ answer; the check does not model it.
   Scoped Token rules: a `read` or `write` token for the repository may ask,
   another repository's token is `403`, and the deployment credential may ask
   about any repository.
-- **Counted on its own.** Telemetry records it as its own request kind,
-  `mergeable`, with its repository. The load watch does **not** count it as
-  git traffic: its `429` is the gate shedding a burst on purpose and is refused
-  as `unavailable`, which would otherwise raise an `unavailable-burst` alert,
-  and its latency is a merge's cost rather than a sign clones and pushes are
-  slowing (`shared/load-watch.ts`).
 
 ### Downloading a commit as a tarball
 
