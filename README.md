@@ -10,6 +10,54 @@ Domain vocabulary and principles live in [`CONTEXT.md`](./CONTEXT.md); the map o
 
 Projects live here under `packages/<project>/`; per-environment module instances live under `packages/infra/environments/<env>/`. Applying an environment is one command — `zbc apply <env>` — which discovers every instance in the environment directory, resolves the dependency graph from imports, decrypts secrets, and converges each service to the desired state.
 
+## Quickstart
+
+From an empty folder to a Cloudflare Worker deployed by `zbc apply`. You need [Bun](https://bun.sh), git, [sops](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age), and a Cloudflare account with an [API token](https://dash.cloudflare.com/profile/api-tokens) that can edit Workers.
+
+```sh
+# 1. A repo with one commit (init vendors the engine as a git subtree), then scaffold zbc into it
+mkdir hello && cd hello && git init && git commit --allow-empty -m "start"
+bunx @zabaca/zbc init hello --subtree
+
+# 2. Install flat, because the vendored modules import zod from the project root
+printf '[install]\nlinker = "hoisted"\n' > bunfig.toml
+git add -A && git commit -m "zbc init"
+bun install
+
+# 3. Add the Cloudflare module
+bunx @zabaca/zbc add cloudflare
+bun install
+
+# 4. A Worker, and an instance that deploys it (use your account id)
+mkdir -p packages/web/src
+echo '{ "name": "hello-web", "main": "src/index.ts", "compatibility_date": "2026-01-01" }' > packages/web/wrangler.jsonc
+echo "export default { fetch: () => new Response('hello from zbc') }" > packages/web/src/index.ts
+cat > packages/infra/environments/production/web.ts <<'EOF'
+import { cloudflareModule } from '../../../../vendor/zbc/modules/cloudflare'
+
+export default cloudflareModule.instance({
+  name: 'web',
+  config: { workdir: 'packages/web', accountId: '<your Cloudflare account id>' },
+})
+EOF
+bunx @zabaca/zbc list production --check   # reads the config, calls no provider
+
+# 5. A key, kept outside the repo, as the one recipient of the secrets
+export SOPS_AGE_KEY_FILE=~/.config/zbc/hello.age
+mkdir -p "$(dirname "$SOPS_AGE_KEY_FILE")"
+age-keygen -o "$SOPS_AGE_KEY_FILE"         # prints "Public key: age1..."
+# paste that public key over the placeholder line at the end of .sops.yaml
+
+# 6. The token, encrypted: sops opens your editor on a new file; write
+#    CLOUDFLARE_API_TOKEN: <token>   and save
+sops packages/infra/environments/production/secrets.yaml
+
+# 7. Deploy
+bunx @zabaca/zbc apply production
+```
+
+Run `apply` again and nothing changes except the code deploy. Each later step is in this document: more modules and how instances import one another ([Modules](#modules), [Instances](#instances)), previews per pull request ([Environments](#environments)), secrets for a team or CI ([Secrets Management](#secrets-management)), and a Worker's database, bindings and secrets (`cloudflare` and `d1` under Modules).
+
 ## Layout
 
 ```
