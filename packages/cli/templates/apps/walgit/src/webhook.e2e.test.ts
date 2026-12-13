@@ -17,6 +17,7 @@ import {
   verifyWebhook,
 } from '../shared/webhook'
 import { ensureBareRepo } from './cache'
+import { DETACHED_LOG_ENV, forwardDetachedLog } from './detached-log'
 import { runGitHttpBackend } from './git-backend'
 import { createHttpHandler } from './http'
 import { FileStore } from './store'
@@ -244,5 +245,45 @@ test('a receiver that never answers does not slow the push', async () => {
     if (saved === undefined) delete process.env.WALGIT_WEBHOOK_URL
     else process.env.WALGIT_WEBHOOK_URL = saved
     hang.stop(true)
+  }
+}, 40_000)
+
+test('a real push whose webhook is refused leaves a line in the log the server forwards', async () => {
+  // The announcer is disowned with none of the hook's streams, so what it
+  // says used to go nowhere. The server names a file for it and forwards that
+  // file to its own log (`src/detached-log.ts`); this is the whole chain, from
+  // a real `git push` to the line an operator reads.
+  const refuse = Bun.serve({ port: 0, fetch: () => new Response('', { status: 400 }) })
+  const file = path.join(scratch, 'detached.log')
+  const lines: string[] = []
+  const log = forwardDetachedLog(file, { write: (line) => lines.push(line), intervalMs: 50 })
+  const saved = process.env.WALGIT_WEBHOOK_URL
+  process.env.WALGIT_WEBHOOK_URL = `http://127.0.0.1:${refuse.port}/hook`
+  process.env[DETACHED_LOG_ENV] = file
+  try {
+    const work = path.join(scratch, 'refused')
+    fs.mkdirSync(work)
+    await git(work, 'init', '-q', '.')
+    fs.writeFileSync(path.join(work, 'README'), 'refused\n')
+    await git(work, 'add', 'README')
+    await git(work, '-c', 'user.email=a@example.test', '-c', 'user.name=a', 'commit', '-qm', 'one')
+    const pushed = await git(
+      work,
+      'push',
+      `http://walgit:${TOKEN}@127.0.0.1:${server.port}/refused.git`,
+      'HEAD:refs/heads/main',
+    )
+    // The push is not the webhook's hostage, and says nothing of it.
+    expect(pushed.status).toBe(0)
+    expect(pushed.out).not.toContain('webhook')
+
+    const line = await until(() => lines.find((entry) => entry.includes('webhook')), 15_000)
+    expect(line).toMatch(/^walgit: webhook \S+ refused \(400\); not retried$/)
+  } finally {
+    if (saved === undefined) delete process.env.WALGIT_WEBHOOK_URL
+    else process.env.WALGIT_WEBHOOK_URL = saved
+    delete process.env[DETACHED_LOG_ENV]
+    log.stop()
+    refuse.stop(true)
   }
 }, 40_000)

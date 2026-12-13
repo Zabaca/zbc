@@ -1477,7 +1477,11 @@ with jittered backoff, and the whole push has a **five-minute** delivery budget
 attempted are dropped, each with a log line, so a push of a thousand refs
 meeting a dead receiver cannot keep a process alive indefinitely. It all runs
 in the detached announcer, so a receiver that is down never fails or slows a
-push. That is also the limit of "at least once": an event whose attempts all
+push. The announcer has none of the push's streams, so its lines (an event
+refused, given up on, or dropped with the budget spent, each naming the event
+id and never the secret or the URL) are appended to a file the server names
+at boot and copies into its own log every two seconds (`src/detached-log.ts`):
+they are in the container's log, a moment late, and the compactor's are too. That is also the limit of "at least once": an event whose attempts all
 fail is dropped, and so is one still being retried when the container
 restarts. Nothing replays it, because the refs are in `index.json` regardless.
 The secret is used verbatim as the HMAC key

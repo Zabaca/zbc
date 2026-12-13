@@ -320,6 +320,8 @@ describe('every setting the container reads is one the Worker forwards', () => {
       WALGIT_REPOS_DIR: 'where the container keeps its Cache; set by the image',
       WALGIT_STORE_DIR: 'a local FileStore for development and tests',
       WALGIT_QUIET: 'silences logging in tests',
+      WALGIT_DETACHED_LOG:
+        'the file detached children log to; the server names it at boot (src/detached-log.ts)',
       WALGIT_E2E_VERBOSE: 'e2e harness only',
       WALGIT_REPO_ID: 'handed from the HTTP handler to the hooks git spawns, per request',
       WALGIT_FAULT: 'fault injection in the crash-recovery tests',
