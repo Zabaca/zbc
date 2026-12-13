@@ -68,7 +68,7 @@ async function deployment() {
     reposDir: '/srv/repos',
     tokens: [ADMIN],
     public: false,
-    capabilities: capabilitiesFrom({ WALGIT_WEB: '1' }),
+    capabilities: capabilitiesFrom({ WALGIT_WEB: '1', WALGIT_ADMIN: '1' }),
     scopedTokenKeys: PUBLIC_KEY,
     tokenNow: () => nowMs,
     tokensValidSince: (repoId) => reader.validSince(store, repoId),

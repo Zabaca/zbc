@@ -252,6 +252,12 @@ export interface Env extends ContainerBindings {
    * push it makes are the container's.
    */
   WALGIT_MERGE?: string
+  /**
+   * The admin routes (`src/admin.ts`): create, delete, usage and token
+   * revocation for a server holding the admin credential. Off unless set, and
+   * then they do not exist. Only forwarded: the routes are the container's.
+   */
+  WALGIT_ADMIN?: string
   WALGIT_EVENTS: DurableObjectNamespace<WalgitEvents>
 }
 

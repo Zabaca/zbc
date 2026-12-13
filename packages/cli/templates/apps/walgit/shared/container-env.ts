@@ -99,6 +99,9 @@ export const CONTAINER_ENV = [
   // Host merges (docs/adr/0022). A plain flag: the merge route and the push it
   // makes are both the container's, so it is the container that must know.
   'WALGIT_MERGE',
+  // The admin routes (`src/admin.ts`). A plain flag: the routes and the Index
+  // writes they make are the container's, so it is the container that must know.
+  'WALGIT_ADMIN',
   // The web view (`shared/repo-list.ts`). The only variable on this list that
   // nothing inside the container reads: the list is answered at the edge, off
   // the log, precisely so a browse does not wake the container. It is here

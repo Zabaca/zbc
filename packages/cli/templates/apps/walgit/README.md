@@ -197,6 +197,11 @@ that is not there is a no-op rather than an error.
 
 ### The same three over HTTP
 
+**Off unless `WALGIT_ADMIN=1`.** Without these routes the admin credential is a
+token that reads and pushes; with them it can also delete a repository, so a
+deployment gets them only by asking. With the flag unset every route below is
+a **404**, whatever credential is presented.
+
 A server that holds the admin credential (`WALGIT_HTTP_TOKENS`) and no bucket
 credentials — a host minting one repository per tenant — creates, deletes and
 measures one repository over HTTP instead:
@@ -986,7 +991,7 @@ Optional instance configuration (plain env, not secrets): `WALGIT_APPEND_ONLY`,
 `WALGIT_MAX_PUSH_BYTES_PER_SOURCE`, `WALGIT_RATE_WINDOW_SECONDS`,
 `WALGIT_RETENTION_HOURS`, `WALGIT_CLAIMED_RETENTION_HOURS`,
 `WALGIT_PUBLIC`, `WALGIT_SIGNER_LISTS`, `WALGIT_WEB` (the web view above),
-`WALGIT_MERGE` (host merges, above) —
+`WALGIT_MERGE` (host merges, above), `WALGIT_ADMIN` (the admin routes, above):
 each unset means the behaviour is off
 and `GET /` does not claim it. `WALGIT_EVENTS_URL` and `WALGIT_EVENTS_TOKEN` (a
 secret) turn on the ref-event stream below, `WALGIT_WEBHOOK_URL` and

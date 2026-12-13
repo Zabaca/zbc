@@ -243,20 +243,21 @@ try {
     // credential (`src/admin.ts`). Absent without a store, where there is no
     // Index to claim a name in; the handler also withholds the routes from a
     // deployment with no admin credential configured.
-    admin: store
-      ? createAdminOps({
-          store,
-          ensureRepo: ensureBareRepo,
-          syncRepo: (repo) => syncRepo(store, repo),
-          graceMs: configuredDeleteGraceMs(),
-          ...(announceTo
-            ? {
-                announceRevoked: (repoId: string, since: string) =>
-                  announceTokensRevoked(announceTo, repoId, since),
-              }
-            : {}),
-        })
-      : undefined,
+    admin:
+      store && caps.admin
+        ? createAdminOps({
+            store,
+            ensureRepo: ensureBareRepo,
+            syncRepo: (repo) => syncRepo(store, repo),
+            graceMs: configuredDeleteGraceMs(),
+            ...(announceTo
+              ? {
+                  announceRevoked: (repoId: string, since: string) =>
+                    announceTokensRevoked(announceTo, repoId, since),
+                }
+              : {}),
+          })
+        : undefined,
     // Merge one branch into another on request (`src/merge.ts`,
     // docs/adr/0022). Only where the deployment opted in AND there is a store:
     // the merge is a compare-and-swap on the Index, and the push it makes is

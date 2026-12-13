@@ -26,6 +26,8 @@ import { FileStore } from './store'
 import { syncRepo } from './sync'
 
 const ADMIN = 'admin-s3cret'
+/** The admin routes are opt-in; every handler here asks for them unless a test says otherwise. */
+const ON = { WALGIT_ADMIN: '1' }
 
 const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
   'sign',
@@ -66,7 +68,7 @@ const run = async (cwd: string, ...args: string[]) => {
   return { status, out: `${out}${err}` }
 }
 
-function handlerFor(tokens: string[], isPublic = false) {
+function handlerFor(tokens: string[], isPublic = false, env: Record<string, string> = ON) {
   return createHttpHandler({
     reposDir,
     tokens,
@@ -75,7 +77,7 @@ function handlerFor(tokens: string[], isPublic = false) {
     ensureRepo: ensureBareRepo,
     syncRepo: (repo) => syncRepo(store, repo),
     runBackend: runGitHttpBackend,
-    capabilities: capabilitiesFrom(isPublic ? { WALGIT_PUBLIC: '1' } : {}),
+    capabilities: capabilitiesFrom(isPublic ? { ...env, WALGIT_PUBLIC: '1' } : env),
     admin: createAdminOps({
       store,
       ensureRepo: ensureBareRepo,
@@ -413,5 +415,27 @@ describe('at the edge', () => {
       known: [ADMIN],
     })
     expect(scopedEdgeAnswer(adminAccess, { kind: 'elsewhere' })).toBeNull()
+  })
+})
+
+describe('with WALGIT_ADMIN off', () => {
+  test('the routes do not exist, even for the admin credential, and nothing is created', async () => {
+    // A deployment that upgrades without asking: the credential that used to
+    // read and push must not find it can now delete a repository.
+    const off = Bun.serve({ port: 0, idleTimeout: 0, fetch: handlerFor([ADMIN], false, {}) })
+    try {
+      const ask = (method: string, route: string) =>
+        fetch(`http://127.0.0.1:${off.port}/_walgit/admin/repos/${route}`, {
+          method,
+          headers: { authorization: `Bearer ${ADMIN}` },
+        })
+      expect((await ask('POST', 'never-made')).status).toBe(404)
+      expect((await ask('DELETE', 'never-made')).status).toBe(404)
+      expect((await ask('GET', 'never-made/usage')).status).toBe(404)
+      expect((await ask('POST', 'never-made/revoke-tokens')).status).toBe(404)
+      expect((await loadIndex(store, 'never-made')).etag).toBeNull()
+    } finally {
+      off.stop(true)
+    }
   })
 })

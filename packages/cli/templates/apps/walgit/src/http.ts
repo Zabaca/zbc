@@ -1242,11 +1242,15 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     // token has already been refused 403 above (the path is none of its
     // repository's surfaces), and the admin credential is demanded even on a
     // public deployment, whose gate below admits everyone. With no admin
-    // credential configured the routes do not exist — a public instance has
-    // nobody who could call them — and a 404 says exactly that.
+    // credential configured the routes do not exist (a public instance has
+    // nobody who could call them) and a 404 says exactly that. Nor do they
+    // exist unless the deployment asked for them (`WALGIT_ADMIN`): the check
+    // is here as well as where the ops are wired, as the merge route's is, so
+    // a handler handed the ops by mistake still does not serve them.
     const adminRoute = ADMIN_REPOS_HTTP.exec(url.pathname)
     if (adminRoute && scoped.kind !== 'scoped') {
-      if (!deps.admin || deps.tokens.length === 0) return NOT_FOUND()
+      const offered = (deps.capabilities ?? ADVERTISES_NOTHING).admin
+      if (!offered || !deps.admin || deps.tokens.length === 0) return NOT_FOUND()
       if (!authorizedBy(request.headers.get('authorization'), deps.tokens)) return UNAUTHORIZED()
       return administer(deps.admin, request, adminRoute[1]!, adminRoute[2])
     }
