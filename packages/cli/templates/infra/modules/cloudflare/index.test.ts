@@ -705,6 +705,22 @@ describe('cloudflare apply: secrets ride on the deploy that rolls the containers
   })
 })
 
+/** Everything written to the console while `body` runs. */
+async function consoleOutput(body: () => Promise<void>): Promise<string> {
+  const lines: string[] = []
+  const saved = { log: console.log, error: console.error, warn: console.warn }
+  const take = (...args: unknown[]) => void lines.push(args.map(String).join(' '))
+  console.log = take
+  console.error = take
+  console.warn = take
+  try {
+    await body()
+  } finally {
+    Object.assign(console, saved)
+  }
+  return lines.join('\n')
+}
+
 /**
  * The secrets file holds every secret in clear for the length of a deploy, so
  * it must be gone on every way out: success (above), a failed deploy, and a
@@ -728,22 +744,6 @@ describe('cloudflare apply: the secrets file does not outlive the deploy', () =>
       else process.env.TMPDIR = before
     }
     return fs.readdirSync(tmp).filter((f) => f.startsWith('zbc-secrets-'))
-  }
-
-  /** Everything written to the console while `body` runs. */
-  async function consoleOutput(body: () => Promise<void>): Promise<string> {
-    const lines: string[] = []
-    const saved = { log: console.log, error: console.error, warn: console.warn }
-    const take = (...args: unknown[]) => void lines.push(args.map(String).join(' '))
-    console.log = take
-    console.error = take
-    console.warn = take
-    try {
-      await body()
-    } finally {
-      Object.assign(console, saved)
-    }
-    return lines.join('\n')
   }
 
   test('a failed deploy leaves nothing on disk and its error and the console never carry the value', async () => {
