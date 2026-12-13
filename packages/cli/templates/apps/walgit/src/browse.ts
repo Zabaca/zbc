@@ -497,3 +497,62 @@ function statusOf(letter: string): CompareStatus {
   // of the path as far as a review is concerned.
   return 'modified'
 }
+
+/** The bounds one archive works under. The handler's, like `CompareLimits`. */
+export interface ArchiveLimits {
+  /** The most gzip bytes one archive may produce; past it the answer is `'too-large'`. */
+  maxBytes: number
+  /** Wall-clock budget for both git commands of one archive, together. */
+  timeoutMs: number
+}
+
+/** One commit's tree as a gzipped tarball, with the commit it was read at. */
+export type ArchiveResult = { bytes: Uint8Array; commit: string }
+
+/**
+ * One commit's tree as a `tar.gz`, with NO wrapper folder: every entry is the
+ * repository-relative path, exactly as a checkout would lay it out.
+ *
+ * `null` when the Cache cannot resolve `rev` to a commit; `'too-large'` when the
+ * gzip passes `maxBytes`; `'timed-out'` when the two commands together pass
+ * `timeoutMs`; `'failed'` when `git archive` itself fails on a commit that
+ * resolved (a fault on this side, never an absence). The bytes are held in
+ * full before anything is answered: the cap is what makes that safe, and it is
+ * what lets an oversized archive be refused with a status instead of a body
+ * that stops half way.
+ *
+ * Two commands under one deadline: `rev-parse` to peel `rev` to its commit (an
+ * annotated tag names a tag object, and the commit is what a caller deploys),
+ * then `git archive` of that commit. The revision arrives as a full oid
+ * (`src/http.ts`) and goes in as an operand all the same.
+ */
+export async function archiveRev(
+  gitDir: string,
+  rev: string,
+  limits: ArchiveLimits,
+): Promise<ArchiveResult | 'too-large' | 'timed-out' | 'failed' | null> {
+  const deadline = Date.now() + limits.timeoutMs
+  const left = () => Math.max(1, deadline - Date.now())
+
+  const peel = await gitBoundedAsync(
+    ['rev-parse', '--verify', '--quiet'],
+    { limit: 4096, timeoutMs: left() },
+    { gitDir, operands: [`${rev}^{commit}`] },
+  )
+  if (peel.outcome === 'timed-out') return 'timed-out'
+  const commit = text(peel.stdout).trim()
+  if (peel.outcome !== 'ok' || !OID.test(commit)) return null
+
+  // `tar.gz` is git's built-in gzip; no `--prefix`, so there is no wrapper
+  // folder. `--worktree-attributes` is deliberately absent: a bare Cache has no
+  // work tree, and only the commit's own `.gitattributes` may shape its archive.
+  const res = await gitBoundedAsync(
+    ['archive', '--format=tar.gz'],
+    { limit: limits.maxBytes, timeoutMs: left() },
+    { gitDir, operands: [commit] },
+  )
+  if (res.outcome === 'timed-out') return 'timed-out'
+  if (res.outcome === 'overflowed') return 'too-large'
+  if (res.outcome !== 'ok') return 'failed'
+  return { bytes: res.stdout, commit }
+}

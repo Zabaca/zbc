@@ -52,7 +52,12 @@ import {
   SMART_HTTP,
   type ContainerRejectKind,
 } from '../shared/protocol'
-import { createComputeGate, DEFAULT_COMPARE_LIMITS, type ComputeGateLimits } from './compute-gate'
+import {
+  createComputeGate,
+  DEFAULT_ARCHIVE_LIMITS,
+  DEFAULT_COMPARE_LIMITS,
+  type ComputeGateLimits,
+} from './compute-gate'
 import { MAX_MERGE_BODY_BYTES, parseMergeRequest, type MergeOps, type MergeResult } from './merge'
 import { MAX_SEED_BYTES, parseRevoke, parseSeed, type AdminOps } from './admin'
 import { revokedMessage, tokenRevoked } from '../shared/token-revocation'
@@ -128,6 +133,13 @@ export type HttpHandlerDeps = {
    * (`src/compute-gate.ts`). Optional: a handler given none uses the defaults.
    */
   compareLimits?: ComputeGateLimits
+  /**
+   * The largest `op=archive` answer, in gzip bytes (`WALGIT_MAX_ARCHIVE_BYTES`),
+   * and how many archives may be built at once. Optional: a handler given
+   * neither uses `DEFAULT_MAX_ARCHIVE_BYTES` and `DEFAULT_ARCHIVE_LIMITS`.
+   */
+  maxArchiveBytes?: number
+  archiveLimits?: ComputeGateLimits
   /**
    * Run one expiry sweep. Optional: an instance that is not given one simply
    * does not answer the endpoint, which is what a deployment with no timer in
@@ -361,6 +373,17 @@ export type BrowseReads = {
   ) => Promise<
     (Comparison & { peeled: { base: string; head: string } }) | 'unrelated' | 'too-large' | null
   >
+  /**
+   * One commit's tree as a `tar.gz` with no wrapper folder (`archiveRev` in
+   * `src/browse.ts`), within the bounds given; `null` when the Cache cannot
+   * resolve `rev` to a commit. Optional for the reason `compare` is: a wiring
+   * without one answers `op=archive` with a 404.
+   */
+  archive?: (
+    repo: ResolvedRepo,
+    rev: string,
+    limits: { maxBytes: number; timeoutMs: number },
+  ) => Promise<{ bytes: Uint8Array; commit: string } | 'too-large' | 'timed-out' | 'failed' | null>
 }
 
 /** What a browse reads out of one Index. */
@@ -484,6 +507,21 @@ function wantsDiffText(request: Request, url: URL): boolean {
 const COMPARE_TIMEOUT_MS = 10_000
 
 /**
+ * The largest archive `op=archive` will answer when the deployment sets no
+ * `WALGIT_MAX_ARCHIVE_BYTES`: 150 MiB of gzip. A larger one is refused 413;
+ * a repository that size is one to clone, not to download in one response.
+ */
+export const DEFAULT_MAX_ARCHIVE_BYTES = 150 * 1024 * 1024
+
+/**
+ * How long one archive may run git for, in all: sixty seconds. Longer than a
+ * compare's ten because an archive reads every blob of a tree rather than the
+ * difference between two; past it the answer is a 503 to retry, not a cut-off
+ * tarball.
+ */
+const ARCHIVE_TIMEOUT_MS = 60_000
+
+/**
  * One blob, as bytes, with the type its CONTENT earns and never its name.
  *
  * This is the security property of the whole web view, stated in one place. A
@@ -596,6 +634,11 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
   // Held here for the same reason as the limiter: a gate built per request would
   // count one request and refuse nobody.
   const compareGate = createComputeGate(deps.compareLimits ?? DEFAULT_COMPARE_LIMITS)
+  const archiveGate = createComputeGate(deps.archiveLimits ?? DEFAULT_ARCHIVE_LIMITS)
+  const maxArchiveBytes =
+    deps.maxArchiveBytes !== undefined && deps.maxArchiveBytes > 0
+      ? Math.floor(deps.maxArchiveBytes)
+      : DEFAULT_MAX_ARCHIVE_BYTES
 
   /**
    * Does this push bring a name into existence?
@@ -724,6 +767,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     const op = url.searchParams.get('op')
     if (op === 'refs') return json(common)
     if (op === 'compare') return compare(reads, request, url, resolved, index.refs, common, claims)
+    if (op === 'archive') return archive(reads, request, url, resolved, index.refs, claims)
     if (op !== 'tree' && op !== 'blob' && op !== 'raw' && op !== 'log') return NOT_FOUND()
 
     // The history cursor, checked before anything else this request would do.
@@ -987,6 +1031,111 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       base: { ref: base, oid: peeled.base },
       head: { ref: head, oid: peeled.head },
       ...comparison,
+    })
+  }
+
+  /**
+   * `op=archive`: one commit's tree as a `tar.gz`, with no wrapper folder.
+   *
+   * Reached only from `browse`, so it is read under every rule a browse is:
+   * the deployment credential or a scoped token for THIS repository (`read`
+   * or `write`; another repository's is refused 403 before this), the Private
+   * gate, and an Index that must exist. `ref` resolves the way a browse ref
+   * does: an Index key (prefix optional) or a full oid, and nothing else
+   * reaches git. Bounded like a compare: a slot in its own gate keyed by
+   * tenant (429 when full), a time budget (503), and a byte cap (413).
+   */
+  async function archive(
+    reads: BrowseReads,
+    request: Request,
+    url: URL,
+    resolved: ResolvedRepo,
+    refs: Record<string, string>,
+    claims: ScopedClaims | null,
+  ): Promise<Response> {
+    if (!reads.archive) return NOT_FOUND()
+    const requested = url.searchParams.get('ref') ?? ''
+    if (requested === '') {
+      return reject(400, 'invalid', 'walgit: an archive names the ref it is of\n')
+    }
+    const ref = resolveRef(refs, requested)
+    if (ref === null) return NOT_FOUND()
+    const rev = refs[ref] ?? ref
+
+    const source = rateSourceOf(request, claims)
+    const release = archiveGate.enter(
+      source === null
+        ? null
+        : source.per === 'tenant'
+          ? `tenant:${source.sub}`
+          : `address:${source.address}`,
+    )
+    if (release === null) {
+      return reject(
+        429,
+        'unavailable',
+        'walgit: too many archives are being built right now; retry in a moment\n',
+        { 'retry-after': '5' },
+      )
+    }
+
+    let result: Awaited<ReturnType<NonNullable<BrowseReads['archive']>>>
+    try {
+      const repo = deps.ensureRepo(resolved)
+      if (deps.syncRepo) {
+        try {
+          await deps.syncRepo(repo)
+        } catch (err) {
+          return reject(
+            503,
+            'unavailable',
+            fault('the repository could not be checked against the log', err),
+          )
+        }
+      }
+      result = await reads.archive(repo, rev, {
+        maxBytes: maxArchiveBytes,
+        timeoutMs: ARCHIVE_TIMEOUT_MS,
+      })
+    } finally {
+      release()
+    }
+    if (result === null) return NOT_FOUND()
+    if (result === 'too-large') {
+      return reject(
+        413,
+        'size-cap',
+        `walgit: this archive is larger than ${maxArchiveBytes} bytes; clone the repository instead\n`,
+      )
+    }
+    if (result === 'timed-out' || result === 'failed') {
+      return reject(
+        503,
+        'unavailable',
+        result === 'failed'
+          ? 'walgit: this archive could not be built; retry in a moment\n'
+          : 'walgit: this archive could not be built in time; retry in a moment, or clone the repository\n',
+      )
+    }
+    // `gitBoundedAsync` hands back its own exactly-sized buffer, so this is not
+    // a view into a shared pool (contrast `rawBlob`) and is sent without a copy:
+    // a second copy would double what the gate above is sized to hold.
+    const { bytes } = result
+    const body =
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.slice().buffer as ArrayBuffer)
+    return new Response(body, {
+      headers: {
+        'content-type': 'application/gzip',
+        'content-length': String(bytes.byteLength),
+        'content-disposition': `attachment; filename="${resolved.repoId}-${result.commit}.tar.gz"`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-robots-tag': 'noindex',
+        // The commit archived, peeled, what a caller deploys and records.
+        'x-walgit-commit': result.commit,
+      },
     })
   }
 
