@@ -1644,6 +1644,42 @@ themselves, two of them accepting only `1` while `/llms.txt` accepted `true` as
 well, so a host spelling it `true` told an agent no credential was needed and
 then answered 401 to every clone.
 
+## Settings for a host with tenants
+
+What a deployment that gives each tenant its own repositories sets, gathered in
+one place (the sections above say why). Secrets belong in the instance's
+`workerSecrets`, the rest in `workerVars`; a name not in
+`shared/container-env.ts` never reaches the container.
+
+| Setting | Kind | Value | Why |
+|---|---|---|---|
+| `WALGIT_HTTP_TOKENS` | secret | one or more random tokens | The admin credential. Not for tenants. |
+| `WALGIT_S3_ENDPOINT`, `WALGIT_S3_BUCKET`, `WALGIT_S3_ACCESS_KEY_ID`, `WALGIT_S3_SECRET_ACCESS_KEY` | secret | the bucket's S3 API | Without them the host refuses every push and every scoped token. |
+| `WALGIT_TOKEN_PUBLIC_KEYS` | var | the issuer's Ed25519 public key(s), base64url | Turns on scoped tokens. The private key never reaches walgit. |
+| `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` | var | default 2592000 (30 days) | The longest a scoped token may be good for. |
+| `WALGIT_ADMIN` | var | `1` | The create, delete, usage and revoke routes. Off otherwise. |
+| `WALGIT_MERGE` | var | `1` | Server-side merge, for review without a checkout. |
+| `WALGIT_WEB` | var | `1` | The browse routes, including compare. |
+| `WALGIT_MAX_CONCURRENT_COMPARES`, `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` | var | defaults (4, 2) | How many compares are computed at once. |
+| `WALGIT_MAX_PUSH_BYTES` | var | `94371840` (90 MiB) | Behind a 100 MB request-body limit a bigger push dies at the edge after the whole upload; boot warns when this is unset or too high. |
+| `WALGIT_MAX_REPO_BYTES` | var | for example `262144000` (250 MiB) | One repository must not be able to fill the disk. |
+| `WALGIT_MAX_PUSHES_PER_SOURCE`, `WALGIT_MAX_NEW_REPOS_PER_SOURCE`, `WALGIT_RATE_WINDOW_SECONDS` | var | tune to traffic | Counted per token `sub` (the tenant), else per address. |
+| `WALGIT_WEBHOOK_URL` | var | the host's push receiver | Optional; needs the secret below. |
+| `WALGIT_WEBHOOK_SECRET` | secret | random | The HMAC key for the webhook. |
+| `WALGIT_EVENTS_URL`, `WALGIT_EVENTS_TOKEN` | var, secret | the deployment's own origin, random | Optional ref-event stream. |
+| `WALGIT_MAX_EVENT_SOCKETS`, `WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL` | var | defaults (1000, 25) | Raise the second when every subscriber presents one shared token. |
+| `WALGIT_CACHE_MIN_FREE_BYTES`, `WALGIT_CACHE_MIN_IDLE_SECONDS` | var | defaults (1 GiB, 600 s) | The disk cache's floor. |
+
+**Leave unset:** `WALGIT_PUBLIC` (a host with tenants is token-gated),
+`WALGIT_APPEND_ONLY` (a host cleans up branches), and the Signer List, Reader
+List and Proposal settings. Private reads (`WALGIT_PRIVATE_REPOS`) need a
+public host and so cannot coexist with a gated one; scoped tokens are how a
+gated host keeps tenants apart. Retention (`WALGIT_RETENTION_HOURS`,
+`WALGIT_CLAIMED_RETENTION_HOURS`) is for a host whose repositories are meant
+to expire.
+
+**Pushing a repository's history:** pass `--atomic` (see [The push path](#the-push-path)).
+
 ## Tests
 
 ```bash
