@@ -1127,7 +1127,9 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
 
     let result: MergeResult
     try {
-      result = await ops.merge(resolved, parsed.request)
+      result = await ops.merge(resolved, parsed.request, {
+        requestedBy: claims ? (claims.sub ?? `token for ${claims.repo}`) : 'admin credential',
+      })
     } catch (err) {
       // The store or the Cache. Nothing moved: every way a merge moves a ref
       // is a push that succeeded, and a push that succeeded returns.

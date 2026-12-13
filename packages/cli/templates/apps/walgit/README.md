@@ -804,6 +804,19 @@ curl -X POST "https://$HOST/_walgit/merge?repo=my-thing" \
   answer is `409` with `"error": "stale"` and the `actual` commit, and nothing
   is written. Of two merges racing for one target exactly one lands; the other
   is `409` (`stale`, or `contended` when it lost to a write still in flight).
+- **A retry is safe.** A caller whose reply was lost sends the same request
+  again, with the `expected` it always had. If that merge is what the target
+  now stands at, the answer is the first one again, `200`, with
+  `"already": true` and nothing written: a fast-forward is recognised by the
+  target standing at the source's commit, a squash by a tip whose only parent
+  is `expected` and whose message carries this source's `Merged-from`
+  trailer. Once anything else has moved the target, the retry is the honest
+  `409` `stale`.
+- **A squash commit says what was merged and who asked.** The host appends
+  two trailers to `message`: `Merged-from: <the source commit>` and
+  `Requested-by: <the token's sub, or what names the credential>`. The author
+  line is the request's claim; `Requested-by` is the credential the host
+  verified. Trailers the message already ends with stay trailers.
 - **A merge is a push.** The host builds the result in a scratch repository
   and pushes it into its own Cache, so every rule a push meets applies — the
   size caps, `WALGIT_APPEND_ONLY`, the Index compare-and-swap that publishes it
@@ -813,7 +826,9 @@ curl -X POST "https://$HOST/_walgit/merge?repo=my-thing" \
   (`unavailable`) — retry it.
 - **Bounded.** Building the merge (merge base, ancestry, a squash's three-way
   merge) has **20 seconds**; past that it is `503` (`too-large`) — merge it in
-  a clone. A merge is **counted as one push** against the per-source window
+  a clone. The push that publishes it has **two minutes**; past that it is
+  `503` (`unavailable`) and may still land, so read the target before
+  retrying. A merge is **counted as one push** against the per-source window
   (`WALGIT_MAX_PUSHES_PER_SOURCE`, below), `429` (`rate-limited`) once spent.
 - **Answers.** `200` with `{ repo, method, source: { ref, oid }, target: { ref,
   previous, oid }, commit, files, totals, truncated }` — the compare's file

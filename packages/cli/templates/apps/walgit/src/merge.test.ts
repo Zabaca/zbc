@@ -17,7 +17,14 @@ import { loadIndex } from '../shared/wal-index'
 import { ensureBareRepo } from './cache'
 import { runGitHttpBackend } from './git-backend'
 import { createHttpHandler } from './http'
-import { createMergeOps, parseMergeRequest, verdictFromPushOutput } from './merge'
+import {
+  createMergeOps,
+  MERGED_FROM,
+  parseMergeRequest,
+  REQUESTED_BY,
+  verdictFromPushOutput,
+  withTrailers,
+} from './merge'
 import { FileStore } from './store'
 import { syncRepo } from './sync'
 import { commitIndex } from './wal-index'
@@ -320,6 +327,7 @@ describe('the compare-and-swap', () => {
     const result = await ops.merge(
       { repoId: 'in-flight', dir: path.join(reposDir, 'in-flight.git') },
       { source: 'feature', target: 'main', method: 'fast-forward', expected: main },
+      { requestedBy: 'test' },
     )
     expect(moved).toBe(true)
     expect(result).toMatchObject({ kind: 'stale', expected: main, actual: interloper })
@@ -350,6 +358,7 @@ describe('the compare-and-swap', () => {
     const result = await ops.merge(
       { repoId: 'publish-cas', dir: path.join(reposDir, 'publish-cas.git') },
       { source: 'feature', target: 'main', method: 'fast-forward', expected: main },
+      { requestedBy: 'test' },
     )
     expect(result).toMatchObject({ kind: 'stale', expected: main, actual: elsewhere })
     expect((await loadIndex(store, 'publish-cas')).index.refs['refs/heads/main']).toBe(elsewhere)
@@ -664,6 +673,167 @@ describe('the manual', () => {
 test('every merge leaves no scratch repository behind', () => {
   const left = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('walgit-merge-'))
   expect(left).toEqual([])
+})
+
+describe('a replay of a merge that already landed', () => {
+  const squash = (name: string, expected: string, over: Record<string, unknown> = {}) =>
+    merge(name, {
+      source: 'feature',
+      target: 'main',
+      method: 'squash',
+      expected,
+      message: 'Land the feature',
+      author: AUTHOR,
+      ...over,
+    })
+
+  test('a squash whose reply was lost is answered as the merge it was, and moves nothing', async () => {
+    const { main } = await makeRepo('replay-squash', { diverge: 'clean' })
+    const first = await squash('replay-squash', main)
+    expect(first.status).toBe(200)
+    const landed = (await first.json()) as Merged & { already?: boolean }
+    expect(landed.already).toBeUndefined()
+    const before = await loadIndex(store, 'replay-squash')
+
+    // The caller never saw that answer; it asks again with the `expected` it had.
+    const again = await squash('replay-squash', main)
+    expect(again.status).toBe(200)
+    const replay = (await again.json()) as Merged & { already?: boolean }
+    expect(replay.already).toBe(true)
+    expect(replay.commit).toBe(landed.commit)
+    expect(replay.target).toEqual({ ref: 'refs/heads/main', previous: main, oid: landed.commit })
+    expect(replay.files.map((file) => file.path).toSorted()).toEqual(['feature.txt', 'shared.txt'])
+    expect((await loadIndex(store, 'replay-squash')).etag).toBe(before.etag)
+  }, 30_000)
+
+  test('a fast-forward replay is recognised too', async () => {
+    const { main, feature } = await makeRepo('replay-ff')
+    const body = { source: 'feature', target: 'main', method: 'fast-forward', expected: main }
+    expect((await merge('replay-ff', body)).status).toBe(200)
+    const again = await merge('replay-ff', body)
+    expect(again.status).toBe(200)
+    const replay = (await again.json()) as Merged & { already?: boolean }
+    expect(replay.already).toBe(true)
+    expect(replay.commit).toBe(feature)
+  }, 30_000)
+
+  test('it is still stale once somebody else has moved the target on', async () => {
+    const { main } = await makeRepo('replay-moved', { diverge: 'clean' })
+    expect((await squash('replay-moved', main)).status).toBe(200)
+
+    // Another writer lands a commit on main after the merge.
+    const other = path.join(scratch, 'replay-moved-other')
+    await run(scratch, 'clone', '-q', remote('replay-moved'), other)
+    fs.writeFileSync(path.join(other, 'later.txt'), 'later\n')
+    await run(other, 'add', '.')
+    await run(other, 'commit', '-qm', 'later')
+    await run(other, 'push', '-q', 'origin', 'main')
+
+    const again = await squash('replay-moved', main)
+    expect(again.status).toBe(409)
+    expect(((await again.json()) as { error: string }).error).toBe('stale')
+  }, 30_000)
+
+  test('a different merge onto the same expected id is not mistaken for the replay', async () => {
+    const { main } = await makeRepo('replay-other', { diverge: 'clean' })
+    expect((await squash('replay-other', main)).status).toBe(200)
+    // Another branch aimed at the same `expected`: stale, not "already".
+    const work = path.join(scratch, 'replay-other-b')
+    await run(scratch, 'clone', '-q', remote('replay-other'), work)
+    await run(work, 'checkout', '-qb', 'other', main)
+    fs.writeFileSync(path.join(work, 'other.txt'), 'other\n')
+    await run(work, 'add', '.')
+    await run(work, 'commit', '-qm', 'other work')
+    await run(work, 'push', '-q', 'origin', 'other')
+    const res = await squash('replay-other', main, { source: 'other' })
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { error: string }).error).toBe('stale')
+  }, 30_000)
+})
+
+describe('a squash records who asked', () => {
+  test('Merged-from is the source commit and Requested-by is the verified credential', async () => {
+    const { main, feature } = await makeRepo('trailers', { diverge: 'clean' })
+    const res = await merge('trailers', {
+      source: 'feature',
+      target: 'main',
+      method: 'squash',
+      expected: main,
+      message: 'Land the feature\n\nWith a body.',
+      author: AUTHOR,
+    })
+    expect(res.status).toBe(200)
+    const { commit } = (await res.json()) as Merged
+    const clone = path.join(scratch, 'trailers-clone')
+    await run(scratch, 'clone', '-q', remote('trailers'), clone)
+    const message = await run(clone, 'log', '-1', '--format=%B', commit)
+    expect(message.startsWith('Land the feature\n\nWith a body.')).toBe(true)
+    expect(message).toContain(`${MERGED_FROM}: ${feature}`)
+    expect(message).toContain(`${REQUESTED_BY}: admin credential`)
+    // git reads them as trailers.
+    const trailers = await run(
+      clone,
+      'log',
+      '-1',
+      '--format=%(trailers:key=Merged-from,valueonly)',
+      commit,
+    )
+    expect(trailers).toBe(feature)
+  }, 30_000)
+
+  test('a scoped token with a sub names the tenant, not the request body', async () => {
+    const { main } = await makeRepo('trailers-sub', { diverge: 'clean' })
+    const token = await mintScopedToken(pair.privateKey, {
+      repo: 'trailers-sub',
+      mode: 'write',
+      iat: now - 10,
+      exp: now + 600,
+      sub: 'tenant-42',
+    })
+    const res = await merge(
+      'trailers-sub',
+      {
+        source: 'feature',
+        target: 'main',
+        method: 'squash',
+        expected: main,
+        message: 'Land it',
+        author: { name: 'Someone Else', email: 'else@example.com' },
+      },
+      token,
+    )
+    expect(res.status).toBe(200)
+    const { commit } = (await res.json()) as Merged
+    const clone = path.join(scratch, 'trailers-sub-clone')
+    await run(scratch, 'clone', '-q', remote('trailers-sub'), clone)
+    const message = await run(clone, 'log', '-1', '--format=%B', commit)
+    expect(message).toContain(`${REQUESTED_BY}: tenant-42`)
+  }, 30_000)
+})
+
+describe("the host trailers and the caller's", () => {
+  const host = ['Merged-from: abc', 'Requested-by: someone']
+
+  test("a message with no trailers gets the host's as a paragraph of their own", () => {
+    expect(withTrailers('Land it', host)).toBe(
+      'Land it\n\nMerged-from: abc\nRequested-by: someone\n',
+    )
+    expect(withTrailers('Land it\n\nWith a body.\n\n', host)).toBe(
+      'Land it\n\nWith a body.\n\nMerged-from: abc\nRequested-by: someone\n',
+    )
+  })
+
+  test("a message ending in trailers keeps them as trailers: the host's join the block", () => {
+    expect(withTrailers('Land it\n\nCo-authored-by: Ada <ada@example.com>\n', host)).toBe(
+      'Land it\n\nCo-authored-by: Ada <ada@example.com>\nMerged-from: abc\nRequested-by: someone\n',
+    )
+  })
+
+  test('a subject shaped like a trailer is still a subject', () => {
+    expect(withTrailers('fix: a thing', host)).toBe(
+      'fix: a thing\n\nMerged-from: abc\nRequested-by: someone\n',
+    )
+  })
 })
 
 describe('what a failed merge push meant', () => {

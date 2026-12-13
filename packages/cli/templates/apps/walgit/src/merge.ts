@@ -185,6 +185,12 @@ export type MergeResult =
       /** The commit the target now stands at. For a fast-forward, the source's. */
       commit: string
       /**
+       * `true` when this request did not move the ref: the same merge had
+       * already landed, and this is the answer to a retry whose first reply was
+       * lost. Absent otherwise.
+       */
+      already?: boolean
+      /**
        * What the merge changed on the target, as the compare summarises it —
        * `null` when the summary could not be computed in time, which does not
        * undo a merge that has already landed.
@@ -224,8 +230,14 @@ export type MergeResult =
    */
   | { kind: 'unavailable'; message: string }
 
+/** Who is asking, as the host knows it, never the request's word. */
+export interface MergeContext {
+  /** The token's `sub`, or what names the credential that asked. Goes into a squash's trailers. */
+  requestedBy: string
+}
+
 export interface MergeOps {
-  merge(repo: ResolvedRepo, request: MergeRequest): Promise<MergeResult>
+  merge(repo: ResolvedRepo, request: MergeRequest, context: MergeContext): Promise<MergeResult>
 }
 
 export interface MergeDeps {
@@ -237,10 +249,122 @@ export interface MergeDeps {
   now?: () => Date
 }
 
+/** The trailers the host puts on a squash commit. */
+export const MERGED_FROM = 'Merged-from'
+export const REQUESTED_BY = 'Requested-by'
+
+/** A trailer's value: one line, no ident brackets, bounded. */
+function trailerValue(value: string): string {
+  const flat = value
+    .replace(/[\r\n<>]+/g, ' ')
+    .trim()
+    .slice(0, 200)
+  return flat === '' ? 'unknown' : flat
+}
+
+/**
+ * `message` with the host's trailers after it.
+ *
+ * git reads only a message's LAST paragraph as trailers. So when the request's
+ * message already ends in a trailer block (`Co-authored-by:`, `Refs:`), the
+ * host's lines join that block; a blank line between would turn the caller's
+ * trailers into body text. Otherwise the host's lines are a paragraph of their
+ * own. A one-paragraph message is a subject, whatever it looks like
+ * (`fix: a thing` has the shape of a trailer and is not one).
+ */
+export function withTrailers(message: string, trailers: readonly string[]): string {
+  const body = message.replace(/\n+$/, '')
+  const paragraphs = body.split(/\n{2,}/)
+  const last = paragraphs.at(-1) ?? ''
+  const endsInTrailers =
+    paragraphs.length > 1 && last.split('\n').every((line) => /^[A-Za-z0-9-]+: \S/.test(line))
+  return `${body}${endsInTrailers ? '\n' : '\n\n'}${trailers.join('\n')}\n`
+}
+
+/**
+ * The compare's file summary of `to` against `from`, or `null` when it could not
+ * be computed in time, which never undoes a merge that has landed.
+ */
+async function summaryOf(
+  dir: string,
+  from: string,
+  to: string,
+): Promise<Extract<MergeResult, { kind: 'merged' }>['summary']> {
+  try {
+    const compared = await compareRevs(dir, from, to, {
+      maxFiles: COMPARE_MAX_FILES,
+      maxDiffBytes: 0,
+      timeoutMs: MERGE_SUMMARY_TIMEOUT_MS,
+    })
+    if (compared !== null && typeof compared === 'object') {
+      return {
+        files: compared.files,
+        totals: compared.totals,
+        truncated: compared.files.length < compared.totals.files,
+      }
+    }
+  } catch {
+    /* a summary is a courtesy */
+  }
+  return null
+}
+
+/**
+ * Is the target's current commit THIS merge, landed by an earlier attempt whose
+ * reply never arrived?
+ *
+ * A retry carries the `expected` it always had, and once the first attempt has
+ * moved the ref that reads as stale, which a caller cannot tell from someone
+ * else's write. So: a fast-forward is recognised by the target standing at the
+ * source's commit; a squash by a tip whose only parent is `expected` and whose
+ * message carries this source's `Merged-from` trailer, which the host wrote.
+ * Anything doubtful is `null`, and the caller gets the honest `stale`.
+ */
+async function alreadyLanded(
+  deps: MergeDeps,
+  resolved: ResolvedRepo,
+  request: MergeRequest,
+  at: { target: string; source: string; sourceOid: string; actual: string },
+): Promise<MergeResult | null> {
+  try {
+    const repo = deps.ensureRepo(resolved)
+    await deps.syncRepo(repo)
+    const git = (args: string[], operands: string[]) =>
+      gitAsyncWithin(args, 5_000, { gitDir: repo.dir, operands })
+    const peeled = await git(['rev-parse', '--verify', '--quiet'], [`${at.sourceOid}^{commit}`])
+    const sourceCommit = peeled.stdout.trim()
+    if (peeled.status !== 0 || !OID.test(sourceCommit)) return null
+
+    if (request.method === 'fast-forward') {
+      if (at.actual !== sourceCommit) return null
+    } else {
+      const commit = await git(['cat-file', 'commit'], [at.actual])
+      if (commit.status !== 0) return null
+      const [head = '', ...body] = commit.stdout.split('\n\n')
+      const parents = head.split('\n').filter((line) => line.startsWith('parent '))
+      if (parents.length !== 1 || parents[0] !== `parent ${request.expected}`) return null
+      if (!body.join('\n\n').split('\n').includes(`${MERGED_FROM}: ${sourceCommit}`)) return null
+    }
+
+    return {
+      kind: 'merged',
+      repo: resolved.repoId,
+      method: request.method,
+      source: { ref: at.source, oid: sourceCommit },
+      target: { ref: at.target, previous: request.expected, oid: at.actual },
+      commit: at.actual,
+      already: true,
+      summary: await summaryOf(repo.dir, request.expected, at.actual),
+    }
+  } catch {
+    return null
+  }
+}
+
 export function createMergeOps(deps: MergeDeps): MergeOps {
   const now = () => (deps.now ?? (() => new Date()))()
   return {
-    async merge(resolved, request) {
+    async merge(resolved, request, context) {
       // The Index FIRST, before the Cache is touched: a name nobody has pushed
       // to is a 404 that creates nothing, exactly as a browse of one is.
       const { index, etag } = await loadIndex(deps.store, resolved.repoId)
@@ -281,10 +405,20 @@ export function createMergeOps(deps: MergeDeps): MergeOps {
         return { kind: 'invalid', message: 'the source and the target are the same ref' }
       }
       const actual = index.refs[target]!
+      const sourceOid = index.refs[source]!
       if (actual !== request.expected) {
+        // The same merge, already landed? A caller whose reply was lost retries
+        // with the `expected` it always had and would otherwise read its own
+        // success as someone else's write.
+        const landed = await alreadyLanded(deps, resolved, request, {
+          target,
+          source,
+          sourceOid,
+          actual,
+        })
+        if (landed) return landed
         return { kind: 'stale', ref: target, expected: request.expected, actual }
       }
-      const sourceOid = index.refs[source]!
 
       const repo = deps.ensureRepo(resolved)
       await deps.syncRepo(repo)
@@ -293,6 +427,7 @@ export function createMergeOps(deps: MergeDeps): MergeOps {
         source,
         sourceOid,
         when: now(),
+        requestedBy: context.requestedBy,
       })
     },
   }
@@ -302,7 +437,7 @@ async function mergeInCache(
   deps: MergeDeps,
   repo: ResolvedRepo,
   request: MergeRequest,
-  at: { target: string; source: string; sourceOid: string; when: Date },
+  at: { target: string; source: string; sourceOid: string; when: Date; requestedBy: string },
 ): Promise<MergeResult> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'walgit-merge-'))
   // No message leaving here names a directory on this machine.
@@ -400,7 +535,15 @@ async function mergeInCache(
       // Author and committer are the one ident the request named, as a seed's
       // are: the caller asked for this commit, and it should say who did.
       const date = `${Math.floor(at.when.getTime() / 1000)} +0000`
-      const message = request.message!.endsWith('\n') ? request.message! : `${request.message}\n`
+      // The host adds two trailers, so the commit records what the request's
+      // word cannot: which commit was merged (which is also what makes a
+      // replay recognisable, `alreadyLanded`) and who asked. The author line
+      // is the request's claim; `Requested-by` is the credential the host
+      // verified.
+      const message = withTrailers(request.message!, [
+        `${MERGED_FROM}: ${sourceCommit}`,
+        `${REQUESTED_BY}: ${trailerValue(at.requestedBy)}`,
+      ])
       commit = (
         await run(['commit-tree', tree, '-p', targetCommit, '-F', '-'], {
           input: message,
@@ -451,23 +594,7 @@ async function mergeInCache(
     // commit against the old one, without the diff text. Best-effort: the
     // merge has landed, and a summary that ran out of time must not read as a
     // merge that failed.
-    let summary: Extract<MergeResult, { kind: 'merged' }>['summary'] = null
-    try {
-      const compared = await compareRevs(repo.dir, targetCommit, commit, {
-        maxFiles: COMPARE_MAX_FILES,
-        maxDiffBytes: 0,
-        timeoutMs: MERGE_SUMMARY_TIMEOUT_MS,
-      })
-      if (compared !== null && typeof compared === 'object') {
-        summary = {
-          files: compared.files,
-          totals: compared.totals,
-          truncated: compared.files.length < compared.totals.files,
-        }
-      }
-    } catch {
-      summary = null
-    }
+    const summary = await summaryOf(repo.dir, targetCommit, commit)
 
     return {
       kind: 'merged',
