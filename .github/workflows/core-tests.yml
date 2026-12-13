@@ -42,6 +42,7 @@ on:
       - 'scripts/**'
       - 'LICENSE'
       - 'packages/*/package.json'
+      - 'packages/cli/templates/apps/key-broker/**'
       - 'packages/cli/templates/apps/*/package.json'
       - '.github/workflows/core-tests.yml'
   pull_request:
@@ -53,6 +54,7 @@ on:
       - 'scripts/**'
       - 'LICENSE'
       - 'packages/*/package.json'
+      - 'packages/cli/templates/apps/key-broker/**'
       - 'packages/cli/templates/apps/*/package.json'
       - '.github/workflows/core-tests.yml'
   workflow_dispatch:
@@ -117,6 +119,14 @@ jobs:
       # name.
       - name: Test the release tooling
         run: bun test scripts
+
+      # The Key Broker app template decides who may unwrap a project's secrets
+      # and what the Cloudflare root token it holds may be used for. A consumer
+      # copies it with `zbc add key-broker` and deploys it, so its own suite
+      # gates it here. The engine's suite above reaches the same broker from
+      # the CLI's side; this one pins the Worker's routes and refusals.
+      - name: Test the Key Broker app template
+        run: bun test packages/cli/templates/apps/key-broker
 
       # The same modules, compiled. `bun test` runs the functions a suite calls
       # and never sees the rest, so until now a module could ship an
