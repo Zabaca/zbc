@@ -147,6 +147,69 @@ export function bundledRegistryNames(): string[] {
   return [...names].toSorted()
 }
 
+export interface AddableEntry {
+  name: string
+  kind: RegistryKind
+  description: string
+}
+
+const LINE_WIDTH = 90
+
+/**
+ * The first sentence of a manifest's description, cut to one line. The
+ * manifests carry paragraphs for the post-install output; a list wants the
+ * gist.
+ */
+export function oneLine(description: string | undefined): string {
+  const flat = (description ?? '').replace(/\s+/g, ' ').trim()
+  if (flat === '') return '(no description)'
+  const sentence = flat.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? flat
+  if (sentence.length <= LINE_WIDTH) return sentence
+  const cut = sentence.slice(0, LINE_WIDTH - 1)
+  return `${cut.slice(0, cut.lastIndexOf(' '))}…`
+}
+
+/**
+ * Everything `zbc add <name>` would accept, read the way it reads it: a
+ * `registry.json` found by `resolveModuleSource` (this project's vendored
+ * engine first, then the bundled templates), plus the vendored apps. Run in a
+ * project or outside one; outside, only the bundled templates are known.
+ */
+export async function addableEntries(projectRoot?: string): Promise<AddableEntry[]> {
+  const names = new Set(bundledRegistryNames())
+  if (projectRoot && (await isVendorMode(projectRoot))) {
+    const dir = path.join(projectRoot, VENDOR_PREFIX, 'modules')
+    for (const hit of new Bun.Glob('*/registry.json').scanSync({ cwd: dir })) {
+      names.add(path.dirname(hit))
+    }
+  }
+  const entries: AddableEntry[] = []
+  for (const name of [...names].toSorted()) {
+    const source = await resolveModuleSource(projectRoot ?? '', name)
+    const registry = (await Bun.file(
+      path.join(source.dir, 'registry.json'),
+    ).json()) as RegistryManifest
+    entries.push({
+      name,
+      kind: registry.kind ?? 'module',
+      description: oneLine(registry.description),
+    })
+  }
+  for (const app of Object.values(VENDORED_APPS)) {
+    entries.push({ name: app.name, kind: 'app', description: oneLine(app.description) })
+  }
+  const order: Record<RegistryKind, number> = { module: 0, app: 1, library: 2 }
+  return entries.toSorted((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name))
+}
+
+function formatAddable(entries: AddableEntry[]): string {
+  const width = Math.max(...entries.map((e) => e.name.length))
+  const kindWidth = Math.max(...entries.map((e) => e.kind.length))
+  return entries
+    .map((e) => `${e.name.padEnd(width)}  ${e.kind.padEnd(kindWidth)}  ${e.description}`)
+    .join('\n')
+}
+
 function run(cwd: string, cmd: string, args: string[]): Promise<void> {
   console.log(`  ${cmd} ${args.join(' ')}  (in ${path.relative(process.cwd(), cwd) || '.'})`)
   return new Promise((resolve, reject) => {
@@ -414,8 +477,14 @@ export const addCommand = defineCommand({
     module: {
       type: 'positional',
       description:
-        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, warehouse, space)',
-      required: true,
+        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, warehouse, space); `zbc add --list` shows them all',
+      required: false,
+    },
+    list: {
+      type: 'boolean',
+      description:
+        'List what can be added, with one line each (a library is installed for you by the modules that import it)',
+      default: false,
     },
     'account-id': {
       type: 'string',
@@ -441,7 +510,16 @@ export const addCommand = defineCommand({
     },
   },
   async run({ args }) {
+    if (args.list) {
+      const root = await findProjectRoot().catch(() => undefined)
+      console.log(formatAddable(await addableEntries(root)))
+      return
+    }
     const name = args.module
+    if (!name) {
+      console.error('✗ Name a module or app to add, or run `zbc add --list` to see them.')
+      process.exit(1)
+    }
     const projectRoot = await findProjectRoot()
     const infraDir = path.join(projectRoot, 'packages/infra')
 

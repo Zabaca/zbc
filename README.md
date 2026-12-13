@@ -98,6 +98,7 @@ zbc init [project] [--ci github]            # scaffold zbc into a repo (greenfie
 zbc init --subtree                          # …vendoring engine + modules as a subtree at vendor/zbc
 zbc init <name> --subtree --dir deploy/zbc  # …into a subfolder of a non-Bun repo (pnpm), engine at deploy/zbc/vendor/zbc
 zbc add <module>                            # add a built-in module (turso, cloudflare, …)
+zbc add --list                              # every module, app and library `zbc add` accepts, one line each
 zbc apply <env>                             # apply all module instances for an environment
 zbc apply <env> <instance>                  # apply a specific instance (+ its dependencies)
 zbc apply <env> --json <path>               # …and write the result (instance outputs) as JSON

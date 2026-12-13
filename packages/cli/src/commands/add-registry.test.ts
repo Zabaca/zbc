@@ -21,6 +21,8 @@ import * as path from 'node:path'
  * that recomputed the implementation would agree with it while both were wrong.
  */
 
+import { oneLine } from './add'
+
 const CLI = path.resolve(import.meta.dir, '../index.ts')
 const MODULES = path.resolve(import.meta.dir, '../../templates/infra/modules')
 const APPS = path.resolve(import.meta.dir, '../../templates/apps')
@@ -96,4 +98,97 @@ test('`zbc add <unknown>` names every module and app it could have resolved', ()
   // "cloudflare-token", so a `toContain` sweep passes on a list missing the
   // short name entirely.
   expect(listed).toEqual(expected)
+})
+
+/** `zbc add --list`, run in `cwd`. */
+function addList(cwd: string): { status: number | null; lines: string[]; stderr: string } {
+  const res = spawnSync('bun', [CLI, 'add', '--list'], { cwd, encoding: 'utf8' })
+  return {
+    status: res.status,
+    lines: res.stdout.split('\n').filter((l) => l !== ''),
+    stderr: res.stderr,
+  }
+}
+
+/** The name, kind and description columns of a `--list` line. */
+function columns(line: string): { name: string; kind: string; description: string } {
+  const m = line.match(/^(\S+)\s+(module|app|library)\s+(.+)$/)
+  if (!m) throw new Error(`not a list line: ${line}`)
+  return { name: m[1]!, kind: m[2]!, description: m[3]! }
+}
+
+test('`zbc add --list` offers every name `zbc add <name>` resolves, plus the vendored apps', () => {
+  const { status, lines } = addList(project())
+  expect(status).toBe(0)
+
+  const listed = lines.map((l) => columns(l).name).toSorted()
+  expect(listed).toEqual([...census(MODULES), ...census(APPS), 'space'].toSorted())
+})
+
+test('`zbc add --list` gives each entry its kind and one line from its registry.json', () => {
+  const { lines } = addList(project())
+  for (const line of lines) {
+    const { name, kind, description } = columns(line)
+    expect(description.length).toBeGreaterThan(0)
+    expect(description.length).toBeLessThanOrEqual(90)
+
+    if (name === 'space') {
+      expect(kind).toBe('app')
+      continue
+    }
+    const dir = fs.existsSync(path.join(MODULES, name, 'registry.json'))
+      ? path.join(MODULES, name)
+      : path.join(APPS, name)
+    const registry = JSON.parse(fs.readFileSync(path.join(dir, 'registry.json'), 'utf8')) as {
+      kind?: string
+      description?: string
+    }
+    expect(kind).toBe(registry.kind ?? 'module')
+    // The line is the front of the manifest's own description, not a second text.
+    const front = description.replace(/…$/, '')
+    expect((registry.description ?? '').replace(/\s+/g, ' ')).toStartWith(front)
+  }
+})
+
+test('`zbc add --list` works outside a project', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-add-list-bare-'))
+  roots.push(dir)
+  const { status, lines } = addList(dir)
+  expect(status).toBe(0)
+  expect(lines.map((l) => columns(l).name)).toContain('cloudflare')
+})
+
+test('`zbc add --list` in a vendored project also offers what vendor/zbc ships', () => {
+  const dir = project()
+  fs.mkdirSync(path.join(dir, 'vendor/zbc/src'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'vendor/zbc/src/define-module.ts'), '')
+  fs.mkdirSync(path.join(dir, 'vendor/zbc/modules/only-vendored'), { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, 'vendor/zbc/modules/only-vendored/registry.json'),
+    JSON.stringify({ name: 'only-vendored', description: 'Shipped by the vendored copy alone.' }),
+  )
+
+  const { lines } = addList(dir)
+  const entry = lines.map(columns).find((e) => e.name === 'only-vendored')
+  expect(entry).toEqual({
+    name: 'only-vendored',
+    kind: 'module',
+    description: 'Shipped by the vendored copy alone.',
+  })
+})
+
+test('`zbc add` with neither a name nor --list points at --list', () => {
+  const res = spawnSync('bun', [CLI, 'add'], { cwd: project(), encoding: 'utf8' })
+  expect(res.status).not.toBe(0)
+  expect(res.stderr).toContain('zbc add --list')
+})
+
+test('a description is cut to its first sentence, then to one line', () => {
+  expect(oneLine('First sentence. Second sentence.')).toBe('First sentence.')
+  expect(oneLine('No full stop at all')).toBe('No full stop at all')
+  expect(oneLine('  spread\n  over   lines. More. ')).toBe('spread over lines.')
+  expect(oneLine(undefined)).toBe('(no description)')
+  const long = oneLine(`${'word '.repeat(60)}end.`)
+  expect(long.length).toBeLessThanOrEqual(90)
+  expect(long.endsWith('…')).toBe(true)
 })

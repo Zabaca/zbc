@@ -32,6 +32,8 @@ export interface VendoredApp {
   url: string
   /** Where it lands in a project, relative to the project root. */
   prefix: string
+  /** One sentence, for `zbc add --list`: the app's own manifest is only in the pulled copy. */
+  description: string
 }
 
 export const VENDORED_APPS: Record<string, VendoredApp> = {
@@ -39,6 +41,8 @@ export const VENDORED_APPS: Record<string, VendoredApp> = {
     name: 'space',
     url: 'https://github.com/Zabaca/zbc-space.git',
     prefix: 'vendor/space',
+    description:
+      "A small company's whole workspace (mail, chat, calendar, forms, clients, knowledge).",
   },
 }
 
