@@ -1065,7 +1065,8 @@ token may be good for; `WALGIT_WEBHOOK_BUDGET_SECONDS` (300), how long one
 push's webhook deliveries may take together; `WALGIT_CACHE_MIN_FREE_BYTES`
 (1 GiB) and `WALGIT_CACHE_MIN_IDLE_SECONDS` (600), the disk cache's floor and
 idle time above; `WALGIT_EDGE_BODY_LIMIT_BYTES` (100000000), the request-body
-limit in front of the deployment.
+limit in front of the deployment; `WALGIT_MAX_EVENT_SOCKETS` (1000) and
+`WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL` (25), the event sockets below.
 
 **Set `WALGIT_MAX_PUSH_BYTES` under the request-body limit in front of you.**
 With no cap walgit accepts whatever it is sent, so a push larger than the
@@ -1354,6 +1355,17 @@ repository holding a Signer List refuses a push it cannot attribute to a listed
 key).
 
 ## Ref events
+
+One Durable Object holds every socket for the deployment, and every announcement
+walks all of them, so sockets are bounded: at most **1,000** in all
+(`WALGIT_MAX_EVENT_SOCKETS`) and at most **25** per credential
+(`WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL`), each a `503` with
+`Retry-After: 30` past its limit. A subscriber needs one socket (a `watch`
+names up to 64 repositories), so a credential holding 25 is leaking them. A
+credential here is what the socket presented: anonymous subscribers on a
+public deployment share one credential's share, and so do subscribers a host
+connects with one shared token, which is the case for raising the second
+setting. Both are edge-only settings, so changing one restarts no container.
 
 An agent working in a sandbox cannot be told anything: it has no ingress, no
 stable address and often no listening port, so a webhook has nowhere to go.

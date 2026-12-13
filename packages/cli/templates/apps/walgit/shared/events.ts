@@ -23,6 +23,7 @@
  */
 
 import { authorizedBy } from './credentials'
+import { positiveNumber } from './policy'
 import { PROPOSAL_ID, REF_NAME, REPO_ID, ZERO_OID } from './protocol'
 
 /** One repository, and optionally the refs within it that matter. */
@@ -78,6 +79,73 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
  */
 export const MAX_WATCH_ENTRIES = 64
 export const MAX_REFS_PER_ENTRY = 256
+
+/**
+ * How many sockets one Durable Object holds, and how many of them one credential
+ * may hold.
+ *
+ * The object is one for the whole deployment (`worker/events-do.ts`), every
+ * announcement walks all of its sockets, and each socket costs memory and a
+ * slot in that walk, so a client opening sockets without end is a cost every
+ * other client pays. The defaults suit a subscriber that needs one socket (a
+ * `watch` names up to `MAX_WATCH_ENTRIES` repositories): a credential holding
+ * `MAX_SOCKETS_PER_CREDENTIAL` is leaking them, and the total bounds what the
+ * leak can reach. A deployment whose subscribers all present one shared
+ * credential raises the second (`socketLimitsFromEnv`).
+ */
+export const MAX_SOCKETS_TOTAL = 1000
+export const MAX_SOCKETS_PER_CREDENTIAL = 25
+
+export interface SocketLimits {
+  /** Sockets across every credential. */
+  total: number
+  /** Sockets one credential may hold at once. */
+  perCredential: number
+}
+
+export const DEFAULT_SOCKET_LIMITS: SocketLimits = {
+  total: MAX_SOCKETS_TOTAL,
+  perCredential: MAX_SOCKETS_PER_CREDENTIAL,
+}
+
+/**
+ * The limits a deployment configured (`WALGIT_MAX_EVENT_SOCKETS`,
+ * `WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL`), each falling back to its default
+ * when unset, blank, fractional or non-positive: zero would refuse every
+ * subscriber, and a typo must not silently become that.
+ */
+export function socketLimitsFromEnv(env: {
+  WALGIT_MAX_EVENT_SOCKETS?: string
+  WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL?: string
+}): SocketLimits {
+  const whole = (raw: string | undefined): number | null => {
+    const value = positiveNumber(raw)
+    return value !== null && Number.isInteger(value) ? value : null
+  }
+  return {
+    total: whole(env.WALGIT_MAX_EVENT_SOCKETS) ?? MAX_SOCKETS_TOTAL,
+    perCredential: whole(env.WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL) ?? MAX_SOCKETS_PER_CREDENTIAL,
+  }
+}
+
+/**
+ * May a new socket be accepted, given the credentials already holding one?
+ *
+ * Pure, so the rule is tested without a Workers runtime. `held` is one entry per
+ * open socket: the credential it presented, `null` for none (a public
+ * deployment's anonymous subscriber, who shares one bucket).
+ */
+export function admitSocket(
+  held: readonly (string | null)[],
+  credential: string | null,
+  limits: SocketLimits = DEFAULT_SOCKET_LIMITS,
+): { ok: true } | { ok: false; reason: 'full' | 'credential' } {
+  if (held.length >= limits.total) return { ok: false, reason: 'full' }
+  let same = 0
+  for (const other of held) if (other === credential) same += 1
+  if (same >= limits.perCredential) return { ok: false, reason: 'credential' }
+  return { ok: true }
+}
 
 /**
  * May this request watch?

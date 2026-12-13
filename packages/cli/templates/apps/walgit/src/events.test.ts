@@ -9,15 +9,19 @@
 import { describe, expect, test } from 'bun:test'
 import { parseTokens } from '../shared/credentials'
 import {
+  admitSocket,
   authorizeAnnounce,
   authorizeSubscribe,
   encode,
   eventsFromChanges,
   handshake,
   MAX_REFS_PER_ENTRY,
+  MAX_SOCKETS_PER_CREDENTIAL,
+  MAX_SOCKETS_TOTAL,
   MAX_WATCH_ENTRIES,
   parseAnnounce,
   parseWatch,
+  socketLimitsFromEnv,
   watchCovers,
   watchedRepos,
 } from '../shared/events'
@@ -465,5 +469,62 @@ describe('merged on a ref event', () => {
     expect(bad(['fix/auth'])).toBe(false)
     expect(bad([''])).toBe(false)
     expect(bad([7])).toBe(false)
+  })
+})
+
+describe('admitSocket', () => {
+  test('admits while neither the total nor the credential is full', () => {
+    expect(admitSocket([], 'Bearer a')).toEqual({ ok: true })
+    expect(admitSocket(['Bearer a', 'Bearer b'], 'Bearer a')).toEqual({ ok: true })
+  })
+
+  test('refuses a credential at its share, and only that credential', () => {
+    const held = Array.from({ length: MAX_SOCKETS_PER_CREDENTIAL }, () => 'Bearer greedy')
+    expect(admitSocket(held, 'Bearer greedy')).toEqual({ ok: false, reason: 'credential' })
+    expect(admitSocket(held, 'Bearer someone-else')).toEqual({ ok: true })
+  })
+
+  test('refuses everyone once the deployment is full', () => {
+    const held = Array.from({ length: MAX_SOCKETS_TOTAL }, (_, n) => `Bearer c${n}`)
+    expect(admitSocket(held, 'Bearer new')).toEqual({ ok: false, reason: 'full' })
+  })
+
+  test('anonymous subscribers share one bucket', () => {
+    const held: (string | null)[] = Array.from({ length: MAX_SOCKETS_PER_CREDENTIAL }, () => null)
+    expect(admitSocket(held, null)).toEqual({ ok: false, reason: 'credential' })
+    expect(admitSocket(held, 'Bearer a')).toEqual({ ok: true })
+  })
+
+  test('both limits are settings, and junk leaves the defaults in force', () => {
+    expect(socketLimitsFromEnv({})).toEqual({ total: 1000, perCredential: 25 })
+    expect(
+      socketLimitsFromEnv({
+        WALGIT_MAX_EVENT_SOCKETS: '5000',
+        WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL: '400',
+      }),
+    ).toEqual({ total: 5000, perCredential: 400 })
+    for (const bad of ['0', '-3', '2.5', 'lots', '']) {
+      expect(
+        socketLimitsFromEnv({
+          WALGIT_MAX_EVENT_SOCKETS: bad,
+          WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL: bad,
+        }),
+      ).toEqual({ total: 1000, perCredential: 25 })
+    }
+  })
+
+  test('a deployment whose subscribers share one credential can raise its share', () => {
+    const held = Array.from({ length: MAX_SOCKETS_PER_CREDENTIAL }, () => 'Bearer shared')
+    expect(admitSocket(held, 'Bearer shared').ok).toBe(false)
+    expect(admitSocket(held, 'Bearer shared', { total: 1000, perCredential: 100 }).ok).toBe(true)
+    expect(admitSocket(held, 'Bearer other', { total: 25, perCredential: 100 })).toEqual({
+      ok: false,
+      reason: 'full',
+    })
+  })
+
+  test('one socket per credential is the normal case: a watch names many repositories', () => {
+    expect(MAX_SOCKETS_PER_CREDENTIAL).toBeGreaterThan(1)
+    expect(MAX_WATCH_ENTRIES).toBeGreaterThan(MAX_SOCKETS_PER_CREDENTIAL)
   })
 })

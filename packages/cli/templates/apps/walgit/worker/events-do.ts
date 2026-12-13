@@ -27,9 +27,11 @@ import {
   type RefEvent,
   type TokensRevoked,
   type WatchEntry,
+  admitSocket,
   authorizeSubscribe,
   encode,
   handshake,
+  socketLimitsFromEnv,
   parseAnnounce,
   parseWatch,
   watchCovers,
@@ -73,6 +75,12 @@ export interface EventsEnv extends ContainerBindings {
   WALGIT_TOKEN_PUBLIC_KEYS?: string
   WALGIT_TOKEN_MAX_LIFETIME_SECONDS?: string
   WALGIT_HTTP_TOKENS?: string
+  /**
+   * How many event sockets this object holds, in all (default 1000) and for
+   * one credential (default 25). Read here and nowhere else.
+   */
+  WALGIT_MAX_EVENT_SOCKETS?: string
+  WALGIT_MAX_EVENT_SOCKETS_PER_CREDENTIAL?: string
   /**
    * The object store, read for one thing only: whether a scoped token's
    * repository has revoked its tokens since it was issued
@@ -172,6 +180,22 @@ export class WalgitEvents extends DurableObject<EventsEnv> {
     // gate for the two to drift apart on.
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('expected a websocket upgrade\n', { status: 426 })
+    }
+    // Bounded before anything is allocated: this object is one for the whole
+    // deployment and every announcement walks every socket it holds.
+    const credential = request.headers.get('authorization')
+    const admitted = admitSocket(
+      this.ctx.getWebSockets().map((ws) => readSubscription(ws).credential),
+      credential,
+      socketLimitsFromEnv(this.env),
+    )
+    if (!admitted.ok) {
+      return new Response(
+        admitted.reason === 'full'
+          ? 'walgit: this host is holding as many event sockets as it will; try again shortly\n'
+          : 'walgit: this credential already holds as many event sockets as it may; one socket can watch many repositories\n',
+        { status: 503, headers: { 'retry-after': '30' } },
+      )
     }
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
