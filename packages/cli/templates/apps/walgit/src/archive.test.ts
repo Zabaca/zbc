@@ -433,6 +433,117 @@ describe('a tree that must not be unpacked is refused, not archived', () => {
     })
   })
 
+  test('a link and a folder that differ only by case are one name where it is unpacked', async () => {
+    // Two paths to git, one on a disk that ignores case (the default on
+    // macOS): there `a/passwd` is written into whatever `A` points at.
+    const inner = treeOf(commitOfRawTree([['100644', 'passwd', blobOf('written through\n')]]))
+    const hostile = commitOfRawTree([
+      ['120000', 'A', blobOf('/etc')],
+      ['40000', 'a', inner],
+    ])
+    expect(await archiveRev(gitDir, hostile, LIMITS)).toEqual({
+      refused:
+        'its tree holds a symbolic link "A" and also "a/passwd" beneath it (the same name on a disk that ignores case or Unicode form), which would unpack through the link',
+    })
+    const res = await deployment().ask(`?repo=alpha&op=archive&ref=${hostile}`)
+    expect(res.status).toBe(422)
+    expect(await res.text()).toContain('ignores case')
+
+    // Lower in the tree, and with the case differing in a folder above the link.
+    const nested = treeOf(
+      commitOfRawTree([
+        ['120000', 'Current', blobOf('../..')],
+        ['40000', 'current', inner],
+      ]),
+    )
+    const deeper = commitOfRawTree([['40000', 'Docs', nested]])
+    const refusal = await archiveRev(gitDir, deeper, LIMITS)
+    expect(refusal).toEqual({
+      refused: expect.stringContaining('"Docs/Current" and also "Docs/current/passwd" beneath it'),
+    })
+  })
+
+  test('a composed and a decomposed spelling of one name clash the same way', async () => {
+    // "é" as one code point and as "e" plus a combining accent: different
+    // bytes in the tree, the same file on a disk that normalises names.
+    const composed = 'caf\u00e9'
+    const decomposed = 'cafe\u0301'
+    expect(composed).not.toBe(decomposed)
+    const inner = treeOf(commitOfRawTree([['100644', 'passwd', blobOf('written through\n')]]))
+    for (const [link, folder] of [
+      [composed, decomposed],
+      [decomposed, composed],
+    ] as const) {
+      const hostile = commitOfRawTree(
+        [
+          ['120000', link, blobOf('/etc')],
+          ['40000', folder, inner],
+        ].toSorted((x, y) => Buffer.compare(Buffer.from(x[1]!), Buffer.from(y[1]!))) as [
+          string,
+          string,
+          string,
+        ][],
+      )
+      const result = await archiveRev(gitDir, hostile, LIMITS)
+      expect(result).toEqual({
+        refused: `its tree holds a symbolic link ${JSON.stringify(link)} and also ${JSON.stringify(`${folder}/passwd`)} beneath it (the same name on a disk that ignores case or Unicode form), which would unpack through the link`,
+      })
+      expect((await deployment().ask(`?repo=alpha&op=archive&ref=${hostile}`)).status).toBe(422)
+    }
+  })
+
+  test("a second entry under a link's own name is written through it too", async () => {
+    const file = blobOf('written through\n')
+    // The very same name twice, which a hand-built tree can hold.
+    const twice = commitOfRawTree([
+      ['120000', 'a', blobOf('/etc/passwd')],
+      ['100644', 'a', file],
+    ])
+    expect(await archiveRev(gitDir, twice, LIMITS)).toEqual({
+      refused:
+        'its tree holds a symbolic link "a" and also "a" beside it under the same name, which would unpack through the link',
+    })
+    // And the same name to a disk that ignores case, in either order.
+    for (const [first, second] of [
+      [
+        ['120000', 'Makefile', blobOf('/etc/passwd')],
+        ['100644', 'makefile', file],
+      ],
+      [
+        ['100644', 'Makefile', file],
+        ['120000', 'makefile', blobOf('/etc/passwd')],
+      ],
+      [
+        ['120000', 'Makefile', blobOf('/etc/passwd')],
+        ['120000', 'makefile', blobOf('/etc/shadow')],
+      ],
+    ] as [string, string, string][][]) {
+      const hostile = commitOfRawTree([first!, second!])
+      const result = await archiveRev(gitDir, hostile, LIMITS)
+      expect(result).toEqual({
+        refused: expect.stringContaining('beside it under the same name (the same name on a disk'),
+      })
+    }
+  })
+
+  test('names that only begin alike, or meet at another depth, are not a clash', async () => {
+    const inner = treeOf(commitOfRawTree([['100644', 'a', blobOf('x\n')]]))
+    const fine = commitOfRawTree([
+      ['120000', 'A', blobOf('README.md')],
+      ['100644', 'README.md', blobOf('hello\n')],
+      // `ab/a`: begins like the link and holds its name one level down.
+      ['40000', 'ab', inner],
+      ['40000', 'b', inner],
+    ])
+    const result = archived(await archiveRev(gitDir, fine, LIMITS))
+    expect(entries(result.bytes).filter((name) => !name.endsWith('/'))).toEqual([
+      'A',
+      'README.md',
+      'ab/a',
+      'b/a',
+    ])
+  })
+
   test('a path git will not carry is a 422 that says so, not a 503 to retry', async () => {
     const inner = treeOf(commitOfRawTree([['100644', 'passwd', blobOf('x\n')]]))
     for (const [name, mode, oid] of [
@@ -502,6 +613,13 @@ describe('a tree that must not be unpacked is refused, not archived', () => {
       ),
     ).toContain('"docs/current"')
     expect(archiveRefusal(record('100644', 'blob', 'a//b'))).toContain('will not carry')
+    // Letters that only meet after full case mapping are one name too: refusing
+    // a tree some disk would keep apart is the safe side to err on.
+    expect(
+      archiveRefusal(
+        record('120000', 'blob', 'stra\u00dfe') + record('100644', 'blob', 'STRASSE/x'),
+      ),
+    ).toContain('beneath it (the same name')
   })
 
   test('a client that disconnects stops its archive: the handler hands its signal on', async () => {

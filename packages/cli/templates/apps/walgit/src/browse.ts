@@ -531,17 +531,35 @@ export type ArchiveRefusal = { refused: string }
 const ARCHIVE_LISTING_MAX_BYTES = 32 * 1024 * 1024
 
 /**
+ * A path as a disk that ignores case and Unicode form would see it: two paths
+ * with one answer here are ONE file on such a disk (the default on macOS, and
+ * common on Windows), whatever they are to git. Decomposed first so a composed
+ * and a decomposed spelling of one name meet, upper then lower so the letters
+ * that only match after full case mapping do too. It may call two names one
+ * that some disk keeps apart; that only refuses a tree that is safe, never the
+ * other way round.
+ */
+const onLooseDisk = (path: string) =>
+  path.normalize('NFD').toUpperCase().toLowerCase().normalize('NFC')
+
+/**
  * Why this tree must not be handed out as a tarball, or `null` when it may.
  *
  * walgit does not fsck what is pushed, so a commit can hold a tree no checkout
  * would produce, and `git archive` writes some of them faithfully:
  *
- *   - **A symlink with entries beneath it.** A tree holding a symlink `a` and
- *     also `a/passwd` (a second entry of the same name, or a nested one)
- *     archives as the link, then a file "inside" it. An extractor that writes
- *     entries in order follows the link and writes `passwd` wherever it
- *     points, outside the folder it was told to unpack into. Refused whole:
- *     which of the two entries the pusher meant is not walgit's to guess.
+ *   - **A symlink with entries beneath it, or beside it under its own name.**
+ *     A tree holding a symlink `a` and also `a/passwd` archives as the link,
+ *     then a file "inside" it. An extractor that writes entries in order
+ *     follows the link and writes `passwd` wherever it points, outside the
+ *     folder it was told to unpack into; a second entry named `a` is written
+ *     through the link the same way. Refused whole: which of the two entries
+ *     the pusher meant is not walgit's to guess.
+ *
+ *     Names are compared as a disk that ignores case and Unicode form sees
+ *     them (`onLooseDisk`): a link `A` beside `a/passwd`, or a composed "é"
+ *     beside a decomposed one, are two paths to git and one on the disk most
+ *     Macs unpack onto, and the archive cannot know where it will be unpacked.
  *   - **A path that is not a path.** A component of `..`, `.`, nothing at all,
  *     or `.git`. git refuses these itself; found here first so the answer is
  *     "this tree cannot be archived", not a fault to retry.
@@ -551,8 +569,9 @@ const ARCHIVE_LISTING_MAX_BYTES = 32 * 1024 * 1024
  * clone would check out, and nothing is written through it by unpacking.
  */
 export function archiveRefusal(listing: string): string | null {
-  const symlinks = new Set<string>()
-  const paths: string[] = []
+  /** Each symlink, by the name a loose disk would give it. */
+  const symlinks = new Map<string, string>()
+  const paths: { entry: string; symlink: boolean }[] = []
   for (const record of listing.split('\0')) {
     if (record === '') continue
     const tab = record.indexOf('\t')
@@ -564,19 +583,36 @@ export function archiveRefusal(listing: string): string | null {
         return `its tree holds a path git will not carry (${JSON.stringify(entry)})`
       }
     }
-    if (mode === '120000') symlinks.add(entry)
-    paths.push(entry)
+    const symlink = mode === '120000'
+    if (symlink) {
+      const name = onLooseDisk(entry)
+      const twin = symlinks.get(name)
+      // Two links one disk would call the same: the second is made through,
+      // or over, the first.
+      if (twin !== undefined) return clash(twin, entry, 'beside it under the same name')
+      symlinks.set(name, entry)
+    }
+    paths.push({ entry, symlink })
   }
   if (symlinks.size === 0) return null
-  for (const entry of paths) {
-    for (let slash = entry.indexOf('/'); slash !== -1; slash = entry.indexOf('/', slash + 1)) {
-      const above = entry.slice(0, slash)
-      if (symlinks.has(above)) {
-        return `its tree holds a symbolic link ${JSON.stringify(above)} and also ${JSON.stringify(entry)} beneath it, which would unpack through the link`
-      }
+  for (const { entry, symlink } of paths) {
+    const name = onLooseDisk(entry)
+    // An entry that is not a link, where a link of that name is.
+    const twin = symlink ? undefined : symlinks.get(name)
+    if (twin !== undefined) return clash(twin, entry, 'beside it under the same name')
+    for (let slash = name.indexOf('/'); slash !== -1; slash = name.indexOf('/', slash + 1)) {
+      const above = symlinks.get(name.slice(0, slash))
+      if (above !== undefined) return clash(above, entry, 'beneath it')
     }
   }
   return null
+}
+
+function clash(link: string, entry: string, where: string): string {
+  // Where the two differ only by case or Unicode form, say so: to the pusher
+  // they look like two unrelated paths.
+  const loose = !(entry === link || entry.startsWith(`${link}/`))
+  return `its tree holds a symbolic link ${JSON.stringify(link)} and also ${JSON.stringify(entry)} ${where}${loose ? ' (the same name on a disk that ignores case or Unicode form)' : ''}, which would unpack through the link`
 }
 
 /**

@@ -929,7 +929,13 @@ optional, or a full oid) and is peeled to its commit, which the answer names in
   would produce. One that holds a symbolic link and also an entry beneath that
   link's path (`a` as a link, and `a/passwd`) would unpack, with an extractor
   that follows links, by writing through the link to wherever it points; the
-  answer is `422` (`invalid`) naming both paths, and nothing is archived. So
+  answer is `422` (`invalid`) naming both paths, and nothing is archived. A
+  second entry under the link's own name is refused the same way. Names are
+  compared as a disk that ignores case and Unicode form would see them, since
+  the archive cannot know where it will be unpacked: a link `A` beside
+  `a/passwd`, or a composed `é` beside a decomposed one, are one name on the
+  disk most Macs use, and are refused too (so a tree that keeps a link and
+  another entry apart only by case cannot be downloaded this way; clone it). So
   is a tree with a path git will not carry (a `..`, `.`, empty or `.git`
   component, or any path `git archive` itself refuses). These are about the
   commit, so a retry gets the same answer. A symbolic link with nothing
@@ -1498,8 +1504,11 @@ counts as the client's address. So one holder cannot get past its share by
 varying a username or minting a token per socket, and a stranger cannot fill
 the total by typing headers. Raise the second setting where one source really
 is many subscribers: a host that connects them all with one shared secret, or
-a public deployment whose readers sit behind one address. Both are edge-only
-settings, so changing one restarts no container.
+a public deployment whose readers sit behind one address. An address is one
+address: a client that holds a block of them (an IPv6 prefix) is as many
+sources as it has addresses, up to the total, so an operator who needs to hold
+such a client to one share rate-limits by prefix in front of the deployment.
+Both are edge-only settings, so changing one restarts no container.
 
 An agent working in a sandbox cannot be told anything: it has no ingress, no
 stable address and often no listening port, so a webhook has nowhere to go.
