@@ -15,6 +15,7 @@ import {
   type SecretOutputRegistry,
 } from './secret-outputs'
 import { loadRunSecrets } from './secrets'
+import { parseInstanceConfig } from './config'
 
 /** What one instance's apply needs, whichever path called it. */
 export interface InstanceRunOptions {
@@ -57,7 +58,7 @@ export async function applyInstance(
 ): Promise<unknown> {
   const ctx = await instanceContext(instance, opts, outputs)
 
-  const validatedConfig = instance._definition.configSchema.parse(instance.config)
+  const validatedConfig = parseInstanceConfig(instance)
 
   const result = await instance._definition.apply(validatedConfig, ctx)
 
@@ -118,7 +119,7 @@ async function destroyEphemeral(
 ): Promise<void> {
   // `assertEphemeralDestroyable` has already run over the whole graph.
   const destroy = instance._definition.destroy!
-  const validatedConfig = instance._definition.configSchema.parse(instance.config)
+  const validatedConfig = parseInstanceConfig(instance)
   await destroy(validatedConfig, await instanceContext(instance, opts, outputs))
 }
 

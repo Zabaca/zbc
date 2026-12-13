@@ -6,6 +6,7 @@ import { createReadinessGate } from './readiness'
 import { isRetained, resolveOrder } from './resolve'
 import { createSecretOutputRegistry, redactError } from './secret-outputs'
 import { loadRunSecrets } from './secrets'
+import { parseInstanceConfig } from './config'
 
 export interface DestroyInstancesOptions extends InstanceRunOptions {
   /** Destroy only this instance — see the comment on the filter below. */
@@ -73,7 +74,7 @@ export async function destroyInstances(
       continue
     }
 
-    const validatedConfig = instance._definition.configSchema.parse(instance.config)
+    const validatedConfig = parseInstanceConfig(instance)
 
     console.log(`\n→ ${instance.moduleName}:${instance.name}`)
 

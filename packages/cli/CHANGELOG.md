@@ -5,6 +5,20 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**An instance config with a key its module does not declare now fails the
+apply.** Until now a module's schema dropped such a key and the apply went
+ahead without it: a typo (`workerSecret:`), a key a project's edited copy of a
+module read before `zbc update` replaced it, or `ephemeral: true` inside
+`config` on a module other than `turso`, `r2`, `fly` and `cloudflare-token`.
+`zbc apply`, `zbc destroy` and `zbc run` now refuse it before the module runs,
+naming the instance, the module and each key by its dotted path. Run
+`zbc list <env> --check` before upgrading: it reports every such key in the
+environment without applying anything. Fix the spelling, remove the key, or,
+for a module of your own that reads free-form keys, declare them in its schema
+(`z.record`, or `.passthrough()`).
+
 ## 0.30.2
 
 Finishes 0.30.1; take this one in its place. A CLI from before actions could

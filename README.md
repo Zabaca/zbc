@@ -111,6 +111,18 @@ rebuilding them in shell:
   the instance, so this is the way to learn it before anything is applied (a
   pull request's CI, say). It reads no secret and no import.
 
+**An unknown setting is refused.** A module's `z.object` drops a key it does not
+declare, so a typo (`workerSecret`) or a key a module of the project's own once
+read silently did nothing. Every path that hands a config to a module (apply,
+an ephemeral's destroy, `zbc destroy`, `zbc run`) now compares the config as
+written with what the schema returned and refuses, before the module runs,
+naming the instance, its module and every dropped key by its dotted path
+(`build.comand`, `workerSecrets.1.ouput`). `zbc list --check` reports the same.
+It reads the parse's result, not the schema, so a record or a `.passthrough()`
+object keeps its keys and is never reported; an array whose length the schema
+changed, a value it turned into something other than a plain object, and a key
+set to `undefined` are not compared.
+
 **Actions** ([ADR-0017](./docs/adr/0017-a-third-verb-and-a-value-typed-imports-edge.md))
 are the third verb. `apply` converges and `destroy` tears down; neither is a home
 for a one-shot irreversible act an operator performs deliberately — buying a
@@ -152,7 +164,7 @@ const outputs = await myModule.apply({ … }, ctx)
 
 **`apply`** is declarative and idempotent. Run it the first time — everything is provisioned and deployed. Run it again — no-op except code deploy. Config changed — it converges. Same command locally and in CI.
 
-An instance marked `ephemeral: true` is destroyed and re-applied on every run, so each run starts from a clean resource. That is the engine's rule, not a module's: `ephemeral` sits on the **instance**, any module that defines `destroy` can be ephemeral, and one that doesn't is a hard error before anything is applied. (`ephemeral` inside a module's `config` is the pre-0.14 spelling. It is still honoured — with a deprecation line on every apply — but only for the four modules that ever declared it: `turso`, `r2`, `fly`, `cloudflare-token`. Everywhere else that key was always stripped by the config schema, and it stays inert.) `zbc destroy` is separate: it tears down every instance that defines a `destroy`, ephemeral or not, in reverse dependency order, and is what cleans up when a PR is closed.
+An instance marked `ephemeral: true` is destroyed and re-applied on every run, so each run starts from a clean resource. That is the engine's rule, not a module's: `ephemeral` sits on the **instance**, any module that defines `destroy` can be ephemeral, and one that doesn't is a hard error before anything is applied. (`ephemeral` inside a module's `config` is the pre-0.14 spelling. It is still honoured, with a deprecation line on every apply, but only for the four modules that ever declared it: `turso`, `r2`, `fly`, `cloudflare-token`. Everywhere else the config schema drops that key, so the apply refuses it as an unknown setting (below) and says where `ephemeral` goes; it is never honoured.) `zbc destroy` is separate: it tears down every instance that defines a `destroy`, ephemeral or not, in reverse dependency order, and is what cleans up when a PR is closed.
 
 An instance marked `retain: true` ([ADR-0019](./docs/adr/0019-a-retained-instance-is-never-destroyed.md)) is the opposite: `zbc destroy <env>` leaves its resource standing and prints that it did, and `zbc destroy <env> <that instance>` is refused. It is for a resource whose loss is a loss of records (a database, the bucket of their files) on a module whose `destroy` deletes, and like `ephemeral` it sits on the instance, because the same `d1` module backs scratch databases a preview throws away. The instance carries no `destroy` at all, so an older engine that has never heard of `retain` skips it too. `retain` with `ephemeral` is refused when the instance is declared. If another instance's destroy reads a retained instance's output, the engine applies it on demand as usual (adopting the live resource) and leaves it standing. Deleting a retained resource means removing `retain` in a reviewed change first, or deleting it in the provider by hand.
 
