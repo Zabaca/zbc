@@ -94,7 +94,13 @@ is still not a reason to put the route in `wrangler.jsonc`. `--route` cannot
 carry a zone, so when any entry names one zbc writes the whole list into the
 generated copy of the config it deploys (the copy bindings are filled into),
 which needs a `wrangler.jsonc`/`wrangler.json`. Either way the instance's list
-replaces any `routes` the file declares.
+replaces any `routes` the file declares. A package a build tool wrote a config
+for (the Vite plugin, which points `.wrangler/deploy/config.json` at it) has
+that built config patched instead, so the deploy keeps what the build made;
+`wranglerEnv` must then match the environment it was built for (a build made
+without `CLOUDFLARE_ENV` is the production build, so a preview apply of it is
+refused). `zoneName` is the registered domain (`example.com`); a name that
+looks like a subdomain of one prints a warning, not a refusal.
 
 ## Preview workers
 
