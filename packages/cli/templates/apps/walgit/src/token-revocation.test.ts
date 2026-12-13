@@ -16,12 +16,20 @@ import { capabilitiesFrom } from '../shared/capabilities'
 import { parseAnnounce } from '../shared/events'
 import { indexKey } from '../shared/keys'
 import { BROWSE_PATH, PROVENANCE_PATH } from '../shared/protocol'
-import { base64UrlEncode, mintScopedToken, type ScopedClaims } from '../shared/scoped-token'
+import {
+  base64UrlEncode,
+  mintScopedToken,
+  SCOPED_TOKEN_LIFETIME_CEILING_SECONDS,
+  scopedTokenMaxLifetime,
+  verifyScopedToken,
+  type ScopedClaims,
+} from '../shared/scoped-token'
 import { MemoryStore } from '../shared/store'
 import { revocationOf, TokenRevocationReader, tokenRevoked } from '../shared/token-revocation'
-import { emptyIndex, loadIndex } from '../shared/wal-index'
+import { emptyIndex, loadIndex, writeRevocationFloor } from '../shared/wal-index'
 import { createAdminOps, parseRevoke } from './admin'
-import { deleteRepo } from './delete-repo'
+import { deleteRepo, pruneRevocationFloors, REVOCATION_FLOOR_KEPT_MS } from './delete-repo'
+import { liftExpiry } from './push'
 import { createHttpHandler, type BrowseReads } from './http'
 import { commitIndex } from './wal-index'
 
@@ -490,5 +498,181 @@ describe('deleting a repository ends its tokens, and the end outlives the reposi
     )
     expect(verdict.kind).toBe('unknown')
     expect(JSON.stringify(verdict)).not.toContain('r2.example')
+  })
+})
+
+describe("an operator's delete wins over a mark the expiry sweep left", () => {
+  test('the mark is replaced, the tokens end at once, and a push no longer lifts it', async () => {
+    const d = await deployment()
+    const held = await d.token()
+    // The sweep marks the repository idle. Its tokens still work, so a push
+    // could lift the mark: that is the sweep's own rule, and it stays.
+    await deleteRepo(d.store, 'alpha', {
+      now: () => new Date(START_MS + 1_000),
+      graceMs: 3_600_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    d.advance(2_000)
+    expect((await d.ask('/alpha.git/info/refs?service=git-upload-pack', held)).status).toBe(200)
+    const swept = (await loadIndex(d.store, 'alpha')).index
+    expect(liftExpiry(swept).deletion).toBeUndefined()
+
+    // Then an operator deletes it.
+    const res = await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { status: string }).status).toBe('tombstoned')
+
+    const { index } = await loadIndex(d.store, 'alpha')
+    // The operator's mark, on the operator's clock (a minute here, not the
+    // sweep's hour), and one a push does not lift.
+    expect(index.deletion?.by).toBeUndefined()
+    expect(Date.parse(index.deletion!.collect_after)).toBe(START_MS + 2_000 + 60_000)
+    expect(liftExpiry(index).deletion).toEqual(index.deletion)
+    expect(index.tokens_valid_since).toBe(new Date(START_MS + 2_000).toISOString())
+    // The old token is refused everywhere, so it cannot make that push at all.
+    for (const [path, method] of surfaces('alpha')) {
+      expect({ path, status: (await d.ask(path, held, method)).status }).toEqual({
+        path,
+        status: 401,
+      })
+    }
+
+    // Asked again, the operator's deadline stands; it does not restart.
+    d.advance(10_000)
+    await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect((await loadIndex(d.store, 'alpha')).index.deletion?.collect_after).toBe(
+      index.deletion!.collect_after,
+    )
+  })
+
+  test('the sweep does not take an operator mark back, and a claimed collection is left to finish', async () => {
+    const d = await deployment()
+    await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    const operators = (await loadIndex(d.store, 'alpha')).index.deletion
+    const again = await deleteRepo(d.store, 'alpha', {
+      now: () => new Date(START_MS + 5_000),
+      graceMs: 3_600_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    expect(again.status).toBe('retained')
+    expect((await loadIndex(d.store, 'alpha')).index.deletion).toEqual(operators)
+
+    // beta: marked by the sweep and already claimed for collection.
+    await deleteRepo(d.store, 'beta', {
+      now: () => new Date(START_MS),
+      graceMs: 3_600_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    const loaded = await loadIndex(d.store, 'beta')
+    const claimed = {
+      ...loaded.index.deletion!,
+      collecting_at: new Date(START_MS + 1_000).toISOString(),
+    }
+    expect(
+      (await commitIndex(d.store, { ...loaded.index, deletion: claimed }, loaded.etag)).ok,
+    ).toBe(true)
+    await d.ask('/_walgit/admin/repos/beta', ADMIN, 'DELETE')
+    expect((await loadIndex(d.store, 'beta')).index.deletion).toEqual(claimed)
+  })
+})
+
+describe('revocation floors do not accumulate, and removing one never brings a token back', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const floorKey = (name: string) => `walgit/revocations/${name}.json`
+
+  test('a floor is removed only once no token it refused can still be alive', async () => {
+    const store = new MemoryStore()
+    const now = new Date(START_MS)
+    const at = (msAgo: number) => new Date(START_MS - msAgo).toISOString()
+    await writeRevocationFloor(store, 'long-gone', at(REVOCATION_FLOOR_KEPT_MS + DAY))
+    await writeRevocationFloor(store, 'just-inside', at(REVOCATION_FLOOR_KEPT_MS - DAY))
+    await writeRevocationFloor(store, 'recent', at(DAY))
+    // Old enough, but the name is a repository again: left alone, because a
+    // collection of it could be writing this very floor.
+    await writeRevocationFloor(store, 'reused', at(REVOCATION_FLOOR_KEPT_MS + DAY))
+    expect((await commitIndex(store, emptyIndex('reused'), null)).ok).toBe(true)
+    // Unreadable: never read as "no floor", so never removed.
+    await store.put(floorKey('broken'), new TextEncoder().encode('not json'))
+
+    const pruned = await pruneRevocationFloors(store, { now, maxReads: 100 })
+    expect(pruned).toEqual(['long-gone'])
+    expect(await store.get(floorKey('long-gone'))).toBeNull()
+    for (const kept of ['just-inside', 'recent', 'reused', 'broken']) {
+      expect({ kept, there: (await store.get(floorKey(kept))) !== null }).toEqual({
+        kept,
+        there: true,
+      })
+    }
+  })
+
+  test('each call reads a bounded number, and repeated calls reach them all', async () => {
+    const store = new MemoryStore()
+    const old = new Date(START_MS - REVOCATION_FLOOR_KEPT_MS - DAY).toISOString()
+    for (let n = 0; n < 40; n++) await writeRevocationFloor(store, `gone-${n}`, old)
+    let reads = 0
+    const get = store.get.bind(store)
+    store.get = async (key) => {
+      if (key.startsWith('walgit/revocations/')) reads += 1
+      return get(key)
+    }
+    const first = await pruneRevocationFloors(store, { now: new Date(START_MS), maxReads: 10 })
+    expect(first.length).toBe(10)
+    expect(reads).toBe(10)
+    for (let i = 0; i < 20; i++) {
+      await pruneRevocationFloors(store, { now: new Date(START_MS), maxReads: 10 })
+    }
+    expect(await store.list('walgit/revocations/')).toEqual([])
+  })
+
+  test('the lifetime setting cannot be raised past the ceiling the rule rests on', async () => {
+    expect(scopedTokenMaxLifetime(String(10 * SCOPED_TOKEN_LIFETIME_CEILING_SECONDS))).toBe(
+      SCOPED_TOKEN_LIFETIME_CEILING_SECONDS,
+    )
+    expect(scopedTokenMaxLifetime(undefined)).toBe(30 * 24 * 60 * 60)
+
+    // The longest-lived token any configuration accepts, issued the second
+    // before a floor: by the time the floor may be removed it has expired on
+    // its own, so nothing is left for the floor to refuse.
+    const floorMs = START_MS
+    const iat = floorMs / 1000 - 1
+    const longest = await mintScopedToken(pair.privateKey, {
+      repo: 'alpha',
+      mode: 'write',
+      iat,
+      exp: iat + SCOPED_TOKEN_LIFETIME_CEILING_SECONDS,
+    })
+    const keys = PUBLIC_KEY
+    const cap = scopedTokenMaxLifetime(String(10 * SCOPED_TOKEN_LIFETIME_CEILING_SECONDS))
+    expect((await verifyScopedToken(longest, keys, floorMs + DAY, cap)).ok).toBe(true)
+    const whenRemovable = floorMs + REVOCATION_FLOOR_KEPT_MS
+    expect(await verifyScopedToken(longest, keys, whenRemovable, cap)).toEqual({
+      ok: false,
+      reason: 'token has expired',
+    })
+    // One that claims a longer life is not accepted at any time.
+    const longer = await mintScopedToken(pair.privateKey, {
+      repo: 'alpha',
+      mode: 'write',
+      iat,
+      exp: iat + SCOPED_TOKEN_LIFETIME_CEILING_SECONDS + 1,
+    })
+    expect((await verifyScopedToken(longer, keys, floorMs + DAY, cap)).ok).toBe(false)
+  })
+
+  test('a collection clears old floors as it writes its own', async () => {
+    const d = await deployment()
+    await writeRevocationFloor(
+      d.store,
+      'long-gone',
+      new Date(START_MS - REVOCATION_FLOOR_KEPT_MS - DAY).toISOString(),
+    )
+    await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    d.advance(120_000)
+    await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect(await d.store.get(floorKey('alpha'))).not.toBeNull()
+    expect(await d.store.get(floorKey('long-gone'))).toBeNull()
   })
 })
