@@ -185,6 +185,8 @@ export interface Env extends ContainerBindings {
    */
   WALGIT_WEBHOOK_URL?: string
   WALGIT_WEBHOOK_SECRET?: string
+  /** How long one push's webhook deliveries may take together, in seconds (default 300). Only forwarded. */
+  WALGIT_WEBHOOK_BUDGET_SECONDS?: string
   /**
    * The nonce seed that makes signed pushes possible (src/push-cert.ts). Unset
    * is the default and means the container never advertises the capability, so

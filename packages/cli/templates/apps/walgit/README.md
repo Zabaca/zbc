@@ -1019,7 +1019,8 @@ Limits that have a default, where unset means the default and not "off":
 `WALGIT_MAX_CONCURRENT_COMPARES` (4) and
 `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above;
 `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` (2592000, 30 days), the longest a scoped
-token may be good for.
+token may be good for; `WALGIT_WEBHOOK_BUDGET_SECONDS` (300), how long one
+push's webhook deliveries may take together.
 
 `WALGIT_OPERATOR` and `WALGIT_CONTACT` name **who runs this deployment** and
 where to write about it — a takedown, an abuse report, anything else. They are
@@ -1364,11 +1365,12 @@ walgit behaves exactly as without it. The URL is never published — `/llms.txt`
 says only that the webhook is on.
 
 Each moved ref is one POST with a JSON body. The names are the stream's, plus
-`oldSha`, an `id` and a `timestamp`:
+`oldSha`, an `id`, a `push` and a `timestamp`:
 
 ```json
 {
   "id": "01JD3Q8X6M2P4R7T9V0WXYZABC",
+  "push": "01JD3Q8X6M2P4R7T9V0WXYZABD",
   "repo": "my-thing",
   "ref": "refs/heads/main",
   "oldSha": "9f2c…",
@@ -1377,8 +1379,10 @@ Each moved ref is one POST with a JSON body. The names are the stream's, plus
 }
 ```
 
-`oldSha` is `null` when the push created the ref and `sha` is `null` when it
-deleted it; `merged` (the Proposals the move landed) appears exactly when it does
+`push` is shared by every event of one push (the events are delivered
+concurrently and retried independently, so within a push they arrive in no
+particular order). `oldSha` is `null` when the push created the ref and `sha` is
+`null` when it deleted it; `merged` (the Proposals the move landed) appears exactly when it does
 on the stream. The headers are `X-Walgit-Event` (the `id` again),
 `X-Walgit-Timestamp` (Unix seconds at the attempt) and `X-Walgit-Signature`:
 `sha256=` and the hex HMAC-SHA256, keyed by the secret, of
@@ -1393,12 +1397,23 @@ seconds each), every attempt carries the same `id` and body, and the timestamp
 is re-stamped so a late retry is still fresh. Any other 4xx, and any redirect,
 is not repeated — a redirect is never followed, so the signed body only ever
 goes to the configured URL. One push's events go out at most four at a time,
-with jittered backoff. It all runs in the detached announcer, so a receiver
-that is down never fails or slows a push. That is also the limit of "at least
-once": an event whose attempts all fail is dropped, and so is one still being
-retried when the container restarts — nothing replays it, because the refs are
-in `index.json` regardless. The secret is used verbatim as the HMAC key
+with jittered backoff, and the whole push has a **five-minute** delivery budget
+(`WALGIT_WEBHOOK_BUDGET_SECONDS`, default 300): past it the events not yet
+attempted are dropped, each with a log line, so a push of a thousand refs
+meeting a dead receiver cannot keep a process alive indefinitely. It all runs
+in the detached announcer, so a receiver that is down never fails or slows a
+push. That is also the limit of "at least once": an event whose attempts all
+fail is dropped, and so is one still being retried when the container
+restarts. Nothing replays it, because the refs are in `index.json` regardless.
+The secret is used verbatim as the HMAC key
 (surrounding whitespace included) and is never logged.
+
+**Ordering.** Events are not ordered, within a push (above) or across pushes: a
+retried event for an earlier push can arrive after a later push's event for
+the same ref. Each event says what it moved (`oldSha` to `sha`), so a receiver
+can order a ref's events by following that chain; and because events are
+latest state, not a log, the simplest correct receiver treats one as "this ref
+moved, read it" and fetches the ref rather than trusting arrival order.
 
 Verify on the receiver against the **raw** body — parse it after:
 
