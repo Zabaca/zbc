@@ -1490,11 +1490,20 @@ work. Other repositories' tokens and the admin credential are unaffected. Absent
   response's `announced` says whether that was acknowledged. If it was not, the
   socket is still re-judged against the Index before the next event it would
   be sent, so it is never served after the revocation.
-- **Deleting the repository discards its revocation**, with everything else in
-  `index.json` — an admin delete once collected, and retention expiry alike.
-  The name is then first-come again, and a revoked `write` token that has not
-  reached `exp` could re-create it. To end every token for good, rotate the
-  signing key (`WALGIT_TOKEN_PUBLIC_KEYS`); keep lifetimes short regardless.
+- **Deleting a repository ends its tokens, and the end outlives it.** The moment
+  an operator's delete tombstones a repository (the admin route, or
+  `walgit delete`) every scoped token for it is refused, whenever it was
+  issued, with a message saying the repository is being deleted. A repository
+  marked by retention expiry keeps its tokens until it is collected, because a
+  push lifts that mark and a scoped token must be able to make the push. When
+  a repository is collected, either way, the revocation floor is written to
+  `walgit/revocations/<name>.json`, outside `repos/` and so outside every
+  repository walk, *before* the Index goes; a repository later created under
+  the same name (an admin create, or a first push) starts from that floor, so
+  a token issued before the deletion is still refused and one issued after
+  works. A floor that cannot be read refuses (503) rather than being
+  forgotten. To end every token for every repository, rotate the signing key
+  (`WALGIT_TOKEN_PUBLIC_KEYS`); keep lifetimes short regardless.
 - **Rolling back** to a walgit older than this field ignores it, which makes
   every revoked token valid again until `exp`.
 - **It only moves forward.** An older `since` than the one stored leaves the

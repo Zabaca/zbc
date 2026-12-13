@@ -21,6 +21,7 @@ import { MemoryStore } from '../shared/store'
 import { revocationOf, TokenRevocationReader, tokenRevoked } from '../shared/token-revocation'
 import { emptyIndex, loadIndex } from '../shared/wal-index'
 import { createAdminOps, parseRevoke } from './admin'
+import { deleteRepo } from './delete-repo'
 import { createHttpHandler, type BrowseReads } from './http'
 import { commitIndex } from './wal-index'
 
@@ -92,7 +93,10 @@ async function deployment() {
     handler(
       new Request(`https://walgit.test${path}`, {
         method,
-        headers: credential ? { authorization: `Bearer ${credential}` } : {},
+        headers: {
+          ...(credential ? { authorization: `Bearer ${credential}` } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
         ...(body === undefined ? {} : { body }),
       }),
     )
@@ -333,5 +337,144 @@ describe('the tokensRevoked announcement', () => {
       false,
     )
     expect(parseAnnounce({ events: [], tokensRevoked: 'alpha' }).ok).toBe(false)
+  })
+})
+
+describe('deleting a repository ends its tokens, and the end outlives the repository', () => {
+  const ago = (ms: number) => Math.floor((START_MS - ms) / 1000)
+
+  test('a tombstoned repository refuses every scoped token, even one issued after', async () => {
+    const d = await deployment()
+    const before = await d.token()
+    expect((await d.ask('/alpha.git/info/refs?service=git-upload-pack', before)).status).toBe(200)
+
+    const deleted = await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect(((await deleted.json()) as { status: string }).status).toBe('tombstoned')
+
+    d.advance(2_000)
+    const after = await d.token()
+    for (const credential of [before, after]) {
+      const res = await d.ask('/alpha.git/info/refs?service=git-upload-pack', credential)
+      expect(res.status).toBe(401)
+      expect(await res.text()).toContain('is being deleted')
+    }
+    // The admin credential is not a scoped token and is unaffected.
+    expect((await d.ask('/_walgit/admin/repos/alpha/usage', ADMIN)).status).toBe(200)
+    // Another repository's tokens are unaffected.
+    const beta = await d.token({ repo: 'beta' })
+    expect((await d.ask('/beta.git/info/refs?service=git-upload-pack', beta)).status).toBe(200)
+  })
+
+  test('the revocation floor is kept past collection and a new repository of that name starts from it', async () => {
+    const d = await deployment()
+    const leaked = await d.token()
+
+    expect((await d.revoke('alpha')).status).toBe(200)
+    expect((await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')).status).toBe(200)
+    // Past the grace: collected, Index gone.
+    d.advance(120_000)
+    const collected = await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect(((await collected.json()) as { status: string }).status).toBe('collected')
+    expect((await d.ask('/_walgit/admin/repos/alpha/usage', ADMIN)).status).toBe(404)
+
+    // The floor is a separate object, outside repos/, and survived.
+    const floor = await d.store.get('walgit/revocations/alpha.json')
+    expect(floor).not.toBeNull()
+
+    // The name is created again.
+    d.advance(1_000)
+    expect((await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'POST')).status).toBe(201)
+    const { index } = await loadIndex(d.store, 'alpha')
+    expect(Date.parse(index.tokens_valid_since ?? '')).toBeGreaterThanOrEqual(START_MS + 120_000)
+
+    // The token issued before the deletion is still refused; one issued now works.
+    const res = await d.ask('/alpha.git/info/refs?service=git-upload-pack', leaked)
+    expect(res.status).toBe(401)
+    d.advance(2_000)
+    const fresh = await d.token()
+    expect((await d.ask('/alpha.git/info/refs?service=git-upload-pack', fresh)).status).toBe(200)
+  })
+
+  test('a repository that was deleted without ever being revoked leaves a floor too', async () => {
+    const d = await deployment()
+    const old = await d.token({ iat: ago(10_000) })
+    expect((await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')).status).toBe(200)
+    d.advance(120_000)
+    await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'DELETE')
+    expect(await d.store.get('walgit/revocations/alpha.json')).not.toBeNull()
+    // Even before the name exists again, an old token is refused (401), not a 404 that invites a retry.
+    const res = await d.ask('/alpha.git/info/refs?service=git-upload-pack', old)
+    expect(res.status).toBe(401)
+  })
+
+  test('an expiry mark is not a deletion: its tokens stay good until the collection claims it', async () => {
+    // Expiry asks "is anyone still using this?" and a push lifts the mark. A
+    // tenant holding only a scoped token must be able to make that push.
+    const d = await deployment()
+    const held = await d.token()
+    const marked = await deleteRepo(d.store, 'alpha', {
+      now: () => new Date(START_MS + 1_000),
+      graceMs: 60_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    expect(marked.status).toBe('tombstoned')
+    const { index } = await loadIndex(d.store, 'alpha')
+    expect(index.deletion?.by).toBe('expiry')
+    expect(index.tokens_valid_since).toBeUndefined()
+    d.advance(2_000)
+    for (const [path, method] of surfaces('alpha')) {
+      expect({ path, status: (await d.ask(path, held, method)).status }).toEqual({
+        path,
+        status: 200,
+      })
+    }
+
+    // Once the collection has claimed it no push is accepted, and no token is.
+    const claimed = await commitIndex(
+      d.store,
+      {
+        ...index,
+        deletion: { ...index.deletion!, collecting_at: new Date(START_MS).toISOString() },
+      },
+      (await loadIndex(d.store, 'alpha')).etag,
+    )
+    expect(claimed.ok).toBe(true)
+    const res = await d.ask('/alpha.git/info/refs?service=git-upload-pack', held)
+    expect(res.status).toBe(401)
+  })
+
+  test('an expired repository leaves a floor when it is collected, as a deleted one does', async () => {
+    const d = await deployment()
+    const old = await d.token()
+    await deleteRepo(d.store, 'alpha', {
+      now: () => new Date(START_MS + 1_000),
+      graceMs: 60_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    const collected = await deleteRepo(d.store, 'alpha', {
+      now: () => new Date(START_MS + 120_000),
+      graceMs: 60_000,
+      dryRun: false,
+      by: 'expiry',
+    })
+    expect(collected.status).toBe('collected')
+    expect(await d.store.get('walgit/revocations/alpha.json')).not.toBeNull()
+    // The name is free again; whoever takes it does not inherit the old token.
+    d.advance(121_000)
+    expect((await d.ask('/_walgit/admin/repos/alpha', ADMIN, 'POST')).status).toBe(201)
+    expect((await d.ask('/alpha.git/info/refs?service=git-upload-pack', old)).status).toBe(401)
+    d.advance(2_000)
+    const fresh = await d.token()
+    expect((await d.ask('/alpha.git/info/refs?service=git-upload-pack', fresh)).status).toBe(200)
+  })
+
+  test('an unreadable floor refuses rather than forgetting it', async () => {
+    const store = new MemoryStore()
+    await store.put('walgit/revocations/alpha.json', new TextEncoder().encode('not json'))
+    const reader = new TokenRevocationReader()
+    const verdict = await revocationOf({ repo: 'alpha', iat: START_MS / 1000 }, store, reader)
+    expect(verdict.kind).toBe('unknown')
   })
 })

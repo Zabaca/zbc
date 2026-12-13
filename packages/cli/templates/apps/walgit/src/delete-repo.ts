@@ -29,7 +29,7 @@ import * as fs from 'node:fs'
 
 import type { ObjectStore } from '../shared/store'
 import { indexKey, repoPrefix } from '../shared/keys'
-import { loadIndex, type WalIndex } from '../shared/wal-index'
+import { laterInstant, loadIndex, type WalIndex, writeRevocationFloor } from '../shared/wal-index'
 import { commitIndex, updateIndex } from './wal-index'
 
 /**
@@ -169,6 +169,16 @@ export async function deleteRepo(
         lifted = false
         return {
           ...current,
+          // An operator deleting a repository ends its scoped tokens, whenever
+          // they were issued, and the floor outlives the repository
+          // (`revocationFloorKey`) so a name created again does not give them
+          // back. Not for an expiry mark: a push lifts that one, and the
+          // tokens that could make the push must still be good.
+          ...(opts.by === 'expiry'
+            ? {}
+            : {
+                tokens_valid_since: laterInstant(current.tokens_valid_since, now.toISOString()),
+              }),
           deletion: current.deletion ?? {
             requested_at: now.toISOString(),
             collect_after: collectAfter,
@@ -244,6 +254,17 @@ export async function deleteRepo(
   if (!claimed.ok) {
     return superseded(repoId, keys, false, 'the index moved under the collection')
   }
+
+  // The floor goes before the record: once the Index is gone nothing else
+  // remembers which tokens were refused, and a write that fails here must stop
+  // the collection rather than let the name come back with a clean slate. For
+  // every collection, an expired repository's included: whoever takes the
+  // name next must not inherit the tokens issued for this one.
+  await writeRevocationFloor(
+    store,
+    repoId,
+    laterInstant(index.tokens_valid_since, now.toISOString()),
+  )
 
   // The record goes first. From here on the objects are unreferenced, so a
   // crash at any point below leaves orphans the collector reclaims — never an
