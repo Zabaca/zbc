@@ -31,6 +31,11 @@ import { cloudflareModule, declaredCustomDomains, routeUrl, undeclaredCustomDoma
  *     That last rule is the bug being tested: a stub that ignored it would let
  *     a module passing BOTH flags look correct.
  *
+ *   - `deploy --help` → a help text naming `--secrets-file`, as wrangler's
+ *     does, unless `$STUB_NO_SECRETS_FILE` is set (a wrangler too old for it).
+ *   - `deploy --secrets-file <path>` → the file's contents are logged, since
+ *     the module deletes it the moment the deploy returns.
+ *
  * `$STUB_SECRET_SILENT` makes `secret put` print nothing (exit 0 anyway, as
  * wrangler does when it silently creates a draft worker) and
  * `$STUB_SECRET_WORKER` forces the script in the `Creating …` line, so the
@@ -50,15 +55,35 @@ input="$(cat)"
 flag_name=""
 flag_env=""
 flag_config=""
+flag_secrets=""
+flag_help=""
 prev=""
 for arg in "$@"; do
   case "$prev" in
     --name) flag_name="$arg" ;;
     --env) flag_env="$arg" ;;
     --config) flag_config="$arg" ;;
+    --secrets-file) flag_secrets="$arg" ;;
   esac
+  [ "$arg" = "--help" ] && flag_help=1
   prev="$arg"
 done
+
+if [ "$1" = "deploy" ] && [ -n "$flag_help" ]; then
+  printf 'wrangler deploy [PATH]\n'
+  printf '      --var  A key-value pair to be injected into the script as a variable\n'
+  [ -n "$STUB_NO_SECRETS_FILE" ] || printf '      --secrets-file  Path to a file containing secrets to upload with the version\n'
+  exit 0
+fi
+
+if [ -n "$flag_secrets" ]; then
+  {
+    printf '<<<SECRETS\n'
+    cat "$flag_secrets"
+    printf '\nSECRETS>>>\n'
+    ls -l "$flag_secrets" | cut -c1-10
+  } >> "$STUB_LOG"
+fi
 
 # Record the config file wrangler was actually handed, contents and all: the
 # generated copy is deleted the moment deploy returns, so this log is the only
@@ -128,6 +153,17 @@ function parseConfigs(log: string): Array<Record<string, unknown>> {
   return configs
 }
 
+/** The `--secrets-file` contents the stub was handed, parsed, in call order. */
+function parseSecretsFiles(log: string): Array<Record<string, string>> {
+  const files: Array<Record<string, string>> = []
+  const re = /<<<SECRETS\n([\s\S]*?)\nSECRETS>>>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(log)) !== null) {
+    files.push(JSON.parse(m[1]) as Record<string, string>)
+  }
+  return files
+}
+
 const createdRoots: string[] = []
 const stubEnvKeys = new Set<string>()
 
@@ -158,6 +194,8 @@ async function runApply(opts: {
   error?: Error
   calls: WranglerCall[]
   configs: Array<Record<string, unknown>>
+  secretsFiles: Array<Record<string, string>>
+  log: string
   root: string
 }> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-stub-'))
@@ -201,7 +239,15 @@ async function runApply(opts: {
     error = e as Error
   }
   const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : ''
-  return { result, error, calls: parseCalls(log), configs: parseConfigs(log), root }
+  return {
+    result,
+    error,
+    calls: parseCalls(log),
+    configs: parseConfigs(log),
+    secretsFiles: parseSecretsFiles(log),
+    log,
+    root,
+  }
 }
 
 /** Run `destroy` against the same stubbed workdir; capture calls even on throw. */
@@ -243,7 +289,16 @@ async function runDestroy(opts: {
   return { error, calls: parseCalls(log) }
 }
 
-const deployCall = (calls: WranglerCall[]) => calls.find((c) => c.argv[0] === 'deploy')
+const deployCall = (calls: WranglerCall[]) =>
+  calls.find((c) => c.argv[0] === 'deploy' && !c.argv.includes('--help'))
+/** The path a deploy was handed with `--secrets-file`, if any. */
+const secretsFileArg = (calls: WranglerCall[]) => {
+  const argv = deployCall(calls)?.argv ?? []
+  const i = argv.indexOf('--secrets-file')
+  return i >= 0 ? argv[i + 1] : undefined
+}
+/** A wrangler too old for `deploy --secrets-file`. */
+const OLD_WRANGLER = { STUB_NO_SECRETS_FILE: '1' }
 const secretCalls = (calls: WranglerCall[]) =>
   calls.filter((c) => c.argv[0] === 'secret' && c.argv[1] === 'put')
 
@@ -258,12 +313,29 @@ describe('cloudflare apply: sanity', () => {
 })
 
 describe('cloudflare apply: plain-name resolution (secrets.yaml)', () => {
-  test('workerSecrets plain name → secret put with value piped via stdin', async () => {
-    const { error, calls } = await runApply({
+  test('workerSecrets plain name → uploaded with the deploy, in a file only the deploy reads', async () => {
+    const { error, calls, secretsFiles, log } = await runApply({
       config: { workerSecrets: ['MY_SECRET'] },
       secrets: { MY_SECRET: 's3cr3t' },
     })
     expect(error).toBeUndefined()
+    expect(secretsFiles).toEqual([{ MY_SECRET: 's3cr3t' }])
+    expect(secretCalls(calls)).toHaveLength(0)
+    // Readable by this user alone, and gone once the deploy returned.
+    expect(log).toContain('-rw-------')
+    expect(fs.existsSync(secretsFileArg(calls)!)).toBe(false)
+    // The value is in the file, never on the deploy command line.
+    expect(deployCall(calls)?.argv.join(' ')).not.toContain('s3cr3t')
+  })
+
+  test('workerSecrets plain name, older wrangler → secret put with value piped via stdin', async () => {
+    const { error, calls } = await runApply({
+      config: { workerSecrets: ['MY_SECRET'] },
+      secrets: { MY_SECRET: 's3cr3t' },
+      stubEnv: OLD_WRANGLER,
+    })
+    expect(error).toBeUndefined()
+    expect(secretsFileArg(calls)).toBeUndefined()
     const secrets = secretCalls(calls)
     expect(secrets).toHaveLength(1)
     expect(secrets[0].argv).toEqual(['secret', 'put', 'MY_SECRET'])
@@ -299,10 +371,21 @@ describe('cloudflare apply: import-reference resolution (ctx.imports)', () => {
     expect(deploy!.argv[i + 1]).toBe('DB_URL:libsql://x.turso.io')
   })
 
-  test('workerSecrets { name, from, output } → secret put NAME with value via stdin', async () => {
+  test('workerSecrets { name, from, output } → uploaded with the deploy under NAME', async () => {
+    const { error, calls, secretsFiles } = await runApply({
+      config: { workerSecrets: [{ name: 'DB_TOKEN', from: 'main-db', output: 'authToken' }] },
+      imports: { 'main-db': { databaseUrl: 'libsql://x.turso.io', authToken: 'tok-123' } },
+    })
+    expect(error).toBeUndefined()
+    expect(secretsFiles).toEqual([{ DB_TOKEN: 'tok-123' }])
+    expect(deployCall(calls)?.argv.join(' ')).not.toContain('tok-123')
+  })
+
+  test('workerSecrets { name, from, output }, older wrangler → secret put NAME via stdin', async () => {
     const { error, calls } = await runApply({
       config: { workerSecrets: [{ name: 'DB_TOKEN', from: 'main-db', output: 'authToken' }] },
       imports: { 'main-db': { databaseUrl: 'libsql://x.turso.io', authToken: 'tok-123' } },
+      stubEnv: OLD_WRANGLER,
     })
     expect(error).toBeUndefined()
     const secrets = secretCalls(calls)
@@ -493,6 +576,7 @@ describe('cloudflare apply: a secret lands on the script that was deployed', () 
         workerSecrets: ['GCAL_TOKEN'],
       },
       secrets: { GCAL_TOKEN: 'g-tok' },
+      stubEnv: OLD_WRANGLER,
     })
     expect(error).toBeUndefined()
     const secret = secretCalls(calls)[0]
@@ -510,6 +594,7 @@ describe('cloudflare apply: a secret lands on the script that was deployed', () 
     const { error, calls } = await runApply({
       config: { wranglerEnv: 'preview', workerSecrets: ['MY_SECRET'] },
       secrets: { MY_SECRET: 's3cr3t' },
+      stubEnv: OLD_WRANGLER,
     })
     expect(error).toBeUndefined()
     expect(secretCalls(calls)[0].argv).toEqual(['secret', 'put', 'MY_SECRET', '--env', 'preview'])
@@ -528,7 +613,7 @@ describe('cloudflare apply: a silent secret push is a failed apply', () => {
     const { error } = await runApply({
       config: { workerSecrets: ['MY_SECRET'] },
       secrets: { MY_SECRET: 's3cr3t' },
-      stubEnv: { STUB_SECRET_SILENT: '1' },
+      stubEnv: { ...OLD_WRANGLER, STUB_SECRET_SILENT: '1' },
     })
     expect(error).toBeDefined()
     expect(error!.message).toContain('MY_SECRET')
@@ -542,13 +627,65 @@ describe('cloudflare apply: a silent secret push is a failed apply', () => {
       // secret to the name the OLD both-flags call would have produced. The
       // module cannot generate this any more, so the stub forces it; the guard
       // is what stands between a future regression and another silent apply.
-      stubEnv: { STUB_SECRET_WORKER: 'foothill-metabolic-production' },
+      stubEnv: { ...OLD_WRANGLER, STUB_SECRET_WORKER: 'foothill-metabolic-production' },
     })
     expect(error).toBeDefined()
     // Names the script it wrote to, the script the deploy created, and the key.
     expect(error!.message).toContain('"foothill-metabolic-production"')
     expect(error!.message).toContain('"foothill-metabolic"')
     expect(error!.message).toContain('GCAL_TOKEN')
+  })
+})
+
+/**
+ * zbc#23: a secret new in this apply reaches the containers this apply rolls.
+ *
+ * The deploy with `--containers-rollout immediate` restarts the containers on
+ * the version it creates. A `secret put` after it makes a later version those
+ * containers never saw, so the secret arrived only with the next apply. The
+ * secrets now ride on the deploy that rolls them.
+ */
+describe('cloudflare apply: secrets ride on the deploy that rolls the containers', () => {
+  test('an immediate rollout and the secrets are one deploy call, with no push after it', async () => {
+    const { error, calls, secretsFiles } = await runApply({
+      config: {
+        immediateContainerRollout: true,
+        workerSecrets: ['RUNNER_TOKEN', { name: 'DB_TOKEN', from: 'main-db', output: 'authToken' }],
+      },
+      secrets: { RUNNER_TOKEN: 'r-tok' },
+      imports: { 'main-db': { authToken: 'tok-123' } },
+    })
+    expect(error).toBeUndefined()
+    const deploy = deployCall(calls)!
+    expect(deploy.argv.join(' ')).toContain('--containers-rollout immediate')
+    expect(deploy.argv).toContain('--secrets-file')
+    expect(secretsFiles).toEqual([{ RUNNER_TOKEN: 'r-tok', DB_TOKEN: 'tok-123' }])
+    expect(secretCalls(calls)).toHaveLength(0)
+  })
+
+  test('with no secrets, wrangler is not asked whether it takes them', async () => {
+    const { error, calls } = await runApply({ config: { immediateContainerRollout: true } })
+    expect(error).toBeUndefined()
+    expect(calls.map((c) => c.argv.join(' '))).toEqual(['deploy --containers-rollout immediate'])
+  })
+
+  test('an older wrangler still gets every secret, after the deploy, and the apply says why', async () => {
+    const lines: string[] = []
+    const log = console.log
+    console.log = (...args: unknown[]) => lines.push(args.join(' '))
+    try {
+      const { error, calls } = await runApply({
+        config: { immediateContainerRollout: true, workerSecrets: ['RUNNER_TOKEN'] },
+        secrets: { RUNNER_TOKEN: 'r-tok' },
+        stubEnv: OLD_WRANGLER,
+      })
+      expect(error).toBeUndefined()
+      expect(deployCall(calls)!.argv).not.toContain('--secrets-file')
+      expect(secretCalls(calls).map((c) => c.stdin)).toEqual(['r-tok'])
+    } finally {
+      console.log = log
+    }
+    expect(lines.join('\n')).toContain('no `deploy --secrets-file`')
   })
 })
 
