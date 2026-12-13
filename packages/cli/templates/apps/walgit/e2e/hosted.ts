@@ -187,6 +187,7 @@ try {
       WALGIT_TOKEN_PUBLIC_KEYS: issuer.publicKey!,
       WALGIT_ADMIN: '1',
       WALGIT_MERGE: '1',
+      WALGIT_MERGE_REQUESTED_BY: '1',
       WALGIT_WEB: '1',
     })
     base = `http://127.0.0.1:${node.port}`
@@ -391,11 +392,21 @@ try {
   const trailerClone = path.join(work, 'trailer-check')
   await gitOk(work, 'clone', '--quiet', remote(repoA, writeA), trailerClone)
   const message = await gitOk(trailerClone, 'log', '-1', '--format=%B', mainAfter)
-  check(
-    'the squash commit records who asked and what was merged',
-    message.includes('Merged-from: ') && message.includes(`Requested-by: ${tenant}`),
-    message.trim().split('\n').slice(-2).join(' | '),
-  )
+  check('the squash commit records what was merged', message.includes('Merged-from: '))
+  // Who asked is written only where the deployment turned it on
+  // (`WALGIT_MERGE_REQUESTED_BY`): this script's own node does, and a
+  // deployment's answer is reported, not judged.
+  if (options.origin) {
+    console.log(
+      `      (the deployment ${message.includes('Requested-by: ') ? 'names' : 'does not name'} who asked in the commit)`,
+    )
+  } else {
+    check(
+      'and, where the deployment asks for it, who asked',
+      message.includes(`Requested-by: ${tenant}`),
+      message.trim().split('\n').slice(-2).join(' | '),
+    )
+  }
 
   // a conflict: two branches from the same base change the same line
   await gitOk(clone, 'fetch', '--quiet', 'origin')
