@@ -68,7 +68,9 @@ export const acmeBucketModule = defineModule({
 ```
 
 - `configSchema` is the complete spec of the resource, and its doc comments are
-  the module's manual. Write them for a stranger.
+  the module's manual. Write them for a stranger. A key it does not declare is
+  refused by the engine, so a setting the module reads must be in the schema;
+  a map of free-form keys is a `z.record`.
 - Non-secret identifiers go in config. Credentials are named, not held: a
   secrets.yaml key name with a default, or a `{ from, output }` reference.
 - Outputs are what importers need. Make an output a `string` when it will land

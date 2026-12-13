@@ -17,6 +17,7 @@ import { createReadinessGate } from './readiness'
 import { resolveOrder } from './resolve'
 import { createSecretOutputRegistry, redactError } from './secret-outputs'
 import { loadRunSecrets, writeSecrets } from './secrets'
+import { parseInstanceConfig } from './config'
 
 export interface RunActionOptions extends InstanceRunOptions {
   /** The instance to act on. Required — an action is never fanned out. */
@@ -121,7 +122,7 @@ export async function runAction(
     )
   }
 
-  const validatedConfig = instance._definition.configSchema.parse(instance.config)
+  const validatedConfig = parseInstanceConfig(instance)
   // This path applies instances on demand, so it mints exactly the credentials
   // the apply path does — and owes them the same scrubbing (ADR-0016).
   const registry = opts.secretOutputs ?? createSecretOutputRegistry()

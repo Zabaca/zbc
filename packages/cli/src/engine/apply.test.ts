@@ -130,10 +130,13 @@ describe('ephemeral', () => {
     )
   })
 
-  test('config.ephemeral on a module that never declared it stays inert', async () => {
-    // Every module but the four bought the key silently — `z.object` strips it.
+  test('config.ephemeral on a module that never declared it is never honoured', async () => {
+    // Every module but the four bought the key silently: `z.object` strips it.
     // Honouring it everywhere would give a stray copy-paste teeth: a `wrangler
     // delete --force` against a live Worker before the next production deploy.
+    // (This fake's record schema keeps the key; a real module's `z.object`
+    // drops it, and the apply then refuses it as an unknown setting, see
+    // config.test.ts. Either way nothing is destroyed.)
     const ran: string[] = []
     const inst = legacyInstance(ran, 'cloudflare', { ephemeral: true })
     await applyInstances([inst], opts)

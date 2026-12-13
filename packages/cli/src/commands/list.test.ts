@@ -212,6 +212,30 @@ describe('zbc list', () => {
     expect(checked.stderr).toContain('2 of 3 instance(s)')
   })
 
+  test('--check names a setting the schema would drop, as the apply refuses it', async () => {
+    const DEFINE = path.join(import.meta.dir, '../../templates/infra/src/define-module.ts')
+    const root = makeProject({
+      env: 'preview',
+      instances: {
+        'typo.ts': `
+          import { z } from 'zod'
+          import { defineModule } from '${DEFINE}'
+          export default defineModule({
+            name: 'strip',
+            configSchema: z.object({ dbName: z.string(), build: z.object({ command: z.string() }) }),
+            outputs: z.object({}),
+            apply: async () => ({}),
+          }).instance({ name: 'typo', config: { dbName: 'a', dbNmae: 'b', build: { command: 'x', cwd: '.' } } as never })
+        `,
+      },
+    })
+    const checked = await runCli(root, ['list', 'preview', '--check'])
+    expect(checked.exitCode).toBe(1)
+    expect(checked.stderr).toContain('✗ typo (strip)')
+    expect(checked.stderr).toContain('dbNmae: not a setting of this module')
+    expect(checked.stderr).toContain('build.cwd: not a setting of this module')
+  })
+
   test('--check on an environment whose configs all parse says so and exits zero', async () => {
     const root = makeProject({ env: 'preview', instances: twoInstances() })
     const checked = await runCli(root, ['list', 'preview', '--check'])

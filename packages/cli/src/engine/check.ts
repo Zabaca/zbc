@@ -1,4 +1,5 @@
 import type { ModuleInstance } from '../../templates/infra/src/types'
+import { unknownSettings } from './config'
 
 /** One instance whose config its module's schema refuses. */
 export interface ConfigFailure {
@@ -21,7 +22,19 @@ export async function checkConfigs(instances: ModuleInstance[]): Promise<ConfigF
   const failures: ConfigFailure[] = []
   for (const instance of instances) {
     const parsed = await instance._definition.configSchema.safeParseAsync(instance.config)
-    if (parsed.success) continue
+    if (parsed.success) {
+      // The apply refuses a setting the schema would drop (`parseInstanceConfig`),
+      // so the check reports it too.
+      const unknown = unknownSettings(instance, parsed.data)
+      if (unknown.length > 0) {
+        failures.push({
+          name: instance.name,
+          module: instance.moduleName,
+          issues: unknown.map((path) => `${path}: not a setting of this module`),
+        })
+      }
+      continue
+    }
     failures.push({
       name: instance.name,
       module: instance.moduleName,
