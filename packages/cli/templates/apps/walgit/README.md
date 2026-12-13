@@ -805,11 +805,14 @@ alongside the ref list every browse answer carries. `status` is `added`,
   budget; a comparison that needs longer, or whose summary alone runs past
   16 MiB, is `503` (`unavailable`) rather than a partial answer; compare it in
   a clone. git runs without blocking the process that serves pushes, and the
-  work is gated: at most **4** compares are computed at once
+  work is gated: at most **6** compares are computed at once
   (`WALGIT_MAX_CONCURRENT_COMPARES`), and at most **2** for one tenant (the
   token's `sub`) or, with none, one address
   (`WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE`). Past that the answer is `429`
-  with `Retry-After: 2`; nothing queues. A client that shows the same
+  with `Retry-After: 2`; nothing queues. The total is more than twice the
+  share on purpose, so two busy tenants cannot hold every slot; keep that room
+  when lowering either. A client that disconnects stops its compare and frees
+  its slot at once. A client that shows the same
   comparison repeatedly should keep the answer, keyed by the two commits it
   names (`base.oid`, `head.oid`), rather than ask again.
   When the file cap is hit, only the listed files' sections are kept in the
@@ -1058,7 +1061,7 @@ turns on signed pushes, and `WALGIT_PRIVATE_REPOS` (a secret) turns on read
 gating.
 
 Limits that have a default, where unset means the default and not "off":
-`WALGIT_MAX_CONCURRENT_COMPARES` (4) and
+`WALGIT_MAX_CONCURRENT_COMPARES` (6) and
 `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` (2), the compare gate above;
 `WALGIT_TOKEN_MAX_LIFETIME_SECONDS` (2592000, 30 days), the longest a scoped
 token may be good for; `WALGIT_WEBHOOK_BUDGET_SECONDS` (300), how long one
@@ -1666,7 +1669,7 @@ one place (the sections above say why). Secrets belong in the instance's
 | `WALGIT_ADMIN` | var | `1` | The create, delete, usage and revoke routes. Off otherwise. |
 | `WALGIT_MERGE` | var | `1` | Server-side merge, for review without a checkout. |
 | `WALGIT_WEB` | var | `1` | The browse routes, including compare. |
-| `WALGIT_MAX_CONCURRENT_COMPARES`, `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` | var | defaults (4, 2) | How many compares are computed at once. |
+| `WALGIT_MAX_CONCURRENT_COMPARES`, `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE` | var | defaults (6, 2) | How many compares are computed at once, in all and for one tenant. Keep the total above twice the share. |
 | `WALGIT_MAX_PUSH_BYTES` | var | `94371840` (90 MiB) | Behind a 100 MB request-body limit a bigger push dies at the edge after the whole upload; boot warns when this is unset or too high. |
 | `WALGIT_MAX_REPO_BYTES` | var | for example `262144000` (250 MiB) | One repository must not be able to fill the disk. |
 | `WALGIT_MAX_PUSHES_PER_SOURCE`, `WALGIT_MAX_NEW_REPOS_PER_SOURCE`, `WALGIT_RATE_WINDOW_SECONDS` | var | tune to traffic | Counted per token `sub` (the tenant), else per address. |
