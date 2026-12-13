@@ -158,6 +158,12 @@ describe('DISK_CHANGED_COMMAND', () => {
     }
     const marker = path.join(root, 'booted')
     fs.writeFileSync(marker, repos)
+    // `-newer` is strictly newer, and the kernel stamps mtimes from a coarse
+    // clock (a tick of ~1–10ms): a change written in the same tick as the
+    // marker would read as unchanged. Back-date the marker between the cache
+    // and the change, as a real boot is, so the test cannot race the tick.
+    const booted = new Date(Date.now() - 30_000)
+    fs.utimesSync(marker, booted, booted)
     const script = DISK_CHANGED_COMMAND[2]!.replaceAll(BOOT_MARKER, marker)
     const run = () => spawnSync('sh', ['-c', script], { encoding: 'utf8' })
 
