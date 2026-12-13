@@ -396,14 +396,22 @@ export type BrowseReads = {
   /**
    * One commit's tree as a `tar.gz` with no wrapper folder (`archiveRev` in
    * `src/browse.ts`), within the bounds given; `null` when the Cache cannot
-   * resolve `rev` to a commit. Optional for the reason `compare` is: a wiring
-   * without one answers `op=archive` with a 404.
+   * resolve `rev` to a commit, `{ refused }` for a tree that must not be
+   * unpacked. Optional for the reason `compare` is: a wiring without one
+   * answers `op=archive` with a 404.
    */
   archive?: (
     repo: ResolvedRepo,
     rev: string,
     limits: { maxBytes: number; timeoutMs: number },
-  ) => Promise<{ bytes: Uint8Array; commit: string } | 'too-large' | 'timed-out' | 'failed' | null>
+  ) => Promise<
+    | { bytes: Uint8Array; commit: string }
+    | { refused: string }
+    | 'too-large'
+    | 'timed-out'
+    | 'failed'
+    | null
+  >
 }
 
 /** What a browse reads out of one Index. */
@@ -1232,6 +1240,10 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
         'size-cap',
         `walgit: this archive is larger than ${maxArchiveBytes} bytes; clone the repository instead\n`,
       )
+    }
+    // About the tree, not about this attempt: a 4xx, so nothing retries it.
+    if (typeof result === 'object' && 'refused' in result) {
+      return reject(422, 'invalid', `walgit: this commit cannot be archived: ${result.refused}\n`)
     }
     if (result === 'timed-out' || result === 'failed') {
       return reject(

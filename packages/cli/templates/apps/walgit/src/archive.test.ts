@@ -17,7 +17,7 @@ import * as path from 'node:path'
 import { capabilitiesFrom } from '../shared/capabilities'
 import { BROWSE_PATH } from '../shared/protocol'
 import { base64UrlEncode, mintScopedToken, type ScopedClaims } from '../shared/scoped-token'
-import { archiveRev } from './browse'
+import { archiveRefusal, archiveRev } from './browse'
 import { git } from './git'
 import {
   createHttpHandler,
@@ -102,11 +102,52 @@ afterAll(() => fs.rmSync(work, { recursive: true, force: true }))
 const LIMITS = { maxBytes: DEFAULT_MAX_ARCHIVE_BYTES, timeoutMs: 10_000 }
 
 function archived(result: Awaited<ReturnType<typeof archiveRev>>) {
-  if (result === null || typeof result === 'string') {
-    throw new Error(`expected an archive, got ${result}`)
+  if (result === null || typeof result === 'string' || 'refused' in result) {
+    throw new Error(`expected an archive, got ${JSON.stringify(result)}`)
   }
   return result
 }
+
+/**
+ * A commit whose tree is written entry by entry, with no check: what a client
+ * that builds objects by hand can push, since walgit does not fsck a push.
+ */
+function commitOfRawTree(entries: [mode: string, name: string, oid: string][]): string {
+  const raw = Buffer.concat(
+    entries.map(([mode, name, oid]) =>
+      Buffer.concat([Buffer.from(`${mode} ${name}\0`), Buffer.from(oid, 'hex')]),
+    ),
+  )
+  const made = spawnSync('git', ['hash-object', '-t', 'tree', '-w', '--literally', '--stdin'], {
+    input: raw,
+    env: { ...process.env, GIT_DIR: gitDir },
+  })
+  const tree = made.stdout.toString('utf8').trim()
+  if (made.status !== 0 || tree === '') throw new Error(`no tree: ${made.stderr}`)
+  const committed = spawnSync('git', ['commit-tree', tree, '-m', 'by hand'], {
+    env: {
+      ...process.env,
+      GIT_DIR: gitDir,
+      GIT_AUTHOR_NAME: 'walgit',
+      GIT_AUTHOR_EMAIL: 'walgit@example.test',
+      GIT_COMMITTER_NAME: 'walgit',
+      GIT_COMMITTER_EMAIL: 'walgit@example.test',
+    },
+  })
+  const oid = committed.stdout.toString('utf8').trim()
+  if (committed.status !== 0 || oid === '') throw new Error(`no commit: ${committed.stderr}`)
+  return oid
+}
+
+const blobOf = (content: string) =>
+  spawnSync('git', ['hash-object', '-w', '--stdin'], {
+    input: content,
+    env: { ...process.env, GIT_DIR: gitDir },
+  })
+    .stdout.toString('utf8')
+    .trim()
+
+const treeOf = (commit: string) => git(['rev-parse', `${commit}^{tree}`], { gitDir }).stdout.trim()
 
 describe('archiveRev', () => {
   test("is the commit's tree with no wrapper folder", async () => {
@@ -348,5 +389,116 @@ describe('archives are bounded in flight', () => {
     expect((await first).status).toBe(200)
     expect((await other).status).toBe(200)
     expect((await ask(ARCHIVE(), { address: '203.0.113.1' })).status).toBe(200)
+  })
+})
+
+describe('a tree that must not be unpacked is refused, not archived', () => {
+  test('a symlink with an entry beneath it: the shape that writes outside the folder', async () => {
+    // `a` is a link to an absolute path AND `a/passwd` exists. `git archive`
+    // writes both, in that order, and an extractor that follows the link puts
+    // `passwd` under whatever it points at.
+    const link = blobOf('/etc')
+    const inner = treeOf(commitOfRawTree([['100644', 'passwd', blobOf('written through\n')]]))
+    const hostile = commitOfRawTree([
+      ['120000', 'a', link],
+      ['40000', 'a', inner],
+    ])
+    const result = await archiveRev(gitDir, hostile, LIMITS)
+    expect(result).toEqual({
+      refused:
+        'its tree holds a symbolic link "a" and also "a/passwd" beneath it, which would unpack through the link',
+    })
+
+    const res = await deployment().ask(`?repo=alpha&op=archive&ref=${hostile}`)
+    // About the tree: a 4xx nothing will retry, and no bytes of it.
+    expect(res.status).toBe(422)
+    expect(res.headers.get('content-type')).not.toBe('application/gzip')
+    expect(await res.text()).toContain('symbolic link "a"')
+  })
+
+  test('the same shape lower in the tree is refused too', async () => {
+    const inner = treeOf(commitOfRawTree([['100644', 'file', blobOf('x\n')]]))
+    const nested = treeOf(
+      commitOfRawTree([
+        ['120000', 'link', blobOf('../..')],
+        ['40000', 'link', inner],
+      ]),
+    )
+    const hostile = commitOfRawTree([['40000', 'deep', nested]])
+    expect(await archiveRev(gitDir, hostile, LIMITS)).toEqual({
+      refused:
+        'its tree holds a symbolic link "deep/link" and also "deep/link/file" beneath it, which would unpack through the link',
+    })
+  })
+
+  test('a path git will not carry is a 422 that says so, not a 503 to retry', async () => {
+    const inner = treeOf(commitOfRawTree([['100644', 'passwd', blobOf('x\n')]]))
+    for (const [name, mode, oid] of [
+      ['..', '40000', inner],
+      ['.', '40000', inner],
+      ['.git', '40000', inner],
+      ['.GIT', '40000', inner],
+      ['x/../../y', '100644', blobOf('x\n')],
+    ] as const) {
+      const hostile = commitOfRawTree([[mode, name, oid]])
+      const result = await archiveRev(gitDir, hostile, LIMITS)
+      expect({
+        name,
+        refused: typeof result === 'object' && result !== null && 'refused' in result,
+      }).toEqual({
+        name,
+        refused: true,
+      })
+      const res = await deployment().ask(`?repo=alpha&op=archive&ref=${hostile}`)
+      expect({ name, status: res.status }).toEqual({ name, status: 422 })
+      expect(await res.text()).toContain('cannot be archived')
+    }
+  })
+
+  test("git's own refusal of a path is a 422 as well", async () => {
+    // What the listing check does not know and git does: answered from git's
+    // words, so it is still not a fault to retry.
+    const { ask } = deployment({
+      overrides: {
+        browse: reads({
+          archive: async () => ({ refused: 'its tree holds a path git will not carry' }),
+        }),
+      },
+    })
+    expect((await ask(ARCHIVE())).status).toBe(422)
+  })
+
+  test('an ordinary symlink is archived as it is stored, wherever it points', async () => {
+    // Nothing is beneath it, so nothing is written through it: it is what the
+    // repository holds and what a clone would check out.
+    const fine = commitOfRawTree([
+      ['100644', 'README.md', blobOf('hello\n')],
+      ['120000', 'latest', blobOf('README.md')],
+      ['120000', 'outside', blobOf('/var/log')],
+      // Sorts between a link and nothing: a name that only begins like one.
+      ['100644', 'latest-notes', blobOf('notes\n')],
+    ])
+    const result = archived(await archiveRev(gitDir, fine, LIMITS))
+    expect(entries(result.bytes)).toEqual(['README.md', 'latest', 'latest-notes', 'outside'])
+  })
+
+  test('archiveRefusal reads a listing, and a normal tree passes', () => {
+    const record = (mode: string, type: string, name: string) =>
+      `${mode} ${type} ${'a'.repeat(40)}\t${name}\0`
+    expect(
+      archiveRefusal(
+        record('100644', 'blob', 'README.md') +
+          record('120000', 'blob', 'docs/current') +
+          record('100644', 'blob', 'docs/current-notes.md') +
+          record('100644', 'blob', 'docs/v1/index.md'),
+      ),
+    ).toBeNull()
+    expect(archiveRefusal('')).toBeNull()
+    expect(
+      archiveRefusal(
+        record('120000', 'blob', 'docs/current') + record('100644', 'blob', 'docs/current/x'),
+      ),
+    ).toContain('"docs/current"')
+    expect(archiveRefusal(record('100644', 'blob', 'a//b'))).toContain('will not carry')
   })
 })

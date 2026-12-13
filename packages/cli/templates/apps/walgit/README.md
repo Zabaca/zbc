@@ -916,7 +916,7 @@ optional, or a full oid) and is peeled to its commit, which the answer names in
 - **Bounded.** The archive is built in full before the first byte is answered,
   so an oversized one is refused with a status instead of a body that stops
   half way: past **`WALGIT_MAX_ARCHIVE_BYTES`** of gzip (default **150 MiB**)
-  the answer is `413` (`size-cap`), and the repository is one to clone. Both
+  the answer is `413` (`size-cap`), and the repository is one to clone. Its
   git commands share a **60-second** budget; past it, or when `git archive`
   itself fails, the answer is `503`, to retry. At most **2** archives are built
   at once (`WALGIT_MAX_CONCURRENT_ARCHIVES`), and at most **1** for one tenant
@@ -927,6 +927,18 @@ optional, or a full oid) and is peeled to its commit, which the answer names in
   memory.
 - **Refusals.** A request naming no `ref` is `400`; an unknown ref, or an oid
   the Cache does not hold, is `404`.
+- **A tree that would unpack outside its folder is refused, not archived.**
+  walgit does not fsck what is pushed, so a commit can hold a tree no checkout
+  would produce. One that holds a symbolic link and also an entry beneath that
+  link's path (`a` as a link, and `a/passwd`) would unpack, with an extractor
+  that follows links, by writing through the link to wherever it points; the
+  answer is `422` (`invalid`) naming both paths, and nothing is archived. So
+  is a tree with a path git will not carry (a `..`, `.`, empty or `.git`
+  component, or any path `git archive` itself refuses). These are about the
+  commit, so a retry gets the same answer. A symbolic link with nothing
+  beneath it is archived as it is stored, whatever it points at, the outside
+  of the tree included: unpack with a tool that does not follow links out of
+  the folder, as you would for any tarball you did not make.
 - **Gated as a browse.** It exists only with `WALGIT_WEB` on, never creates a
   name, and is read under the same deployment credential, Read Challenge and
   Scoped Token rules: a `read` or `write` token for the repository may download

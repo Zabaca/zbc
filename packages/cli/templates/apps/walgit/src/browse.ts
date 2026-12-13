@@ -511,12 +511,71 @@ function statusOf(letter: string): CompareStatus {
 export interface ArchiveLimits {
   /** The most gzip bytes one archive may produce; past it the answer is `'too-large'`. */
   maxBytes: number
-  /** Wall-clock budget for both git commands of one archive, together. */
+  /** Wall-clock budget for every git command of one archive, together. */
   timeoutMs: number
 }
 
 /** One commit's tree as a gzipped tarball, with the commit it was read at. */
 export type ArchiveResult = { bytes: Uint8Array; commit: string }
+
+/** A tree that will not be archived, and the reason, in words for the caller. */
+export type ArchiveRefusal = { refused: string }
+
+/**
+ * How much of a tree's listing one archive will read: 32 MiB of
+ * `ls-tree -r -z`, a few hundred thousand paths. A tree past it is one to
+ * clone.
+ */
+const ARCHIVE_LISTING_MAX_BYTES = 32 * 1024 * 1024
+
+/**
+ * Why this tree must not be handed out as a tarball, or `null` when it may.
+ *
+ * walgit does not fsck what is pushed, so a commit can hold a tree no checkout
+ * would produce, and `git archive` writes some of them faithfully:
+ *
+ *   - **A symlink with entries beneath it.** A tree holding a symlink `a` and
+ *     also `a/passwd` (a second entry of the same name, or a nested one)
+ *     archives as the link, then a file "inside" it. An extractor that writes
+ *     entries in order follows the link and writes `passwd` wherever it
+ *     points, outside the folder it was told to unpack into. Refused whole:
+ *     which of the two entries the pusher meant is not walgit's to guess.
+ *   - **A path that is not a path.** A component of `..`, `.`, nothing at all,
+ *     or `.git`. git refuses these itself; found here first so the answer is
+ *     "this tree cannot be archived", not a fault to retry.
+ *
+ * A symlink on its own is archived as it is stored, whatever it points at,
+ * including outside the tree: that is what the repository holds, it is what a
+ * clone would check out, and nothing is written through it by unpacking.
+ */
+export function archiveRefusal(listing: string): string | null {
+  const symlinks = new Set<string>()
+  const paths: string[] = []
+  for (const record of listing.split('\0')) {
+    if (record === '') continue
+    const tab = record.indexOf('\t')
+    if (tab === -1) return 'its tree could not be read'
+    const entry = record.slice(tab + 1)
+    const mode = record.slice(0, record.indexOf(' '))
+    for (const part of entry.split('/')) {
+      if (part === '' || part === '.' || part === '..' || part.toLowerCase() === '.git') {
+        return `its tree holds a path git will not carry (${JSON.stringify(entry)})`
+      }
+    }
+    if (mode === '120000') symlinks.add(entry)
+    paths.push(entry)
+  }
+  if (symlinks.size === 0) return null
+  for (const entry of paths) {
+    for (let slash = entry.indexOf('/'); slash !== -1; slash = entry.indexOf('/', slash + 1)) {
+      const above = entry.slice(0, slash)
+      if (symlinks.has(above)) {
+        return `its tree holds a symbolic link ${JSON.stringify(above)} and also ${JSON.stringify(entry)} beneath it, which would unpack through the link`
+      }
+    }
+  }
+  return null
+}
 
 /**
  * One commit's tree as a `tar.gz`, with NO wrapper folder: every entry is the
@@ -530,16 +589,20 @@ export type ArchiveResult = { bytes: Uint8Array; commit: string }
  * what lets an oversized archive be refused with a status instead of a body
  * that stops half way.
  *
- * Two commands under one deadline: `rev-parse` to peel `rev` to its commit (an
- * annotated tag names a tag object, and the commit is what a caller deploys),
- * then `git archive` of that commit. The revision arrives as a full oid
+ * `{ refused }` when the commit's tree is one that must not be unpacked
+ * (`archiveRefusal`), which no retry will change.
+ *
+ * Three commands under one deadline: `rev-parse` to peel `rev` to its commit
+ * (an annotated tag names a tag object, and the commit is what a caller
+ * deploys), `ls-tree` to read the tree's paths for `archiveRefusal`, then
+ * `git archive` of that commit. The revision arrives as a full oid
  * (`src/http.ts`) and goes in as an operand all the same.
  */
 export async function archiveRev(
   gitDir: string,
   rev: string,
   limits: ArchiveLimits,
-): Promise<ArchiveResult | 'too-large' | 'timed-out' | 'failed' | null> {
+): Promise<ArchiveResult | ArchiveRefusal | 'too-large' | 'timed-out' | 'failed' | null> {
   const deadline = Date.now() + limits.timeoutMs
   const left = () => Math.max(1, deadline - Date.now())
 
@@ -552,6 +615,18 @@ export async function archiveRev(
   const commit = text(peel.stdout).trim()
   if (peel.outcome !== 'ok' || !OID.test(commit)) return null
 
+  // The whole tree's paths, before a byte of it is packed (`archiveRefusal`).
+  const listing = await gitBoundedAsync(
+    ['ls-tree', '-r', '-z', '--full-tree'],
+    { limit: ARCHIVE_LISTING_MAX_BYTES, timeoutMs: left() },
+    { gitDir, operands: [commit] },
+  )
+  if (listing.outcome === 'timed-out') return 'timed-out'
+  if (listing.outcome === 'overflowed') return 'too-large'
+  if (listing.outcome !== 'ok') return 'failed'
+  const refused = archiveRefusal(text(listing.stdout))
+  if (refused !== null) return { refused }
+
   // `tar.gz` is git's built-in gzip; no `--prefix`, so there is no wrapper
   // folder. `--worktree-attributes` is deliberately absent: a bare Cache has no
   // work tree, and only the commit's own `.gitattributes` may shape its archive.
@@ -562,6 +637,11 @@ export async function archiveRev(
   )
   if (res.outcome === 'timed-out') return 'timed-out'
   if (res.outcome === 'overflowed') return 'too-large'
+  // git's own refusal of a path (the filesystem spellings of `.git` that the
+  // check above does not know) is about the tree, and no retry changes it.
+  if (res.outcome !== 'ok' && /invalid path/.test(res.stderr)) {
+    return { refused: 'its tree holds a path git will not carry' }
+  }
   if (res.outcome !== 'ok') return 'failed'
   return { bytes: res.stdout, commit }
 }
