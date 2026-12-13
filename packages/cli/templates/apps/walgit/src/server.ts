@@ -20,7 +20,7 @@ import { BOOT_MARKER } from '../shared/container-snapshot'
 import { parseTokens } from '../shared/credentials'
 import { scopedTokenMaxLifetime, tokenPublicKeysConfigError } from '../shared/scoped-token'
 import { createAdminOps } from './admin'
-import { createMergeOps } from './merge'
+import { checkMergeable, createMergeOps } from './merge'
 import { signerListsEnabled } from './signers'
 import { announceConfigFromEnv, announceTokensRevoked } from './announce'
 import { TokenRevocationReader } from '../shared/token-revocation'
@@ -414,6 +414,8 @@ try {
           listCommits: (repo, rev, before, limit) => listCommits(repo.dir, rev, before, limit),
           compare: (repo, base, head, limits) => compareRevs(repo.dir, base, head, limits),
           archive: (repo, rev, limits) => archiveRev(repo.dir, rev, limits),
+          mergeable: (repo, base, head, limits) =>
+            checkMergeable(repo.dir, base, head, limits.timeoutMs),
         }
       : undefined,
     // Read gating, and only where all three halves exist (docs/adr/0013): the

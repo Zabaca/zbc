@@ -58,7 +58,13 @@ import {
   DEFAULT_COMPARE_LIMITS,
   type ComputeGateLimits,
 } from './compute-gate'
-import { MAX_MERGE_BODY_BYTES, parseMergeRequest, type MergeOps, type MergeResult } from './merge'
+import {
+  MAX_MERGE_BODY_BYTES,
+  parseMergeRequest,
+  type Mergeability,
+  type MergeOps,
+  type MergeResult,
+} from './merge'
 import { MAX_SEED_BYTES, parseRevoke, parseSeed, type AdminOps } from './admin'
 import { revokedMessage, tokenRevoked } from '../shared/token-revocation'
 import { emptyReadResponse } from './empty-read'
@@ -373,6 +379,20 @@ export type BrowseReads = {
   ) => Promise<
     (Comparison & { peeled: { base: string; head: string } }) | 'unrelated' | 'too-large' | null
   >
+  /**
+   * Would `head` merge cleanly into `base`? The squash merge's own test,
+   * stopped before anything is built (`checkMergeable` in `src/merge.ts`):
+   * computed in a throwaway repository, never a ref or an object written into
+   * the Cache. `null` when the Cache holds no such commit, `'unrelated'` when
+   * the two share no history, `'too-large'` past the budget. Optional for the
+   * reason `compare` is: a wiring without one answers `op=mergeable` with a 404.
+   */
+  mergeable?: (
+    repo: ResolvedRepo,
+    base: string,
+    head: string,
+    limits: { timeoutMs: number },
+  ) => Promise<Mergeability | 'unrelated' | 'too-large' | null>
   /**
    * One commit's tree as a `tar.gz` with no wrapper folder (`archiveRev` in
    * `src/browse.ts`), within the bounds given; `null` when the Cache cannot
@@ -768,6 +788,7 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
     if (op === 'refs') return json(common)
     if (op === 'compare') return compare(reads, request, url, resolved, index.refs, common, claims)
     if (op === 'archive') return archive(reads, request, url, resolved, index.refs, claims)
+    if (op === 'mergeable') return mergeable(reads, request, url, resolved, common, claims)
     if (op !== 'tree' && op !== 'blob' && op !== 'raw' && op !== 'log') return NOT_FOUND()
 
     // The history cursor, checked before anything else this request would do.
@@ -1032,6 +1053,107 @@ function createRouter(deps: HttpHandlerDeps): (req: Request) => Promise<Response
       head: { ref: head, oid: peeled.head },
       ...comparison,
     })
+  }
+
+  /**
+   * `op=mergeable`: would the commit `head` merge cleanly into the commit
+   * `base`? The question a review screen asks before anyone presses Merge.
+   *
+   * A READ, so it is an op of the browse endpoint rather than of the merge
+   * path: it moves no ref and writes no object into the Cache
+   * (`checkMergeable`), so a `read` token may ask it, and it is gated by every
+   * rule a browse is: the Private gate and the Index above it, a name nobody
+   * pushed to the 404 that creates nothing.
+   *
+   * Both sides are FULL commit ids, never ref names: the caller stores the
+   * answer against the exact pair it names, and a ref resolved here could
+   * have moved between the caller reading it and this check.
+   *
+   * Bounded as a compare, by the SAME gate (the two are the same kind of
+   * on-demand git work on the one container, and a client asking both for one
+   * review must not get twice the share), and by the compare's ten-second
+   * budget. NOT charged against the per-source push window a merge is: nothing
+   * is pushed, and a re-check of every open branch after a push to main must
+   * not spend the pushes of the tenant that made it.
+   */
+  async function mergeable(
+    reads: BrowseReads,
+    request: Request,
+    url: URL,
+    resolved: ResolvedRepo,
+    common: Record<string, unknown>,
+    claims: ScopedClaims | null,
+  ): Promise<Response> {
+    if (!reads.mergeable) return NOT_FOUND()
+    const base = url.searchParams.get('base') ?? ''
+    const head = url.searchParams.get('head') ?? ''
+    if (!OID.test(base) || !OID.test(head)) {
+      return reject(
+        400,
+        'invalid',
+        'walgit: a mergeability check names both a base and a head, each a full commit id\n',
+      )
+    }
+
+    const source = rateSourceOf(request, claims)
+    const release = compareGate.enter(
+      source === null
+        ? null
+        : source.per === 'tenant'
+          ? `tenant:${source.sub}`
+          : `address:${source.address}`,
+    )
+    if (release === null) {
+      return reject(
+        429,
+        'unavailable',
+        'walgit: too many comparisons are being computed right now; retry in a moment\n',
+        { 'retry-after': '2' },
+      )
+    }
+
+    let result: Awaited<ReturnType<NonNullable<BrowseReads['mergeable']>>>
+    try {
+      const repo = deps.ensureRepo(resolved)
+      if (deps.syncRepo) {
+        try {
+          await deps.syncRepo(repo)
+        } catch (err) {
+          return reject(
+            503,
+            'unavailable',
+            fault('the repository could not be checked against the log', err),
+          )
+        }
+      }
+      try {
+        result = await reads.mergeable(repo, base, head, { timeoutMs: COMPARE_TIMEOUT_MS })
+      } catch (err) {
+        return reject(
+          503,
+          'unavailable',
+          fault('the mergeability check could not be completed', err),
+        )
+      }
+    } finally {
+      release()
+    }
+    if (result === null) return NOT_FOUND()
+    if (result === 'too-large') {
+      return reject(
+        503,
+        'unavailable',
+        'walgit: this merge is too large to check on the request path; merge it in a clone to see\n',
+      )
+    }
+    if (result === 'unrelated') {
+      return reject(
+        400,
+        'invalid',
+        'walgit: the base and the head share no history, so there is no merge to check\n',
+      )
+    }
+    return json({ ...common, ...result })
   }
 
   /**

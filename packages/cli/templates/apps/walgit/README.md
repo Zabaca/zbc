@@ -824,6 +824,71 @@ alongside the ref list every browse answer carries. `status` is `added`,
   or `write` token for the repository may compare, another repository's token
   is `403`, and a public deployment answers it with no credential at all.
 
+### Checking whether a branch merges
+
+`GET /_walgit/browse?repo=<name>&op=mergeable&base=<commit>&head=<commit>` asks
+whether `head` would merge cleanly into `base` (the question a review screen
+wants answered before anyone presses Merge) and **writes nothing**: no ref
+moves, no object is added to the repository, nothing is pushed. It is the
+squash merge's own test (`merge-base`, then `git merge-tree --write-tree`)
+stopped before a commit is built, run in a throwaway repository that borrows
+the Cache's objects and is deleted with everything `merge-tree` wrote into it.
+
+`base` and `head` are **full commit ids**, not ref names: a client stores the
+answer against the exact pair it asked about, and a branch read here could
+already have moved since the client read it. It answers JSON, alongside the ref
+list every browse answer carries:
+
+```json
+{
+  "repo": "my-thing",
+  "result": "conflict",
+  "paths": ["src/app.ts"],
+  "truncated": false,
+  "upToDate": false,
+  "base": "…",
+  "head": "…",
+  "mergeBase": "…"
+}
+```
+
+`result` is `clean` or `conflict`; `paths` lists the conflicted files (empty
+when clean, at most **300**, with `truncated` set past that) and never carries
+a conflict marker. `base` and `head` are the commits merged, peeled, so an
+annotated tag's id reports the commit it names.
+
+It answers for a **squash** merge, the host merge that can conflict. `clean`
+says the three-way merge has no conflict; `upToDate: true` adds that `base`
+already holds `head`, so `/_walgit/merge` would answer `up-to-date` and move
+nothing. A fast-forward can still be refused as not one after a `clean`
+answer; the check does not model it.
+
+- **Bounded as a compare, by the compare's gate.** The check takes a slot in
+  the same in-flight gate a compare does (by default at most **4** at once
+  and **2** per tenant or address, `WALGIT_MAX_CONCURRENT_COMPARES` and
+  `WALGIT_MAX_CONCURRENT_COMPARES_PER_SOURCE`; `429` with `Retry-After: 2`
+  past that, nothing queued), and every git command of one check shares the
+  same **10-second** budget; past it the answer is `503` (`unavailable`), and
+  the merge is one to check in a clone.
+- **Not a push.** Unlike `/_walgit/merge` it is **not** counted against the
+  per-source push window (`WALGIT_MAX_PUSHES_PER_SOURCE`): nothing is pushed,
+  and re-checking every open branch after a push to main must not spend the
+  pushes of whoever made it.
+- **Refusals.** A `base` or `head` that is missing or is not a full commit id
+  is `400`; a commit the Cache does not hold is `404`; two commits sharing no
+  history are `400`; a store or disk fault is `503`.
+- **Gated as a browse.** It exists only with `WALGIT_WEB` on, never creates a
+  name, and is read under the same deployment credential, Read Challenge and
+  Scoped Token rules: a `read` or `write` token for the repository may ask,
+  another repository's token is `403`, and the deployment credential may ask
+  about any repository.
+- **Counted on its own.** Telemetry records it as its own request kind,
+  `mergeable`, with its repository. The load watch does **not** count it as
+  git traffic: its `429` is the gate shedding a burst on purpose and is refused
+  as `unavailable`, which would otherwise raise an `unavailable-burst` alert,
+  and its latency is a merge's cost rather than a sign clones and pushes are
+  slowing (`shared/load-watch.ts`).
+
 ### Downloading a commit as a tarball
 
 `GET /_walgit/browse?repo=<name>&op=archive&ref=<ref>` answers one commit's
