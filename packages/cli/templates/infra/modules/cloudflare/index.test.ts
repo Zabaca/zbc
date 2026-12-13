@@ -548,6 +548,20 @@ describe('routeUrl', () => {
  * module says a route must not live. These pin the other way: the route stays
  * in the instance and reaches wrangler in the file it deploys.
  */
+/** Run `fn` and return what it wrote with console.warn. */
+const warnings = async (fn: () => unknown): Promise<string[]> => {
+  const seen: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => void seen.push(args.join(' '))
+  try {
+    await fn()
+  } finally {
+    console.warn = original
+  }
+  return seen
+}
+const entry = (zoneName: string) => [{ pattern: 'api.example.com/*', zoneName }]
+
 describe('cloudflare apply: a route may name its zone', () => {
   const PLAIN_CONFIG = `{
   // The package's own config declares no route: routes are the instance's.
@@ -556,7 +570,6 @@ describe('cloudflare apply: a route may name its zone', () => {
   const ZONE_ID = '0123456789abcdef0123456789abcdef'
   const routeFlags = (calls: WranglerCall[]) =>
     (deployCall(calls)?.argv ?? []).filter((_, i, argv) => argv[i - 1] === '--route')
-  const routeFlagsOf = routeFlags
   /** Parse the config the way the engine does, returning the refusal's text. */
   const refusal = (routes: unknown): string => {
     const parsed = cloudflareModule.configSchema.safeParse({
@@ -797,40 +810,58 @@ describe('cloudflare apply: a route may name its zone', () => {
     })
   })
 
-  describe('a zone name is a registered domain, not a subdomain', () => {
-    test('a subdomain is refused at config time, naming the domain to write', () => {
-      const message = refusal([{ pattern: 'api.example.com/*', zoneName: 'api.example.com' }])
-      expect(message).toContain('subdomain')
-      expect(message).toContain('"example.com"')
-      expect(refusal([{ pattern: 'a.b.example.com/*', zoneName: 'b.example.com' }])).toContain(
-        'subdomain',
-      )
+  describe('a zone name that looks like a subdomain warns, and is never refused', () => {
+    test('a subdomain warns at config time, naming the domain it may be under', async () => {
+      let message = ''
+      const seen = await warnings(() => (message = refusal(entry('api.example.com'))))
+      expect(message).toBe('')
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('looks like a subdomain of "example.com"')
     })
 
-    test('a registered domain under a country code with a second level is accepted', () => {
-      expect(refusal([{ pattern: 'api.example.co.uk/*', zoneName: 'example.co.uk' }])).toBe('')
-      expect(refusal([{ pattern: 'example.com.au/*', zoneName: 'example.com.au' }])).toBe('')
-      expect(refusal([{ pattern: 'example.de/*', zoneName: 'example.de' }])).toBe('')
+    test('a subdomain of a two-part suffix warns too', async () => {
+      const seen = await warnings(() => refusal(entry('api.example.co.uk')))
+      expect(seen[0]).toContain('"example.co.uk"')
     })
 
-    test('a subdomain of a two-part suffix is refused', () => {
-      const message = refusal([{ pattern: 'api.example.co.uk/*', zoneName: 'api.example.co.uk' }])
-      expect(message).toContain('"example.co.uk"')
+    test('names the check cannot tell from a subdomain are accepted, with the same warning', async () => {
+      // Real zones: a name under a suffix the check does not know, or an
+      // Enterprise subdomain zone. The check cannot see which, so it never refuses.
+      for (const name of ['example.asn.au', 'example.school.nz', 'example.eu.com']) {
+        let message = 'unset'
+        await warnings(() => (message = refusal(entry(name))))
+        expect(message).toBe('')
+      }
     })
 
-    test('a subdomain read from an import fails before wrangler runs', async () => {
-      const { error, calls } = await runApply({
-        wranglerConfig: PLAIN_CONFIG,
-        config: {
-          routes: [
-            { pattern: 'api.example.com/*', zoneName: { from: 'zone', output: 'zoneName' } },
-          ],
-        },
-        imports: { zone: { zoneName: 'api.example.com' } },
+    test('a registered domain does not warn', async () => {
+      for (const name of ['example.com', 'example.co.uk', 'example.com.au', 'example.de']) {
+        expect(await warnings(() => refusal(entry(name)))).toEqual([])
+      }
+    })
+
+    test('a zone name that is a pattern is still refused', () => {
+      expect(refusal(entry('example.com/*'))).toContain('zoneName')
+    })
+
+    test('a subdomain read from an import warns when applied, and the deploy goes ahead', async () => {
+      let outcome: Awaited<ReturnType<typeof runApply>> | undefined
+      const seen = await warnings(async () => {
+        outcome = await runApply({
+          wranglerConfig: PLAIN_CONFIG,
+          config: {
+            routes: [
+              { pattern: 'api.example.com/*', zoneName: { from: 'zone', output: 'zoneName' } },
+            ],
+          },
+          imports: { zone: { zoneName: 'api.example.com' } },
+        })
       })
-      expect(error).toBeDefined()
-      expect(error!.message).toContain('subdomain')
-      expect(calls).toHaveLength(0)
+      expect(outcome!.error).toBeUndefined()
+      expect(outcome!.configs[0].routes).toEqual([
+        { pattern: 'api.example.com/*', zone_name: 'api.example.com' },
+      ])
+      expect(seen.some((w) => w.includes('looks like a subdomain'))).toBe(true)
     })
   })
 
@@ -905,7 +936,7 @@ describe('cloudflare apply: a route may name its zone', () => {
       expect(
         JSON.parse(fs.readFileSync(path.join(root, 'dist', 'my_worker', 'wrangler.json'), 'utf8')),
       ).toEqual(BUILT)
-      expect(routeFlagsOf(calls)).toEqual([])
+      expect(routeFlags(calls)).toEqual([])
     })
 
     test('bindings are patched into the built config too', async () => {
@@ -942,7 +973,7 @@ describe('cloudflare apply: a route may name its zone', () => {
       })
       expect(error).toBeUndefined()
       expect(configs).toHaveLength(0)
-      expect(routeFlagsOf(calls)).toEqual(['api.example.com/*'])
+      expect(routeFlags(calls)).toEqual(['api.example.com/*'])
       expect(deployCall(calls)!.argv).not.toContain('--config')
     })
 
@@ -1006,6 +1037,88 @@ describe('cloudflare apply: a route may name its zone', () => {
       expect(error!.message).toContain('production')
       expect(error!.message).toContain('preview')
       expect(calls).toHaveLength(0)
+    })
+
+    test('a build made without CLOUDFLARE_ENV is production, and a preview apply of it is refused', async () => {
+      // No targetEnvironment: wrangler would take this config's name and routes
+      // whatever --env says, deploying over the production worker.
+      for (const routes of [
+        [{ pattern: 'api.example.com/*', zoneName: 'example.com' }],
+        ['a.example.com/*'],
+      ]) {
+        const { error, calls } = await runApply({
+          wranglerConfig: SOURCE_CONFIG,
+          prepare: built(),
+          config: { wranglerEnv: 'preview', routes },
+        })
+        expect(error!.message).toContain('preview')
+        expect(error!.message).toContain('production')
+        expect(calls).toHaveLength(0)
+      }
+    })
+
+    test('a build for an environment is refused by an instance that names none', async () => {
+      const { error, calls } = await runApply({
+        wranglerConfig: SOURCE_CONFIG,
+        prepare: built({ ...BUILT, targetEnvironment: 'preview' }),
+        config: { routes: [{ pattern: 'api.example.com/*', zoneName: 'example.com' }] },
+      })
+      expect(error!.message).toContain('preview')
+      expect(calls).toHaveLength(0)
+    })
+
+    test('a build made without CLOUDFLARE_ENV serves an instance that names none, or production', async () => {
+      for (const wranglerEnv of [undefined, 'production']) {
+        const { error } = await runApply({
+          wranglerConfig: SOURCE_CONFIG,
+          prepare: built(),
+          config: {
+            wranglerEnv,
+            routes: [{ pattern: 'api.example.com/*', zoneName: 'example.com' }],
+          },
+        })
+        expect(error).toBeUndefined()
+      }
+    })
+
+    test('an assets-only build: the copy is not written into the assets directory', async () => {
+      const ASSETS_ONLY = {
+        name: 'my-worker',
+        compatibility_date: '2026-01-01',
+        assets: { directory: '.' },
+      }
+      const { error, calls, configs, root } = await runApply({
+        prepare: (r) => {
+          const dir = path.join(r, 'dist', 'client')
+          fs.mkdirSync(dir, { recursive: true })
+          fs.writeFileSync(path.join(dir, 'wrangler.json'), JSON.stringify(ASSETS_ONLY))
+          fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>')
+          fs.mkdirSync(path.join(r, '.wrangler', 'deploy'), { recursive: true })
+          fs.writeFileSync(
+            path.join(r, '.wrangler', 'deploy', 'config.json'),
+            JSON.stringify({ configPath: '../../dist/client/wrangler.json' }),
+          )
+        },
+        config: { routes: [{ pattern: 'api.example.com/*', zoneName: 'example.com' }] },
+      })
+      expect(error).toBeUndefined()
+      const assetsDir = fs.realpathSync(path.join(root, 'dist', 'client'))
+      const generated = configArg(calls)
+      // Outside the assets directory, so wrangler uploads the same files as before.
+      const rel = path.relative(assetsDir, fs.realpathSync(path.dirname(generated)))
+      expect(rel.startsWith('..')).toBe(true)
+      // The patched copy still points at the same assets.
+      expect(
+        fs.realpathSync(
+          configs[0].assets ? (configs[0].assets as { directory: string }).directory : '',
+        ),
+      ).toBe(assetsDir)
+      expect(configs[0].routes).toEqual([
+        { pattern: 'api.example.com/*', zone_name: 'example.com' },
+      ])
+      // The assets directory holds what it held, and the copy is gone.
+      expect(fs.readdirSync(assetsDir).toSorted()).toEqual(['index.html', 'wrangler.json'])
+      expect(fs.existsSync(generated)).toBe(false)
     })
 
     test('a pointer to a config that is not there is refused, naming both', async () => {
