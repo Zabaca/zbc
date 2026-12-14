@@ -5,7 +5,10 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
-## Unreleased
+## 0.36.0
+
+Two new refusals; run `zbc list <env> --check` and read the second before
+upgrading.
 
 **An instance config with a key its module does not declare now fails the
 apply.** Until now a module's schema dropped such a key and the apply went
@@ -18,6 +21,50 @@ naming the instance, the module and each key by its dotted path. Run
 environment without applying anything. Fix the spelling, remove the key, or,
 for a module of your own that reads free-form keys, declare them in its schema
 (`z.record`, or `.passthrough()`).
+
+**`cloudflare`: a package a build tool configured must be built for the
+instance's `wranglerEnv`.** When the package's `.wrangler/deploy/config.json`
+exists (the Vite plugin writes it, and so does any build that uses it), the
+module now reads the config that file points at and checks it before
+deploying, whatever the instance's `routes` and `bindings`. Three things are
+refused before wrangler runs:
+
+- An instance with a `wranglerEnv` whose package was built without
+  `CLOUDFLARE_ENV`, or with a different one. A build made without
+  `CLOUDFLARE_ENV` holds the top-level config, not the `env.<name>` block, so
+  it now serves only an instance that names no `wranglerEnv`; `production` is
+  not assumed. Build with `CLOUDFLARE_ENV=<wranglerEnv>` (in the instance's
+  `build.command` or its environment), as the error says.
+- An instance with no `wranglerEnv` whose package was built with
+  `CLOUDFLARE_ENV` set.
+- A pointer with no `configPath`, or one naming a config that is not there
+  (a stale `.wrangler/` left by an old build): delete the folder or rebuild.
+
+A package with no pointer is unchanged. Until now the deploy followed the
+pointer whatever `wranglerEnv` said, so a preview apply of a production build
+could deploy over the production Worker.
+
+Also in this release, nothing to change for them:
+
+- `cloudflare`: a `routes` entry may name its zone, `{ pattern, zoneName }` or
+  `{ pattern, zoneId }`, for a zone that also carries Cloudflare for SaaS
+  custom hostnames. Any such entry writes the whole list into the generated
+  config (replacing that block's own `routes`), and works with a built config.
+  A `zoneName` that looks like a subdomain prints a warning.
+- `cloudflare`: Worker secrets go up with the deploy (`wrangler deploy
+  --secrets-file`) when the installed wrangler supports it, so a container the
+  deploy rolls already has them; an older wrangler still gets `secret put`.
+- `zbc secret exec <env> [--only A,B] -- <command>` runs a command with an
+  environment's secrets in its environment, written nowhere else.
+- `zbc add --list` names every module, app and library `zbc add` accepts.
+- `zbc init` writes `docs/agents/domain.md` and a "Domain docs" section in
+  the CLAUDE.md it scaffolds (new projects only), and no copied template has
+  an em dash left.
+- The `walgit` app template, for a copy taken from this version: admin routes
+  are off unless `WALGIT_ADMIN` is set, a scoped token lives at most 30 days,
+  revocation survives deleting a repository, compares are capped per tenant,
+  and the browse endpoint gains `op=archive` (a commit as a tar.gz) and
+  `op=mergeable`. An existing copy changes only when its project takes it.
 
 ## 0.30.2
 
