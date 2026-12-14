@@ -3,7 +3,7 @@ import { martKey, martSidecarKey } from '../shared/r2-keys'
 import { materialize, type MaterializeDeps, type RunResult } from './materialize'
 
 // Manifest fixtures below are trimmed to the fields materialize.ts actually reads, but
-// shaped exactly like a real `dbt run` manifest.json — verified by actually running this
+// shaped exactly like a real `dbt run` manifest.json, verified by actually running this
 // package's own dbt/ project with dbt-duckdb==1.10.1 (see materialize.ts's file header
 // for why catalog.json is NOT used): mart models are `resource_type: "model"` with
 // `config.materialized === "external"` and `config.location` set to the absolute path
@@ -11,7 +11,7 @@ import { materialize, type MaterializeDeps, type RunResult } from './materialize
 // back as `description: ""`, never an absent key.
 
 const MANIFEST_PATH = 'dbt/target/manifest.json'
-// RELATIVE on purpose — this is the real shape of `config.location`
+// RELATIVE on purpose, this is the real shape of `config.location`
 // (dbt/models/marts/mart_github_issues.sql resolves `env_var('WAREHOUSE_MART_DIR', './marts')`).
 // Three separate processes resolve it against a shared cwd (dbt's COPY, the duckdb CLI in
 // countRows, and Bun.file in readFile), which is exactly why materialize() has to `mkdir -p
@@ -85,7 +85,7 @@ const NOW = '2026-07-24T12:00:00.000Z'
 
 interface Calls {
   run: string[][]
-  /** Per-command env overlay, parallel to `run` — the channel materialize() uses to scope
+  /** Per-command env overlay, parallel to `run`, the channel materialize() uses to scope
    *  WAREHOUSE_RAW_URL / the mp-lock patch / NORMALIZE__WORKERS to one step. */
   runEnv: Array<Record<string, string> | undefined>
   upload: Array<{ key: string; bytes: Uint8Array }>
@@ -177,7 +177,7 @@ describe('materialize', () => {
     })
   })
 
-  test('skips non-external (staging) models — only marts are published', async () => {
+  test('skips non-external (staging) models: only marts are published', async () => {
     const { deps } = baseDeps()
 
     const result = await materialize(deps)
@@ -221,7 +221,7 @@ describe('materialize', () => {
 
     // The ordering is the entire atomicity story: if the sidecar were written last without
     // first being removed, a crash between the two uploads would leave a NEW parquet
-    // described by a STALE sidecar — served as a confident 200 with wrong metadata.
+    // described by a STALE sidecar, served as a confident 200 with wrong metadata.
     const removedAt = calls.remove.indexOf(martSidecarKey('mart_github_issues'))
     const parquetAt = calls.upload.findIndex((u) => u.key === martKey('mart_github_issues'))
     const sidecarAt = calls.upload.findIndex((u) => u.key === martSidecarKey('mart_github_issues'))
@@ -358,7 +358,7 @@ describe('materialize', () => {
             return { stdout: JSON.stringify(DESCRIBED_COLUMNS), stderr: '', code: 0 }
           }
           if (sql.includes('filter (where')) {
-            // One row, and it is entirely NULL — the sentinel's exact shape.
+            // One row, and it is entirely NULL, the sentinel's exact shape.
             return { stdout: JSON.stringify([{ total: 1, blanks: 1 }]), stderr: '', code: 0 }
           }
           if (sql.startsWith('copy')) {
@@ -384,7 +384,7 @@ describe('materialize', () => {
     expect(sidecar.rowCount).toBe(0)
   })
 
-  test('leaves a populated mart untouched — no rewrite when there is no sentinel', async () => {
+  test('leaves a populated mart untouched: no rewrite when there is no sentinel', async () => {
     const { deps, calls } = baseDeps()
 
     await materialize(deps)
@@ -394,7 +394,7 @@ describe('materialize', () => {
 
   test('refuses to run dbt at all when WAREHOUSE_RAW_DIR could escape a DuckDB string literal', async () => {
     // The staging model interpolates this straight into read_parquet('<value>/...'), so a
-    // quote escapes into arbitrary SQL — verified exploitable end-to-end, landing a forged
+    // quote escapes into arbitrary SQL, verified exploitable end-to-end, landing a forged
     // row in a published mart that passes every downstream schema check. Must be caught
     // BEFORE dbt executes; validating config.location afterwards is too late by definition.
     const { deps, calls } = baseDeps({
@@ -508,10 +508,10 @@ describe('materialize', () => {
     expect(calls.run.some((c) => c[0] === 'dbt')).toBe(true)
   })
 
-  test('REFUSES to publish when EVERY connector was skipped — no fresh stamp without an extract', async () => {
+  test('REFUSES to publish when EVERY connector was skipped: no fresh stamp without an extract', async () => {
     const { deps, calls } = baseDeps({
       // Nothing configured at all. In a warm container ./raw still holds the previous run's
-      // data, so dbt would rebuild the same mart and we'd stamp it as freshly generated —
+      // data, so dbt would rebuild the same mart and we'd stamp it as freshly generated,
       // a mart that claims to be current forever while nothing is being fetched.
       env: () => undefined,
     })
@@ -533,7 +533,7 @@ describe('materialize', () => {
     expect(calls.upload).toEqual([])
   })
 
-  test('surfaces stdout in the failure, not just stderr — dbt writes its real errors there', async () => {
+  test('surfaces stdout in the failure, not just stderr: dbt writes its real errors there', async () => {
     const { deps } = baseDeps({
       run: async (cmd) => {
         if (cmd[0] === 'dbt')
@@ -547,7 +547,7 @@ describe('materialize', () => {
 })
 
 // The durable raw layer (docs/adr/0004). The load-bearing property is not "an s3:// URL gets
-// built" — it is that the EXTRACT step and the TRANSFORM step are handed the same location
+// built", it is that the EXTRACT step and the TRANSFORM step are handed the same location
 // from the same variable. If they can diverge, dbt rebuilds a stale mart from whatever the
 // container's disk still holds and the pipeline stamps it fresh, which every downstream
 // schema check passes.

@@ -1,5 +1,5 @@
 // bun:test preload (wired via bunfig.toml's [test].preload). Bun's SubtleCrypto does not
-// implement `timingSafeEqual` — verified against this package's own Bun (`'timingSafeEqual'
+// implement `timingSafeEqual`, verified against this package's own Bun (`'timingSafeEqual'
 // in crypto.subtle` is false; calling it throws "is not a function"). It's a workerd-runtime
 // extension to SubtleCrypto, not part of the Web Crypto standard, so it's only real under
 // wrangler dev/deploy. router.ts's `authorized()` calls it, and this shim exists purely so `bun test worker` can

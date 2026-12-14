@@ -1,6 +1,6 @@
 /**
  * The Secret Request page: fetches channel meta, shows the pairing code
- * (derived from the URL fragment — the channel public key the server never
+ * (derived from the URL fragment, the channel public key the server never
  * sees), and encrypts submitted values in-browser before POSTing.
  *
  * The inline script mirrors the ECDH P-256 + AES-GCM suite and pairing-code
@@ -27,7 +27,7 @@ export function requestPageHtml(): string {
 </head>
 <body>
 <h1>Secret Request</h1>
-<p>Pairing code — confirm it matches your terminal before pasting anything:</p>
+<p>Pairing code: confirm it matches your terminal before pasting anything:</p>
 <p class="code" id="pairing">…</p>
 <p class="muted" id="context"></p>
 <form id="form" hidden>
@@ -91,7 +91,7 @@ async function editorMode(fragmentKey, status) {
   const doc = await (await fetch(location.pathname + '/document')).json()
   let plaintext
   try { plaintext = await decryptDocument(fragmentKey, doc) }
-  catch { status.textContent = 'Could not decrypt — reopen the exact URL from your terminal.'; return }
+  catch { status.textContent = 'Could not decrypt. Reopen the exact URL from your terminal.'; return }
 
   const fields = document.getElementById('fields')
   const textarea = document.createElement('textarea')
@@ -110,9 +110,9 @@ async function editorMode(fragmentKey, status) {
     })
     if (res.ok) {
       form.hidden = true
-      status.textContent = 'Saved. You can close this tab — sops re-encrypts from here.'
+      status.textContent = 'Saved. You can close this tab; sops re-encrypts from here.'
     } else {
-      status.textContent = 'Save rejected (' + res.status + ') — the session may have expired.'
+      status.textContent = 'Save rejected (' + res.status + '): the session may have expired.'
     }
   })
 }
@@ -120,13 +120,13 @@ async function editorMode(fragmentKey, status) {
 async function main() {
   const publicKey = location.hash.slice(1)
   const status = document.getElementById('status')
-  if (!publicKey) { status.textContent = 'Missing key fragment — reopen the exact URL from your terminal.'; return }
+  if (!publicKey) { status.textContent = 'Missing key fragment. Reopen the exact URL from your terminal.'; return }
   document.getElementById('pairing').textContent = await pairingCode(publicKey)
 
   const meta = await (await fetch(location.pathname + '/meta')).json()
   if (meta.error) { status.textContent = 'This request has expired or was already answered.'; return }
   document.getElementById('context').textContent =
-    'Environment: ' + (meta.env || 'unknown') + (meta.reason ? ' — ' + meta.reason : '')
+    'Environment: ' + (meta.env || 'unknown') + (meta.reason ? ': ' + meta.reason : '')
 
   if (meta.mode === 'editor') { await editorMode(publicKey, status); return }
 
@@ -160,9 +160,9 @@ async function main() {
     })
     if (res.ok) {
       form.hidden = true
-      status.textContent = 'Delivered. You can close this tab — the terminal has it from here.'
+      status.textContent = 'Delivered. You can close this tab; the terminal has it from here.'
     } else {
-      status.textContent = 'Submission rejected (' + res.status + ') — the request may have expired or already been answered.'
+      status.textContent = 'Submission rejected (' + res.status + '): the request may have expired or already been answered.'
     }
   })
 }

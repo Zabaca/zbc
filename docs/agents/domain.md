@@ -35,6 +35,10 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal — either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/grill-with-docs`).
 
+## One number per ADR
+
+Two branches that each take the next number collide when the second merges. Renumber the later one, repoint every link and every `ADR-00NN` or `docs/adr/00NN` mention of it (comments in the code and the walgit and agentgit docs included) in the same change, and say in its status line that it was renumbered. `packages/cli/src/adr-numbers.test.ts` fails the run on a number used twice in one folder.
+
 ## Flag ADR conflicts
 
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:

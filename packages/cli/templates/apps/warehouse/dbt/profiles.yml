@@ -1,7 +1,7 @@
-# dbt-duckdb profile for the warehouse app template (ADR-0004). A single `dev` target —
+# dbt-duckdb profile for the warehouse app template (ADR-0004). A single `dev` target,
 # this container runs one materialize job at a time, so there's no environment split to
 # model here (unlike a typical dbt project's dev/prod targets). `path` defaults to
-# `:memory:`: dbt's own catalog never needs to survive past one `dbt run` — every mart
+# `:memory:`: dbt's own catalog never needs to survive past one `dbt run`, every mart
 # that must survive is written out explicitly via the `external` materialization
 # (models/marts/*.sql), never left sitting in a durable DuckDB file the container would
 # otherwise have to carry across runs (CONTEXT.md "Warehouse": "never a durable DuckDB
@@ -16,13 +16,13 @@ warehouse:
       path: "{{ env_var('WAREHOUSE_DUCKDB_PATH', ':memory:') }}"
       threads: 4
       # The staging models read raw parquet straight out of R2 over s3:// (docs/adr/0004's
-      # durable raw layer) — httpfs is what gives DuckDB the s3 protocol at all.
+      # durable raw layer), httpfs is what gives DuckDB the s3 protocol at all.
       extensions:
         - httpfs
         - parquet
       # R2 is S3-compatible but not AWS, so three things differ from a stock s3 secret and
       # all three are required: an explicit endpoint, `region: auto` (R2 has no regions, and
-      # DuckDB still wants the field populated to sign requests), and path-style URLs —
+      # DuckDB still wants the field populated to sign requests), and path-style URLs,
       # DuckDB's default virtual-host style resolves to a hostname R2 does not serve.
       #
       # DuckDB's ENDPOINT wants a bare host; WAREHOUSE_R2_ENDPOINT carries the scheme because

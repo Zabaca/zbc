@@ -7,7 +7,7 @@ import { requestPageHtml } from './page'
  * entrypoint wraps this in a Durable Object (storage-backed store); tests run
  * it directly over the in-memory default.
  *
- * The relay never sees plaintext — submissions are ciphertext encrypted to a
+ * The relay never sees plaintext: submissions are ciphertext encrypted to a
  * key it never receives (the channel public key lives in the URL fragment).
  */
 
@@ -62,7 +62,7 @@ export function createRelay(store: ChannelStore = memoryStore()): {
       const url = new URL(req.url)
       const parts = url.pathname.split('/').filter(Boolean)
 
-      // POST /channels — open a channel
+      // POST /channels: open a channel
       if (req.method === 'POST' && url.pathname === '/channels') {
         const body = (await req.json()) as {
           keys?: string[]
@@ -93,14 +93,14 @@ export function createRelay(store: ChannelStore = memoryStore()): {
         }
         if (!channel) return json({ error: 'no such channel' }, 404)
 
-        // GET /channels/:id — the request page the human opens
+        // GET /channels/:id: the request page the human opens
         if (req.method === 'GET' && parts.length === 2) {
           return new Response(requestPageHtml(), {
             headers: { 'content-type': 'text/html; charset=utf-8' },
           })
         }
 
-        // GET /channels/:id/meta — what the page renders
+        // GET /channels/:id/meta: what the page renders
         if (req.method === 'GET' && parts[2] === 'meta') {
           return json({
             keys: channel.keys,
@@ -110,13 +110,13 @@ export function createRelay(store: ChannelStore = memoryStore()): {
           })
         }
 
-        // GET /channels/:id/document — editor mode: the ciphertext to edit
+        // GET /channels/:id/document: editor mode, the ciphertext to edit
         if (req.method === 'GET' && parts[2] === 'document') {
           if (!channel.document) return json({ error: 'no document on this channel' }, 404)
           return json(channel.document)
         }
 
-        // POST /channels/:id/submission — browser submits ciphertext, once
+        // POST /channels/:id/submission: browser submits ciphertext, once
         if (req.method === 'POST' && parts[2] === 'submission') {
           if (channel.submission) return json({ error: 'already submitted' }, 409)
           channel.submission = (await req.json()) as SubmissionPayload
@@ -124,7 +124,7 @@ export function createRelay(store: ChannelStore = memoryStore()): {
           return json({ ok: true })
         }
 
-        // GET /channels/:id/submission — CLI collects the ciphertext; the
+        // GET /channels/:id/submission: CLI collects the ciphertext; the
         // channel dies on first read (single-use)
         if (req.method === 'GET' && parts[2] === 'submission') {
           if (!channel.submission) return json({ error: 'not yet submitted' }, 404)

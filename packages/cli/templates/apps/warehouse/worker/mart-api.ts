@@ -1,10 +1,10 @@
 // The edge mart-read route (ADR-0004, CONTEXT.md "Data Warehouse"): serves a mart by name,
-// reading its parquet IN THE WORKER via hyparquet — no container wake for reads. Ported from
+// reading its parquet IN THE WORKER via hyparquet, no container wake for reads. Ported from
 // cedarpad's ADR-0017 mart-api.ts, but simpler: this app has no guest/canvas concept, so
-// there's no `decideMartAccess` to layer on top — every caller past the bearer-token gate
+// there's no `decideMartAccess` to layer on top, every caller past the bearer-token gate
 // (checked one layer up, in worker/index.ts, not here) may read any mart.
 
-// Imported from the browser entry, NOT `hyparquet/src/node.js` — the node entry pulls in
+// Imported from the browser entry, NOT `hyparquet/src/node.js`, the node entry pulls in
 // `node:fs`, which is exactly the node-builtin touch the edge Worker must avoid (this
 // package's compatibility_flags includes nodejs_compat, but there's no reason to rely on it
 // here).
@@ -19,14 +19,14 @@ import {
 } from '../shared/mart-contract'
 import { martKey, martSidecarKey } from '../shared/r2-keys'
 
-/** Minimal structural shape of a Cloudflare R2 binding's `get` — narrower than the full
+/** Minimal structural shape of a Cloudflare R2 binding's `get`, narrower than the full
  * R2Bucket SDK type, only the one read this route needs. Structurally compatible with the
  * real binding, and lets tests pass a plain in-memory object. */
 export interface MartBucket {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>
 }
 
-/** Wrap whole-file bytes as the AsyncBuffer hyparquet wants. Marts are small — no range
+/** Wrap whole-file bytes as the AsyncBuffer hyparquet wants. Marts are small, no range
  * logic needed. */
 function toAsyncBuffer(bytes: Uint8Array): {
   byteLength: number
@@ -39,8 +39,8 @@ function toAsyncBuffer(bytes: Uint8Array): {
 }
 
 /** Read one mart's rows + sidecar from R2, coerced JSON-safe (mart-contract.ts's
- * `coerceMartRow`: INT64 arrives as BigInt, TIMESTAMP as Date — neither survives
- * JSON.stringify raw). `null` when either the parquet or its sidecar is missing — a mart
+ * `coerceMartRow`: INT64 arrives as BigInt, TIMESTAMP as Date, neither survives
+ * JSON.stringify raw). `null` when either the parquet or its sidecar is missing, a mart
  * isn't a mart without its declared schema, so a partial write reads as absent. */
 export async function readMart(
   bucket: MartBucket,
@@ -84,15 +84,15 @@ const NOT_FOUND = () =>
   Response.json({ error: 'not found' }, { status: 404, headers: { 'cache-control': 'no-store' } })
 
 /** The full route: reject a malformed name (`MartName`, mart-contract.ts) with 404 BEFORE
- * ever building a storage key — an unvalidated name must never reach
+ * ever building a storage key, an unvalidated name must never reach
  * `martKey`/`martSidecarKey`, and a malformed name must be indistinguishable from a
  * real-but-missing one (no enumeration oracle). Every caller reaching this function has
  * already cleared the bearer-token gate one layer up and may read any mart.
  *
- * Every failure mode inside `readMart` — a truncated sidecar (JSON.parse), a sidecar that
+ * Every failure mode inside `readMart`, a truncated sidecar (JSON.parse), a sidecar that
  * no longer satisfies the contract (MartSidecarSchema.parse), a torn parquet
  * (parquetReadObjects), an unsupported column type (coerceMartRow), or either of the two
- * consistency checks above — is caught here. Uncaught, they escape to workerd's default
+ * consistency checks above, is caught here. Uncaught, they escape to workerd's default
  * handler as a bare non-JSON 500, breaking this API's own content-type contract for every
  * client and logging nothing that names the mart. A mart that cannot be read as promised is
  * reported as absent, consistent with "a mart is not a mart without its declared schema",

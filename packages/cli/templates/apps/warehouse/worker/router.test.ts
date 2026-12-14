@@ -1,15 +1,15 @@
 // Routing + auth seams for the warehouse Worker (ADR-0004). Covers what worker/index.ts
-// delegates to worker/router.ts — see router.ts's header comment for why index.ts itself
+// delegates to worker/router.ts, see router.ts's header comment for why index.ts itself
 // (which must statically import '@cloudflare/sandbox' for `class Warehouse extends
 // BaseSandbox`) can never be imported from a bun:test file without crashing the whole
 // `bun test worker` run. A fake WAREHOUSE_BUCKET / fake exec stand in for real R2 and a
-// real container — mart-api.test.ts and materialize-dispatch.test.ts already cover the
+// real container, mart-api.test.ts and materialize-dispatch.test.ts already cover the
 // parquet-reading and container-exec integration seams behind those two calls.
 
 // Imported for its side effect, not preloaded: `bunfig.toml`'s `[test].preload` is
 // resolved from the directory `bun test` was invoked in, so it applies when this package
 // is tested on its own and NOT when the repo-wide `cd packages/cli && bun test` sweeps
-// this file up — under which `authorized()` died on `crypto.subtle.timingSafeEqual is not
+// this file up, under which `authorized()` died on `crypto.subtle.timingSafeEqual is not
 // a function`. The shim guards against re-defining, so both routes loading it is fine.
 import './test-setup'
 import { describe, expect, test } from 'bun:test'
@@ -65,7 +65,7 @@ describe('authorized', () => {
   })
 })
 
-describe('handleFetch — auth gate', () => {
+describe('handleFetch: auth gate', () => {
   test('401s before any route handler runs on a missing bearer', async () => {
     let bucketCalled = false
     const env = fakeEnv({
@@ -98,7 +98,7 @@ describe('handleFetch — auth gate', () => {
   })
 })
 
-describe('route — GET /marts/:name', () => {
+describe('route: GET /marts/:name', () => {
   test("dispatches to mart-api's handleMartRead (missing mart -> 404, bucket was consulted)", async () => {
     let bucketCalled = false
     const env = fakeEnv({
@@ -126,7 +126,7 @@ describe('route — GET /marts/:name', () => {
   })
 })
 
-describe('route — POST /materialize', () => {
+describe('route: POST /materialize', () => {
   test("dispatches to materialize-dispatch's dispatchMaterialize (success -> 200)", async () => {
     let received: Env | undefined
     const res = await route(req('/materialize', { method: 'POST' }), fakeEnv(), {
@@ -154,7 +154,7 @@ describe('route — POST /materialize', () => {
   })
 })
 
-describe('route — unknown paths', () => {
+describe('route: unknown paths', () => {
   test('404s for a path that matches nothing', async () => {
     const res = await route(req('/nope'), fakeEnv(), { exec: okExec })
     expect(res.status).toBe(404)
@@ -162,10 +162,10 @@ describe('route — unknown paths', () => {
   })
 })
 
-// The cron path is ADR-0004's PRIMARY trigger and previously had zero coverage — which is
+// The cron path is ADR-0004's PRIMARY trigger and previously had zero coverage, which is
 // how it shipped discarding every failure (dispatchMaterialize reports failure by returning
 // a 502 Response, not by rejecting, so `.then(() => undefined)` silently swallowed it).
-describe('handleScheduled — the Cron Trigger path', () => {
+describe('handleScheduled: the Cron Trigger path', () => {
   test('resolves when the run succeeds', async () => {
     await expect(handleScheduled(fakeEnv(), { exec: okExec })).resolves.toBeUndefined()
   })
@@ -178,7 +178,7 @@ describe('handleScheduled — the Cron Trigger path', () => {
     ).rejects.toThrow(/scheduled materialize failed/)
   })
 
-  test('requires no bearer token — a cron invocation carries no request headers', async () => {
+  test('requires no bearer token: a cron invocation carries no request headers', async () => {
     // fakeEnv() has a WAREHOUSE_TOKEN, but handleScheduled never sees a Request at all;
     // this pins that the cron path is not accidentally gated on one.
     const envWithoutToken = { ...fakeEnv(), WAREHOUSE_TOKEN: undefined }

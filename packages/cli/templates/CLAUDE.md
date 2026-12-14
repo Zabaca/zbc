@@ -32,6 +32,14 @@ writing a module. `.claude/settings.json` enables it. To install it by hand, run
 - `packages/infra/modules/*` in copy mode is vendored from `@zabaca/zbc`. `zbc update` refreshes the ones you have not edited and names the ones you have.
 - Secrets are SOPS-encrypted under `packages/infra/environments/<env>/`. Decrypt only when needed; never commit plaintext.
 
+## Domain docs
+
+The project's vocabulary and decisions are written down as it goes, each file created when its first term or decision appears:
+
+- `CONTEXT.md`: the glossary (with a `CONTEXT-MAP.md` once there are several contexts). The names are ours; a skill that says `GLOSSARY.md` means this file.
+- `docs/adr/`: one numbered file per decision, with its reason.
+- `docs/agents/domain.md`: how to read and keep them. Read it before naming a domain concept or making a decision.
+
 ## Changing zbc's code in this project
 
 - The engine, the modules and the apps zbc copied or pulled into this repository are yours to change when the need is your own or cannot wait. Commit a change that touches only the copy, say in the message what failed or was needed, and for a difference meant to last say why once in the changed file's header comment. `zbc update` merges over your change or names it and keeps it, and never discards it unasked; your own new files go outside the copy's folder.

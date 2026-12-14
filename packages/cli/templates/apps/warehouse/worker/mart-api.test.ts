@@ -1,9 +1,9 @@
 // Edge mart-read route (ADR-0004, CONTEXT.md "Data Warehouse"): reads a mart's parquet IN
-// THE WORKER via hyparquet — no container wake for reads. This app has no guest/canvas
-// concept (unlike cedarpad's ADR-0017 predecessor this pattern is ported from) — every
+// THE WORKER via hyparquet, no container wake for reads. This app has no guest/canvas
+// concept (unlike cedarpad's ADR-0017 predecessor this pattern is ported from), every
 // caller past the bearer-token gate (checked one layer up, in worker/index.ts) may read any
 // mart. The property that DOES carry over: a malformed name and a well-formed-but-absent
-// mart must 404 with the exact same body — neither shape is an oracle for "does this mart
+// mart must 404 with the exact same body, neither shape is an oracle for "does this mart
 // exist".
 
 import { describe, expect, test } from 'bun:test'
@@ -17,11 +17,11 @@ import { martKey, martSidecarKey } from '../shared/r2-keys'
 const MART_NAME = 'mart_test'
 
 /** Build a real DuckDB-written parquet + sidecar, wired into an in-memory MartBucket at the
- * real `marts/<name>.parquet` / `marts/<name>.schema.json` keys (r2-keys.ts) — exercising
+ * real `marts/<name>.parquet` / `marts/<name>.schema.json` keys (r2-keys.ts), exercising
  * the whole path hyparquet parses in the Worker, not a hand-rolled stub. */
 function withMartBucket<T>(
   fn: (bucket: MartBucket) => Promise<T>,
-  /** Mutate the in-memory object map before the bucket is handed over — lets a test model
+  /** Mutate the in-memory object map before the bucket is handed over, lets a test model
    * a half-written or corrupted mart (drop one key, replace the sidecar bytes) against a
    * REAL DuckDB parquet rather than a stub. */
   mutate: (objects: Map<string, Uint8Array>) => void = () => {},
@@ -90,19 +90,19 @@ function withMartBucket<T>(
 const duckdbAvailable = Bun.which('duckdb') !== null
 if (!duckdbAvailable) {
   console.warn(
-    'DuckDB CLI not found — mart-api.test.ts parquet-fixture tests SKIPPED; install duckdb to run them.',
+    'DuckDB CLI not found, mart-api.test.ts parquet-fixture tests SKIPPED; install duckdb to run them.',
   )
 }
 const maybeDescribe = duckdbAvailable ? describe : describe.skip
 
-describe('readMart — absent mart', () => {
+describe('readMart: absent mart', () => {
   test('returns null when both parquet and sidecar are missing', async () => {
     const bucket: MartBucket = { get: async () => null }
     expect(await readMart(bucket, 'mart_does_not_exist')).toBeNull()
   })
 })
 
-maybeDescribe('readMart — parquet in the Worker, coerced JSON-safe', () => {
+maybeDescribe('readMart, parquet in the Worker, coerced JSON-safe', () => {
   test('reads rows + sidecar, and every row survives JSON.stringify (BigInt/Date coercion applied)', async () => {
     await withMartBucket(async (bucket) => {
       const mart = await readMart(bucket, MART_NAME)
@@ -137,7 +137,7 @@ describe('handleMartRead', () => {
     expect(getCalled).toBe(false)
   })
 
-  test('a well-formed but absent mart 404s with the SAME body as a malformed name — no enumeration oracle', async () => {
+  test('a well-formed but absent mart 404s with the SAME body as a malformed name: no enumeration oracle', async () => {
     const bucket: MartBucket = { get: async () => null }
     const malformed = await handleMartRead(bucket, '../etc/passwd')
     const absent = await handleMartRead(bucket, 'mart_does_not_exist')
@@ -165,7 +165,7 @@ describe('handleMartRead', () => {
 
   // The asymmetric half-written cases. The suite previously only ever mocked BOTH objects
   // missing, which is not the situation the "a partial write reads as absent" promise is
-  // about — that promise is precisely about one of the two existing without the other.
+  // about, that promise is precisely about one of the two existing without the other.
   maybeDescribe('partial and corrupted writes read as absent', () => {
     test('parquet present, sidecar missing -> 404 (a mart without its schema is not a mart)', async () => {
       await withMartBucket(
@@ -225,7 +225,7 @@ describe('handleMartRead', () => {
       )
     })
 
-    test('a sidecar whose rowCount disagrees with the parquet 404s — stale sidecar detection', async () => {
+    test('a sidecar whose rowCount disagrees with the parquet 404s: stale sidecar detection', async () => {
       await withMartBucket(
         async (bucket) => {
           expect((await handleMartRead(bucket, MART_NAME)).status).toBe(404)

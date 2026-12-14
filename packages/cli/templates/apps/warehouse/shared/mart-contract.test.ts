@@ -33,7 +33,7 @@ describe('coerceMartRow', () => {
 
   test('keeps a column literally named __proto__ instead of silently dropping it', () => {
     // On a `{}` literal this assignment hits the inherited __proto__ setter, which ignores
-    // primitives — the column disappears with no error. Asserted via the serialized form
+    // primitives, the column disappears with no error. Asserted via the serialized form
     // because that is how the row actually reaches a consumer.
     const row = coerceMartRow({ __proto__: 'x', ok: 1 })
     expect(JSON.parse(JSON.stringify(row))).toEqual({ __proto__: 'x', ok: 1 })
@@ -46,7 +46,7 @@ describe('coerceMartRow', () => {
     })
   })
 
-  test('throws on undefined — an absent value is not the same as a NULL column', () => {
+  test('throws on undefined: an absent value is not the same as a NULL column', () => {
     expect(() => coerceMartRow({ missing: undefined })).toThrow(/unsupported value type/)
   })
 })
@@ -80,7 +80,7 @@ describe('MartSidecarSchema', () => {
   })
 
   // The case above passes on key-ABSENCE alone, so on its own it does not actually
-  // constrain the "every column is described" rule — an empty string is the shape a real
+  // constrain the "every column is described" rule, an empty string is the shape a real
   // schema.yml produces (`description: ""` or a key with nothing after it), and it used to
   // validate cleanly. These pin the rule itself.
   test('rejects an EMPTY-STRING column description, not just an absent key', () => {
@@ -103,7 +103,7 @@ describe('MartSidecarSchema', () => {
     expect(MartSidecarSchema.safeParse(sidecar).success).toBe(false)
   })
 
-  test('rejects duplicate column names — the declared contract would be ambiguous', () => {
+  test('rejects duplicate column names: the declared contract would be ambiguous', () => {
     const sidecar = {
       ...validSidecar(),
       columns: [
