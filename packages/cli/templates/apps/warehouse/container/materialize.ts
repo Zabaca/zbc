@@ -6,8 +6,8 @@
 //   1. the reference GitHub connector (connectors/github.py) lands raw parquet
 //   2. `dbt run` transforms it, `external`-materializing every mart straight to a
 //      parquet file dbt itself writes (dbt/models/marts/*.sql's `location` config)
-//   3. dbt's own dbt/target/manifest.json — name, description, and per-column
-//      name/data_type/description, all sourced from the model's schema.yml — becomes
+//   3. dbt's own dbt/target/manifest.json, name, description, and per-column
+//      name/data_type/description, all sourced from the model's schema.yml, becomes
 //      each mart's MartSidecar (worker/mart-contract.ts), validated with
 //      `MartSidecarSchema.parse` BEFORE either the parquet or the sidecar is uploaded:
 //      an invalid/undescribed mart must throw, not ship (ADR-0004's whole point).
@@ -15,10 +15,10 @@
 // rowCount deliberately does NOT come from dbt/target/catalog.json, despite that being
 // the original plan: verified against a real `dbt run` + `dbt docs generate` of this
 // package's own dbt/ project (dbt-duckdb==1.10.1) that an `external`-materialized model
-// is always a VIEW backed by `read_parquet(...)`, never a persisted table — duckdb's
+// is always a VIEW backed by `read_parquet(...)`, never a persisted table, duckdb's
 // adapter reports `has_stats: false` for it and catalog.json carries no row count at
 // all. Instead, rowCount is a `SELECT count(*) FROM read_parquet(...)` run through the
-// same injected `run()` used for the connector/dbt steps — the same pattern cedarpad's
+// same injected `run()` used for the connector/dbt steps, the same pattern cedarpad's
 // warehouse/session-events-mart.ts uses for the identical reason.
 //
 // Deps are injected (same idea as cedarpad's session-events-mart.ts `run()` helper) so
@@ -44,7 +44,7 @@ export interface RunResult {
 export interface MaterializeDeps {
   /** Run a command to completion (Bun.spawn in the real CLI entrypoint). Used for the
    *  GitHub connector, `dbt run`, and the `duckdb -json` count/describe queries. `env`
-   *  entries are overlaid on the process environment for that one command — used to scope
+   *  entries are overlaid on the process environment for that one command, used to scope
    *  the multiprocessing-lock workaround to dbt alone (see sitecustomize.py). */
   run: (cmd: string[], env?: Record<string, string>) => Promise<RunResult>
   /** Read a file's raw bytes off disk (manifest.json, a mart's parquet artifact). */
@@ -55,16 +55,16 @@ export interface MaterializeDeps {
    *  (see `publishMart`) and to reap marts the dbt project no longer declares. Must treat
    *  an already-absent key as success. */
   remove: (key: string) => Promise<void>
-  /** List object keys under a prefix — the input to orphan reaping. */
+  /** List object keys under a prefix, the input to orphan reaping. */
   list: (prefix: string) => Promise<string[]>
-  /** Read one environment variable — the input to each connector's `requiredEnv` check.
+  /** Read one environment variable, the input to each connector's `requiredEnv` check.
    *  Injected rather than reading `process.env` directly so the skip/run decision is
    *  testable without mutating the test process's environment. */
   env: (name: string) => string | undefined
-  /** The mart's freshness stamp — the time THIS materialize run produced it, not an
+  /** The mart's freshness stamp, the time THIS materialize run produced it, not an
    *  inferred file mtime (mart-contract.ts). */
   now: () => string
-  /** Connector list override — defaults to the declared CONNECTORS registry. Tests use this
+  /** Connector list override, defaults to the declared CONNECTORS registry. Tests use this
    *  to exercise the framework without depending on the shipped GitHub sample. */
   connectors?: Connector[]
 }
@@ -72,7 +72,7 @@ export interface MaterializeDeps {
 const MANIFEST_PATH = 'dbt/target/manifest.json'
 
 /** The subset of dbt's manifest.json this pipeline reads. Real shape is much larger
- * (486+ macros, full config blocks, etc.) — everything else is ignored. */
+ * (486+ macros, full config blocks, etc.), everything else is ignored. */
 interface DbtManifestColumn {
   name: string
   description?: string
@@ -100,7 +100,7 @@ async function run(
   const result = await deps.run(cmd, env)
   if (result.code !== 0) {
     // dbt (and several other CLIs this pipeline shells out to) writes its actual error
-    // detail to stdout, not stderr — surfacing stderr alone silently drops the real
+    // detail to stdout, not stderr, surfacing stderr alone silently drops the real
     // reason and leaves only an empty-looking "(exit N): " message.
     const detail = [result.stdout, result.stderr].filter((s) => s.trim() !== '').join('\n')
     throw new Error(`materialize: ${step} failed (exit ${result.code}): ${detail}`)
@@ -108,7 +108,7 @@ async function run(
   return result
 }
 
-/** Every `external`-materialized model in the manifest — dbt's own signal for "this is a
+/** Every `external`-materialized model in the manifest, dbt's own signal for "this is a
  * published mart, not an intermediate view" (dbt/dbt_project.yml: every model under
  * models/marts/ defaults to `+materialized: external`). */
 function martNodes(manifest: DbtManifest): DbtManifestNode[] {
@@ -119,22 +119,22 @@ function martNodes(manifest: DbtManifest): DbtManifestNode[] {
 
 /** Build and validate one mart's sidecar from its manifest node + row count. Throws
  * (before any upload) if the mart or any of its columns has no description, or if the
- * assembled sidecar otherwise fails MartSidecarSchema — an undescribed or malformed mart
+ * assembled sidecar otherwise fails MartSidecarSchema, an undescribed or malformed mart
  * must throw, not ship (ADR-0004). */
 function buildSidecar(node: DbtManifestNode, rowCount: number, generatedAt: string): MartSidecar {
   if (!node.description || node.description.trim() === '') {
     throw new Error(
-      `materialize: mart "${node.name}" has no description in schema.yml — refusing to ship it`,
+      `materialize: mart "${node.name}" has no description in schema.yml, refusing to ship it`,
     )
   }
   const columns: MartColumn[] = Object.values(node.columns ?? {}).map((col) => {
     if (!col.description || col.description.trim() === '') {
       throw new Error(
-        `materialize: mart "${node.name}" column "${col.name}" has no description in schema.yml — refusing to ship it`,
+        `materialize: mart "${node.name}" column "${col.name}" has no description in schema.yml, refusing to ship it`,
       )
     }
     // dbt's `data_type` is free-form author text validated against nothing, and it is
-    // simply absent (null) whenever schema.yml omits it — so without this check the value
+    // simply absent (null) whenever schema.yml omits it, so without this check the value
     // reaches MartSidecarSchema as `undefined`/`'bigint'`/`'INTEGER'` and surfaces as a raw
     // ZodError naming a numeric column index and no mart. Uppercase first (dbt authors
     // routinely write lowercase types), then name the accepted vocabulary in the error, so
@@ -172,13 +172,13 @@ function buildSidecar(node: DbtManifestNode, rowCount: number, generatedAt: stri
  * of the literal into a CLI that can read and write the filesystem (`COPY … TO`, `read_text`,
  * `INSTALL`). Today the value is config-controlled rather than request-controlled, but the
  * template encourages setting config via `workerVars`, so this is one wiring change away from
- * being externally influenced — validate rather than rely on that staying true. */
+ * being externally influenced, validate rather than rely on that staying true. */
 const SAFE_PARQUET_PATH_RE = /^[A-Za-z0-9._/-]+$/
 
 function assertSafeParquetPath(martName: string, parquetPath: string): void {
   if (!SAFE_PARQUET_PATH_RE.test(parquetPath)) {
     throw new Error(
-      `materialize: mart "${martName}" has an unsafe config.location ("${parquetPath}") — ` +
+      `materialize: mart "${martName}" has an unsafe config.location ("${parquetPath}"), ` +
         'only letters, digits, and . _ - / are allowed',
     )
   }
@@ -187,14 +187,14 @@ function assertSafeParquetPath(martName: string, parquetPath: string): void {
 /** Where the raw layer lives, resolved ONCE here and handed to both halves of the run.
  *
  * This is deliberately not read independently by the connector and by dbt. They must agree
- * exactly — dbt reads back what dlt just wrote — and two sides each deriving a location from
+ * exactly, dbt reads back what dlt just wrote, and two sides each deriving a location from
  * overlapping env vars is precisely how they silently stop agreeing (dbt reading a stale
  * local `./raw` while dlt writes to R2 would rebuild yesterday's mart and stamp it fresh,
  * which is the failure `extracted === 0` further down exists to prevent in the other
  * direction). So: computed here, exported as WAREHOUSE_RAW_URL, injected into the connector
  * step and the dbt step from the same variable.
  *
- * Durable (R2) whenever the bucket is configured — which is always, in a deployed container,
+ * Durable (R2) whenever the bucket is configured, which is always, in a deployed container,
  * since materialize.ts's entrypoint refuses to start without it. The `file://`-less local
  * fallback keeps `python3 connectors/github.py` runnable standalone on a laptop with no R2
  * credentials, which is how the connector is developed. */
@@ -213,7 +213,7 @@ function assertSafeRawUrl(rawUrl: string): void {
   if (!SAFE_RAW_URL_RE.test(rawUrl)) {
     throw new Error(
       `materialize: raw location ("${rawUrl}") is interpolated into dbt SQL and must be a ` +
-        'plain path or s3:// URL containing only letters, digits, and . _ - / — check ' +
+        'plain path or s3:// URL containing only letters, digits, and . _ - /, check ' +
         'WAREHOUSE_BUCKET_NAME / WAREHOUSE_RAW_DIR on the warehouse instance',
     )
   }
@@ -222,12 +222,12 @@ function assertSafeRawUrl(rawUrl: string): void {
 /** Directory env vars that dbt models interpolate DIRECTLY into DuckDB string literals
  * (`read_parquet('{{ env_var("WAREHOUSE_RAW_DIR") }}/...')` in the staging model, and the
  * `location=` config on every external mart model). A `'` in either escapes the literal into
- * a DuckDB session that can `COPY … TO`, `read_text`, and `INSTALL`/`LOAD` — i.e. arbitrary
+ * a DuckDB session that can `COPY … TO`, `read_text`, and `INSTALL`/`LOAD`, i.e. arbitrary
  * container filesystem read/write, and a forged row in a published mart that passes every
  * downstream schema check because its column names and types are unchanged.
  *
  * This has to run BEFORE the dbt step. `assertSafeParquetPath` validates `config.location`
- * too, but it reads that value out of the manifest dbt produces — by which point dbt has
+ * too, but it reads that value out of the manifest dbt produces, by which point dbt has
  * already executed the injected SQL, so it cannot prevent this, only notice afterwards. */
 const DBT_PATH_ENV_VARS = ['WAREHOUSE_RAW_DIR', 'WAREHOUSE_MART_DIR'] as const
 
@@ -237,7 +237,7 @@ function assertSafeDbtPathEnv(deps: MaterializeDeps): void {
     if (value !== undefined && !SAFE_PARQUET_PATH_RE.test(value)) {
       throw new Error(
         `materialize: ${name} is interpolated into dbt SQL and must contain only letters, ` +
-          `digits, and . _ - / — refusing to run dbt with ${name}="${value}"`,
+          `digits, and . _ - /, refusing to run dbt with ${name}="${value}"`,
       )
     }
   }
@@ -256,7 +256,7 @@ function assertSafeDbtPathEnv(deps: MaterializeDeps): void {
  * the mart-read API would serve that row, a consumer would read it as a real record, and the
  * sidecar's rowCount would say 1. Empty has to mean empty.
  *
- * Detected narrowly — exactly one row, every declared column NULL — which is precisely the
+ * Detected narrowly, exactly one row, every declared column NULL, which is precisely the
  * sentinel's shape, so a real single all-NULL record (already meaningless, and impossible
  * here since the mart's key columns are non-nullable) is the only false positive available.
  * Rewrites via a temp file because DuckDB cannot COPY over a file it is reading.
@@ -333,7 +333,7 @@ function parseDuckdbJson(stdout: string, step: string): unknown {
 /** The check that makes the declared schema mean something. `buildSidecar` derives columns
  * purely from dbt's manifest (i.e. from schema.yml); nothing else ever looks at the parquet
  * dbt actually wrote. ADR-0004's central claim is "a mart is not a mart without its declared
- * column schema" — declaring it is not the same as it being TRUE, and the two drift the first
+ * column schema", declaring it is not the same as it being TRUE, and the two drift the first
  * time someone edits a model's SELECT without editing its schema.yml (or vice versa). A
  * declared column absent from the data is the worse direction: any consumer generated from
  * the contract breaks at runtime on a column that never existed. */
@@ -367,7 +367,7 @@ async function assertSidecarMatchesParquet(
     )
   }
 
-  // Types too — a column declared VARCHAR that DuckDB wrote as BIGINT is a contract a
+  // Types too, a column declared VARCHAR that DuckDB wrote as BIGINT is a contract a
   // consumer will trust and be wrong about. Compared case-insensitively against DuckDB's
   // own spelling (it reports `bigint`/`varchar`/`timestamp` lowercase).
   const actualTypes = new Map(described.map((c) => [c.column_name, c.column_type.toUpperCase()]))
@@ -390,7 +390,7 @@ async function assertSidecarMatchesParquet(
  * or a mart that fails its schema/description contract. */
 export async function materialize(deps: MaterializeDeps): Promise<{ marts: string[] }> {
   // dbt-duckdb's `external` materialization (dbt/models/marts/*.sql) COPYs straight to
-  // this path — DuckDB does not create missing parent directories on write, so a bare
+  // this path, DuckDB does not create missing parent directories on write, so a bare
   // `dbt run` fails with "IO Error: Cannot open file ... No such file or directory" on
   // every fresh container. `marts/` matches every mart model's WAREHOUSE_MART_DIR
   // default (dbt/profiles.yml / models/marts/mart_github_issues.sql).
@@ -409,7 +409,7 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
   // NORMALIZE__WORKERS=1 makes dlt's normalize step resolve pool_type to "none" instead of
   // its default "process". That matters on Cloudflare's Firecracker runtime, where there is
   // no working /dev/shm and any POSIX-semaphore-backed multiprocessing primitive raises
-  // FileNotFoundError the moment it is constructed — so a real ProcessPoolExecutor would
+  // FileNotFoundError the moment it is constructed, so a real ProcessPoolExecutor would
   // fail there regardless. Pinning it makes single-process extraction an explicit invariant
   // rather than something that currently holds only because this connector's row count
   // happens to keep dlt on its single-threaded map path.
@@ -419,7 +419,7 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
     const missing = connector.requiredEnv.filter((name) => !deps.env(name))
     if (missing.length > 0) {
       console.log(
-        `materialize: skipping connector "${connector.name}" — missing ${missing.join(', ')}`,
+        `materialize: skipping connector "${connector.name}", missing ${missing.join(', ')}`,
       )
       continue
     }
@@ -432,7 +432,7 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
 
   // Skipping connectors is fine; skipping EVERY connector while still publishing is not. In
   // a warm container `./raw` still holds the previous run's extract, so dbt happily rebuilds
-  // the identical mart and we would stamp it with a fresh `generatedAt` and upload — a mart
+  // the identical mart and we would stamp it with a fresh `generatedAt` and upload, a mart
   // that reports itself as current forever while no new data has been fetched since the
   // config broke. (In a cold container the same path fails on missing raw input instead, so
   // the symptom depends on scheduling, which is worse.) Freshness must mean "an extract
@@ -441,13 +441,13 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
     throw new Error(
       `materialize: every declared connector was skipped (${declared
         .map((c) => c.name)
-        .join(', ')}) — refusing to republish marts with a fresh timestamp when nothing was ` +
+        .join(', ')}), refusing to republish marts with a fresh timestamp when nothing was ` +
         'extracted. Configure at least one connector, or remove the unused ones from ' +
         'container/connectors.ts.',
     )
   }
 
-  // WAREHOUSE_PATCH_MP_LOCKS is read by sitecustomize.py and set for THIS command only —
+  // WAREHOUSE_PATCH_MP_LOCKS is read by sitecustomize.py and set for THIS command only,
   // dbt is the one tool here that needs the multiprocessing-lock workaround, and the one
   // for which it is provably safe (it never spawns a real process). See sitecustomize.py.
   await run(deps, ['dbt', 'run', '--project-dir', 'dbt', '--profiles-dir', 'dbt'], 'dbt run', {
@@ -463,7 +463,7 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
     const location = node.config?.location
     if (!location) {
       throw new Error(
-        `materialize: mart "${node.name}" has no config.location — dbt did not write it to a known path`,
+        `materialize: mart "${node.name}" has no config.location, dbt did not write it to a known path`,
       )
     }
 
@@ -482,12 +482,12 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
 
     // Publish order is deliberate: RETIRE the old sidecar, then write the parquet, then
     // write the new sidecar. The obvious order (parquet, then sidecar) is what makes a
-    // failed sidecar upload leave TODAY'S parquet described by YESTERDAY'S sidecar — the
+    // failed sidecar upload leave TODAY'S parquet described by YESTERDAY'S sidecar, the
     // reader finds both objects, returns 200, and every consumer gets a stale rowCount and
     // a columns list that no longer matches the data. That is silently wrong, which is
     // strictly worse than missing. Deleting the sidecar first means any failure from here
-    // on leaves the mart with no sidecar at all, which `readMart` already treats as absent
-    // — the documented "a partial write reads as absent" behaviour, now true on every
+    // on leaves the mart with no sidecar at all, which `readMart` already treats as absent:
+    // the documented "a partial write reads as absent" behaviour, now true on every
     // write rather than only the first one. Cost: the mart is briefly unreadable mid-run.
     await deps.remove(martSidecarKey(sidecar.name))
     await deps.upload(martKey(sidecar.name), parquetBytes)
@@ -500,12 +500,12 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
   }
 
   // A dbt project that declares no external models means the consumer has deleted the
-  // sample marts and not yet written their own — or a selector silently matched nothing.
+  // sample marts and not yet written their own, or a selector silently matched nothing.
   // Returning `{marts: []}` with exit 0 is indistinguishable from a healthy run that
   // published everything, especially on the cron path where nobody reads stdout.
   if (marts.length === 0) {
     throw new Error(
-      'materialize: dbt produced no external (mart) models — nothing to publish. Declare at ' +
+      'materialize: dbt produced no external (mart) models, nothing to publish. Declare at ' +
         "least one model with materialized='external' under dbt/models/marts/.",
     )
   }
@@ -517,7 +517,7 @@ export async function materialize(deps: MaterializeDeps): Promise<{ marts: strin
 
 /** Delete mart artifacts the dbt project no longer declares. Without this, removing a model
  * leaves its parquet + sidecar in R2 forever and `GET /marts/<name>` keeps returning 200
- * with data frozen at the last successful run — a mart that no longer exists still serving
+ * with data frozen at the last successful run, a mart that no longer exists still serving
  * confidently stale answers. Runs only after every mart published successfully, so a failed
  * run never reaps. */
 async function reapOrphanedMarts(deps: MaterializeDeps, published: string[]): Promise<void> {
@@ -533,7 +533,7 @@ async function reapOrphanedMarts(deps: MaterializeDeps, published: string[]): Pr
 
 if (import.meta.main) {
   // Fail before the extract, not after it. These four arrive from the Worker's env via
-  // containerExec (worker/materialize-dispatch.ts), which defaults each to '' — so a deploy
+  // containerExec (worker/materialize-dispatch.ts), which defaults each to '', so a deploy
   // that never wired them up would otherwise run the full dlt + dbt pipeline and only die
   // at the final upload, burning minutes and a GitHub rate-limit budget to report a
   // configuration mistake that was knowable at startup.
@@ -548,7 +548,7 @@ if (import.meta.main) {
     throw new Error(
       `materialize: missing required R2 configuration: ${missingEnv.join(', ')}. ` +
         'These are set on the warehouse instance (workerSecrets/workerVars) and forwarded ' +
-        'into the container — see the warehouse app template registry.json instructions.',
+        'into the container, see the warehouse app template registry.json instructions.',
     )
   }
 

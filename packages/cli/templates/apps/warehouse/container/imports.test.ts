@@ -9,7 +9,7 @@
 //
 // It also used to be a packaging landmine: the Dockerfile cherry-picked exactly two files
 // out of worker/, so a third such import would be missing from the image entirely and die
-// with "Cannot find module" — which is precisely how this template's first deploy failed.
+// with "Cannot find module", which is precisely how this template's first deploy failed.
 //
 // Cross-runtime code belongs in shared/ (compiled by BOTH tsconfigs, copied wholesale into
 // the image). This test fails the moment anything under container/ reaches into worker/.

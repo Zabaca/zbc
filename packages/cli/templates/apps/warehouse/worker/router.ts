@@ -2,16 +2,16 @@
 // CONTEXT.md "Data Warehouse"). Split out of worker/index.ts rather than living there
 // directly: index.ts's `export class Warehouse extends BaseSandbox {}` needs a real
 // (non-type-only) top-level `import ... from '@cloudflare/sandbox'`, and merely LOADING
-// that import crashes the Bun process outright (Bus error / Segfault — not a catchable
+// that import crashes the Bun process outright (Bus error / Segfault, not a catchable
 // exception, verified against this package's own node_modules) outside the workerd
 // runtime. materialize-dispatch.ts hits the same package and solves it by keeping the
 // unsafe reference inside a function body (containerExec) that tests never call; that
-// trick doesn't extend to a top-level `class ... extends` — the base class must be a
+// trick doesn't extend to a top-level `class ... extends`, the base class must be a
 // resolved value the moment the module evaluates, so there's no way to make index.ts
 // itself loadable under bun:test. `bun test worker` runs every *.test.ts file in one
 // process, so a test file importing index.ts wouldn't just fail its own assertions, it
 // would take the whole suite down. This module holds the fetch/scheduled routing and
-// authorized() so they're exercisable under bun:test — with only a type-only `Sandbox`
+// authorized() so they're exercisable under bun:test, with only a type-only `Sandbox`
 // import (erased at compile time, see materialize-dispatch.ts), never the real one.
 // index.ts imports Env/authorized/handleFetch from here and stays a thin, untested (like
 // containerExec) wrangler entrypoint.
@@ -77,10 +77,10 @@ export async function handleFetch(
 }
 
 /** The Cron Trigger's whole behavior, kept HERE rather than inline in index.ts so it is
- * reachable from bun:test (index.ts can never be imported under the test runner — see this
+ * reachable from bun:test (index.ts can never be imported under the test runner, see this
  * file's header). That matters more than it looks: the scheduled path is the ADR's PRIMARY
  * trigger, and it previously discarded every failure, because `dispatchMaterialize` reports
- * failure by RETURNING a 502 Response rather than rejecting — so `.then(() => undefined)`
+ * failure by RETURNING a 502 Response rather than rejecting, so `.then(() => undefined)`
  * threw the error on the floor. A pipeline could fail every night for a month while
  * `/marts/:name` kept serving progressively staler data at 200, with nothing logged.
  *

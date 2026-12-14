@@ -3,7 +3,7 @@
  * ECDH P-256 keypair per Channel; the public key travels only in the URL
  * fragment. The browser generates its own ephemeral pair, derives an AES-GCM
  * key via ECDH, and encrypts. The relay only ever sees `SubmissionPayload`
- * ciphertext. WebCrypto-only — runs identically in browsers, workerd, and Bun.
+ * ciphertext. WebCrypto-only: runs identically in browsers, workerd, and Bun.
  */
 
 export interface SubmissionPayload {

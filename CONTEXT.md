@@ -52,7 +52,7 @@ A named handle a Worker reads a resource through (`env.DB`, `env.RAW`), declared
 _Avoid_: env var (a binding is not in the environment — that is `workerSecrets`/`workerVars`), resource reference
 
 **Zone Setting**:
-A zone-level Cloudflare setting (`always_use_https`, `ssl`, …) converged by a `cloudflare-zone` instance's `settings`. **Forward-only**, and deliberately not the record rule: a zone carries every setting at all times, so an undeclared setting is not drift and there is nothing to delete — what is declared is converged, what is not is never read or touched. It lives on the zone rather than in the deploying module because a Worker that happens to sit on a hostname does not own the zone. See [ADR-0016](./docs/adr/0016-zone-and-access-do-not-belong-in-the-deploying-module.md).
+A zone-level Cloudflare setting (`always_use_https`, `ssl`, …) converged by a `cloudflare-zone` instance's `settings`. **Forward-only**, and deliberately not the record rule: a zone carries every setting at all times, so an undeclared setting is not drift and there is nothing to delete, what is declared is converged, what is not is never read or touched. It lives on the zone rather than in the deploying module because a Worker that happens to sit on a hostname does not own the zone. See [ADR-0027](./docs/adr/0027-zone-and-access-do-not-belong-in-the-deploying-module.md).
 _Avoid_: zone config (collides with the instance's `config`), DNS setting (a setting is not a record)
 
 **Readiness Probe**:

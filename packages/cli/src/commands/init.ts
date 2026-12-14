@@ -258,6 +258,10 @@ export const initCommand = defineCommand({
     await copyTemplateFile(path.join(tplRoot, 'CLAUDE.md'), path.join(cwd, 'CLAUDE.md'), {
       vars,
     })
+    await copyTemplateFile(
+      path.join(tplRoot, 'docs/agents/domain.md'),
+      path.join(cwd, 'docs/agents/domain.md'),
+    )
     const existingRepo = mode.kind === 'monorepo' || subdir !== '' || hadClaudeDir
     const writeClaude = args.claude ?? !existingRepo
     if (writeClaude) {

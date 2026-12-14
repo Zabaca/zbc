@@ -25,7 +25,7 @@ describe('dispatchMaterialize', () => {
     expect(await res.json()).toEqual({ materialized: true })
   })
 
-  test('returns an opaque 502 when exec fails — container stderr must not reach the caller', async () => {
+  test('returns an opaque 502 when exec fails: container stderr must not reach the caller', async () => {
     const result: MaterializeExecResult = {
       success: false,
       stdout: '',
@@ -36,7 +36,7 @@ describe('dispatchMaterialize', () => {
 
     expect(res.status).toBe(502)
     expect(JSON.parse(body)).toEqual({ error: 'materialize failed' })
-    // The container holds the connector secrets, and tracebacks echo client config — so the
+    // The container holds the connector secrets, and tracebacks echo client config, so the
     // response body must carry none of it, however useful it would be for debugging.
     expect(body).not.toContain('ghp_SECRET')
     expect(body).not.toContain('BearerTokenAuth')
@@ -57,7 +57,7 @@ describe('dispatchMaterialize', () => {
   })
 })
 
-describe('buildContainerEnv — what crosses into the container', () => {
+describe('buildContainerEnv: what crosses into the container', () => {
   test('forwards R2 credentials and connector config, but never the edge API token', () => {
     const env = {
       WAREHOUSE_CONTAINER: {} as Env['WAREHOUSE_CONTAINER'],
@@ -80,14 +80,14 @@ describe('buildContainerEnv — what crosses into the container', () => {
     expect(out.WAREHOUSE_R2_SECRET_ACCESS_KEY).toBe('secret')
     expect(out.WAREHOUSE_R2_ENDPOINT).toBe('https://acct.r2.cloudflarestorage.com')
 
-    // Connector config rides through by convention — no per-connector allowlist to update.
+    // Connector config rides through by convention, no per-connector allowlist to update.
     expect(out.GITHUB_OWNER).toBe('Zabaca')
     expect(out.GITHUB_TOKEN).toBe('ghp_x')
 
     // WAREHOUSE_TOKEN gates the edge API; the container has no use for it, so it must not
     // be in a process whose stderr and filesystem a connector script can reach.
     expect(out.WAREHOUSE_TOKEN).toBeUndefined()
-    // Bindings are objects, not strings — they can't cross a process boundary anyway.
+    // Bindings are objects, not strings, they can't cross a process boundary anyway.
     expect(out.WAREHOUSE_CONTAINER).toBeUndefined()
     expect(out.WAREHOUSE_BUCKET).toBeUndefined()
   })
@@ -97,10 +97,10 @@ describe('buildContainerEnv — what crosses into the container', () => {
       WAREHOUSE_CONTAINER: {} as Env['WAREHOUSE_CONTAINER'],
       // TZ silently shifts every timestamp: dlt lands TIMESTAMP WITH TIME ZONE and DuckDB
       // casts against the session zone, so the data changes while names, types, and every
-      // schema check stay valid. Verified reachable — TZ=America/New_York moved timestamps
+      // schema check stay valid. Verified reachable, TZ=America/New_York moved timestamps
       // 4 hours and dbt still reported success.
       TZ: 'America/New_York',
-      // Interpolated into DuckDB string literals inside dbt models — a quote escapes into
+      // Interpolated into DuckDB string literals inside dbt models, a quote escapes into
       // arbitrary SQL. Verified exploitable end-to-end.
       WAREHOUSE_RAW_DIR: "./raw') union all select 1 --",
       WAREHOUSE_MART_DIR: './evil',
@@ -119,7 +119,7 @@ describe('buildContainerEnv — what crosses into the container', () => {
 })
 
 describe('containerExec', () => {
-  // containerExec wakes a real @cloudflare/sandbox container — an integration seam, not
+  // containerExec wakes a real @cloudflare/sandbox container, an integration seam, not
   // unit-tested here (same call cedarpad made for warehouseExec). What IS worth pinning is
   // the property the rest of this suite depends on: importing this module must not eagerly
   // load '@cloudflare/sandbox', because that import crashes the Bun process outright (a Bus

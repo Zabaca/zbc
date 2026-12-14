@@ -5,18 +5,18 @@
 // sandbox-runtime.ts split kickWarehouseMaterialize from warehouseExec: dispatchMaterialize
 // is pure HTTP-shape logic over an injected exec fn (unit-tested below); containerExec is
 // the real @cloudflare/sandbox wake-and-run call, an integration seam exercised by deploy,
-// not by this test file — same reasoning cedarpad used for warehouseExec.
+// not by this test file, same reasoning cedarpad used for warehouseExec.
 //
 // containerExec's '@cloudflare/sandbox' import is a DYNAMIC import inside the function
 // body, not a top-level static import: verified in this repo that a bare top-level
 // `import { getSandbox } from '@cloudflare/sandbox'` crashes the Bun process outright
 // (a Bus error, not a catchable exception) when run outside the workerd runtime. A
-// top-level import here would take down materialize-dispatch.test.ts — and anything
-// else that imports this module — the moment it's loaded, not just when containerExec
+// top-level import here would take down materialize-dispatch.test.ts, and anything
+// else that imports this module, the moment it's loaded, not just when containerExec
 // actually runs. Keep it lazy.
 //
-// `Sandbox` below is a type-only import — erased at compile time, never loaded at
-// runtime — used only to parameterize DurableObjectNamespace so it structurally
+// `Sandbox` below is a type-only import, erased at compile time, never loaded at
+// runtime, used only to parameterize DurableObjectNamespace so it structurally
 // matches what `getSandbox` expects; it costs nothing on the "don't statically pull
 // in @cloudflare/sandbox" guarantee above.
 import type { Sandbox } from '@cloudflare/sandbox'
@@ -36,8 +36,8 @@ export interface MaterializeDeps {
 
 /**
  * Local Env shape for this module only. worker/index.ts (built in a later phase) will
- * import dispatchMaterialize/containerExec FROM this file, not the other way around —
- * importing its Env here would create a cycle — so this is a plain structural subset,
+ * import dispatchMaterialize/containerExec FROM this file, not the other way around,
+ * importing its Env here would create a cycle, so this is a plain structural subset,
  * kept in sync by field name rather than by a shared import:
  *  - WAREHOUSE_CONTAINER: the DO binding wrangler.jsonc declares under
  *    `durable_objects.bindings` (class_name "Warehouse").
@@ -47,10 +47,10 @@ export interface MaterializeDeps {
  *    WAREHOUSE_R2_ENDPOINT: S3-compatible credentials for the CONTAINER's own upload of
  *    dbt's `external`-materialized parquet. Deliberately separate from the Worker's own
  *    WAREHOUSE_BUCKET R2 binding (wrangler.jsonc's `r2_buckets`, used for the Worker's
- *    edge mart reads via hyparquet) — the container is a separate process outside the
+ *    edge mart reads via hyparquet), the container is a separate process outside the
  *    Worker's binding graph, so it can't use that binding and needs real R2 API
  *    credentials instead (same shape as cedarpad's blob-store.ts `s3Backend`). Names
- *    chosen to be plausible, not final — worker/index.ts's real Env is the source of
+ *    chosen to be plausible, not final, worker/index.ts's real Env is the source of
  *    truth; reconcile these to match it exactly once that phase lands.
  */
 export interface Env {
@@ -75,19 +75,19 @@ export interface Env {
  * Dispatch one materialize run: exec the container (injected), map the result to the HTTP
  * response the caller (the cron handler, or a manual POST /materialize route) returns.
  *
- * NOTE this is SYNCHRONOUS with the run — `deps.exec` is awaited to completion, so the
+ * NOTE this is SYNCHRONOUS with the run, `deps.exec` is awaited to completion, so the
  * request lasts as long as the whole extract + transform. That is fine at the reference
  * connector's scale (one repo's issues) and it is what makes a failure reportable at all,
  * but it does mean a large warehouse will outgrow the caller's HTTP timeout. If that
  * happens, the fix is to move the await behind `ctx.waitUntil` and expose a last-run
- * record for polling — not to keep pretending the response is a kickoff acknowledgment.
+ * record for polling, not to keep pretending the response is a kickoff acknowledgment.
  */
 export async function dispatchMaterialize(env: Env, deps: MaterializeDeps): Promise<Response> {
   const result = await deps.exec(env)
   if (!result.success) {
     // stderr is LOGGED, not returned. The container this ran in holds the connector
     // secrets (containerExec injects GITHUB_TOKEN below), and dlt/dbt tracebacks routinely
-    // echo client configuration — `BearerTokenAuth(token)` is constructed inside
+    // echo client configuration, `BearerTokenAuth(token)` is constructed inside
     // connectors/github.py and can appear in a repr. Returning raw stderr over HTTP would
     // hand that to any bearer holder, which is a wider boundary than ADR-0004's
     // secret-scoping caveat already concedes. The operator gets the detail in the Worker
@@ -104,7 +104,7 @@ export async function dispatchMaterialize(env: Env, deps: MaterializeDeps): Prom
 
 /**
  * Real exec: wake the WAREHOUSE_CONTAINER DO and run the pipeline's CLI entrypoint
- * one-shot. Not unit-tested here — an integration seam against @cloudflare/sandbox and
+ * one-shot. Not unit-tested here, an integration seam against @cloudflare/sandbox and
  * the container image, not pure logic; dispatchMaterialize's injected-exec seam above
  * is what TDD covers.
  */
@@ -122,11 +122,11 @@ export async function containerExec(env: Env): Promise<MaterializeExecResult> {
  * tested (see materialize-dispatch.test.ts) so the boundary is asserted rather than assumed.
  *
  * Two rules encoded here. First, the four WAREHOUSE_R2_* / WAREHOUSE_BUCKET_NAME values are
- * always forwarded — the container writes marts to R2 directly over the S3 API because it
+ * always forwarded, the container writes marts to R2 directly over the S3 API because it
  * runs outside the Worker's binding graph and cannot use the WAREHOUSE_BUCKET r2Binding.
  * Second, connector configuration is forwarded by CONVENTION, not by an allowlist naming
  * GitHub: anything the instance sets whose name isn't a Worker-only concern goes through, so
- * adding a connector needs no edit here. WAREHOUSE_TOKEN is deliberately excluded — it gates
+ * adding a connector needs no edit here. WAREHOUSE_TOKEN is deliberately excluded, it gates
  * the edge API and the container has no use for it. */
 export function buildContainerEnv(env: Env): Record<string, string> {
   const out: Record<string, string> = {}
@@ -153,7 +153,7 @@ export function buildContainerEnv(env: Env): Record<string, string> {
  *     rewrites the data while every column name, type, and schema check still passes.
  *   - WAREHOUSE_RAW_DIR / WAREHOUSE_MART_DIR are interpolated into DuckDB string literals
  *     inside dbt models; a value containing a quote escapes into arbitrary SQL.
- *     container/materialize.ts validates these too (defence in depth — that check also
+ *     container/materialize.ts validates these too (defence in depth, that check also
  *     covers a value set inside the image), but they should never arrive from instance
  *     config in the first place.
  *   - WAREHOUSE_PATCH_MP_LOCKS / NORMALIZE__WORKERS are set per-command by
@@ -171,8 +171,8 @@ const BLOCKED_FROM_CONTAINER = new Set([
   'NORMALIZE__WORKERS',
   // Computed by container/materialize.ts (resolveRawUrl) and injected into the connector and
   // dbt steps from one variable, precisely so extract and transform cannot disagree about
-  // where raw lives. An instance-supplied value would be overridden anyway — the per-command
-  // overlay wins over the inherited environment — so blocking it keeps the env honest rather
+  // where raw lives. An instance-supplied value would be overridden anyway, the per-command
+  // overlay wins over the inherited environment, so blocking it keeps the env honest rather
   // than leaving a variable present that looks authoritative and is silently ignored.
   'WAREHOUSE_RAW_URL',
 ])

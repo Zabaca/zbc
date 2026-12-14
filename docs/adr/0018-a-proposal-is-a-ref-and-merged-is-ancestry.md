@@ -1,6 +1,6 @@
 # A proposal is a ref, and merged is ancestry
 
-**Status:** proposed (2026-09-15). Extends [ADR-0011](./0011-walgit-records-who-pushed-and-refuses-nothing.md) (a Proposal is attributable because every push is), [ADR-0012](./0012-a-name-can-refuse-a-stranger.md) (a Proposal is the one push a claimed name takes from someone not on its Signer List) and [ADR-0013](./0013-a-name-can-refuse-a-stranger-reading.md) (who may propose is exactly who may read). Honours [ADR-0007](./0007-walgit-object-storage-holds-the-log.md): nothing here is state the log cannot hold.
+**Status:** proposed (2026-09-15). Extends [ADR-0011](./0011-walgit-records-who-pushed-and-refuses-nothing.md) (a Proposal is attributable because every push is), [ADR-0012](./0012-a-name-can-refuse-a-stranger.md) (a Proposal is the one push a claimed name takes from someone not on its Signer List) and [ADR-0026](./0026-a-name-can-refuse-a-stranger-reading.md) (who may propose is exactly who may read). Honours [ADR-0007](./0007-walgit-object-storage-holds-the-log.md): nothing here is state the log cannot hold.
 
 walgit gains a **Proposal**: a ref under `refs/walgit/proposals/<target>/<id>` that names a commit its pusher wants in `refs/heads/<target>`. A Proposal is that ref and its Push Certificate and nothing else. It is **Merged** when its tip is an ancestor of the target's tip — computed on read from the Cache, never recorded — and it is open otherwise. There is no third state. The capability is deployment-wide (`WALGIT_PROPOSALS`), default off, and agentgit turns it on.
 

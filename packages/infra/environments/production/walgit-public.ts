@@ -127,7 +127,7 @@ export default cloudflareModule.instance({
       // A claimed repository may also name the keys allowed to READ it, in a
       // `readers` file beside `signers` on the same ref, and while it has one
       // every clone, fetch, provenance read and event subscription is refused
-      // unless the reader signs the host's challenge (docs/adr/0013). No
+      // unless the reader signs the host's challenge (docs/adr/0026). No
       // account, no token: the credential is an ssh signature, and
       // `@zabaca/agentgit`'s helper makes it the thing git asks for.
       //
@@ -399,7 +399,7 @@ export default cloudflareModule.instance({
       // The browser half: `/repos` lists what this deployment holds, and
       // `/<name>` browses one — refs, a tree, a file, its raw bytes, the README
       // and the commit log. Everything it shows is behind the credential and
-      // the Private gate a clone is behind (docs/adr/0013), so turning it on
+      // the Private gate a clone is behind (docs/adr/0026), so turning it on
       // publishes nothing that `git clone` did not already hand out.
       //
       // ON HERE because agentgit is a host on the open internet, and the URL an

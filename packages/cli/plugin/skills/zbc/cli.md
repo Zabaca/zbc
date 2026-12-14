@@ -11,7 +11,8 @@ zbc init [project] [--dir <path>] [--ci github] [--subtree] [--no-sops] [--claud
 ```
 
 The one-time scaffold: `zbc.config.ts`, `.sops.yaml`, `packages/infra/` with
-`environments/production` and `environments/preview`, a `CLAUDE.md`, and, with
+`environments/production` and `environments/preview`, a `CLAUDE.md` with a
+`docs/agents/domain.md` (the glossary and decision-record habit), and, with
 `--ci github`, `preview.yml` and `production.yml`. Every file is skip-if-exists.
 `--subtree` (the standard) first runs `git subtree add --squash` of
 Zabaca/zbc-core at `vendor/zbc`, pinned to the tag `zbc-core-v<cli version>`, so

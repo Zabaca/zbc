@@ -1,10 +1,10 @@
 # The mart contract's source of truth (ADR-0004; CONTEXT.md "Mart Contract"): every
 # column below MUST carry a `description` and a `data_type` drawn from the exact type
 # vocabulary worker/mart-contract.ts's MartColumnTypeSchema accepts (VARCHAR, TIMESTAMP,
-# BIGINT, DOUBLE, BOOLEAN) — a column with no description is exactly the failure mode
+# BIGINT, DOUBLE, BOOLEAN), a column with no description is exactly the failure mode
 # ADR-0017 in cedarpad was written to prevent: an undocumented mart shipping anyway. The
 # container-side orchestrator derives the mart's R2 sidecar (marts/<name>.schema.json)
-# from this file after each `dbt run`, so this is not documentation-for-humans-only —
+# from this file after each `dbt run`, so this is not documentation-for-humans-only,
 # it's parsed.
 
 version: 2
@@ -12,7 +12,7 @@ version: 2
 models:
   - name: mart_github_issues
     description: >
-      One row per GitHub issue (open + closed, pull requests included — GitHub's REST
+      One row per GitHub issue (open + closed, pull requests included, GitHub's REST
       API models a PR as an issue with a non-null `pull_request` field, exposed here as
       `is_pull_request`) for the repo named by the materialize run's GITHUB_OWNER/
       GITHUB_REPO. Extracted by connectors/github.py (dlt), transformed by
@@ -26,7 +26,7 @@ models:
       - name: issue_number
         data_type: BIGINT
         description: >
-          Issue number within the repo — the # shown in the GitHub UI (e.g. #42).
+          Issue number within the repo, the # shown in the GitHub UI (e.g. #42).
       - name: title
         data_type: VARCHAR
         description: Issue title.
