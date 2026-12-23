@@ -19,22 +19,28 @@ request` still takes several keys). A script that passed a stray word now stops.
 `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and
 `incus-storage-pool` throw when a delete fails; a resource already gone is still
 a success. A failed `wrangler delete` is checked against the Cloudflare API
-first, because older wrangler deletes the Worker and then fails on a KV listing
-the token cannot make. The run goes on past a failure, except to what the failed instance
+first, because wrangler deletes the Worker, then lists KV namespaces, and can
+fail there with the Worker gone. The run goes on past a failure, except to what the failed instance
 imports, and ends by naming what stands, with a non-zero exit. A teardown in CI
 that passed while leaving a non-empty bucket behind now fails there. An
 `ephemeral` instance's re-apply is not stopped by these; it prints what was not
 cleared. The modules live in your project, so this needs `zbc update` as well as
-the new CLI. An import a destroy applied on demand now stays, and is named, when
-that destroy fails.
+the new CLI
+([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)
+covers running one without the other). An import a destroy applied on demand now
+stays, and is named, when that destroy fails.
 
 **`cloudflare-email` destroy removes less.** Only an instance with
-`enableRouting` touches routing; it deletes the rules of its own domain rather
-than every `zbc:` rule in the zone, and resets the catch-all only when it
+`enableRouting` touches routing; it deletes the rules of the addresses it
+declares rather than every `zbc:` rule in the zone (another one on its domain is
+left and named), and resets the catch-all only when it
 declares `catchAll`. Rules of an instance that turned routing off are left.
-
-([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)
-covers running one without the other).
+Routing is turned off for the zone only when no enabled rule and no enabled
+catch-all is left, whether zbc made it or not; otherwise the destroy says what
+still uses it and leaves it on. A Worker that sends from the zone without Email
+Sending, and routing records pointed at another provider, use it without a rule:
+turning it off says so. If that cannot be listed, routing stays on and
+the destroy fails.
 
 ## 0.36.0
 

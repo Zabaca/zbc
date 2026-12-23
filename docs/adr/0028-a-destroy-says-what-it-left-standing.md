@@ -18,9 +18,11 @@ That includes what the run itself brought up. An import applied on demand for a 
 
 Only `imports` holds anything. An order between two instances that no import declares was never protected: reverse dependency order does not promise one.
 
-**A failed command is not a resource still there.** `wrangler delete` before 4.129.0 deletes the Worker and then lists KV namespaces, and with a token that cannot, exits 1 over a Worker that is gone. So after a failed delete `cloudflare` asks the Cloudflare API, and calls the Worker standing only when Cloudflare still has it, or will not say (or the config gives no name to ask with); the message says which.
+**A failed command is not a resource still there.** `wrangler delete` deletes the Worker, then lists KV namespaces, and with a token that cannot, exits 1 over a Worker that is gone. So after a failed delete `cloudflare` asks the Cloudflare API, and calls the Worker standing only when Cloudflare still has it, asked several times over a few seconds in case the answer trails the delete, or will not say (or the config gives no name to ask with); the message says which.
 
-**A module removes only what its instance declares.** A `cloudflare-email` instance with no routing asks nothing of the zone's routing; one with routing removes the rules of its own domain, and resets the catch-all only if it declares `catchAll`.
+**A module removes only what its instance declares.** A `cloudflare-email` instance with no routing asks nothing of the zone's routing; one with routing removes the rules of the addresses it declares, leaves and names any other `zbc:` rule on its domain, and resets the catch-all only if it declares `catchAll`.
+
+**Routing is turned off by the last one out.** Email Routing is one switch for a zone, and several instances, and people in the dashboard, hang mail on it. After removing its own, a `cloudflare-email` destroy lists what is left, and turns routing off only when there is no enabled rule and no enabled catch-all. A rule zbc did not make counts: mail someone depends on is the same whoever wrote the rule. Routing left on for that reason is a success, like a queue left because it may hold messages, and the line names what still uses it. A listing that fails turns nothing off and is a failure. A second destroy finds routing already off, or looks again and turns it off if the last user has gone. A Worker that sends through routing alone and routing records pointed at another provider leave no rule and the API does not show them, so turning it off says what may stop.
 
 **A module with several things to remove tries each** (`cloudflare-email`, `queue`) and names what stands in one error.
 
