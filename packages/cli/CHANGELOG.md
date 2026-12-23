@@ -11,10 +11,20 @@ has to read before upgrading.
 token may not read** (needs `zbc update`). Cloudflare answers those lists with
 nothing in them instead of refusing, so a plan read with a deploy token said it
 would create an application that exists. It now says "can't tell" and names the
-permission to read with. An apply was never at risk of making a second one: a
-token that may create one may also list them.
+permission to read with.
 
-A plan that hid text as `[redacted]` now says underneath what that means.
+**An apply asks the same before it creates** an Access application, policy or
+sign-in method, and so does `mint` before a service token. A permission just
+granted takes a moment to work, and until then the list is empty too: a refusal
+is waited out for half a minute, then the apply fails and names the permission.
+
+**Other "create" lines read off a list:** a bucket not listed is asked for by
+name, and where there is no such read (custom domains, routes, sending domains,
+destination addresses) the line says that one the token may not see reads the
+same.
+
+A plan that hid text as `[redacted]` now says underneath what that means
+(`redacted` in `--json`).
 
 ## 0.37.0
 

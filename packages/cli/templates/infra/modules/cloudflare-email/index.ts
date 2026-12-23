@@ -247,6 +247,9 @@ function ruleAction(
 
 // ── Reading, shared by apply and plan ─────────────────────────────────────
 
+/** Said of a "create" read off a list that no read by name can check. */
+const NOT_LISTED = 'none listed, though one this token may not see reads the same'
+
 /** The domain's onboarding for sending, when it has one. */
 async function findSendingDomain(
   token: string,
@@ -958,7 +961,11 @@ export const cloudflareEmailModule = defineModule({
       steps.push(
         (await findSendingDomain(token, zoneId, domain, OPTS))
           ? { action: 'keep', what, why: 'already onboarded' }
-          : { action: 'create', what, why: 'Cloudflare adds its SPF, DKIM, DMARC and bounce MX' },
+          : {
+              action: 'create',
+              what,
+              why: `${NOT_LISTED}; Cloudflare adds its SPF, DKIM, DMARC and bounce MX`,
+            },
       )
     }
 
@@ -999,7 +1006,8 @@ export const cloudflareEmailModule = defineModule({
           continue
         }
         if (!existing) {
-          steps.push({ action: 'create', what, why: 'Cloudflare emails it a verification link' })
+          const why = `${NOT_LISTED}; Cloudflare emails it a verification link`
+          steps.push({ action: 'create', what, why })
         }
         steps.push({ action: 'unknown', what: 'an apply would stop', why: notVerified(email) })
       }

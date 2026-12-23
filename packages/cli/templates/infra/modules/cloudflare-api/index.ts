@@ -413,25 +413,3 @@ export function standInStep(read: PlanToken): PlanStep[] {
     ? [{ action: 'keep', what: 'credential', why: `read with ${read.standIn}, not the apply's` }]
     : []
 }
-
-/** No object has this id: asking for it shows whether a token may look, and finds nothing. */
-export const NO_SUCH_ID = '00000000-0000-0000-0000-000000000000'
-
-/**
- * Whether `token` may read what `probe` reads. Cloudflare filters some lists by
- * what the token is granted and answers success with nothing in them instead of
- * refusing (seen on 2026-12-23 for Access applications, identity providers and
- * service tokens), so "not in the list" means "does not exist" only after a read
- * that does refuse has answered. A 404 is such an answer: it was let look.
- */
-export async function mayRead(token: string, probe: string): Promise<boolean> {
-  try {
-    await cf(token, 'GET', probe)
-    return true
-  } catch (err) {
-    if (!(err instanceof CfError)) throw err
-    if (err.status === 404) return true
-    if (err.status === 401 || err.status === 403) return false
-    throw err
-  }
-}

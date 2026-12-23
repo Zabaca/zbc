@@ -116,6 +116,15 @@ const REDACTED_MEANS =
   'wherever it appears. Where it hides a plain name (a Worker, a bucket), that name is stored ' +
   'there too and stays hidden while it is.'
 
+/** The plan as `--json` prints it, with the same word on what was hidden. */
+export function jsonPlan(env: string, plan: EnvironmentPlan): string {
+  const body = { env, ...plan, summary: summarizePlan(plan) }
+  const text = JSON.stringify(body, null, 2)
+  return text.includes(REDACTED)
+    ? JSON.stringify({ ...body, redacted: REDACTED_MEANS }, null, 2)
+    : text
+}
+
 /**
  * Start as a failure, and say so if the run drains with no plan made: a plan
  * that never answers would otherwise end it silently, with exit 0.
@@ -193,11 +202,7 @@ export const planCommand = defineCommand({
       refusedAtLoad: refused,
     })
 
-    print(
-      args.json
-        ? `${JSON.stringify({ env: args.env, ...plan, summary: summarizePlan(plan) }, null, 2)}\n`
-        : `${describePlan(args.env, plan)}\n`,
-    )
+    print(`${args.json ? jsonPlan(args.env, plan) : describePlan(args.env, plan)}\n`)
     planned()
     // Not `process.exit`: a long plan piped to another program must drain.
     process.exitCode = PLAN_EXIT[plan.result]
