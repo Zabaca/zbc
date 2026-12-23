@@ -188,7 +188,12 @@ const readsByFetch = ([input, init]: unknown[]) =>
 
 /**
  * Bun answers these packages itself, over an installed one too, with requests
- * and sockets that neither `fetch` nor `http` sees.
+ * and sockets that neither `fetch` nor `http` sees. Its aliases for them
+ * (`next/dist/compiled/*`, `ws/lib/websocket`) are the same modules.
+ *
+ * The whole of its list, read from 1.3.14: these two and `ws` here, `undici`
+ * in `installReadOnly`; `@vercel/fetch` can't be held; `utf-8-validate` and
+ * `abort-controller` reach no network.
  */
 function guardBunPackages(): void {
   for (const name of ['node-fetch', 'isomorphic-fetch']) {
@@ -307,7 +312,9 @@ export function installReadOnly(): void {
     for (const call of ['request', 'get'])
       wrap(http, call, 'sending a request that writes', requestsToRead)
   }
-  wrap(require('node:http'), 'ClientRequest', 'sending a request that writes', requestsToRead)
+  // Node's private name for the same class is, in Bun, an object of its own.
+  for (const name of ['node:http', 'node:_http_client'])
+    wrap(require(name), 'ClientRequest', 'sending a request that writes', requestsToRead)
   wrap(require('node:http2'), 'connect', 'opening a connection (http2.connect)')
   const dgram = require('node:dgram')
   wrap(dgram, 'createSocket', 'opening a socket (dgram.createSocket)')
