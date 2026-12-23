@@ -20,6 +20,7 @@ import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
 import {
   encryptToFile,
   loadSecrets,
+  readWording,
   openSopsFile,
   parseDocumentPath,
   valueAt,
@@ -334,7 +335,7 @@ const getCommand = defineCommand({
     } catch (err) {
       // stdout stays empty on failure: a caller substituting this into a
       // command line must not receive an error message as the value.
-      console.error((err as Error).message)
+      console.error((await readWording(envDir))((err as Error).message))
       process.exit(1)
     }
 
@@ -526,7 +527,7 @@ const execCommand = defineCommand({
         )
       }
     } catch (err) {
-      console.error((err as Error).message)
+      console.error((await readWording(envDir))((err as Error).message))
       process.exit(1)
     }
 

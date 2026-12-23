@@ -23,7 +23,7 @@ import {
   resolveOrder,
 } from './resolve'
 import { declaredSecrets } from './secret-outputs'
-import { loadRunSecrets } from './secrets'
+import { loadRunSecrets, runWording, type Say } from './secrets'
 
 /** `every-apply`: nothing differs, and an apply still does what it always does. */
 export type PlanStatus = 'change' | 'every-apply' | 'none' | 'unknown'
@@ -57,6 +57,8 @@ export interface PlanInstancesOptions {
   keepHeld?: boolean
   /** Why no instance can be told, whatever its own plan answers. */
   reason?: string
+  /** Puts what is printed in the CLI's words, after it is redacted. */
+  say?: Say
 }
 
 const UNKNOWN_OUTPUT = Symbol.for('zbc.plan.unknownOutput')
@@ -285,7 +287,8 @@ export async function planInstances(
   assertEphemeralDestroyable(sorted)
   assertRotationSafe(sorted)
 
-  const redact = redactor(opts.secrets, process.env)
+  const scrub = redactor(opts.secrets, process.env)
+  const redact = (text: string) => (opts.say ? opts.say(scrub(text)) : scrub(text))
   const secrets = Object.freeze({ ...opts.secrets })
   const known = new Map<string, Record<string, unknown>>()
   const planned: InstancePlan[] = []
@@ -372,6 +375,7 @@ export async function planEnvironment(
 ): Promise<EnvironmentPlan> {
   // Before the hold: opening a file may sign in to the key broker.
   const secrets = await loadRunSecrets(envDir)
+  const say = await runWording(envDir)
   // With the root held there, every read made with it signs in again.
   if (Object.values(secrets).includes(ROOT_HELD_BY_BROKER)) await keepSignIn(envDir)
   const loaded = await loadHeld(secrets, () => discoverInstances(envDir))
@@ -388,5 +392,6 @@ export async function planEnvironment(
     envLabel: envDir,
     keepHeld: opts.keepHeld,
     reason,
+    say,
   })
 }

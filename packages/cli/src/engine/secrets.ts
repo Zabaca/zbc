@@ -7,6 +7,7 @@ import {
   DEFAULT_BROKER_URL,
   decryptSopsDocument,
   localKeyNamed,
+  namedLocalKeys,
   ROOT_HELD_BY_BROKER,
   routeRootCallsToBroker,
   unwrapDataKey,
@@ -54,6 +55,74 @@ export async function loadSecrets(envDir: string): Promise<Record<string, string
   return parsed as Record<string, string>
 }
 
+/** The secret a project's broker holds in place of its secrets files. */
+async function brokerHeldName(envDir: string): Promise<string | undefined> {
+  const name = (await brokerFor(envDir))?.rootToken
+  if (name === undefined) return undefined
+  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error('keyBroker.rootToken in zbc.config.ts is the name of a secret')
+  }
+  return name
+}
+
+/** Words as the CLI is about to print them. */
+export type Say = (text: string) => string
+
+const asSaid: Say = (text) => text
+
+/**
+ * `ctx.secret` calls a key the broker holds "missing from this environment's
+ * secrets.yaml", which the file is meant to. This says who holds it and `why`
+ * it is not here. Only the words change, where they are printed: the key stays
+ * absent, so a module that reads it as optional gets undefined, and an engine a
+ * project vendored long ago is covered too.
+ */
+function heldWording(name: string, why: string): Say {
+  const missing = new RegExp(
+    `("${name}"(?: is|, which is)) missing from this environment's secrets\\.yaml`,
+    'g',
+  )
+  return (text) => text.replace(missing, `$1 held by the Key Broker (keyBroker.rootToken), ${why}`)
+}
+
+/** For a run of modules: changes something only where an age key kept the broker from being asked. */
+export async function runWording(
+  envDir: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<Say> {
+  const name = await brokerHeldName(envDir)
+  const set = namedLocalKeys(env)
+  if (name === undefined || set.length === 0) return asSaid
+  const [are, them] = set.length > 1 ? ['are', 'them'] : ['is', 'it']
+  return heldWording(
+    name,
+    `which was not asked because ${set.join(' and ')} ${are} set. ` +
+      `Unset ${them} and run again, or set ${name} in the environment.`,
+  )
+}
+
+/** For `secret get` and `secret exec`, which read the file only: the broker hands its own to no one. */
+export async function readWording(envDir: string): Promise<Say> {
+  const name = await brokerHeldName(envDir)
+  return name === undefined ? asSaid : heldWording(name, 'which never hands it out.')
+}
+
+/**
+ * `work`, with a failure of it put in `say`'s words. The error is the same
+ * object, so its class and what is marked on it stay.
+ */
+export async function saying<T>(say: Say, work: Promise<T>): Promise<T> {
+  try {
+    return await work
+  } catch (err) {
+    if (err instanceof Error && say(err.message) !== err.message) {
+      if (err.stack !== undefined) err.stack = say(err.stack)
+      err.message = say(err.message)
+    }
+    throw err
+  }
+}
+
 /**
  * The secrets a run of modules sees: the file's, and the root token when the
  * project's broker holds it (`keyBroker.rootToken` names the secret). The file
@@ -69,11 +138,8 @@ export async function loadRunSecrets(
   env: Record<string, string | undefined> = process.env,
 ): Promise<Record<string, string>> {
   const secrets = await loadSecrets(envDir)
-  const name = (await brokerFor(envDir))?.rootToken
+  const name = await brokerHeldName(envDir)
   if (name === undefined) return secrets
-  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error('keyBroker.rootToken in zbc.config.ts is the name of a secret')
-  }
   const given = env[name]?.trim()
   if (given) return { ...secrets, [name]: given }
   const broker = await activeBroker(envDir, env)

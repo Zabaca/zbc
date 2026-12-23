@@ -832,6 +832,123 @@ describe('the root token, held by the broker', () => {
     expect(result.stdout + result.stderr).not.toContain(token)
   })
 
+  describe('and not asked, because an age key is named', () => {
+    const HELD = 'Secret "CLOUDFLARE_ROOT_TOKEN" is held by the Key Broker (keyBroker.rootToken)'
+    const MISSING = "is missing from this environment's secrets.yaml"
+
+    const ROOT = 'CLOUDFLARE_ROOT_TOKEN'
+    const required = (key: string, opts = '') => `ctx.secret('${key}'${opts}); return { steps: [] }`
+    /** How a module reads it when it can go on without: the record itself. */
+    const OPTIONAL = `
+      const got = ctx.secrets['${ROOT}']?.trim()
+      const seen = JSON.stringify({ got: got ?? null, has: '${ROOT}' in ctx.secrets, keys: Object.keys(ctx.secrets) })
+      console.log(seen)
+      return { steps: [{ action: 'keep', what: seen }] }`
+
+    /**
+     * A project an age key opens too, whose one instance does `body` in a plan,
+     * an apply, a destroy and an action.
+     */
+    async function offline(body: string, rootToken = true) {
+      holding()
+      const identity = await age.generateIdentity()
+      const { root, envDir } = project([
+        await createKey('production'),
+        await age.identityToRecipient(identity),
+      ])
+      if (rootToken) {
+        fs.writeFileSync(
+          path.join(root, 'zbc.config.ts'),
+          `export default { project: 't', environments: ['production'], keyBroker: { url: '${url}', rootToken: '${ROOT}' } }\n`,
+        )
+      }
+      await writeSecrets(root, envDir, { OTHER: 'kept' })
+      fs.writeFileSync(
+        path.join(envDir, 'zones.ts'),
+        `import { fakeModule } from '${path.join(import.meta.dir, 'fixtures.ts')}'
+         const read = async (_c, ctx) => { ${body} }
+         const actions = { mint: { description: 'mint', run: read } }
+         export default fakeModule('zones-module', { plan: read, apply: read, destroy: read, actions, anyOutputs: true }).instance({ name: 'zones', config: {} })
+        `,
+      )
+      return { root, env: { SOPS_AGE_KEY: identity } }
+    }
+    const said = async (root: string, args: string[], env: Record<string, string>) => {
+      const result = await runCli(root, args, env)
+      expect(result.exitCode).not.toBe(0)
+      return result.stdout + result.stderr
+    }
+    const RUNS = [
+      ['plan', 'production'],
+      ['apply', 'production'],
+      ['destroy', 'production'],
+      ['run', 'production', 'zones', 'mint'],
+    ]
+    const WHY = `which was not asked because SOPS_AGE_KEY is set. Unset it and run again, or set ${ROOT} in the environment.`
+
+    test('every run of a module that requires it says who holds it and what to do', async () => {
+      const { root, env } = await offline(required(ROOT))
+
+      for (const args of RUNS) {
+        const output = await said(root, args, env)
+        expect(output).toContain(`${HELD}, ${WHY}`)
+        expect(output).not.toContain(`Secret "${ROOT}" ${MISSING}`)
+      }
+    })
+
+    test('a module that names the field it is for keeps the field', async () => {
+      const { root, env } = await offline(required(ROOT, ", { field: 'apiToken' }"))
+
+      expect(await said(root, ['apply', 'production'], env)).toContain(
+        `apiToken needs secret "${ROOT}", which is held by the Key Broker (keyBroker.rootToken), ${WHY}`,
+      )
+    })
+
+    test('one that can go without reads undefined, as for any key not there', async () => {
+      const { root, env } = await offline(OPTIONAL)
+
+      for (const args of RUNS) {
+        const result = await runCli(root, args, env)
+        expect(result.exitCode).toBe(0)
+        expect(result.stdout).toContain('{"got":null,"has":false,"keys":["OTHER"]}')
+      }
+    })
+
+    test('secret get and exec say the broker never hands it out', async () => {
+      const { root, env } = await offline(required(ROOT))
+
+      for (const args of [
+        ['secret', 'get', 'production', 'CLOUDFLARE_ROOT_TOKEN'],
+        ['secret', 'exec', 'production', '--only', 'CLOUDFLARE_ROOT_TOKEN', '--', 'true'],
+      ]) {
+        expect(await said(root, args, env)).toContain(`${HELD}, which never hands it out.`)
+      }
+      // And it is no key of the file: the rest is passed on as it was.
+      const all = await runCli(root, ['secret', 'exec', 'production', '--', 'env'], env)
+      expect(all.exitCode).toBe(0)
+      expect(all.stdout).toContain('OTHER=kept')
+      expect(all.stdout).not.toContain('CLOUDFLARE_ROOT_TOKEN=')
+    })
+
+    test('a key the broker does not hold still reads as missing', async () => {
+      const { root, env } = await offline(required('NOT_THERE'))
+
+      expect(await said(root, ['plan', 'production'], env)).toContain(
+        `Secret "NOT_THERE" ${MISSING}`,
+      )
+    })
+
+    test('and so does the root where the project names no broker token', async () => {
+      const { root, env } = await offline(required(ROOT), false)
+      for (const args of [
+        ['plan', 'production'],
+        ['secret', 'get', 'production', 'CLOUDFLARE_ROOT_TOKEN'],
+      ]) {
+        expect(await said(root, args, env)).toContain(`Secret "CLOUDFLARE_ROOT_TOKEN" ${MISSING}`)
+      }
+    })
+  })
+
   test('a project that names no root token is handed none', async () => {
     holding()
     const { root, envDir } = project([await createKey('production')])
