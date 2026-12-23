@@ -37,7 +37,9 @@ with the line: a missing `.zbc-vendor.json` is named where it is the cause.
   that is not Email Routing's, is no longer read as set up: a plan says it
   can't tell, and an apply asks for the records.
 - At the apex, whose records carry no status, an apply now warns when the zone's
-  Email Routing does not report `ready`.
+  Email Routing reports itself unconfigured or misconfigured.
+- A destination address that is not listed is asked for among the unverified
+  too before it is called new, or created.
 - An apply finds rules and destination addresses past the first 50, where it
   would have made them again.
 - An `errors` or `records` entry that is not an object no longer fails the

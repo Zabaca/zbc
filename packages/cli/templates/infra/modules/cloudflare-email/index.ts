@@ -145,10 +145,11 @@ const addressOf = (rule: RoutingRule): string | undefined =>
   rule.matchers?.find((matcher) => matcher.type === 'literal')?.value
 
 /** Every entry of a list Cloudflare pages; 50 is the most these two give at once. */
-async function listAll<T>(token: string, path: string, OPTS: CfOptions): Promise<T[]> {
+async function listAll<T>(token: string, path: string, OPTS: CfOptions, filter = ''): Promise<T[]> {
   const all: T[] = []
   for (let page = 1; page <= 100; page++) {
-    const batch = await cf<T[]>(token, 'GET', `${path}?per_page=50&page=${page}`, undefined, OPTS)
+    const query = `per_page=50&page=${page}${filter}`
+    const batch = await cf<T[]>(token, 'GET', `${path}?${query}`, undefined, OPTS)
     all.push(...batch)
     if (batch.length < 50) return all
   }
@@ -190,6 +191,12 @@ async function routingUsers(
   }
   return users
 }
+
+/**
+ * The zone statuses that name a fault. `unlocked` is not one: Cloudflare's docs
+ * call unlocked records correctly configured.
+ */
+const BROKEN_ROUTING = new Set(['unconfigured', 'misconfigured', 'misconfigured/locked'])
 
 /** A mail server of Email Routing's own. */
 const ROUTING_MX = /\.mx\.cloudflare\.net\b/
@@ -370,12 +377,19 @@ async function findDestination(
   email: string,
   OPTS: CfOptions,
 ): Promise<{ email: string; verified?: string | null } | undefined> {
-  const addresses = await listAll<{ email: string; verified?: string | null }>(
-    token,
-    `/accounts/${accountId}/email/routing/addresses`,
-    OPTS,
-  )
-  return addresses.find((a) => a.email.toLowerCase() === email.toLowerCase())
+  // The list's `verified` filter defaults to true (Cloudflare's API schema), so
+  // an address is not absent until the unverified have been asked for too.
+  for (const filter of ['', '&verified=false']) {
+    const addresses = await listAll<{ email: string; verified?: string | null }>(
+      token,
+      `/accounts/${accountId}/email/routing/addresses`,
+      OPTS,
+      filter,
+    )
+    const found = addresses.find((a) => a.email.toLowerCase() === email.toLowerCase())
+    if (found) return found
+  }
+  return undefined
 }
 
 const notVerified = (email: string): string =>
@@ -723,10 +737,8 @@ export const cloudflareEmailModule = defineModule({
       if (domain === zone.name) {
         try {
           const { status } = await readRoutingSettings(token, zoneId, OPTS)
-          if (status && status !== 'ready') {
-            console.log(
-              `  ⚠ Email Routing on ${domain} reports "${status}", not "ready"; mail may not flow`,
-            )
+          if (status && BROKEN_ROUTING.has(status)) {
+            console.log(`  ⚠ Email Routing on ${domain} reports "${status}"; mail may not flow`)
           }
         } catch (err) {
           console.log(`  ⚠ Could not read Email Routing's status: ${(err as Error).message}`)
