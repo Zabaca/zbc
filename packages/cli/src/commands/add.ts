@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { loadConfig } from '../utils/load-config'
 import {
   bundledAppsCandidates,
@@ -510,6 +511,14 @@ export const addCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(args, 1, (ignored, extra) =>
+      [
+        `zbc add takes one name: ${ignored} would be ignored. Nothing was added.`,
+        'Add one per command:',
+        ...[args.module, ...extra].map((name) => `  zbc add ${name}`),
+      ].join('\n'),
+    )
+
     if (args.list) {
       const root = await findProjectRoot().catch(() => undefined)
       console.log(formatAddable(await addableEntries(root)))

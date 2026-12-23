@@ -82,6 +82,11 @@ for arg in "$@"; do
   prev="$arg"
 done
 
+if [ "$1" = "delete" ] && [ -n "$STUB_DELETE_SAYS" ]; then
+  printf '%s\\n' "$STUB_DELETE_SAYS" >&2
+  exit 1
+fi
+
 if [ "$1" = "deploy" ] && [ -n "$flag_help" ]; then
   printf 'wrangler deploy [PATH]\n'
   printf '      --var  A key-value pair to be injected into the script as a variable\n'
@@ -1192,6 +1197,36 @@ describe('cloudflare destroy: the same credential rule as apply', () => {
     const { error, calls } = await runDestroy({ bareSecrets: {} })
     expect(error?.message).toContain('CLOUDFLARE_API_TOKEN')
     expect(calls).toHaveLength(0)
+  })
+})
+
+const said = (code: number, text: string) =>
+  `A request to the Cloudflare API (/accounts/acct-1/workers/services/w) failed.\n\n  ${text} [code: ${code}]`
+
+describe('cloudflare destroy: gone is not the same as not deleted', () => {
+  afterEach(() => {
+    delete process.env.STUB_DELETE_SAYS
+  })
+
+  test.each([
+    [10007, 'This Worker does not exist on your account.'],
+    [10090, 'workers.api.error.service_not_found'],
+  ])('a Worker wrangler reports as absent (%d) is already gone', async (code, text) => {
+    process.env.STUB_DELETE_SAYS = said(code, text)
+    const { error, calls } = await runDestroy({})
+    expect(calls[0]?.argv[0]).toBe('delete')
+    expect(error).toBeUndefined()
+  })
+
+  test.each([
+    ['a rejected token', said(10000, 'Authentication error')],
+    ['a network failure', 'fetch failed: ECONNRESET'],
+  ])('%s is a failed destroy, and says the Worker stands', async (_what, output) => {
+    process.env.STUB_DELETE_SAYS = output
+    const { error } = await runDestroy({})
+    expect(error?.message).toContain('Worker was not deleted')
+    expect(error?.message).toContain(output.split('\n')[0]!)
+    expect((error as never)?.[Symbol.for('zbc.destroy.leftStanding')]).toBe(true)
   })
 })
 

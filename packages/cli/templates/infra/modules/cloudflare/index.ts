@@ -1574,8 +1574,7 @@ export const cloudflareModule = defineModule({
       CLOUDFLARE_ACCOUNT_ID: config.accountId,
     }
     const workdir = path.resolve(ctx.projectRoot, config.workdir)
-    // `wrangler delete` removes the Worker (and its DO/container). Non-fatal if
-    // already gone. --env / --name target the same worker `apply` deployed
+    // `wrangler delete` removes the Worker (and its DO/container). --env / --name target the same worker `apply` deployed
     // (named environment and/or per-PR preview name). Both flags together are
     // safe HERE, unlike on the secret push: `getLegacyScriptName`, the helper
     // that concatenates them, is called only by wrangler's `secret` family
@@ -1588,7 +1587,16 @@ export const cloudflareModule = defineModule({
       wrangler(workdir, deleteArgs, env)
       console.log('  Deleted Worker')
     } catch (err) {
-      console.log(`  Worker delete skipped: ${(err as Error).message}`)
+      const message = (err as Error).message
+      // wrangler's two "no such Worker" codes (10090 is the answer for a
+      // service that was never deployed). Anything else leaves it standing.
+      if (/\[code: (10007|10090)\]/.test(message)) {
+        console.log('  Worker is already gone')
+        return
+      }
+      throw Object.assign(new Error(`Worker was not deleted: ${message}`), {
+        [Symbol.for('zbc.destroy.leftStanding')]: true,
+      })
     }
   },
 })

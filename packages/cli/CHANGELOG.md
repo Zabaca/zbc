@@ -5,6 +5,27 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+Two things that failed without saying so now exit non-zero.
+
+**An argument a command has no place for is refused**, before anything is read
+or touched. `zbc apply <env> a b` applied `a`, dropped `b` and exited 0; to
+apply both, write `zbc apply <env> --only a,b`. The same holds for `destroy`,
+`run`, `list`, `add`, `init`, `update` and the `secret` commands (`secret
+request` still takes several keys). A script that passed a stray word now stops.
+
+**`zbc destroy` no longer reports `destroyed` over what is still there.**
+`cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and
+`incus-storage-pool` throw when a delete fails; a resource already gone is still
+a success. The run goes on past a failure, except to what the failed instance
+imports, and ends by naming what stands, with a non-zero exit. A teardown in CI
+that passed while leaving a non-empty bucket behind now fails there. An
+`ephemeral` instance's re-apply is not stopped by these; it prints what was not
+cleared. The modules live in your project, so this needs `zbc update` as well as
+the new CLI ([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)
+covers running one without the other).
+
 ## 0.36.0
 
 Two new refusals; run `zbc list <env> --check` and read the second before

@@ -2,7 +2,8 @@ import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
-import { destroyEnvironment } from '../engine/destroy'
+import { DestroyIncomplete, destroyEnvironment } from '../engine/destroy'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 
 export const destroyCommand = defineCommand({
   meta: {
@@ -22,6 +23,14 @@ export const destroyCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(args, 2, (ignored, extra) =>
+      [
+        `zbc destroy takes one instance: ${ignored} would be ignored. Nothing was destroyed.`,
+        'Destroy one per command, an instance before anything it imports:',
+        ...[args.instance, ...extra].map((name) => `  zbc destroy ${args.env} ${name}`),
+      ].join('\n'),
+    )
+
     const projectRoot = await findProjectRoot()
     const config = await loadConfig(projectRoot)
 
@@ -35,7 +44,14 @@ export const destroyCommand = defineCommand({
     const envDir = path.join(projectRoot, 'packages', 'infra', 'environments', args.env)
 
     console.log(`Destroying ${args.env}${args.instance ? ` (instance: ${args.instance})` : ''}...`)
-    await destroyEnvironment(projectRoot, envDir, args.instance)
+    try {
+      await destroyEnvironment(projectRoot, envDir, args.instance)
+    } catch (err) {
+      // The list of what stands is the message; a stack under it says nothing.
+      if (!(err instanceof DestroyIncomplete)) throw err
+      console.error(`\n${err.message}`)
+      process.exit(1)
+    }
     console.log('\nDone.')
   },
 })

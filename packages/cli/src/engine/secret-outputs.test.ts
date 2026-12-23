@@ -129,7 +129,8 @@ describe('secret outputs', () => {
 
     const err = await asError(destroyInstances([minter, web], opts))
 
-    expect(err.message).toBe('deleting the worker failed: Bearer [redacted: token.tokenValue]')
+    expect(err.message).toContain('deleting the worker failed: Bearer [redacted: token.tokenValue]')
+    expect(err.message).not.toContain('v1.0-supersecret')
   })
 
   test('a credential that is not a string is redacted from printed text too', async () => {

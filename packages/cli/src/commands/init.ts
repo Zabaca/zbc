@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import * as fs from 'node:fs/promises'
 import { defineCommand } from 'citty'
 import { detectMode } from '../utils/detect-mode'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { copyTemplateDir, copyTemplateFile, templatesRoot } from '../utils/copy-template'
 import {
   coreRefForVersion,
@@ -112,6 +113,14 @@ export const initCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      1,
+      (ignored) =>
+        `zbc init takes one project name: ${ignored} would be ignored. Nothing was scaffolded.\n` +
+        'Name it in one word, and give a folder to scaffold into with --dir <folder>.',
+    )
+
     // The project root. Everything below is written relative to it, exactly as
     // if `init` had been run from inside it; only the CI workflows go to the
     // repository's top level, the one place GitHub reads them from.

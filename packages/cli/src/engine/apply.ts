@@ -1,4 +1,4 @@
-import { createApplyContext } from '../../templates/infra/src/context'
+import { createApplyContext, isLeftStanding } from '../../templates/infra/src/context'
 import { legacyConfigEphemeral } from '../../templates/infra/src/define-module'
 import type { ApplyContext, ModuleInstance } from '../../templates/infra/src/types'
 import { discoverInstances } from './discover'
@@ -100,17 +100,12 @@ async function instanceContext(
 /**
  * Destroy an ephemeral instance so the apply that follows starts from nothing.
  *
- * The engine adds NO catch of its own. The three modules that used to do this
- * inline each swallowed the failure — `catch {}` twice, `allowFailure: true`
- * once — which turned "the delete was refused" into "the resource is clean",
- * and the resource then persisted across every preview run. Each of those
- * modules' own `destroy` treats an absent resource as success, so nothing here
- * needs a catch to survive the first-ever apply.
- *
- * What a module's OWN `destroy` swallows is still swallowed — `r2`'s logs a
- * refused delete and returns, deliberately, so that `zbc destroy` does not abort
- * the whole environment on one non-empty bucket. See its `destroy` doc: an
- * ephemeral `r2` instance is only as clean as the bucket the app left behind.
+ * A failed destroy stops the apply, with one exception: an error marked as left
+ * standing (ADR-0028) is printed and the apply goes on. Those are the deletes a
+ * module used to log and pass over itself (a non-empty `r2` bucket above all),
+ * now thrown so that `zbc destroy` can report them. An ephemeral instance is
+ * therefore only as clean as what the provider agreed to delete, and the run
+ * says when it was not.
  */
 async function destroyEphemeral(
   instance: ModuleInstance,
@@ -120,7 +115,16 @@ async function destroyEphemeral(
   // `assertEphemeralDestroyable` has already run over the whole graph.
   const destroy = instance._definition.destroy!
   const validatedConfig = parseInstanceConfig(instance)
-  await destroy(validatedConfig, await instanceContext(instance, opts, outputs))
+  const ctx = await instanceContext(instance, opts, outputs)
+  try {
+    await destroy(validatedConfig, ctx)
+  } catch (err) {
+    if (!isLeftStanding(err)) throw err
+    const reason = opts.secretOutputs?.redactText(err.message) ?? err.message
+    console.log(
+      `  ⚠ ${instance.name} was not cleared, so this apply runs over what is still there: ${reason}`,
+    )
+  }
 }
 
 /** The graph half of `zbc apply`: pure over in-memory instances, no I/O of its own. */

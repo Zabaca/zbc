@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { z } from 'zod'
+import { defineModule } from '../../templates/infra/src/define-module'
 import { destroyInstances } from './destroy'
 import { fakeInstance } from './fixtures'
 
@@ -441,5 +443,147 @@ describe('a retained instance', () => {
     expect(() =>
       fakeInstance('records-db', { withDestroy: true, retain: true, ephemeral: true }),
     ).toThrow(/records-db.*retain.*ephemeral/)
+  })
+})
+
+// ── a destroy that failed ───────────────────────────────────────────────────
+//
+// Six built-ins logged a refused delete and returned, because a throw stopped
+// the whole run; the engine then printed `destroyed` over a resource that was
+// still there. The engine now carries on past a failure, so a module can say it
+// failed (ADR-0028).
+
+/** Run a destroy, keeping what it printed and what it threw. */
+async function run(
+  instances: Parameters<typeof destroyInstances>[0],
+  over: Partial<Parameters<typeof destroyInstances>[1]> = {},
+): Promise<{ log: string; error?: Error }> {
+  const lines: string[] = []
+  const realLog = console.log
+  console.log = (...args: unknown[]) => void lines.push(args.join(' '))
+  try {
+    await destroyInstances(instances, { ...opts, ...over })
+    return { log: lines.join('\n') }
+  } catch (error) {
+    return { log: lines.join('\n'), error: error as Error }
+  } finally {
+    console.log = realLog
+  }
+}
+
+const refuses = (why: string) => async () => {
+  throw new Error(why)
+}
+
+describe('a destroy that fails', () => {
+  test('the instances that do not depend on it are still destroyed, and it is named at the end', async () => {
+    const { torn, track } = tracked()
+    const db = fakeInstance('db', { destroy: track('db') })
+    const files = fakeInstance('files', { destroy: refuses('the bucket is not empty') })
+    const web = fakeInstance('web', { destroy: track('web') })
+
+    const { log, error } = await run([db, files, web])
+
+    expect(torn.toSorted()).toEqual(['db', 'web'])
+    expect(error?.message).toMatch(/1 instance\(s\) still stand/)
+    expect(error?.message).toContain('mod-files:files: the bucket is not empty')
+    expect(log).not.toContain('files destroyed')
+    expect(log).toContain('✓ mod-db:db destroyed')
+  })
+
+  test('what a failed instance imports, directly or not, is left standing for it', async () => {
+    const { torn, track } = tracked()
+    const zone = fakeInstance('zone', { destroy: track('zone') })
+    const bucket = fakeInstance('bucket', { imports: [zone], destroy: track('bucket') })
+    const web = fakeInstance('web', { imports: [bucket], destroy: refuses('HTTP 500') })
+    const other = fakeInstance('other', { destroy: track('other') })
+
+    const { log, error } = await run([zone, bucket, web, other])
+
+    expect(torn).toEqual(['other'])
+    expect(error?.message).toMatch(/3 instance\(s\) still stand/)
+    expect(error?.message).toContain('mod-bucket:bucket: not tried, because web still stands')
+    expect(error?.message).toContain('mod-zone:zone: not tried, because bucket still stands')
+    expect(log).not.toContain('bucket destroyed')
+    expect(log).not.toContain('zone destroyed')
+  })
+
+  test('the hold passes through an instance that has no destroy, or is retained', async () => {
+    const { torn, track } = tracked()
+    const under = fakeInstance('under', { destroy: track('under') })
+    const kept = fakeInstance('kept', {
+      imports: [under],
+      destroy: track('kept'),
+      retain: true,
+    })
+    const plain = fakeInstance('plain', { imports: [kept] })
+    const web = fakeInstance('web', { imports: [plain], destroy: refuses('HTTP 500') })
+
+    const { error } = await run([under, kept, plain, web])
+
+    expect(torn).toEqual([])
+    expect(error?.message).toContain('mod-under:under: not tried, because kept still stands')
+    // Neither would have been deleted anyway, so neither is listed as a failure.
+    expect(error?.message).toMatch(/2 instance\(s\) still stand/)
+  })
+
+  test('a config its module refuses is one instance not destroyed, not the end of the run', async () => {
+    const { torn, track } = tracked()
+    const strict = defineModule({
+      name: 'strict',
+      configSchema: z.object({ name: z.string() }),
+      outputs: z.object({}),
+      apply: async () => ({}),
+      destroy: track('strict'),
+    }).instance({ name: 'bad', config: {} as { name: string } })
+    const other = fakeInstance('other', { destroy: track('other') })
+
+    const { error } = await run([other, strict])
+
+    expect(torn).toEqual(['other'])
+    expect(error?.message).toContain('strict:bad')
+  })
+
+  test('an ephemeral instance left standing fails a destroy, though it would not fail an apply', async () => {
+    const files = fakeInstance('files', {
+      ephemeral: true,
+      destroy: async () => {
+        throw Object.assign(new Error('the bucket is not empty'), {
+          [Symbol.for('zbc.destroy.leftStanding')]: true,
+        })
+      },
+    })
+    const { log, error } = await run([files])
+    expect(error?.message).toContain('mod-files:files: the bucket is not empty')
+    expect(log).not.toContain('✓')
+  })
+
+  test('a targeted destroy that fails says so', async () => {
+    const web = fakeInstance('web', { destroy: refuses('HTTP 500') })
+    const { log, error } = await run([web], { target: 'web' })
+    expect(error?.message).toContain('mod-web:web: HTTP 500')
+    expect(log).toContain('web was NOT destroyed')
+    expect(log).not.toContain('✓')
+  })
+
+  test('a credential minted during the run is scrubbed from the reason', async () => {
+    const token = fakeInstance('deploy-token', {
+      apply: async () => ({ tokenValue: 'minted-credential-value' }),
+      secretOutputs: { tokenValue: { rotates: 'each-apply' } },
+    })
+    const web = fakeInstance('web', {
+      imports: [token],
+      destroy: async (_config, ctx) => {
+        throw new Error(
+          `refused Bearer ${ctx.output({ from: 'deploy-token', output: 'tokenValue' }, 'apiToken')}`,
+        )
+      },
+    })
+
+    const { log, error } = await run([token, web])
+
+    expect(error?.message).toContain('[redacted: deploy-token.tokenValue]')
+    expect(error?.message).not.toContain('minted-credential-value')
+    expect(log).not.toContain('minted-credential-value')
   })
 })

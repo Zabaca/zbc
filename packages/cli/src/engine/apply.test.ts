@@ -515,3 +515,89 @@ async function failure(run: () => Promise<unknown>): Promise<Error | undefined> 
     return err as Error
   }
 }
+
+// An ephemeral instance's destroy runs before every apply. The deletes a module
+// could not make used to be logged and passed over there; modules now throw
+// them, marked, so that `zbc destroy` can tell the truth (ADR-0028).
+const leftStanding = () =>
+  Object.assign(new Error('the bucket is not empty'), {
+    [Symbol.for('zbc.destroy.leftStanding')]: true,
+  })
+
+async function logged(run: () => Promise<unknown>): Promise<{ log: string; error?: Error }> {
+  const lines: string[] = []
+  const realLog = console.log
+  console.log = (...args: unknown[]) => void lines.push(args.join(' '))
+  try {
+    await run()
+    return { log: lines.join('\n') }
+  } catch (error) {
+    return { log: lines.join('\n'), error: error as Error }
+  } finally {
+    console.log = realLog
+  }
+}
+
+describe('an ephemeral instance whose delete is left standing', () => {
+  function ephemeral(ran: string[], error: () => Error) {
+    return fakeInstance('preview-files', {
+      ephemeral: true,
+      apply: async () => {
+        ran.push('apply')
+        return {}
+      },
+      destroy: async () => {
+        throw error()
+      },
+    })
+  }
+
+  test('is still applied, and the apply says what was not cleared', async () => {
+    const ran: string[] = []
+    const { log, error } = await logged(() => applyInstances([ephemeral(ran, leftStanding)], opts))
+    expect(error).toBeUndefined()
+    expect(ran).toEqual(['apply'])
+    expect(log).toContain('preview-files was not cleared')
+    expect(log).toContain('the bucket is not empty')
+  })
+
+  test('any other failure of its destroy still stops the apply', async () => {
+    const ran: string[] = []
+    const { error } = await logged(() =>
+      applyInstances([ephemeral(ran, () => new Error('HTTP 500'))], opts),
+    )
+    expect(error?.message).toBe('HTTP 500')
+    expect(ran).toEqual([])
+  })
+
+  // The engine ships in the CLI and define-module in the project, so a project
+  // can be newer than the CLI running it. Such a CLI calls the destroy with no
+  // mark on the context and nothing around the call.
+  test('under an older CLI the instance does not throw it, so the apply still goes ahead', async () => {
+    const inst = ephemeral([], leftStanding)
+    const oldContext = {
+      secrets: {},
+      imports: {},
+      projectRoot: '/project',
+      secret: () => '',
+      output: () => '',
+      outputValue: () => undefined,
+      storeSecret: async () => {},
+    }
+    const { log, error } = await logged(() => inst._definition.destroy!({}, oldContext))
+    expect(error).toBeUndefined()
+    expect(log).toContain('the bucket is not empty')
+  })
+
+  test('under an older CLI an instance that is not ephemeral throws it', async () => {
+    const inst = fakeInstance('files', {
+      destroy: async () => {
+        throw leftStanding()
+      },
+    })
+    const { error } = await logged(() =>
+      inst._definition.destroy!({}, { secrets: {}, imports: {}, projectRoot: '/project' }),
+    )
+    expect(error?.message).toBe('the bucket is not empty')
+  })
+})

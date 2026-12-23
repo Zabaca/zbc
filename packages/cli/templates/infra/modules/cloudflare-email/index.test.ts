@@ -278,3 +278,147 @@ describe('the zone by name', () => {
     expect(error?.message).toContain('Zone Read')
   })
 })
+
+// ── destroy ─────────────────────────────────────────────────────────────────
+//
+// Every step of it used to log its failure and return, so the engine said
+// `destroyed` over rules that were still forwarding mail.
+
+describe('destroy', () => {
+  const Z = '/client/v4/zones/zone-1'
+  const RULES = [
+    {
+      id: 'r-a',
+      name: 'zbc:a@example.com',
+      matchers: [{ type: 'literal', value: 'a@example.com' }],
+    },
+    {
+      id: 'r-b',
+      name: 'zbc:b@example.com',
+      matchers: [{ type: 'literal', value: 'b@example.com' }],
+    },
+    { id: 'r-own', name: 'by hand', matchers: [{ type: 'literal', value: 'c@example.com' }] },
+    { id: 'r-all', name: 'zbc:catch-all', enabled: true, matchers: [{ type: 'all' }] },
+  ]
+
+  type Answer = [result: unknown, status?: number]
+
+  /** A zone with everything on it; `answers` overrides a `METHOD path` route. */
+  function install(answers: Record<string, Answer> = {}, rules: unknown[] = RULES): string[] {
+    const calls: string[] = []
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString())
+      const method = init?.method ?? 'GET'
+      const key = `${method} ${url.pathname.replace(Z, '')}`
+      calls.push(key)
+      const [result, status = 200] =
+        answers[key] ??
+        (key === 'GET /email/routing/rules'
+          ? [url.searchParams.get('page') === '2' ? rules.slice(50) : rules.slice(0, 50)]
+          : key === 'GET /email/sending/subdomains'
+            ? [[{ tag: 'sub-1', name: 'example.com', enabled: true }]]
+            : [{}])
+      const ok = status < 300
+      return new Response(
+        JSON.stringify({
+          success: ok,
+          errors: ok ? [] : [{ code: status, message: `HTTP ${status} from the stub` }],
+          result,
+        }),
+        { status },
+      )
+    }) as typeof fetch
+    return calls
+  }
+
+  const config = () =>
+    cloudflareEmailModule.configSchema.parse({
+      accountId: 'acct-1',
+      zoneId: 'zone-1',
+      domain: 'example.com',
+      enableSending: true,
+      enableRouting: true,
+      catchAll: { action: 'drop' },
+    })
+  const thrown = () =>
+    cloudflareEmailModule.destroy!(config(), {
+      secrets: { CLOUDFLARE_API_TOKEN: 'tok' },
+      imports: {},
+      projectRoot: '/tmp',
+    }).then(
+      () => undefined,
+      (e: Error) => e,
+    )
+
+  const EVERY_STEP = [
+    'DELETE /email/routing/rules/r-a',
+    'DELETE /email/routing/rules/r-b',
+    'PUT /email/routing/rules/catch_all',
+    'POST /email/routing/disable',
+    'DELETE /email/sending/subdomains/sub-1',
+  ]
+  const writes = (calls: string[]) => calls.filter((c) => !c.startsWith('GET '))
+
+  test('removes its own rules, and resets the catch-all rather than deleting it', async () => {
+    const calls = install()
+    expect(await thrown()).toBeUndefined()
+    expect(writes(calls)).toEqual(EVERY_STEP)
+  })
+
+  test('one rule that will not delete does not stop the rest, and is named', async () => {
+    const calls = install({ 'DELETE /email/routing/rules/r-a': [null, 500] })
+    const error = await thrown()
+
+    expect(writes(calls)).toEqual(EVERY_STEP)
+    expect(error?.message).toContain('example.com still stands')
+    expect(error?.message).toContain('rule zbc:a@example.com')
+    expect(error?.message).not.toContain('zbc:b@example.com')
+    expect((error as never)?.[Symbol.for('zbc.destroy.leftStanding')]).toBe(true)
+  })
+
+  test('rules past the first page are removed too', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => ({
+      id: `r-${i}`,
+      name: `zbc:${i}@example.com`,
+      matchers: [{ type: 'literal', value: `${i}@example.com` }],
+    }))
+    const calls = install({}, many)
+    expect(await thrown()).toBeUndefined()
+    expect(calls).toContain('DELETE /email/routing/rules/r-50')
+  })
+
+  test('a rule or a sending domain that is already gone is a success', async () => {
+    install({
+      'DELETE /email/routing/rules/r-a': [null, 404],
+      'DELETE /email/sending/subdomains/sub-1': [null, 404],
+    })
+    expect(await thrown()).toBeUndefined()
+  })
+
+  test('a catch-all or routing refused but already off is a success', async () => {
+    install({
+      'PUT /email/routing/rules/catch_all': [null, 400],
+      'GET /email/routing/rules/catch_all': [{ enabled: false }],
+      'POST /email/routing/disable': [null, 400],
+      'GET /email/routing': [{ enabled: false }],
+    })
+    expect(await thrown()).toBeUndefined()
+  })
+
+  test('a token refused everywhere names all five things that still stand', async () => {
+    const refused: Answer = [null, 403]
+    install({
+      'GET /email/routing/rules': refused,
+      'PUT /email/routing/rules/catch_all': refused,
+      'GET /email/routing/rules/catch_all': refused,
+      'POST /email/routing/disable': refused,
+      'GET /email/routing': refused,
+      'GET /email/sending/subdomains': refused,
+    })
+    const message = (await thrown())?.message
+    expect(message).toContain('routing rules')
+    expect(message).toContain('catch-all')
+    expect(message).toContain('routing on the zone')
+    expect(message).toContain('sending domain example.com')
+  })
+})

@@ -116,7 +116,13 @@ async destroy(config, ctx) {
 },
 ```
 
-An absent resource counts as success. A destroy that needs an import calls
+An absent resource counts as success, and only that: throw when the resource is
+still there, never log the failure and return, or `zbc destroy` reports it
+destroyed. The engine carries on with the instances that can still be destroyed
+and names this one at the end. Mark the error
+`{ [Symbol.for('zbc.destroy.leftStanding')]: true }` (with `Object.assign`) when
+an `ephemeral` apply should go on over it, such as a delete the provider refuses
+for a resource the apply will adopt. A destroy that needs an import calls
 `ctx.output`, and in a full-environment destroy the engine applies that import
 on demand. Only a module with `destroy` can have `ephemeral` instances or be
 cleaned up by `zbc destroy`. Write a `destroy` that deletes even when the

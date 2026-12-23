@@ -117,6 +117,9 @@ interface SendingSubdomain {
 /** Managed-rule marker so destroy only removes rules this module created. */
 const RULE_PREFIX = 'zbc:'
 
+const isCatchAll = (rule: RoutingRule): boolean =>
+  rule.matchers?.some((matcher) => matcher.type === 'all') === true
+
 function ruleAction(
   entry: { action: string; destination?: string; workerName?: WorkerRef },
   ctx: ApplyContext,
@@ -529,57 +532,104 @@ export const cloudflareEmailModule = defineModule({
 
     console.log(`  ⚠ DESTROYING email config for ${domain}: mail for this domain WILL STOP.`)
 
-    // Remove managed rules (only ones this module named).
-    try {
-      const rules = await cf<RoutingRule[]>(
-        token,
-        'GET',
-        `/zones/${zoneId}/email/routing/rules?per_page=50`,
-        undefined,
-        OPTS,
-      )
-      for (const r of rules) {
-        if (r.name?.startsWith(RULE_PREFIX)) {
+    // Every step is tried, whatever happened to the one before it, and what
+    // could not be removed is thrown together at the end (ADR-0028). Nothing
+    // here may read an import: a `catch` would swallow the engine's signal.
+    const standing: string[] = []
+    const notFound = (err: unknown) => err instanceof CfError && err.status === 404
+    /** `gone` answers, after a failure, whether there was nothing left to do. */
+    const attempt = async (
+      what: string,
+      remove: () => Promise<void>,
+      gone: (err: unknown) => boolean | Promise<boolean> = () => false,
+    ): Promise<void> => {
+      try {
+        await remove()
+      } catch (err) {
+        const done = await Promise.resolve()
+          .then(() => gone(err))
+          .catch(() => false)
+        if (done) console.log(`  ${what}: already gone`)
+        else standing.push(`${what}: ${(err as Error).message}`)
+      }
+    }
+
+    // Remove managed rules (only ones this module named). The catch-all is in
+    // the same listing and cannot be deleted, so it is left to the step below.
+    const rules: RoutingRule[] = []
+    await attempt('routing rules (could not be listed)', async () => {
+      for (let page = 1; page <= 100; page++) {
+        const batch = await cf<RoutingRule[]>(
+          token,
+          'GET',
+          `/zones/${zoneId}/email/routing/rules?per_page=50&page=${page}`,
+          undefined,
+          OPTS,
+        )
+        rules.push(...batch)
+        if (batch.length < 50) return
+      }
+      throw new Error('the listing did not end after 100 pages')
+    })
+    const ours = rules.filter((r) => r.name?.startsWith(RULE_PREFIX))
+    for (const r of ours.filter((r) => !isCatchAll(r))) {
+      await attempt(
+        `routing rule ${r.name}`,
+        async () => {
           await cf(token, 'DELETE', `/zones/${zoneId}/email/routing/rules/${r.id}`, undefined, OPTS)
           console.log(`  Deleted rule ${r.name}`)
-        }
-      }
-    } catch (err) {
-      console.log(`  Rule cleanup skipped: ${(err as Error).message}`)
+        },
+        notFound,
+      )
     }
 
     // Reset catch-all to drop (catch_all can't be deleted, only redefined).
-    if (config.catchAll) {
-      try {
-        await cf(
-          token,
-          'PUT',
-          `/zones/${zoneId}/email/routing/rules/catch_all`,
-          {
-            name: `${RULE_PREFIX}catch-all`,
-            enabled: false,
-            matchers: [{ type: 'all' }],
-            actions: [{ type: 'drop' }],
-          },
-          OPTS,
-        )
-        console.log(`  Catch-all disabled`)
-      } catch (err) {
-        console.log(`  Catch-all reset skipped: ${(err as Error).message}`)
-      }
+    if (config.catchAll || ours.some((r) => isCatchAll(r) && r.enabled)) {
+      const path = `/zones/${zoneId}/email/routing/rules/catch_all`
+      await attempt(
+        'catch-all',
+        async () => {
+          await cf(
+            token,
+            'PUT',
+            path,
+            {
+              name: `${RULE_PREFIX}catch-all`,
+              enabled: false,
+              matchers: [{ type: 'all' }],
+              actions: [{ type: 'drop' }],
+            },
+            OPTS,
+          )
+          console.log(`  Catch-all disabled`)
+        },
+        async () =>
+          (await cf<{ enabled?: boolean }>(token, 'GET', path, undefined, OPTS)).enabled === false,
+      )
     }
 
     if (config.enableRouting) {
-      try {
-        await cf(token, 'POST', `/zones/${zoneId}/email/routing/disable`, undefined, OPTS)
-        console.log(`  Routing disabled on zone`)
-      } catch (err) {
-        console.log(`  Routing disable skipped: ${(err as Error).message}`)
-      }
+      await attempt(
+        'routing on the zone',
+        async () => {
+          await cf(token, 'POST', `/zones/${zoneId}/email/routing/disable`, undefined, OPTS)
+          console.log(`  Routing disabled on zone`)
+        },
+        async () =>
+          (
+            await cf<{ enabled?: boolean }>(
+              token,
+              'GET',
+              `/zones/${zoneId}/email/routing`,
+              undefined,
+              OPTS,
+            )
+          ).enabled === false,
+      )
     }
 
     if (config.enableSending) {
-      try {
+      await attempt(`sending domain ${domain}`, async () => {
         const subdomains = await cf<SendingSubdomain[]>(
           token,
           'GET',
@@ -588,7 +638,8 @@ export const cloudflareEmailModule = defineModule({
           OPTS,
         )
         const sub = subdomains.find((s) => s.name === domain)
-        if (sub) {
+        if (!sub) return
+        try {
           await cf(
             token,
             'DELETE',
@@ -596,11 +647,18 @@ export const cloudflareEmailModule = defineModule({
             undefined,
             OPTS,
           )
-          console.log(`  Sending subdomain ${domain} deleted`)
+        } catch (err) {
+          if (!notFound(err)) throw err
         }
-      } catch (err) {
-        console.log(`  Sending teardown skipped: ${(err as Error).message}`)
-      }
+        console.log(`  Sending subdomain ${domain} deleted`)
+      })
+    }
+
+    if (standing.length > 0) {
+      throw Object.assign(
+        new Error(`Email config for ${domain} still stands:\n  ${standing.join('\n  ')}`),
+        { [Symbol.for('zbc.destroy.leftStanding')]: true },
+      )
     }
   },
 })

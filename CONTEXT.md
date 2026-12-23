@@ -71,6 +71,10 @@ _Avoid_: temporary, disposable (the Agent context's Workspace owns "disposable")
 An Instance whose resource `zbc destroy` never deletes: a whole-environment destroy leaves it standing and says so, and naming it as the target is refused. A property of the Instance, not of the Module, for the same reason as Ephemeral: one Module backs both a scratch resource and one holding records. The Instance carries no `destroy`, so an engine that predates the key skips it too. Refused together with Ephemeral. See [ADR-0019](./docs/adr/0019-a-retained-instance-is-never-destroyed.md).
 _Avoid_: protected, locked (both suggest a provider-side setting; this is only what zbc will do)
 
+**Left Standing**:
+What `zbc destroy` was to delete and did not: an Instance whose `destroy` threw, and every Instance it imports, directly or through others, which is not tried because the survivor still needs it. The rest of the run goes on, and ends by naming each and exiting non-zero. A resource already gone is not left standing, it is a success. See [ADR-0028](./docs/adr/0028-a-destroy-says-what-it-left-standing.md).
+_Avoid_: skipped (a retained Instance or one with no `destroy` is skipped on purpose), orphan (that is a resource no Instance declares)
+
 **Shared Library**:
 A `kind: "library"` directory under `modules/` holding code the Modules beside it import as `../<name>` — an API envelope, a host `exec` seam, a zod schema fragment — and defining no Module of its own. It has no config, no `apply` and no Instance; `zbc add` installs it like a Module and says so. A Module or Library names the ones it imports in its manifest's `modules` key, and `zbc add` installs that graph first. See [ADR-0015](./docs/adr/0015-a-library-is-a-registry-kind.md).
 _Avoid_: core module (the four bundled ones are named `*-core`, but "module" is the thing it is not), util

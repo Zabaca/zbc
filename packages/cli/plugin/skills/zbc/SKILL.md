@@ -197,7 +197,8 @@ its own, and `zbc init --subtree` is the way out of it.
   narrows the run to those instances plus what they import.
 - **`destroy`**: `zbc destroy <env>` tears down every instance that defines a
   `destroy`, in reverse order. `zbc destroy <env> <instance>` tears down only
-  that instance, never what it imports.
+  that instance, never what it imports. If it exits non-zero it lists what still
+  stands; fix the cause and run it again rather than deleting by hand.
 - **`run`**: `zbc run <env> <instance>` lists the instance's actions, and
   `zbc run <env> <instance> <action>` runs one. An irreversible action (it
   spends money, registers a name, sends mail) is refused without `--yes`.
@@ -221,6 +222,8 @@ The engine's errors name the field, the instance and the fix:
 | `does not export a valid module instance as its default export` | A `.ts` file in the environment directory that isn't an instance |
 | `is ephemeral but module "m" has no destroy` | Drop `ephemeral`, or give the module a `destroy` |
 | `sets retain: zbc destroy never deletes it` | Intended. Remove `retain` in a reviewed change first, or delete the resource by hand |
+| `zbc destroy did not finish: … still stand` | Each line has its reason. `not tried, because X still stands` clears once X does |
+| `would be ignored` | One argument too many. The message gives the form that works |
 | `sets retain and ephemeral` | Drop one: ephemeral destroys on every apply |
 | `Circular dependency detected` | Two instances import each other |
 | A `ZodError` | The instance config doesn't match the module's `configSchema` |

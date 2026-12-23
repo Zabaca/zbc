@@ -26,6 +26,7 @@ import {
   writeSecrets,
 } from '../engine/secrets'
 import { findProjectRoot } from '../utils/find-project-root'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { loadConfig } from '../utils/load-config'
 import { passthrough } from '../utils/passthrough'
 import { isVendorMode, VENDOR_PREFIX } from '../utils/subtree'
@@ -306,6 +307,14 @@ const getCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      2,
+      (ignored) =>
+        `zbc secret get prints one key: ${ignored} would be ignored. Nothing was printed.\n` +
+        `Run it once per key, or give a command several: zbc secret exec ${args.env} --only A,B -- <command>`,
+    )
+
     const projectRoot = await findProjectRoot()
     const config = await loadConfig(projectRoot)
 
@@ -588,6 +597,14 @@ const openCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      1,
+      (ignored) =>
+        `zbc secret open prints one file: ${ignored} would be ignored. Nothing was printed.\n` +
+        'Run it once per file.',
+    )
+
     let output: string
     try {
       const { document } = await openSopsFile(args.file, { broker: args.broker })
@@ -622,6 +639,14 @@ const listCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      0,
+      (ignored, extra) =>
+        `zbc secret list takes the environment as a flag: ${ignored} would be ignored. Nothing was listed.\n` +
+        `zbc secret list --env ${extra[0]}`,
+    )
+
     const projectRoot = await findProjectRoot()
     const envDir = path.join(projectRoot, 'packages/infra/environments', args.env)
     const existing = await loadSecrets(envDir)
@@ -658,6 +683,14 @@ const editCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      1,
+      (ignored) =>
+        `zbc secret edit takes one environment: ${ignored} would be ignored. Nothing was opened.\n` +
+        'Edit one per command: zbc secret edit <env>',
+    )
+
     const env = args.env ?? 'production'
     const projectRoot = await findProjectRoot()
     const secretsPath = path.join(projectRoot, 'packages/infra/environments', env, 'secrets.yaml')
@@ -819,6 +852,17 @@ const brokerCommand = defineCommand({
     },
   },
   async run({ args }) {
+    // Only `create-key` has a use for a name.
+    refuseExtraArguments(
+      args,
+      args.action === 'create-key' ? 2 : 1,
+      (ignored) =>
+        `zbc secret broker ${args.action}: ${ignored} would be ignored. Nothing was done.\n` +
+        (args.action === 'create-key'
+          ? 'Create one key per command: zbc secret broker create-key <name>'
+          : 'Its settings are flags: --limit for log, --to or --bookmark for restore.'),
+    )
+
     const projectRoot = await findProjectRoot()
     const broker = await brokerFor(projectRoot)
     if (!broker) {

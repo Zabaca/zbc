@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { listInstanceActions, runEnvironmentAction } from '../engine/actions'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 import { cliBehindEngine, engineIsLinked, readStamp } from '../utils/vendor-stamp'
@@ -38,6 +39,15 @@ export const runCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      3,
+      (ignored) =>
+        `zbc run takes one instance and one action: ${ignored} would be ignored. Nothing was run.\n` +
+        `Run one per command: zbc run ${args.env} ${args.instance} ${args.action}. ` +
+        'An action takes no arguments; it reads the config of its instance.',
+    )
+
     const projectRoot = await findProjectRoot()
     const config = await loadConfig(projectRoot)
 
