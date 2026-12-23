@@ -572,12 +572,18 @@ export const cloudflareEmailModule = defineModule({
       throw new Error('the listing did not end after 100 pages')
     })
     const ours = rules.filter((r) => r.name?.startsWith(RULE_PREFIX))
-    for (const r of ours.filter((r) => !isCatchAll(r))) {
+    for (const rule of ours.filter((r) => !isCatchAll(r))) {
       await attempt(
-        `routing rule ${r.name}`,
+        `routing rule ${rule.name}`,
         async () => {
-          await cf(token, 'DELETE', `/zones/${zoneId}/email/routing/rules/${r.id}`, undefined, OPTS)
-          console.log(`  Deleted rule ${r.name}`)
+          await cf(
+            token,
+            'DELETE',
+            `/zones/${zoneId}/email/routing/rules/${rule.id}`,
+            undefined,
+            OPTS,
+          )
+          console.log(`  Deleted rule ${rule.name}`)
         },
         notFound,
       )

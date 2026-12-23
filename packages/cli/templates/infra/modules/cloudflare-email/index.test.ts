@@ -284,6 +284,8 @@ describe('the zone by name', () => {
 // Every step of it used to log its failure and return, so the engine said
 // `destroyed` over rules that were still forwarding mail.
 
+const writes = (calls: string[]) => calls.filter((c) => !c.startsWith('GET '))
+
 describe('destroy', () => {
   const Z = '/client/v4/zones/zone-1'
   const RULES = [
@@ -357,7 +359,6 @@ describe('destroy', () => {
     'POST /email/routing/disable',
     'DELETE /email/sending/subdomains/sub-1',
   ]
-  const writes = (calls: string[]) => calls.filter((c) => !c.startsWith('GET '))
 
   test('removes its own rules, and resets the catch-all rather than deleting it', async () => {
     const calls = install()

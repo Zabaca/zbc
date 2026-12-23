@@ -1200,7 +1200,7 @@ describe('cloudflare destroy: the same credential rule as apply', () => {
   })
 })
 
-const said = (code: number, text: string) =>
+const refusal = (code: number, text: string) =>
   `A request to the Cloudflare API (/accounts/acct-1/workers/services/w) failed.\n\n  ${text} [code: ${code}]`
 
 describe('cloudflare destroy: gone is not the same as not deleted', () => {
@@ -1212,14 +1212,14 @@ describe('cloudflare destroy: gone is not the same as not deleted', () => {
     [10007, 'This Worker does not exist on your account.'],
     [10090, 'workers.api.error.service_not_found'],
   ])('a Worker wrangler reports as absent (%d) is already gone', async (code, text) => {
-    process.env.STUB_DELETE_SAYS = said(code, text)
+    process.env.STUB_DELETE_SAYS = refusal(code, text)
     const { error, calls } = await runDestroy({})
     expect(calls[0]?.argv[0]).toBe('delete')
     expect(error).toBeUndefined()
   })
 
   test.each([
-    ['a rejected token', said(10000, 'Authentication error')],
+    ['a rejected token', refusal(10000, 'Authentication error')],
     ['a network failure', 'fetch failed: ECONNRESET'],
   ])('%s is a failed destroy, and says the Worker stands', async (_what, output) => {
     process.env.STUB_DELETE_SAYS = output
