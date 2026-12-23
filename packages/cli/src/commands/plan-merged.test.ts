@@ -97,9 +97,9 @@ function gitFolder(root: string): string[] {
     .toSorted()
 }
 
-async function plan(root: string) {
+async function plan(root: string, env: Record<string, string> = {}) {
   const before = gitFolder(root)
-  const result = await runCli(root, ['plan', 'production', '--json'], GIT)
+  const result = await runCli(root, ['plan', 'production', '--json'], { ...GIT, ...env })
   expect(gitFolder(root)).toEqual(before)
   const [db] = JSON.parse(result.stdout).instances
   return { exitCode: result.exitCode, db }
@@ -132,6 +132,21 @@ describe('a plan with requireMerged', () => {
     const refusal = db.steps.find((step: any) => step.applyFails)
     expect(refusal.what).toBe('an apply would fail')
     expect(refusal.why).toContain('0002_next.sql (not on that branch)')
+  })
+
+  test('one let through by ZBC_ALLOW_UNMERGED is named, with the override, in the step', async () => {
+    const { root } = project()
+    commit(root, 'db/migrations/0002_next.sql', 'CREATE TABLE b (id TEXT);\n')
+    const refused = await plan(root)
+    const token = /app:0002_next\.sql@[0-9a-f]{12}/.exec(JSON.stringify(refused.db))![0]
+
+    const { db } = await plan(root, { ZBC_ALLOW_UNMERGED: token })
+
+    expect(db.applyFails).toBeUndefined()
+    const check = db.steps.find((step: any) => step.what === 'merged check')
+    expect(check.why).toContain('0002_next.sql: not as origin/main')
+    expect(check.why).toContain('let through by ZBC_ALLOW_UNMERGED')
+    expect(check.why).not.toContain('passes')
   })
 
   /** Another checkout's commit on main, which `root` has never fetched. */

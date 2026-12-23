@@ -24,6 +24,7 @@ describe('an old Bun', () => {
     for (const args of [
       ['apply', 'production'],
       ['destroy', 'production'],
+      ['plan', 'production'],
       ['secret', 'set'],
     ]) {
       expect(oldBunWarning(args, '1.3.14')).toContain('1.4.3 or later')
@@ -32,7 +33,7 @@ describe('an old Bun', () => {
 
   test('is not said by the others, nor beside --json', () => {
     for (const args of [
-      ['plan', 'production'],
+      ['plan', 'production', '--json'],
       ['list', 'production'],
       ['apply', 'production', '--json', 'out.json'],
       ['apply', 'production', '--json=out.json'],
@@ -55,6 +56,13 @@ describe('an old Bun', () => {
     const applied = await streams(root, 'apply', 'production')
     expect(applied.stderr.includes('can hang on this version')).toBe(old)
     expect(applied.stdout).not.toContain('can hang on this version')
+
+    const planned = await streams(root, 'plan', 'production')
+    expect(planned.stderr.includes('can hang on this version')).toBe(old)
+    expect(planned.stdout).not.toContain('can hang on this version')
+
+    const piped = await streams(root, 'plan', 'production', '--json')
+    expect(piped.stderr).not.toContain('can hang on this version')
 
     const listed = await streams(root, 'list', 'production')
     expect(listed.stderr).not.toContain('can hang on this version')

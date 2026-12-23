@@ -2,7 +2,7 @@
 // child (oven-sh/bun#34069). The commands that start other programs say so.
 
 const FIXED = '1.4.3'
-const STARTS_PROGRAMS = new Set(['apply', 'destroy', 'secret'])
+const STARTS_PROGRAMS = new Set(['apply', 'destroy', 'plan', 'secret'])
 
 /** The line to say before running `args` on Bun `version`, if there is one. */
 export function oldBunWarning(args: string[], version: string): string | undefined {

@@ -411,7 +411,11 @@ function mergedStep(
       files: () => sqlFiles(folder),
       readOnly: true,
     })
-    return { action: 'keep', what: 'merged check', why: `passes against ${main!.ref}` }
+    const { ref, allowed } = main!
+    const why = allowed
+      ? `${allowed.join(', ')}: not as ${ref} holds, and let through by ZBC_ALLOW_UNMERGED`
+      : `passes against ${ref}`
+    return { action: 'keep', what: 'merged check', why }
   } catch (err) {
     const { message, cause } = err as Error
     if ((err as { [key: symbol]: unknown })[Symbol.for('zbc.merged.refused')]) {

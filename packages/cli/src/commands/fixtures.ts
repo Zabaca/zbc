@@ -86,7 +86,7 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
   const decoder = new TextDecoder()
   const waiters: Array<{ re: RegExp; resolve: (m: string) => void }> = []
   const capture = (m: RegExpMatchArray): string => m[1] ?? m[0]
-  const done = (async () => {
+  const drained = (async () => {
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -106,7 +106,7 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
     proc,
     result: (async () => {
       const [stdout, stderr, exitCode] = await Promise.all([
-        done,
+        drained,
         new Response(proc.stderr as ReadableStream).text(),
         proc.exited,
       ])

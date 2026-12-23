@@ -38,6 +38,8 @@ export interface MainFolder {
   files: string[]
   /** That branch's text of one; undefined when it has none. */
   read(file: string): string | undefined
+  /** Files asked about that differ from it and run all the same, named in `ZBC_ALLOW_UNMERGED`. */
+  allowed?: string[]
 }
 
 export interface GuardMergedOptions {
@@ -52,12 +54,12 @@ export interface GuardMergedOptions {
   dir: string | undefined
   /** The files in it that would run, by path in the folder. Asked only when they are checked. */
   files: () => string[]
-  /** What else than its content decides how a file runs, for a module that has such a thing. */
   /**
    * Ask with reads alone, for a plan: nothing is fetched, and a main branch this
    * checkout does not hold is an error marked `zbc.merged.notFetched`.
    */
   readOnly?: boolean
+  /** What else than its content decides how a file runs, for a module that has such a thing. */
   decidedBy?: {
     /** As this checkout has it. It is part of what the override names. */
     here: (file: string) => string
@@ -100,8 +102,10 @@ function runGit(cwd: string, args: string[], extra: Record<string, string> = {})
   })
   if (res.status !== 0 || res.error) {
     const said = res.stderr?.toString().trim() || res.error?.message || `exit ${res.status}`
+    // Past the `-c <setting>` a plan's commands start with.
+    const command = args[args[0] === '-c' ? 2 : 0]
     // A remote URL may carry a token.
-    throw new Error(`git ${args[0]}: ${said.replace(/\/\/[^/@\s]+@/g, '//')}`)
+    throw new Error(`git ${command}: ${said.replace(/\/\/[^/@\s]+@/g, '//')}`)
   }
   return res.stdout.toString()
 }
@@ -313,6 +317,7 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
     console.warn(
       `  ⚠ ${label}: running unmerged, allowed by ${ALLOW_UNMERGED}: ${passed.join(', ')}`,
     )
+    main.allowed = passed
   }
   return main
 }

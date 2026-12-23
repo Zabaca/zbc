@@ -101,8 +101,9 @@ every apply makes it. Where an apply would refuse or stop, the instance carries
 `applyFails` (`summary.applyWouldFail` in `--json`). It applies nothing: while it plans,
 requests only read, and starting a process (but for the git reads of
 `requireMerged`), writing a file, opening a socket or ending the run is refused, while `zbc.config.ts` and the instance files load
-too; a refusal there makes the whole plan "can't tell". No secret value is
-printed. This guards against a module's mistake and is not a sandbox:
+too; a refusal there makes the whole plan "can't tell". Before that, opening the
+secrets may start `cloudflared` (a Key Broker sign-in) or the command in
+`SOPS_AGE_KEY_CMD`. No secret value is printed. This guards against a module's mistake and is not a sandbox:
 `Bun.fetch`, `Bun.WebView`, `@vercel/fetch` and native code are not held.
 
 | Exit | Meaning |
@@ -127,7 +128,8 @@ vendored before plans (run `zbc update`). What a plan does not tell:
 - `d1`: which migrations the ledger lacks; `statements` and `additiveColumns`
   on an existing database are "can't tell". With `requireMerged`, a plan runs
   apply's own check, reading only: a file that is not on the main branch is "an
-  apply would fail", and a main branch the checkout does not hold is "can't
+  apply would fail" (or is named as let through, where `ZBC_ALLOW_UNMERGED`
+  holds it), and a main branch the checkout does not hold is "can't
   tell: run git fetch". It runs what git is configured to run (ssh, a credential
   helper, filters).
 - `cloudflare-token`: an IP restriction, an expiry, a start date or a disabled
