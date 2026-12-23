@@ -285,6 +285,8 @@ describe('what a pin never does', () => {
       'packages/ranged/package.json',
       '{ "dependencies": { "@zabaca/zbc": "^0.1.0" } }\n',
     )
+    // A message naming the form of a call is not a call.
+    write(consumer, 'scripts/say.ts', "say('bunx @zabaca/zbc@<that version> run')\n")
     commit(consumer, 'floating')
 
     const res = zbc(consumer, ['update'])
@@ -297,6 +299,7 @@ describe('what a pin never does', () => {
     expect(res.out).toMatch(/production\.yml:4 .*not an exact version/)
     expect(res.out).toMatch(/ranged\/package\.json:1 .*not an exact version/)
     expect(res.out).not.toMatch(/production\.yml:5 /)
+    expect(res.out).not.toContain('scripts/say.ts')
   })
 })
 

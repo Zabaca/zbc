@@ -17,6 +17,8 @@ const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)
 const EXACT = new RegExp(`^${VERSION}$`)
 const RUNNER = String.raw`\b(?:bunx|bun x|npx|pnpm dlx|yarn dlx)(?: --bun| --yes| -y)* @zabaca\/zbc`
 const COMMENT = /^\s*(#|\/\/|\*|\/\*)/
+/** A version, range or tag, as opposed to a placeholder in a message (`@<version>`, `@${v}`). */
+const SPECIFIER = /^([\^~=*]|[<>]=?\s*\d|v?\d|(latest|next|beta)$)/
 /** `zbc update` is how a project moves up, so a call to it is meant to float. */
 const UPDATE_CALL = /^(@latest)?\s+update\b/
 
@@ -82,7 +84,8 @@ function owed(line: string, version: string, workflow: boolean): string | null {
     if (spec === undefined) {
       // Outside a workflow an unnamed call runs the version the project installed.
       if (workflow) return 'names no version, in a form zbc does not rewrite'
-    } else if (!EXACT.test(spec)) return 'not an exact version'
+    } else if (!SPECIFIER.test(spec)) continue
+    else if (!EXACT.test(spec)) return 'not an exact version'
     else if (spec !== version) {
       return newer(spec, version) ? 'newer than this CLI' : 'another version'
     }
