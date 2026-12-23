@@ -376,13 +376,18 @@ function catchAllRule(action: { type: string; value?: string[] }) {
 function describeRule(rule: {
   name?: string
   enabled?: boolean
+  matchers?: Array<{ type: string; field?: string; value?: string }>
   actions?: Array<{ type: string; value?: string[] }>
 }): string {
+  // Which mail, too: a rule can keep its name while its address is edited.
+  const matchers = (rule.matchers ?? []).map((m) =>
+    m.type === 'all' ? 'all mail' : `mail ${m.field ?? m.type} ${m.value ?? ''}`,
+  )
   const actions = (rule.actions ?? []).map((a) =>
     a.value?.length ? `${a.type} → ${a.value.join(', ')}` : a.type,
   )
   const off = rule.enabled === false ? ', off' : ''
-  return `${actions.join('; ') || 'no action'}${off} (named ${rule.name || 'nothing'})`
+  return `${matchers.join(' and ') || 'no matcher'}: ${actions.join('; ') || 'no action'}${off} (named ${rule.name || 'nothing'})`
 }
 
 /**

@@ -396,7 +396,9 @@ export function planTokenFor(
     if (!atRest) {
       throw Object.assign(
         new Error(
-          `${(err as Error).message}. Set ${PLAN_TOKEN} (a token that can only read) to plan it.`,
+          `${(err as Error).message}. To plan it, set ${PLAN_TOKEN} to a token that can only ` +
+            'read: declare a `cloudflare-stored-token` instance with read permissions and run ' +
+            '`zbc run <env> <that instance> mint` (zbc docs, "A token for planning").',
         ),
         { [UNKNOWN_OUTPUT]: true },
       )

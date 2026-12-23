@@ -1267,6 +1267,32 @@ function describePolicy(policy: AccessPolicy): string {
   return `"${policy.name}" (${policy.decision}, ${admittedBy})`
 }
 
+/**
+ * Settings of an application this module never sends, each with what makes it
+ * worth a line: a value somebody set. The apply's PUT is the whole application,
+ * and Cloudflare's API reference gives a field left out its default and does not
+ * say the old value is kept.
+ */
+const NOT_SENT: Record<string, (value: unknown) => boolean> = {
+  allowed_idps: (v) => Array.isArray(v) && v.length > 0,
+  allow_authenticate_via_warp: (v) => v === true,
+  allow_iframe: (v) => v === true,
+  auto_redirect_to_identity: (v) => v === true,
+  cors_headers: (v) => typeof v === 'object' && v !== null && Object.keys(v).length > 0,
+  custom_deny_message: (v) => typeof v === 'string' && v !== '',
+  custom_deny_url: (v) => typeof v === 'string' && v !== '',
+  custom_non_identity_deny_url: (v) => typeof v === 'string' && v !== '',
+  custom_pages: (v) => Array.isArray(v) && v.length > 0,
+  // Cloudflare lists the domain itself here; more than that was added.
+  destinations: (v) => Array.isArray(v) && v.length > 1,
+  logo_url: (v) => typeof v === 'string' && v !== '',
+  options_preflight_bypass: (v) => v === true,
+  same_site_cookie_attribute: (v) => typeof v === 'string' && !['', 'none'].includes(v),
+  service_auth_401_redirect: (v) => v === true,
+  skip_interstitial: (v) => v === true,
+  tags: (v) => Array.isArray(v) && v.length > 0,
+}
+
 /** One field of an application as a plan shows it. */
 const fieldText = (value: unknown): string =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? '(unset)')
@@ -1770,6 +1796,17 @@ export const cloudflareAccessModule = defineModule({
         })
       }
       if (differing.length === 0) steps.push({ action: 'keep', what, why: 'as declared' })
+      for (const [key, isSet] of Object.entries(NOT_SENT)) {
+        if (key in body || !isSet(live[key])) continue
+        steps.push({
+          action: 'unknown',
+          what: `${what}: ${key}`,
+          from: fieldText(live[key]),
+          why:
+            'set on the application and not declared here. An apply sends the whole application ' +
+            'without it, so it may return to its default',
+        })
+      }
     }
 
     let mintedTokenId = ''

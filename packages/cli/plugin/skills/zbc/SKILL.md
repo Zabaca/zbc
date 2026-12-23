@@ -77,7 +77,7 @@ disagree.
    instance, so put shared helpers somewhere else.
 4. **Supply its secrets** (see [Secrets](#secrets)).
 5. **Look first**: `bunx @zabaca/zbc plan <env> <instance>` says what that apply
-   would do and writes nothing ([cli.md](cli.md) has its exit codes).
+   would do and applies nothing ([cli.md](cli.md) has its exit codes).
 6. **Converge it**: `bunx @zabaca/zbc apply <env> <instance>` applies that
    instance and everything it imports.
 

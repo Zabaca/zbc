@@ -159,6 +159,32 @@ function sqlFiles(folder: string): string[] {
 const alwaysRun = (name: string) => !name.startsWith('.')
 
 /**
+ * The one statement `zbc plan` lets out as a POST, matched byte for byte:
+ * change it here and in the engine's `read-only.ts` together.
+ */
+const LEDGER_SQL = 'SELECT name FROM d1_migrations ORDER BY id'
+
+/**
+ * The names wrangler's ledger holds, for a plan, through apply's own query so a
+ * statement that failed is not read as an empty ledger. A database that was
+ * never migrated has no table, which is a ledger with nothing in it.
+ */
+async function ledgerNames(
+  token: string,
+  accountId: string,
+  databaseId: string,
+  OPTS: CfOptions,
+): Promise<string[]> {
+  try {
+    const rows = await query(token, accountId, databaseId, LEDGER_SQL, OPTS)
+    return rows.map((row) => String(row.name))
+  } catch (err) {
+    if (/no such table: d1_migrations/i.test((err as Error).message)) return []
+    throw err
+  }
+}
+
+/**
  * Read wrangler's ledger back and throw unless every file in the folder has a
  * row. A row with no file is said, not thrown: an older checkout and a branch
  * that migrated a shared database both look like that.
@@ -179,13 +205,7 @@ async function proveApplied(opts: {
   const label = `d1 "${opts.databaseName}"`
   let rows: Array<Record<string, unknown>>
   try {
-    rows = await query(
-      opts.apiToken,
-      opts.accountId,
-      opts.databaseId,
-      'SELECT name FROM d1_migrations ORDER BY id',
-      opts.OPTS,
-    )
+    rows = await query(opts.apiToken, opts.accountId, opts.databaseId, LEDGER_SQL, opts.OPTS)
   } catch (err) {
     throw new Error(
       `${label}: wrangler reported success, and the ledger (d1_migrations) could not be read back, ` +
@@ -238,42 +258,6 @@ async function proveApplied(opts: {
   }
   console.log(`  Ledger read back: none of ${files.length} migration(s) is pending`)
 }
-
-/**
- * The names wrangler's ledger holds, for a plan. A database that was never
- * migrated has no table, which is a ledger with nothing in it.
- *
- * The statement is the one read `zbc plan` lets out as a POST, matched byte for
- * byte: change it here and in the engine's `read-only.ts` together.
- */
-async function ledgerNames(
-  token: string,
-  accountId: string,
-  databaseId: string,
-  OPTS: CfOptions,
-): Promise<string[]> {
-  try {
-    const results = await cf<Array<{ results?: Array<{ name: string }> }>>(
-      token,
-      'POST',
-      `/accounts/${accountId}/d1/database/${databaseId}/query`,
-      { sql: 'SELECT name FROM d1_migrations ORDER BY id' },
-      OPTS,
-    )
-    return (results[0]?.results ?? []).map((row) => String(row.name))
-  } catch (err) {
-    if (/no such table: d1_migrations/i.test((err as Error).message)) return []
-    throw err
-  }
-}
-
-/** The `.sql` files directly in a migrations folder, as wrangler's migrator takes them. */
-const migrationsIn = (folder: string): string[] =>
-  fs
-    .readdirSync(folder, { withFileTypes: true })
-    .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && e.name.endsWith('.sql'))
-    .map((e) => e.name)
-    .toSorted()
 
 /**
  * Did this failure say the column is already there?
@@ -378,6 +362,35 @@ function applyMigrations(opts: {
   }
 }
 
+/** What an apply refuses before it calls anything, from what is on disk. */
+function refuseUnrunnable(
+  config: { wranglerWorkdir?: string; migrationsDir?: string },
+  projectRoot: string,
+): void {
+  if (config.wranglerWorkdir !== undefined) {
+    if (config.migrationsDir === undefined) {
+      throw new Error(
+        'wranglerWorkdir names the wrangler that runs migrationsDir, and this instance declares no migrationsDir: set it, or remove the key.',
+      )
+    }
+    const named = path.join(projectRoot, config.wranglerWorkdir, 'node_modules', '.bin', 'wrangler')
+    if (!fs.existsSync(named)) {
+      throw new Error(
+        `wranglerWorkdir "${config.wranglerWorkdir}" has no wrangler installed (${named}). ` +
+          'Install the project, or name the package that depends on wrangler.',
+      )
+    }
+  }
+  if (
+    config.migrationsDir !== undefined &&
+    !fs.existsSync(path.resolve(projectRoot, config.migrationsDir))
+  ) {
+    throw new Error(
+      `migrationsDir "${config.migrationsDir}" does not exist under the project root (${projectRoot})`,
+    )
+  }
+}
+
 export const d1Module = defineModule({
   name: 'd1',
   configSchema: z.object({
@@ -467,37 +480,9 @@ export const d1Module = defineModule({
     const OPTS = optsFor(config.apiToken)
     const { accountId, databaseName } = config
 
-    if (config.wranglerWorkdir !== undefined) {
-      if (config.migrationsDir === undefined) {
-        throw new Error(
-          'wranglerWorkdir names the wrangler that runs migrationsDir, and this instance declares no migrationsDir: set it, or remove the key.',
-        )
-      }
-      const named = path.join(
-        ctx.projectRoot,
-        config.wranglerWorkdir,
-        'node_modules',
-        '.bin',
-        'wrangler',
-      )
-      if (!fs.existsSync(named)) {
-        throw new Error(
-          `wranglerWorkdir "${config.wranglerWorkdir}" has no wrangler installed (${named}). ` +
-            'Install the project, or name the package that depends on wrangler.',
-        )
-      }
-    }
-
     // Checked before anything is called: a typo'd folder must not leave a
     // freshly created, empty database behind it.
-    if (
-      config.migrationsDir !== undefined &&
-      !fs.existsSync(path.resolve(ctx.projectRoot, config.migrationsDir))
-    ) {
-      throw new Error(
-        `migrationsDir "${config.migrationsDir}" does not exist under the project root (${ctx.projectRoot})`,
-      )
-    }
+    refuseUnrunnable(config, ctx.projectRoot)
 
     // Also before anything is called.
     const { migrationsDir } = config
@@ -602,12 +587,19 @@ export const d1Module = defineModule({
     const read = cloudflareApi.planTokenFor(config.apiToken, ctx)
     const OPTS = optsFor(config.apiToken)
     const { accountId, databaseName, migrationsDir } = config
+    refuseUnrunnable(config, ctx.projectRoot)
     const folder =
       migrationsDir === undefined ? undefined : path.resolve(ctx.projectRoot, migrationsDir)
-    if (folder !== undefined && !fs.existsSync(folder)) {
-      throw new Error(
-        `migrationsDir "${migrationsDir}" does not exist under the project root (${ctx.projectRoot})`,
-      )
+    // With no folder it refuses, and asks git nothing.
+    if (folder === undefined && config.requireMerged) {
+      guardMerged({
+        setting: config.requireMerged,
+        label: `d1 "${databaseName}"`,
+        database: databaseName,
+        projectRoot: ctx.projectRoot,
+        dir: undefined,
+        files: () => [],
+      })
     }
 
     const existing = (await listDatabases(read.token, accountId, OPTS)).find(
@@ -620,10 +612,17 @@ export const d1Module = defineModule({
     if (folder !== undefined) {
       try {
         const ledger = existing ? await ledgerNames(read.token, accountId, existing.uuid, OPTS) : []
-        const files = migrationsIn(folder)
+        const files = sqlFiles(folder).filter(alwaysRun)
         const pending = files.filter((file) => !ledger.includes(file))
         for (const file of pending) {
           steps.push({ action: 'create', what: `migration ${file}`, why: 'not in the ledger' })
+        }
+        if (pending.length > 0 && config.requireMerged) {
+          steps.push({
+            action: 'unknown',
+            what: 'whether they are merged',
+            why: 'requireMerged is on, and asking the main branch starts git, which a plan does not; an apply refuses any that are not',
+          })
         }
         const applied = files.length - pending.length
         if (applied > 0) {

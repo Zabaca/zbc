@@ -1112,7 +1112,15 @@ function planTokenOf(
     return { token: ctx.output(apiToken, 'apiToken') }
   } catch (err) {
     const atRest = ctx.secrets.CLOUDFLARE_API_TOKEN
-    if (!isUnknownOutput(err) || !atRest) throw err
+    if (!isUnknownOutput(err)) throw err
+    if (!atRest) {
+      throw new Error(
+        `${(err as Error).message}. To plan it, set CLOUDFLARE_PLAN_TOKEN to a token that can ` +
+          'only read: declare a `cloudflare-stored-token` instance with read permissions and run ' +
+          '`zbc run <env> <that instance> mint` (zbc docs, "A token for planning").',
+        { cause: err },
+      )
+    }
     return { token: atRest, standIn: 'CLOUDFLARE_API_TOKEN' }
   }
 }
@@ -1814,24 +1822,28 @@ export const cloudflareModule = defineModule({
       }
     }
 
-    // The package's own config. An apply runs the build first, which may write
-    // a config of its own; a plan runs none, so it reads the source.
+    // The config a deploy reads: the one a build wrote and pointed at, when
+    // there is one, else the package's own. An apply with `build` runs it first,
+    // and what it will write is not there to read.
     const workdir = path.resolve(ctx.projectRoot, config.workdir)
-    const wranglerConfig = wranglerConfigOf(workdir)
+    const built = config.build ? undefined : builtConfigOf(workdir, config.wranglerEnv)
+    // A built config has its environment chosen already and no `env` blocks.
+    const blockEnv = built ? undefined : config.wranglerEnv
+    const wranglerConfig = built ? readWranglerJson(built) : wranglerConfigOf(workdir)
     const zoned = config.routes.some((route) => typeof route !== 'string')
     let parsed: Record<string, unknown> | undefined
     if (bindings.length > 0 || zoned || config.pruneCustomDomains) {
-      const file = patchableConfigOf(workdir)
-      if (!file) throw new Error(needsPatchableConfig(config.workdir))
-      parsed = readWranglerJson(file)
+      const file = built ?? patchableConfigOf(workdir)
+      if (file) parsed = readWranglerJson(file)
+      else if (!config.build) throw new Error(needsPatchableConfig(config.workdir))
     }
     const declaredForPrune =
-      config.pruneCustomDomains && parsed
-        ? declaredCustomDomains(parsed, config.wranglerEnv)
+      config.pruneCustomDomains && parsed && !config.build
+        ? declaredCustomDomains(parsed, blockEnv)
         : undefined
-    if (parsed) patchBindings(parsed, bindings, config.wranglerEnv)
+    if (parsed) patchBindings(parsed, bindings, blockEnv)
 
-    const name = scriptNameOf(wranglerConfig, config.workerName, config.wranglerEnv)
+    const name = scriptNameOf(wranglerConfig, config.workerName, blockEnv)
     if (!name) {
       throw new Error(
         `the Worker's name can't be read: no wrangler config in ${config.workdir} names it, ` +
@@ -1843,13 +1855,19 @@ export const cloudflareModule = defineModule({
     }
 
     const exists = await workerExists(token.token, config.accountId, name)
+    const notCompared = 'code, vars, crons and Durable Object migrations are not compared'
     steps.push(
       exists
-        ? { action: 'redeploy', what: `Worker ${name}`, why: 'an apply always deploys it' }
+        ? {
+            action: 'redeploy',
+            what: `Worker ${name}`,
+            why: `an apply always deploys it; ${notCompared}`,
+            every: true,
+          }
         : { action: 'create', what: `Worker ${name}` },
     )
 
-    const declared = routesOfDeploy(config.routes, wranglerConfig, config.wranglerEnv)
+    const declared = routesOfDeploy(config.routes, wranglerConfig, blockEnv)
     const patterns = declared.filter((each) => !each.customDomain).map((each) => each.pattern)
     const hosts = declared.filter((each) => each.customDomain).map((each) => each.pattern)
     const account = `/accounts/${config.accountId}`
@@ -1857,7 +1875,10 @@ export const cloudflareModule = defineModule({
 
     // Custom domains: wrangler attaches what is declared and detaches nothing.
     const attached = new Set<string>()
+    const notBuilt = 'the build writes the config a deploy reads, and a plan runs no build'
+    if (config.build) unknown('routes and custom domains', notBuilt)
     await attempt('custom domains', async () => {
+      if (config.build) return
       if (hosts.length === 0 && !exists && !declaredForPrune) return
       const live = await workerDomains<LiveCustomDomain[]>(token.token, config.accountId, 'GET')
       for (const domain of live) {
@@ -1894,6 +1915,7 @@ export const cloudflareModule = defineModule({
 
     // Zone routes: a deploy that declares any replaces the Worker's list.
     await attempt('routes', async () => {
+      if (config.build) return
       const live = exists
         ? await getResult<Array<{ pattern: string }>>(
             token.token,
@@ -1940,9 +1962,10 @@ export const cloudflareModule = defineModule({
         steps.push(
           live.includes(secret)
             ? {
-                action: 'keep',
+                action: 'change',
                 what,
-                why: "uploaded again; whether its value changed can't be told",
+                why: "uploaded again; whether its value differs can't be told",
+                every: true,
               }
             : { action: 'create', what },
         )

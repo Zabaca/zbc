@@ -20,6 +20,11 @@ export interface PlanStep {
   from?: string
   to?: string
   why?: string
+  /**
+   * An apply does this whatever the config says (a token rolled, a Worker
+   * deployed again), so it is listed apart from a difference.
+   */
+  every?: boolean
 }
 
 /** What a module's `plan` answers. */

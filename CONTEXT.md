@@ -64,7 +64,7 @@ A named verb a Module declares beside `apply`/`destroy` for something an operato
 _Avoid_: task, script, command (an action is not a shell entry point — the whole point is that it is inside the graph, the secrets and the imports edge)
 
 **Plan**:
-What an **Apply** would do now, told without doing any of it: for each Instance in apply order, what would be created, changed, deleted, redeployed or left alone, or that it can't be told. Run by `zbc plan`. A Module's `plan` shares its `apply`'s reading and deciding, is given a context that can only read, and may name the outputs already true, which its importers' plans see. "Can't tell" is its own answer and never means no change. See [ADR-0029](./docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md).
+What an **Apply** would do now, told without doing any of it: for each Instance in apply order, what would be created, changed, deleted, redeployed or left alone, or that it can't be told. Run by `zbc plan`. A Module's `plan` shares its `apply`'s reading and deciding, is given a context that can only read, and may name the outputs already true, which its importers' plans see. "Can't tell" is its own answer and never means no change. What an apply does whatever the config says (a value rolled, code uploaded again) is marked **every apply** and listed apart from a difference. See [ADR-0029](./docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md).
 _Avoid_: dry run (an apply with writes off, which is not what this is), diff (part of a plan, for one resource), preview (an environment)
 
 **Ephemeral**:

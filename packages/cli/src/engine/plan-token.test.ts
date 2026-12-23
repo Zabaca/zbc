@@ -14,6 +14,8 @@ const GROUPS = [
   { id: 'g-dns', name: 'DNS Read', scopes: ['com.cloudflare.api.account.zone'] },
 ]
 
+const ok = (result: unknown) => Response.json({ success: true, result, errors: [] })
+
 let tokens: any[]
 let sent: string[]
 const realFetch = globalThis.fetch
@@ -27,7 +29,6 @@ beforeEach(() => {
     const method = init?.method ?? 'GET'
     sent.push(`${method} ${at}`)
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
-    const ok = (result: unknown) => Response.json({ success: true, result, errors: [] })
     if (at === '/accounts/acc/tokens/permission_groups') return ok(GROUPS)
     if (at === '/accounts/acc/tokens/verify') return ok({ id: 't1', status: 'active' })
     if (at === '/accounts/acc/tokens') {
