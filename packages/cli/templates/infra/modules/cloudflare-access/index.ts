@@ -1211,6 +1211,15 @@ function teamDomainRefusal(
 const listApps = (token: string, account: string): Promise<CfApp[]> =>
   cf<CfApp[]>(token, 'GET', `${account}/access/apps?per_page=500`)
 
+/** What a plan says of something a list does not show to a token that may not read it. */
+const unreadable = (what: string, permission: string): PlanStep => ({
+  action: 'unknown',
+  what,
+  why:
+    'not listed, and this token may not read these, so it may well exist. ' +
+    `Reading them needs "${permission}"`,
+})
+
 const serviceTokenAbsent = (name: string, heldElsewhere: boolean): string =>
   `Service token "${name}" does not exist yet. An apply does not create it, ` +
   (heldElsewhere
@@ -1779,6 +1788,12 @@ export const cloudflareAccessModule = defineModule({
       }
     }
 
+    // Every Access list here answers empty, not refused, to a token that may not
+    // read it, so nothing is "to create" until a read that does refuse has answered.
+    let readsApps: Promise<boolean> | undefined
+    // Tags take the permission applications and policies do, and are refused without it.
+    const mayReadApps = () => (readsApps ??= cloudflareApi.mayRead(token, `${account}/access/tags`))
+
     // Identity providers: only a declared one is ever added.
     try {
       const actual = await cf<IdentityProvider[]>(
@@ -1787,8 +1802,19 @@ export const cloudflareAccessModule = defineModule({
         `${account}/access/identity_providers`,
       )
       const providers = planIdentityProviders({ declared: config.identityProviders, actual })
+      const readable =
+        providers.create.length === 0 ||
+        (await cloudflareApi.mayRead(
+          token,
+          `${account}/access/identity_providers/${cloudflareApi.NO_SUCH_ID}`,
+        ))
       for (const type of providers.create) {
-        steps.push({ action: 'create', what: `sign-in method ${type}` })
+        const what = `sign-in method ${type}`
+        steps.push(
+          readable
+            ? { action: 'create', what }
+            : unreadable(what, 'Access: Identity Providers Read'),
+        )
       }
     } catch (err) {
       if (config.identityProviders.length > 0) throw err
@@ -1798,7 +1824,11 @@ export const cloudflareAccessModule = defineModule({
     const body = appBody({ ...config, domain })
     const what = `application "${config.name}" on ${domain}`
     if (!found) {
-      steps.push({ action: 'create', what })
+      steps.push(
+        (await mayReadApps())
+          ? { action: 'create', what }
+          : unreadable(what, 'Access: Apps and Policies Read'),
+      )
     } else {
       const live = found.app as unknown as Record<string, unknown>
       const differing = appDiffers(body, live)
@@ -1826,20 +1856,33 @@ export const cloudflareAccessModule = defineModule({
 
     let mintedTokenId = ''
     let clientId = ''
+    // Stands in for the id of a service token this token cannot look up.
+    let unreadTokenId = ''
     if (config.serviceTokenName !== undefined) {
       const svc = await findServiceToken(token, account, config.serviceTokenName)
-      if (!svc) {
+      if (svc) {
+        mintedTokenId = svc.id
+        clientId = svc.client_id
+      } else if (
+        await cloudflareApi.mayRead(
+          token,
+          `${account}/access/service_tokens/${cloudflareApi.NO_SUCH_ID}`,
+        )
+      ) {
         throw new Error(
           serviceTokenAbsent(config.serviceTokenName, config.serviceTokenHeldElsewhere === true),
         )
+      } else {
+        steps.push(
+          unreadable(`service token "${config.serviceTokenName}"`, 'Access: Service Tokens Read'),
+        )
+        unreadTokenId = `the id of ${config.serviceTokenName}`
       }
-      mintedTokenId = svc.id
-      clientId = svc.client_id
     }
 
     const declared = declaredPolicies(config, [
       ...referencedTokenIds,
-      ...(mintedTokenId ? [mintedTokenId] : []),
+      ...[mintedTokenId, unreadTokenId].filter(Boolean),
     ])
     // A new application holds no policy yet, so there is none to read.
     const actual = found
@@ -1850,12 +1893,18 @@ export const cloudflareAccessModule = defineModule({
     for (const step of plan.plans) {
       const policy = `policy "${step.declared.name}"`
       if (step.action === 'create') {
-        steps.push({ action: 'create', what: policy, to: `admits ${admits(step.declared)}` })
-      } else if (step.declared.admits === 'service-tokens' && unknownTokens > 0) {
+        steps.push(
+          (await mayReadApps())
+            ? { action: 'create', what: policy, to: `admits ${admits(step.declared)}` }
+            : unreadable(policy, 'Access: Apps and Policies Read'),
+        )
+      } else if (step.declared.admits === 'service-tokens' && (unknownTokens || unreadTokenId)) {
         steps.push({
           action: 'unknown',
           what: policy,
-          why: 'it names a service token whose id exists only after an apply',
+          why: unreadTokenId
+            ? 'it names a service token this token cannot read'
+            : 'it names a service token whose id exists only after an apply',
         })
       } else if (step.action === 'update') {
         steps.push({

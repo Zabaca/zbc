@@ -8,6 +8,7 @@ import {
   loadHeld,
   planEnvironment,
 } from '../engine/plan'
+import { REDACTED } from '../engine/secret-outputs'
 import { findProjectRoot } from '../utils/find-project-root'
 import { instanceTarget } from '../utils/instance-target'
 import { loadConfig } from '../utils/load-config'
@@ -94,7 +95,7 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
   const unknown = summary.unknown.map((name) =>
     summary.unknownThatChange.includes(name) ? `${name} (and would change)` : name,
   )
-  return [
+  const lines = [
     `Plan for ${env}: what an apply would do now. Nothing was applied.`,
     ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
     '',
@@ -104,8 +105,16 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
     ...summaryLine("Can't tell", unknown),
     ...summaryLine('Nothing would change', summary.none),
     ...plan.instances.flatMap(describeInstance),
-  ].join('\n')
+  ]
+  const text = lines.join('\n')
+  return text.includes(REDACTED) ? `${text}\n\n${REDACTED_MEANS}` : text
 }
+
+/** Said under a plan that hid something: a hidden name otherwise reads as a fault. */
+const REDACTED_MEANS =
+  `${REDACTED} is text equal to a value in secrets.yaml or in a credential variable, hidden ` +
+  'wherever it appears. Where it hides a plain name (a Worker, a bucket), that name is stored ' +
+  'there too and stays hidden while it is.'
 
 /**
  * Start as a failure, and say so if the run drains with no plan made: a plan

@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { CfError, cf, collectCfCodes, describeCfErrors, resolveApiToken, resolveRef } from './index'
+import {
+  CfError,
+  cf,
+  collectCfCodes,
+  describeCfErrors,
+  mayRead,
+  resolveApiToken,
+  resolveRef,
+} from './index'
 
 /**
  * What Cloudflare said, when Cloudflare did not say it in the documented shape.
@@ -263,5 +271,34 @@ describe('resolveApiToken fails by name, not with `Bearer undefined`', () => {
     expect(() => resolveRef({ from: 'x' }, { x: { y: 'v' } }, 'serviceTokens[0]')).toThrow(
       /must name both/,
     )
+  })
+})
+
+describe('mayRead: whether an empty list may be believed', () => {
+  const answering = (status: number) => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ success: status < 400, result: [], errors: [{ code: 10000 }] }),
+        { status },
+      )) as unknown as typeof fetch
+  }
+
+  test('an answer, or a "no such thing", says the token was let look', async () => {
+    for (const status of [200, 404]) {
+      answering(status)
+      expect(await mayRead('t', '/probe')).toBe(true)
+    }
+  })
+
+  test('a refusal says it was not', async () => {
+    for (const status of [401, 403]) {
+      answering(status)
+      expect(await mayRead('t', '/probe')).toBe(false)
+    }
+  })
+
+  test('any other failure says neither, and is thrown', async () => {
+    answering(500)
+    await expect(mayRead('t', '/probe')).rejects.toBeInstanceOf(CfError)
   })
 })

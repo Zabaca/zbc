@@ -5,6 +5,17 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**`zbc plan` no longer says "to create" about a Cloudflare Access object the
+token may not read** (needs `zbc update`). Cloudflare answers those lists with
+nothing in them instead of refusing, so a plan read with a deploy token said it
+would create an application that exists. It now says "can't tell" and names the
+permission to read with. An apply was never at risk of making a second one: a
+token that may create one may also list them.
+
+A plan that hid text as `[redacted]` now says underneath what that means.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without

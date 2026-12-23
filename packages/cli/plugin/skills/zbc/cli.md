@@ -202,6 +202,11 @@ that is not minted.
 The names below are taken from Cloudflare's documentation and have not been
 tried against an account.
 
+Cloudflare answers the Access lists (applications, identity providers, service
+tokens) with nothing in them, not a refusal, to a token that may not read them.
+So where one of those is not listed, a plan first makes a read that is refused:
+if it is, the plan says "can't tell" and names the permission.
+
 | Module | Permissions to read with |
 | ------ | ------------------------ |
 | `cloudflare-zone` | `Zone Read`, `DNS Read`, `Zone Settings Read` |

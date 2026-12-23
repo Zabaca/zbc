@@ -33,6 +33,7 @@ interface Cloudflare {
   catchAll: any
   apps: any[]
   policies: any[]
+  providers: any[]
   /** The Worker's secret names, and the account's custom domains. */
   secrets: string[]
   domains: Array<{ id: string; hostname: string; service: string }>
@@ -40,6 +41,8 @@ interface Cloudflare {
   writes: string[]
   /** Paths a read of which fails. */
   broken: string[]
+  /** Access permissions the reading token lacks: `apps`, `idps`, `tokens`. */
+  lacks: string[]
 }
 
 let cloudflare: Cloudflare
@@ -122,8 +125,21 @@ function route(method: string, url: URL, body: any): Response {
   }
 
   const access = '/accounts/acc/access'
+  // As Cloudflare does it: a list the token may not read answers an empty
+  // success, and a read by id, or of the tags, is refused.
+  const refused = () => answer(null, 403, [{ code: 10000, message: 'Authentication error' }])
+  const lacks = (permission: string) => state.lacks.includes(permission)
+  if (at === `${access}/tags`) return lacks('apps') ? refused() : answer([])
+  const probed = at.match(/\/access\/(identity_providers|service_tokens)\/0{8}-/)
+  if (probed) {
+    const permission = probed[1] === 'identity_providers' ? 'idps' : 'tokens'
+    return lacks(permission) ? refused() : answer(null, 404, [{ code: 12045 }])
+  }
+  if (at === `${access}/service_tokens`) return answer([])
+  if (at === `${access}/apps` && lacks('apps')) return answer([])
+  if (at === `${access}/apps/app-1/policies` && lacks('apps')) return answer([])
   if (at === `${access}/organizations`) return answer({ auth_domain: '', name: '' })
-  if (at === `${access}/identity_providers`) return answer([{ type: 'onetimepin' }])
+  if (at === `${access}/identity_providers`) return answer(lacks('idps') ? [] : state.providers)
   if (at === `${access}/apps`) {
     if (method === 'GET') return answer(state.apps)
     state.apps.push({ id: 'app-1', aud: AUD, ...body })
@@ -172,10 +188,12 @@ beforeEach(() => {
     catchAll: { actions: [{ type: 'drop' }], enabled: false, name: '' },
     apps: [],
     policies: [],
+    providers: [{ type: 'onetimepin' }],
     secrets: ['LEFT_BEHIND'],
     domains: [],
     writes: [],
     broken: [],
+    lacks: [],
   }
   globalThis.fetch = (async (input: any, init?: RequestInit) =>
     route(
@@ -307,6 +325,24 @@ describe('planning every covered module', () => {
     const text = describePlan('production', result)
     expect(text).not.toContain(SECRETS.API_KEY)
     expect(text).not.toContain(SECRETS.CLOUDFLARE_API_TOKEN)
+  })
+
+  test('says what a hidden name means, and only when something was hidden', async () => {
+    const access = () => environment().access
+    const shown = describePlan('production', await planned([access()]))
+    const hidden = describePlan(
+      'production',
+      // A plain name kept among the secrets, as a bucket's name can be.
+      await planInstances([access()], {
+        secrets: { ...SECRETS, BUCKET_NAME: 'admin.example.com' },
+        projectRoot,
+      }),
+    )
+
+    expect(shown).not.toContain('[redacted]')
+    expect(hidden).not.toContain('admin.example.com')
+    expect(hidden).toContain('application "admin" on [redacted]')
+    expect(hidden).toContain('text equal to a value in secrets.yaml')
   })
 
   test('says which credential stood in for the one only an apply mints', async () => {
@@ -469,6 +505,96 @@ describe('what a plan must not read as unchanged', () => {
     expect(changes(result, 'admin')).toEqual([
       'unknown application "admin" on admin.example.com: allowed_idps',
     ])
+  })
+})
+
+describe('an Access list that answers empty to a token that may not read it', () => {
+  const guarded = () =>
+    cloudflareAccessModule.instance({
+      name: 'admin',
+      config: {
+        accountId: 'acc',
+        apiToken: { secret: 'CLOUDFLARE_API_TOKEN' },
+        name: 'admin',
+        domain: 'admin.example.com',
+        emails: ['someone@example.com'],
+        identityProviders: ['onetimepin'],
+        serviceTokenName: 'robot',
+        serviceTokenHeldElsewhere: true,
+      },
+    })
+
+  test('is not proof that anything is to be created', async () => {
+    cloudflare.lacks = ['apps', 'idps', 'tokens']
+
+    const result = await planned([guarded()])
+
+    expect(changes(result, 'admin')).toEqual([
+      'unknown sign-in method onetimepin',
+      'unknown application "admin" on admin.example.com',
+      'unknown service token "robot"',
+      'unknown policy "allowed people"',
+      'unknown policy "robot service token"',
+    ])
+    const why = stepsOf(result, 'admin').map((step) => step.why ?? '')
+    expect(why.join('\n')).toContain('"Access: Apps and Policies Read"')
+    expect(why.join('\n')).toContain('"Access: Identity Providers Read"')
+    expect(why.join('\n')).toContain('"Access: Service Tokens Read"')
+    expect(result.result).toBe('unknown')
+  })
+
+  test('is proof once a read that does refuse has answered', async () => {
+    cloudflare.providers = []
+    const instance = cloudflareAccessModule.instance({
+      name: 'admin',
+      config: {
+        accountId: 'acc',
+        apiToken: { secret: 'CLOUDFLARE_API_TOKEN' },
+        name: 'admin',
+        domain: 'admin.example.com',
+        emails: ['someone@example.com'],
+        identityProviders: ['onetimepin'],
+      },
+    })
+
+    const result = await planned([instance])
+
+    expect(changes(result, 'admin')).toEqual([
+      'create sign-in method onetimepin',
+      'create application "admin" on admin.example.com',
+      'create policy "allowed people"',
+    ])
+  })
+
+  test('a service token that is truly absent still says an apply would fail', async () => {
+    const result = await planned([guarded()])
+
+    expect(result.instances[0]).toMatchObject({
+      status: 'unknown',
+      reason: expect.stringContaining('does not exist yet'),
+    })
+  })
+
+  test('policies are not to be created where only the application can be read', async () => {
+    const instance = environment().access
+    console.log = () => {}
+    await instance._definition.apply(
+      instance._definition.configSchema.parse(instance.config),
+      createTestContext({ secrets: SECRETS, projectRoot }),
+    )
+    console.log = realLog
+    cloudflare.lacks = ['apps']
+    // Seen by its application grant alone: the list of policies is still empty.
+    const visible = cloudflare.apps
+    const fetchAll = globalThis.fetch
+    globalThis.fetch = (async (input: any, init?: RequestInit) =>
+      new URL(String(input)).pathname.endsWith('/access/apps')
+        ? answer(visible)
+        : fetchAll(input, init)) as typeof fetch
+
+    const result = await planned([instance])
+
+    expect(changes(result, 'admin')).toEqual(['unknown policy "allowed people"'])
   })
 })
 

@@ -63,6 +63,8 @@ A read-only one needs no new mechanism: a `cloudflare-stored-token` instance wit
 
 The plan says which stand-in it read with. A token other than the apply's can see less, so where Cloudflare answers "may not see it" the same as "is not there" (the zone list), absence under a stand-in is `unknown`. This is a Cloudflare convention, held in `cloudflare-api`; the engine knows nothing of it.
 
+The Access lists do this under any token, the apply's own included: applications, identity providers, service tokens and reusable policies answer success with nothing in them, while the tags list and a read by id are refused (seen on 2026-12-23 with a token holding no Access permission). So an Access plan says "to create" only after a read that refuses has answered: the tags list for applications and policies, which takes their permission, and a read of an id nothing has for identity providers and service tokens. That a permitted token is answered there is taken from Cloudflare's published API schema and has not been tried against an account; refused, the plan says "can't tell", which is the safe direction. An apply needs no such step: every permission that may create one of these may also list it, so a token that does not see an application cannot create a second one.
+
 ## The version mixes
 
 - **Newer CLI, older module or vendored engine:** no `plan` reaches the engine, so the instance is `unknown`.
