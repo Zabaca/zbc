@@ -91,6 +91,8 @@ export async function destroyInstances(
   const standing: StillStanding[] = []
   /** Instances something still standing needs, each by the name of its importer. */
   const needed = new Map<string, string>()
+  /** Instances this run applied on demand, each by the destroy that asked. */
+  const applied = new Map<string, string>()
   // Reverse order puts every importer ahead of what it imports, so by the time
   // an instance is reached everything that could need it has been tried. An
   // instance with no destroy, or a retained one, passes the hold on: it stands,
@@ -114,28 +116,40 @@ export async function destroyInstances(
             `in a reviewed change first, or delete the resource in the provider by hand.`,
         )
       }
-      console.log(`⊘ ${instance.moduleName}:${instance.name} is retained, left standing`)
+      console.log(`⊘ ${instance.moduleName}:${instance.name} is retained, not destroyed`)
       continue
     }
 
     const { destroy } = instance._definition
+    // What this run brought up for a destroy that then failed is named below,
+    // whether or not it could be taken down: it may well be a live credential.
+    const asker = needed.has(instance.name) ? applied.get(instance.name) : undefined
+    const broughtUp = asker && `this run applied it for ${asker}'s destroy, so it is live`
     if (!destroy) {
-      console.log(`⊘ ${instance.moduleName}:${instance.name} has no destroy — skipping`)
+      console.log(`⊘ ${instance.moduleName}:${instance.name} has no destroy, skipping`)
+      if (broughtUp) {
+        const reason = `${broughtUp}; it has no destroy`
+        standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      }
       continue
     }
 
     const importer = needed.get(instance.name)
     if (importer !== undefined) {
-      const reason = `not tried, because ${importer} still stands and imports it`
+      const reason = [`not tried, because ${importer} still stands and imports it`, broughtUp]
+        .filter(Boolean)
+        .join('; ')
       console.log(`\n⊘ ${instance.moduleName}:${instance.name} left standing: ${reason}`)
       standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
       continue
     }
 
     // On-demand apply is a FULL-environment privilege. In that run whatever it
-    // applies is guaranteed to be torn down later in the same pass: an import
-    // sorts before its importer, so it sorts after it in reverse. A targeted
-    // destroy has no such pass — it would provision shared infra and walk away.
+    // applies comes later in the same pass (an import sorts before its
+    // importer, so it sorts after it in reverse) and is torn down there, unless
+    // the destroy that needed it failed, and then it is named as standing. A
+    // targeted destroy has no such pass: it would provision shared infra and
+    // walk away.
     try {
       const validatedConfig = parseInstanceConfig(instance)
 
@@ -155,10 +169,16 @@ export async function destroyInstances(
           // A retained import is applied like any other (its apply adopts the
           // live resource), but this run will not tear it down, so the line
           // must not say it will.
-          afterApply: (name) =>
-            retained.has(name)
-              ? `✓ ${name} applied, because ${instance.name}'s destroy reads it; it is retained, so this run leaves it standing`
-              : `✓ ${name} applied — this destroy created it; the run tears it down below`,
+          afterApply: (name) => {
+            applied.set(name, instance.name)
+            if (retained.has(name)) {
+              return `✓ ${name} applied, because ${instance.name}'s destroy reads it; it is retained, so this run leaves it standing`
+            }
+            const fate = byName.get(name)?._definition.destroy
+              ? 'destroyed below unless something left standing imports it'
+              : 'it has no destroy, so it stays'
+            return `✓ ${name} applied, because ${instance.name}'s destroy needs it; ${fate}`
+          },
         },
         (ctx) => destroy(validatedConfig, ctx),
       )

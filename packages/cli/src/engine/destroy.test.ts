@@ -250,9 +250,10 @@ describe('a destroy that reads an import', () => {
     const log = console.log
     console.log = (...args: unknown[]) => void lines.push(args.join(' '))
     try {
-      const root = fakeInstance('root-cred', { apply: async () => ({ v: 'r' }) })
+      const root = fakeInstance('root-cred', { withDestroy: true, apply: async () => ({ v: 'r' }) })
       const token = fakeInstance('deploy-token', {
         imports: [root],
+        withDestroy: true,
         apply: async () => ({ tokenValue: 'minted' }),
       })
       const web = fakeInstance('web', {
@@ -264,10 +265,10 @@ describe('a destroy that reads an import', () => {
 
       await destroyInstances([root, token, web], opts)
 
-      const created = lines.filter((line) => line.includes('this destroy created it'))
-      expect(created).toEqual([
-        '✓ root-cred applied — this destroy created it; the run tears it down below',
-        '✓ deploy-token applied — this destroy created it; the run tears it down below',
+      const applied = lines.filter((line) => line.includes("web's destroy needs it"))
+      expect(applied).toEqual([
+        "✓ root-cred applied, because web's destroy needs it; destroyed below unless something left standing imports it",
+        "✓ deploy-token applied, because web's destroy needs it; destroyed below unless something left standing imports it",
       ])
     } finally {
       console.log = log
@@ -556,6 +557,35 @@ describe('a destroy that fails', () => {
     const { log, error } = await run([files])
     expect(error?.message).toContain('mod-files:files: the bucket is not empty')
     expect(log).not.toContain('✓')
+  })
+
+  test('what this run applied for a destroy that then failed is named as live', async () => {
+    const credential = (name: string, withDestroy: boolean) =>
+      fakeInstance(name, {
+        apply: async () => ({ tokenValue: 'minted' }),
+        ...(withDestroy ? { destroy: async () => {} } : {}),
+      })
+    const token = credential('deploy-token', true)
+    const fixed = credential('fixed-token', false)
+    const web = fakeInstance('web', {
+      imports: [token, fixed],
+      destroy: async (_config, ctx) => {
+        ctx.output({ from: 'deploy-token', output: 'tokenValue' }, 'apiToken')
+        ctx.output({ from: 'fixed-token', output: 'tokenValue' }, 'apiToken')
+        throw new Error('HTTP 500')
+      },
+    })
+
+    const { error } = await run([token, fixed, web])
+
+    expect(error?.message).toContain('3 instance(s) still stand')
+    expect(error?.message).toContain(
+      'mod-deploy-token:deploy-token: not tried, because web still stands and imports it; ' +
+        "this run applied it for web's destroy, so it is live",
+    )
+    expect(error?.message).toContain(
+      "mod-fixed-token:fixed-token: this run applied it for web's destroy, so it is live; it has no destroy",
+    )
   })
 
   test('a targeted destroy that fails says so', async () => {

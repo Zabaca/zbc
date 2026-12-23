@@ -111,7 +111,8 @@ With no instance, tears down every instance whose module defines `destroy`, in
 reverse dependency order. Instances without `destroy`, and instances set
 `retain: true`, are skipped and say so; naming a retained instance is refused. If
 a destroy needs an import's outputs, the engine applies that import on demand
-and tears it down later in the same run. With an instance, tears down only that
+and tears it down later in the same run, unless the destroy that needed it
+failed: then it stays, and the run names it as live. With an instance, tears down only that
 instance, never its imports, and refuses if its destroy would need an import
 that hasn't been applied.
 

@@ -91,8 +91,10 @@ and both are about what re-entry and leftovers cost:
   line — and it is not auditable for an operator's action, where being
   re-entered means buying the domain twice. So for those the engine leaves
   nothing to discover, and the body runs exactly once.
-- **What an action applies is left standing**, where a destroy's on-demand apply
-  is torn down again in the same pass. That is deliberate for an instance the
+- **What an action applies stays applied**, where a destroy's on-demand apply
+  is torn down again in the same pass (unless the destroy that read it failed:
+  [ADR-0028](./0028-a-destroy-says-what-it-left-standing.md) leaves it and names
+  it). That is deliberate for an instance the
   environment declares — but it is an *apply*, not a converge: `ephemeral` is
   the apply loop's rule, so an ephemeral import is not destroyed first and, with
   nothing in the run to remove it, outlives the action. The destroy path has

@@ -1,6 +1,6 @@
 # A destroy says what it left standing, and carries on past a failed one
 
-**Status:** accepted. Changes what [`zbc destroy`](./0019-a-retained-instance-is-never-destroyed.md) does with a failure; `retain` is as it was. Touches the `destroy` of [ADR-0017](./0017-a-third-verb-and-a-value-typed-imports-edge.md)'s on-demand imports without changing how they resolve.
+**Status:** accepted. Changes what [`zbc destroy`](./0019-a-retained-instance-is-never-destroyed.md) does with a failure; `retain` is as it was. Changes one promise of [ADR-0017](./0017-a-third-verb-and-a-value-typed-imports-edge.md): an import a destroy applies on demand was torn down again in the same run, and now stays when the destroy that needed it failed.
 
 ## What was wrong
 
@@ -14,7 +14,13 @@ They swallowed for a reason: the engine stopped at the first `destroy` that thre
 
 **The engine carries on, past what is safe to carry on past.** When an instance's destroy fails, everything it imports, directly or through others, is left standing and not tried: it still stands, and it still needs them. That includes what sits behind an instance with no `destroy`, or a retained one. Every other instance is tried. At the end `zbc destroy` names each instance that still stands with its reason, prints no `Done.` and exits non-zero. Running it again is the way to finish: it applies on demand what the failed destroy needs, as before.
 
+That includes what the run itself brought up. An import applied on demand for a destroy that then failed is not taken down, because the next run needs it, and it is often a credential minted minutes earlier. The final list says the run applied it and that it is live, also for one with no `destroy` of its own.
+
 Only `imports` holds anything. An order between two instances that no import declares was never protected: reverse dependency order does not promise one.
+
+**A failed command is not a resource still there.** `wrangler delete` before 4.129.0 deletes the Worker and then lists KV namespaces, and with a token that cannot, exits 1 over a Worker that is gone. So after a failed delete `cloudflare` asks the Cloudflare API, and calls the Worker standing only when Cloudflare still has it, or will not say (or the config gives no name to ask with); the message says which.
+
+**A module removes only what its instance declares.** A `cloudflare-email` instance with no routing asks nothing of the zone's routing; one with routing removes the rules of its own domain, and resets the catch-all only if it declares `catchAll`.
 
 **A module with several things to remove tries each** (`cloudflare-email`, `queue`) and names what stands in one error.
 

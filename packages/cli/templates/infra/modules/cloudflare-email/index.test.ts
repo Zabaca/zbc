@@ -286,6 +286,12 @@ describe('the zone by name', () => {
 
 const writes = (calls: string[]) => calls.filter((c) => !c.startsWith('GET '))
 
+const rule = (id: string, value?: string) => ({
+  id,
+  name: `zbc:${value ?? id}`,
+  matchers: value ? [{ type: 'literal', field: 'to', value }] : [],
+})
+
 describe('destroy', () => {
   const Z = '/client/v4/zones/zone-1'
   const RULES = [
@@ -319,7 +325,9 @@ describe('destroy', () => {
           ? [url.searchParams.get('page') === '2' ? rules.slice(50) : rules.slice(0, 50)]
           : key === 'GET /email/sending/subdomains'
             ? [[{ tag: 'sub-1', name: 'example.com', enabled: true }]]
-            : [{}])
+            : key === 'GET /dns_records'
+              ? [[]]
+              : [{}])
       const ok = status < 300
       return new Response(
         JSON.stringify({
@@ -421,5 +429,87 @@ describe('destroy', () => {
     expect(message).toContain('catch-all')
     expect(message).toContain('routing on the zone')
     expect(message).toContain('sending domain example.com')
+  })
+
+  const run = async (over: Record<string, unknown>) => {
+    const lines: string[] = []
+    const log = console.log
+    console.log = (...args: unknown[]) => void lines.push(args.join(' '))
+    try {
+      await cloudflareEmailModule.destroy!(
+        cloudflareEmailModule.configSchema.parse({
+          accountId: 'acct-1',
+          zoneId: 'zone-1',
+          domain: 'example.com',
+          ...over,
+        }),
+        { secrets: { CLOUDFLARE_API_TOKEN: 'tok' }, imports: {}, projectRoot: '/tmp' },
+      )
+      return lines.join('\n')
+    } finally {
+      console.log = log
+    }
+  }
+
+  test('a sending-only instance leaves every routing thing alone, and never asks about it', async () => {
+    const calls = install({ 'GET /email/routing/rules': [null, 403] })
+    const log = await run({})
+
+    expect(calls).toEqual([
+      'GET /email/sending/subdomains',
+      'DELETE /email/sending/subdomains/sub-1',
+    ])
+    expect(log).toContain('declares no routing')
+  })
+
+  test('a catch-all this instance does not declare is another one’s, and stays', async () => {
+    const calls = install()
+    await run({ enableRouting: true, enableSending: false })
+
+    expect(writes(calls)).toEqual([
+      'DELETE /email/routing/rules/r-a',
+      'DELETE /email/routing/rules/r-b',
+      'POST /email/routing/disable',
+    ])
+  })
+
+  test('only the rules of its own domain are removed', async () => {
+    const calls = install({}, [
+      rule('r-own', 'a@example.com'),
+      rule('r-case', 'B@Example.com'),
+      rule('r-sub', 'a@mail.example.com'),
+      rule('r-other', 'a@notexample.com'),
+      rule('r-bare'),
+    ])
+    const log = await run({ enableRouting: true, enableSending: false })
+
+    expect(writes(calls)).toEqual([
+      'DELETE /email/routing/rules/r-own',
+      'DELETE /email/routing/rules/r-case',
+      'POST /email/routing/disable',
+    ])
+    expect(log).toContain('Left rule zbc:r-bare')
+  })
+
+  test('routing DNS still on the domain is printed', async () => {
+    install({
+      'GET /dns_records': [
+        [
+          { type: 'MX', name: 'example.com', content: 'route1.mx.cloudflare.net' },
+          {
+            type: 'TXT',
+            name: 'example.com',
+            content: 'v=spf1 include:_spf.mx.cloudflare.net ~all',
+          },
+          { type: 'MX', name: 'example.com', content: 'mx.elsewhere.test' },
+        ],
+      ],
+    })
+    const log = await run({ enableRouting: true, enableSending: false })
+
+    expect(log).toContain('still in DNS')
+    expect(log).toContain('MX example.com route1.mx.cloudflare.net')
+    expect(log).toContain('TXT example.com')
+    expect(log).not.toContain('mx.elsewhere.test')
   })
 })

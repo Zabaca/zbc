@@ -120,6 +120,41 @@ const RULE_PREFIX = 'zbc:'
 const isCatchAll = (rule: RoutingRule): boolean =>
   rule.matchers?.some((matcher) => matcher.type === 'all') === true
 
+/** The address a rule routes, when it names one. */
+const addressOf = (rule: RoutingRule): string | undefined =>
+  rule.matchers?.find((matcher) => matcher.type === 'literal')?.value
+
+/**
+ * Say which of Email Routing's DNS records are still on the domain after a
+ * destroy. Disabling routing takes the zone's own; whether it takes the ones
+ * `apply` provisions for a sub-domain is not documented, so the zone is read
+ * rather than guessed at. A report only: nothing here is removed.
+ */
+async function reportRoutingDns(
+  token: string,
+  zoneId: string,
+  domain: string,
+  OPTS: CfOptions,
+): Promise<void> {
+  try {
+    const records = await cf<Array<{ type: string; name: string; content: string }>>(
+      token,
+      'GET',
+      `/zones/${zoneId}/dns_records?name=${encodeURIComponent(domain)}&per_page=100`,
+      undefined,
+      OPTS,
+    )
+    const left = records.filter((record) => /\.mx\.cloudflare\.net\b/.test(record.content))
+    if (left.length === 0) return
+    console.log(`  ⚠ Email Routing records still in DNS, which this destroy does not remove:`)
+    for (const { type, name, content } of left) console.log(`      ${type} ${name} ${content}`)
+  } catch (err) {
+    console.log(
+      `  ⚠ Could not read whether routing DNS records are left on ${domain}: ${(err as Error).message}`,
+    )
+  }
+}
+
 function ruleAction(
   entry: { action: string; destination?: string; workerName?: WorkerRef },
   ctx: ApplyContext,
@@ -554,67 +589,80 @@ export const cloudflareEmailModule = defineModule({
       }
     }
 
-    // Remove managed rules (only ones this module named). The catch-all is in
-    // the same listing and cannot be deleted, so it is left to the step below.
-    const rules: RoutingRule[] = []
-    await attempt('routing rules (could not be listed)', async () => {
-      for (let page = 1; page <= 100; page++) {
-        const batch = await cf<RoutingRule[]>(
-          token,
-          'GET',
-          `/zones/${zoneId}/email/routing/rules?per_page=50&page=${page}`,
-          undefined,
-          OPTS,
-        )
-        rules.push(...batch)
-        if (batch.length < 50) return
-      }
-      throw new Error('the listing did not end after 100 pages')
-    })
-    const ours = rules.filter((r) => r.name?.startsWith(RULE_PREFIX))
-    for (const rule of ours.filter((r) => !isCatchAll(r))) {
-      await attempt(
-        `routing rule ${rule.name}`,
-        async () => {
-          await cf(
+    // An instance that declares no routing made none, so none of it is asked
+    // about: the rules and the catch-all in the zone are another instance's.
+    if (!config.enableRouting) {
+      console.log('  Routing: this instance declares no routing, so the zone’s is left as it is')
+    } else {
+      // Remove this domain's managed rules. The catch-all is in the same listing
+      // and cannot be deleted, so it is left to the step below.
+      const rules: RoutingRule[] = []
+      await attempt('routing rules (could not be listed)', async () => {
+        for (let page = 1; page <= 100; page++) {
+          const batch = await cf<RoutingRule[]>(
             token,
-            'DELETE',
-            `/zones/${zoneId}/email/routing/rules/${rule.id}`,
+            'GET',
+            `/zones/${zoneId}/email/routing/rules?per_page=50&page=${page}`,
             undefined,
             OPTS,
           )
-          console.log(`  Deleted rule ${rule.name}`)
-        },
-        notFound,
-      )
-    }
+          rules.push(...batch)
+          if (batch.length < 50) return
+        }
+        throw new Error('the listing did not end after 100 pages')
+      })
+      for (const rule of rules) {
+        if (!rule.name?.startsWith(RULE_PREFIX) || isCatchAll(rule)) continue
+        const address = addressOf(rule)
+        if (address === undefined) {
+          console.log(`  Left rule ${rule.name}: it names no address, so no domain owns it`)
+          continue
+        }
+        // Exactly this domain: a sub-domain's rules are its own instance's.
+        if (!address.toLowerCase().endsWith(`@${domain.toLowerCase()}`)) continue
+        await attempt(
+          `routing rule ${rule.name}`,
+          async () => {
+            await cf(
+              token,
+              'DELETE',
+              `/zones/${zoneId}/email/routing/rules/${rule.id}`,
+              undefined,
+              OPTS,
+            )
+            console.log(`  Deleted rule ${rule.name}`)
+          },
+          notFound,
+        )
+      }
 
-    // Reset catch-all to drop (catch_all can't be deleted, only redefined).
-    if (config.catchAll || ours.some((r) => isCatchAll(r) && r.enabled)) {
-      const path = `/zones/${zoneId}/email/routing/rules/catch_all`
-      await attempt(
-        'catch-all',
-        async () => {
-          await cf(
-            token,
-            'PUT',
-            path,
-            {
-              name: `${RULE_PREFIX}catch-all`,
-              enabled: false,
-              matchers: [{ type: 'all' }],
-              actions: [{ type: 'drop' }],
-            },
-            OPTS,
-          )
-          console.log(`  Catch-all disabled`)
-        },
-        async () =>
-          (await cf<{ enabled?: boolean }>(token, 'GET', path, undefined, OPTS)).enabled === false,
-      )
-    }
+      // Reset catch-all to drop (catch_all can't be deleted, only redefined),
+      // and only when this instance declares it: a zone has one.
+      if (config.catchAll) {
+        const path = `/zones/${zoneId}/email/routing/rules/catch_all`
+        await attempt(
+          'catch-all',
+          async () => {
+            await cf(
+              token,
+              'PUT',
+              path,
+              {
+                name: `${RULE_PREFIX}catch-all`,
+                enabled: false,
+                matchers: [{ type: 'all' }],
+                actions: [{ type: 'drop' }],
+              },
+              OPTS,
+            )
+            console.log(`  Catch-all disabled`)
+          },
+          async () =>
+            (await cf<{ enabled?: boolean }>(token, 'GET', path, undefined, OPTS)).enabled ===
+            false,
+        )
+      }
 
-    if (config.enableRouting) {
       await attempt(
         'routing on the zone',
         async () => {
@@ -632,6 +680,8 @@ export const cloudflareEmailModule = defineModule({
             )
           ).enabled === false,
       )
+
+      await reportRoutingDns(token, zoneId, domain, OPTS)
     }
 
     if (config.enableSending) {
