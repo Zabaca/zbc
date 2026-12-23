@@ -498,7 +498,12 @@ export const updateCommand = defineCommand({
         const copy = await refreshCopiedTemplates(projectRoot, refresh)
         if (copy.editedEngine.length > 0) {
           console.error("✗ The engine in packages/infra/src has edits of this project's own:")
-          for (const file of copy.editedEngine) console.error(`    ${file}`)
+          for (const file of copy.editedEngine) {
+            console.error(`    ${file}`)
+            if (file.endsWith('/config.ts') && copy.configStop) {
+              console.error(`      ${copy.configStop}`)
+            }
+          }
           console.error(
             '  No version of zbc shipped these files as they read here, and the engine cannot be\n' +
               '  refreshed in part. Nothing was changed. Move the edits out of packages/infra/src,\n' +
