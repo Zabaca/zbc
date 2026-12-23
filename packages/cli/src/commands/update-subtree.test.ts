@@ -233,6 +233,7 @@ describe('the CLI pin', () => {
     expect(res.out).not.toContain('infra.test.ts:1')
     expect(res.out).not.toContain('infra.test.ts:2')
     expect(res.out).toContain('bun install')
+    expect(res.out).toContain(`bunx @zabaca/zbc@${pkg.version} plan <env>`)
   })
 
   test('a new project is scaffolded on the version that made it', () => {

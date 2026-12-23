@@ -15,7 +15,8 @@ modules your project holds, so after upgrading the CLI run `zbc update`: until
 then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
 `cloudflare-email`, `cloudflare-access`, `cloudflare-token`,
 `cloudflare-stored-token`, `r2` and `d1` have a plan. What an apply does is
-unchanged.
+unchanged. A module `zbc update` keeps because you edited it has its old code,
+so it reads "can't tell" until you take the new one.
 
 A CLI without the command refuses it (`Unknown command plan`) and does nothing.
 
@@ -78,8 +79,8 @@ Also in this release:
 - A new project from `zbc init` names the version it was made with, in
   `package.json` and in the scaffolded workflows.
 - `zbc update` ends with one report: what it changed, what it kept because you
-  edited it, what is left to do by hand, and these notes from your old version
-  on. It then loads every environment (`zbc list <env> --check`) and reports
+  edited it, what is left to do by hand (ending with `zbc plan <env>`, to look
+  before the next apply), and these notes from your old version on. It then loads every environment (`zbc list <env> --check`) and reports
   what fails. A failure part way leaves the tree as it was, so it does not start
   during a git operation or over changed files git was told to ignore.
 - Subtree mode: a subtree whose squash commit a squash-merged pull request

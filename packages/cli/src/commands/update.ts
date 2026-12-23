@@ -549,11 +549,15 @@ export const updateCommand = defineCommand({
         `The vendored app ${app} is updated on its own: bunx @zabaca/zbc@${pkg.version} update ${app}`,
       )
     }
-    if (
-      report.changed.length > 0 &&
-      fs.existsSync(path.join(projectRoot, 'packages/infra/tsconfig.json'))
-    ) {
-      report.byHand.push('Typecheck before the next apply: cd packages/infra && bunx tsc --noEmit')
+    if (report.changed.length > 0) {
+      const typed = fs.existsSync(path.join(projectRoot, 'packages/infra/tsconfig.json'))
+      report.byHand.push(
+        [
+          `Before the next apply, ${typed ? 'typecheck, then ' : ''}see what it would do (\`plan\` applies nothing):`,
+          ...(typed ? ['cd packages/infra && bunx tsc --noEmit'] : []),
+          `bunx @zabaca/zbc@${pkg.version} plan <env>`,
+        ].join('\n'),
+      )
     }
     if (git(projectRoot, ['status', '--porcelain']).trim() !== '') {
       report.byHand.push(

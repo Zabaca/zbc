@@ -67,7 +67,8 @@ zbc update [--overwrite-engine-edits] [--overwrite-edits] [--overwrite-module <n
 Brings the project up to the running CLI's version. It needs a clean tree, ends
 with one report (changed, kept, to do by hand, behaviour changes to read), loads
 every environment with `zbc list <env> --check`, and on a failure leaves the tree
-as it was. Read the report to the user and do its by-hand steps in order.
+as it was. Read the report to the user and do its by-hand steps in order; the
+last look before an apply is `zbc plan <env>`, which applies nothing.
 
 To move to a newer version, name it: `bunx @zabaca/zbc@latest update`. A bare
 `bunx @zabaca/zbc update` in a project that pins the CLI runs the pinned one and
