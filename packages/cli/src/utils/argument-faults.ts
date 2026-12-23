@@ -48,6 +48,7 @@ const NAMING_FLAGS: Record<string, string> = {
 /** What did not happen, by the command that was asked. */
 export const NOTHING_DONE: Record<string, string> = {
   apply: 'Nothing was applied.',
+  plan: 'Nothing was planned.',
   destroy: 'Nothing was destroyed.',
   run: 'Nothing was run.',
   list: 'Nothing was listed.',
@@ -277,7 +278,7 @@ function renamed(command: string, args: ArgsDef, read: ReadArguments, asked: Rea
   const kept = read.flags.filter((flag) => flag.declared)
   const lead = 'The environment is the first argument:'
 
-  if (command !== 'apply' && command !== 'destroy') {
+  if (command !== 'apply' && command !== 'destroy' && command !== 'plan') {
     return `${lead} ${asMeant(command, args, kept, [env, ...rest])}`
   }
 
@@ -286,7 +287,7 @@ function renamed(command: string, args: ArgsDef, read: ReadArguments, asked: Rea
     ...read.flags.filter((flag) => flag !== envFlag && flag.declared === 'only').flatMap(namesIn),
     ...read.flags.filter((flag) => flag !== envFlag && !flag.declared).flatMap(namesIn),
   ]
-  if (command === 'apply') {
+  if (command !== 'destroy') {
     const others = kept.filter((flag) => flag.declared !== 'only')
     const list = names.length > 1 ? ` --only ${quoted(names.join(','))}` : ''
     const head = asMeant(command, args, others, names.length === 1 ? [env, names[0]!] : [env])
@@ -328,9 +329,11 @@ function formThatWorks(
   if (takesEnv && (name === 'env' || (command === 'destroy' && MEANT_AS_NAMES.has(name)))) {
     return renamed(command, args, read, flag)
   }
-  if (name === 'dry-run' && (command === 'apply' || command === 'destroy')) {
+  if ((name === 'dry-run' || name === 'plan') && (command === 'apply' || command === 'destroy')) {
     const env = offeredName(read.positionals[0]?.trim(), 'env')
-    return `There is no dry run. zbc list ${env} shows what an environment declares.`
+    return command === 'apply'
+      ? `There is no --${name} flag: zbc plan ${env} shows what an apply would do.`
+      : `There is no dry run of a destroy. zbc list ${env} shows what an environment declares.`
   }
   if (name === 'version') return 'zbc --version prints the version.'
   if (command === 'secret exec') {
@@ -362,9 +365,11 @@ function repeatedFault(command: string, args: ArgsDef, read: ReadArguments): str
   const twice = names.filter((name, i) => names.indexOf(name) !== i)
   if (twice.length === 0) return undefined
 
-  // Only `apply --only` has a form to offer, its lists as one. Which of two other
-  // values was meant cannot be told, so beside such a pair nothing is offered.
-  const other = twice.find((name) => !(command === 'apply' && name === 'only'))
+  // Only `--only` of `apply` and `plan` has a form to offer, its lists as one.
+  // Which of two other values was meant cannot be told, so beside such a pair
+  // nothing is offered.
+  const listed = command === 'apply' || command === 'plan'
+  const other = twice.find((name) => !(listed && name === 'only'))
   const said = `zbc ${command} takes --${other ?? 'only'} once. ${NOTHING_DONE[command] ?? 'Nothing was done.'}`
   if (other) return said
 

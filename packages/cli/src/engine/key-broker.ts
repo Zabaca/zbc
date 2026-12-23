@@ -149,6 +149,18 @@ export async function brokerCredential(
   return signedIn(broker, false)
 }
 
+/**
+ * Take a person's sign-in now and keep it for this process, for a run that
+ * cannot start `cloudflared` later: `zbc plan` holds processes off, and every
+ * routed call signs in. A CI run signs in by `fetch` and needs none of this.
+ */
+export async function keepSignIn(startDir: string, env: Env = process.env): Promise<void> {
+  const broker = await activeBroker(startDir, env)
+  if (!broker || env.ACTIONS_ID_TOKEN_REQUEST_URL) return
+  const token = (await brokerCredential(broker, env)).headers['cf-access-token']
+  if (token) env.ZBC_KEY_BROKER_TOKEN = token
+}
+
 /** One authenticated call, answered as it came. A refused sign-in is renewed once. */
 async function brokerRequest(
   broker: KeyBrokerConfig,

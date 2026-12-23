@@ -5,6 +5,18 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**`zbc plan <env>` shows what an apply would do, and writes nothing**
+([ADR-0029](https://github.com/Zabaca/zbc/blob/main/docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)).
+Exit `0` no change, `2` changes, `3` could not tell. The plans are in the
+modules your project holds, so after upgrading the CLI run `zbc update`: until
+then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
+`cloudflare-email`, `cloudflare-access` and `r2` have a plan. What an apply does
+is unchanged.
+
+A CLI without the command refuses it (`Unknown command plan`) and does nothing.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without

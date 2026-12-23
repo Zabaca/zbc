@@ -4,6 +4,7 @@ import type {
   ActionDeclaration,
   ApplyContext,
   ModuleInstance,
+  PlanFn,
   ReadinessDeclaration,
   SecretOutputs,
 } from '../../templates/infra/src/types'
@@ -18,6 +19,8 @@ import type {
 export interface FakeModuleOptions {
   apply?: (config: Record<string, unknown>, ctx: ApplyContext) => Promise<Record<string, unknown>>
   destroy?: (config: Record<string, unknown>, ctx: ApplyContext) => Promise<void>
+  /** Absent: the module has no plan, as every module had none before ADR-0029. */
+  plan?: PlanFn<Record<string, unknown>, Record<string, unknown>>
   /** Outputs schema; defaults to "any record of strings". */
   outputs?: z.ZodType
   /**
@@ -45,6 +48,7 @@ export function fakeModule(name: string, opts: FakeModuleOptions = {}) {
       Record<string, unknown>
     >,
     apply: opts.apply ?? (async () => ({})),
+    ...(opts.plan ? { plan: opts.plan } : {}),
     ...(opts.destroy || opts.withDestroy ? { destroy: opts.destroy ?? (async () => {}) } : {}),
     ...(opts.ready ? { ready: opts.ready } : {}),
     ...(opts.actions ? { actions: opts.actions } : {}),

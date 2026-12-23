@@ -1,6 +1,6 @@
 ---
 name: zbc
-description: Operating a zbc project — infrastructure declared as module instances under packages/infra/environments/<env>/ and converged by `zbc apply`. Use when a repo has zbc.config.ts, .zbc-vendor.json or vendor/zbc/; when adding or changing a resource (database, bucket, Worker, DNS zone, token, host service); when wiring one instance's outputs into another or into a Worker; when a secret is needed in secrets.yaml; when running zbc apply, destroy, list, run, add, update or secret; or when an apply fails.
+description: "Operating a zbc project, infrastructure declared as module instances under packages/infra/environments/<env>/ and converged by `zbc apply`. Use when a repo has zbc.config.ts, .zbc-vendor.json or vendor/zbc/; when adding or changing a resource (database, bucket, Worker, DNS zone, token, host service); when wiring one instance's outputs into another or into a Worker; when a secret is needed in secrets.yaml; when running zbc plan, apply, destroy, list, run, add, update or secret; or when an apply fails."
 ---
 
 zbc is infrastructure as committed files. A **module** knows how to converge one
@@ -76,7 +76,9 @@ disagree.
    Every `.ts` file in an environment directory must default-export an
    instance, so put shared helpers somewhere else.
 4. **Supply its secrets** (see [Secrets](#secrets)).
-5. **Converge it**: `bunx @zabaca/zbc apply <env> <instance>` applies that
+5. **Look first**: `bunx @zabaca/zbc plan <env> <instance>` says what that apply
+   would do and writes nothing ([cli.md](cli.md) has its exit codes).
+6. **Converge it**: `bunx @zabaca/zbc apply <env> <instance>` applies that
    instance and everything it imports.
 
 Done when `zbc list <env>` shows the instance and its apply succeeds.
@@ -191,6 +193,9 @@ project already uses (clean tree required). Copy mode never receives updates on
 its own, and `zbc init --subtree` is the way out of it.
 
 ## Verbs that change the world
+
+`zbc plan <env>` is not one: it shows what an apply would do. Run it before an
+apply you are unsure of, and tell the user what it says, "can't tell" included.
 
 - **`apply`** is idempotent: run it twice and the second run changes nothing
   except the code it deploys. `zbc apply <env> <instance>` or `--only a,b`

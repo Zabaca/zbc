@@ -20,6 +20,7 @@ import { applyCommand } from './commands/apply'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
 import { listCommand } from './commands/list'
+import { planCommand } from './commands/plan'
 import { runCommand } from './commands/run'
 import { secretCommand } from './commands/secret'
 import { updateCommand } from './commands/update'
@@ -43,6 +44,7 @@ const COMMANDS: Record<string, CommandShape> = {
   destroy: destroyCommand,
   init: initCommand,
   list: listCommand,
+  plan: planCommand,
   run: runCommand,
   secret: secretCommand,
   update: updateCommand,

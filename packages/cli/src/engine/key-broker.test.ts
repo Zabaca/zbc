@@ -799,6 +799,39 @@ describe('the root token, held by the broker', () => {
     expect(globalThis.fetch).toBe(before)
   })
 
+  test('zbc plan reads through it, signed in with cloudflared before the hold', async () => {
+    holding()
+    const envDir = await minting()
+    const root = path.resolve(envDir, '../../../..')
+    fs.writeFileSync(
+      path.join(envDir, 'zones.ts'),
+      `import { fakeModule } from '${path.join(import.meta.dir, 'fixtures.ts')}'
+       export default fakeModule('zones-module', {
+         plan: async (_c, ctx) => {
+           const res = await fetch('https://api.cloudflare.com/client/v4/zones?name=example.com', {
+             headers: { Authorization: 'Bearer ' + ctx.secret('CLOUDFLARE_ROOT_TOKEN') },
+           })
+           const body = await res.json()
+           return { steps: [{ action: 'keep', what: body.result?.[0]?.id ?? body.errors[0].message }] }
+         },
+       }).instance({ name: 'zones', config: {} })
+      `,
+    )
+    const bin = path.join(root, 'bin')
+    fs.mkdirSync(bin)
+    const token = process.env.ZBC_KEY_BROKER_TOKEN
+    delete process.env.ZBC_KEY_BROKER_TOKEN
+    fs.writeFileSync(path.join(bin, 'cloudflared'), `#!/bin/sh\necho ${token}\n`, { mode: 0o755 })
+
+    const result = await runCli(root, ['plan', 'production'], {
+      PATH: `${bin}:${process.env.PATH}`,
+    })
+
+    expect(result.stdout).toContain('= keep      zone-1')
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout + result.stderr).not.toContain(token)
+  })
+
   test('a project that names no root token is handed none', async () => {
     holding()
     const { root, envDir } = project([await createKey('production')])

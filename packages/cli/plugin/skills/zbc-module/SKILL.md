@@ -129,6 +129,38 @@ cleaned up by `zbc destroy`. Write a `destroy` that deletes even when the
 resource can hold records: an instance that must never be deleted says
 `retain: true`, and the engine then never calls it.
 
+### Add `plan` when the module reaches a provider
+
+`plan(config, ctx)` answers what `apply` would do, for `zbc plan`
+([ADR-0029](https://github.com/Zabaca/zbc/blob/main/docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)):
+`{ steps, outputs? }`. Put the reading and deciding in functions both call, so
+the two cannot drift.
+
+```ts
+async plan(config, ctx) {
+  const token = ctx.secret('PROVIDER_TOKEN')
+  const found = await findThing(token, config.name) // apply calls this too
+  if (!found) return { steps: [{ action: 'create', what: `thing ${config.name}` }] }
+  return {
+    steps: [{ action: 'keep', what: `thing ${config.name}`, why: 'it exists' }],
+    outputs: { thingId: found.id }, // only what is already true
+  }
+},
+```
+
+- Only `GET` and `HEAD` leave; a process or a file write is refused, and the
+  instance is reported "can't tell".
+- A step's `action` is `create`, `change` (give `from` and `to`), `delete`,
+  `redeploy`, `keep` or `unknown`. Say `unknown` for any part not read.
+- Let a failed read throw: it becomes "can't tell". Never answer no change for
+  something that was not compared.
+- `ctx.output` throws for an output that only an apply produces. Let it, or
+  catch it to plan the rest (the error carries
+  `Symbol.for('zbc.plan.unknownOutput')`).
+- Never put a secret in a step.
+- Test it with `createTestContext`, over a `fetch` stub that fails on anything
+  but a read.
+
 ### 5. Declare what the engine needs to know
 
 Add these only when they apply.

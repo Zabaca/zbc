@@ -102,6 +102,7 @@ zbc add --list                              # every module, app and library `zbc
 zbc apply <env>                             # apply all module instances for an environment
 zbc apply <env> <instance>                  # apply a specific instance (+ its dependencies)
 zbc apply <env> --json <path>               # …and write the result (instance outputs) as JSON
+zbc plan <env> [instance] [--json]          # show what an apply would do, writing nothing
 zbc list <env>                              # list what an environment declares, in dependency order
 zbc run <env> <instance> <action>           # run one operator-invoked module action (--yes if irreversible)
 zbc destroy <env>                           # tear down every instance that defines destroy
@@ -163,6 +164,8 @@ rebuilding them in shell:
   error, not a reason to sign in. `--extract` takes sops' path syntax
   (`'["db"]["password"]'`) or `db.password` and prints that value alone. Only
   the decrypted output is on stdout; on a failure stdout is empty.
+**See a deploy before it runs.** `zbc plan <env> [instance] [--only a,b] [--json]` shows, in apply's order, what an apply would create, change (from what to what), delete, redeploy or leave alone, and writes nothing: while it plans, `fetch` sends only reads and starting a process or writing a file is refused ([ADR-0029](./docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)). No secret value is printed. It exits `0` when nothing would change, `2` when something would, `3` when something could not be told and `1` when it did not run. A module without a plan is reported "can't tell", never "no change"; today `cloudflare`, `cloudflare-zone`, `cloudflare-email`, `cloudflare-access` and `r2` have one. A Worker is always a redeploy, so an environment with one never exits `0`. A plan cannot mint: set `CLOUDFLARE_PLAN_TOKEN` (a token that can only read) in the environment or `secrets.yaml` to plan with it, or the Cloudflare modules read with the instance's own token, then `CLOUDFLARE_API_TOKEN`, and say which.
+
 - **`zbc apply <env> --json <path>`** writes `{ env, instances: [{ name, module,
   outputs }] }` once the apply succeeds — the preview workflow reads its deploy
   URLs from it with `jq` rather than grepping them out of the log. It takes a

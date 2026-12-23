@@ -90,6 +90,33 @@ To move to a specific version, run that version of the CLI:
 ## Converge
 
 ```bash
+zbc plan <env> [instance] [--only a,b] [--json]
+```
+
+What an apply would do now, in apply's order: create, change (from, to),
+delete, redeploy, keep, or can't tell. It writes nothing: while it plans,
+`fetch` sends only reads, and starting a process or writing a file is refused.
+No secret value is printed.
+
+| Exit | Meaning |
+| ---- | ------- |
+| `0` | nothing would change |
+| `2` | something would |
+| `3` | something could not be told, whatever else is listed |
+| `1` | the plan did not run |
+
+Read `3` before the list: the listed changes may not be all of them. A module
+without a plan (every built-in but `cloudflare`, `cloudflare-zone`,
+`cloudflare-email`, `cloudflare-access` and `r2`, and any module vendored before
+plans) is "can't tell, an apply would run it". A `cloudflare` Worker is always a
+`redeploy`, so an environment with one never exits `0`; its build is not run.
+
+A plan mints no token. Set `CLOUDFLARE_PLAN_TOKEN` (read-only is enough), in the
+environment or `secrets.yaml`; without it the Cloudflare modules read with the
+instance's own token, or with `CLOUDFLARE_API_TOKEN` when the own one exists
+only after an apply, and say which.
+
+```bash
 zbc apply <env> [instance] [--only a,b] [--json <path>]
 ```
 
@@ -129,7 +156,7 @@ an empty name or value and a second `--flag` where only one value is read, befor
 doing anything: `zbc apply <env> a b` is an error (`--only a,b` is how to name
 two), and so are `zbc apply <env> --only a --only b`, `zbc destroy <env> --only a`
 and `zbc destroy <env> ""`. `secret exec --only` and `update --overwrite-module`
-may be repeated. There is no dry run.
+may be repeated. `apply` has no `--dry-run`: that is `zbc plan`.
 
 ```bash
 zbc run <env> <instance> [action] [--yes]

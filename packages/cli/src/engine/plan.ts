@@ -1,0 +1,317 @@
+// `zbc plan`: what an apply would do, in apply's order, writing nothing
+// (ADR-0029). The order and the refusals are apply's own functions; what each
+// instance would do is its module's `plan`; everything the engine cannot tell
+// it reports as `unknown`.
+
+import { format } from 'node:util'
+import { createApplyContext } from '../../templates/infra/src/context'
+import type {
+  ApplyContext,
+  ModuleInstance,
+  OutputRef,
+  PlanStep,
+} from '../../templates/infra/src/types'
+import { checkConfigs } from './check'
+import { parseInstanceConfig } from './config'
+import { discoverInstances } from './discover'
+import { keepSignIn, ROOT_HELD_BY_BROKER } from './key-broker'
+import { collectingRefusals, holdReadOnly } from './read-only'
+import {
+  assertEphemeralDestroyable,
+  assertRotationSafe,
+  isEphemeral,
+  resolveOrder,
+} from './resolve'
+import { declaredSecrets } from './secret-outputs'
+import { loadRunSecrets } from './secrets'
+
+export type PlanStatus = 'change' | 'none' | 'unknown'
+
+export interface InstancePlan {
+  name: string
+  module: string
+  /** `unknown` when any part could not be told, whatever else is listed. */
+  status: PlanStatus
+  /** Why nothing could be told about this instance. */
+  reason?: string
+  steps: PlanStep[]
+}
+
+export interface EnvironmentPlan {
+  result: PlanStatus
+  /** In the order an apply would run them. */
+  instances: InstancePlan[]
+}
+
+export interface PlanInstancesOptions {
+  secrets: Record<string, string>
+  projectRoot: string
+  target?: string | string[]
+  envLabel?: string
+  /** Leave the hold and the redaction on: the process does nothing after this. */
+  keepHeld?: boolean
+}
+
+const UNKNOWN_OUTPUT = Symbol.for('zbc.plan.unknownOutput')
+const ACTIONS = new Set(['create', 'change', 'delete', 'redeploy', 'keep', 'unknown'])
+/** Shorter than this, removing a value scrubs more text than it protects. */
+const MIN_REDACTED = 4
+/** An environment variable whose value is a credential, by its name. */
+const CREDENTIAL_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|SOPS_AGE_KEY/i
+/** ...unless it only says where one is. */
+const LOCATION_NAME = /_(FILE|PATH|URL|CMD|DIR)$/i
+
+function stringLeaves(value: unknown, into: Set<string>): void {
+  if (typeof value === 'string') into.add(value)
+  else if (typeof value === 'number') into.add(String(value))
+  else if (value !== null && typeof value === 'object') {
+    for (const each of Object.values(value)) stringLeaves(each, into)
+  }
+}
+
+/** Every secret this process holds, removed from a text. */
+function redactor(
+  secrets: Record<string, string>,
+  env: Record<string, string | undefined>,
+): (text: string) => string {
+  const values = new Set<string>()
+  stringLeaves(secrets, values)
+  for (const [name, value] of Object.entries(env)) {
+    if (value && CREDENTIAL_NAME.test(name) && !LOCATION_NAME.test(name)) values.add(value)
+  }
+  // Longest first: one that holds another must go before it does.
+  const ordered = [...values]
+    .filter((value) => value.length >= MIN_REDACTED)
+    .toSorted((a, b) => b.length - a.length)
+  return (text) => ordered.reduce((out, value) => out.split(value).join('[redacted]'), text)
+}
+
+/**
+ * Send everything printed while planning to stderr, redacted: stdout is the
+ * plan's alone, and a module's own logging can carry a secret.
+ */
+function captureOutput(redact: (text: string) => string): () => void {
+  const write = process.stderr.write
+  const toStderr = write.bind(process.stderr)
+  const stdoutWrite = process.stdout.write
+  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'table'] as const
+  const originals = methods.map((name) => [name, console[name]] as const)
+  for (const name of methods) {
+    console[name] = (...args: unknown[]) => void toStderr(`${redact(format(...args))}\n`)
+  }
+  const written = (chunk: unknown, ...rest: unknown[]) => {
+    const done = rest.find((each) => typeof each === 'function') as (() => void) | undefined
+    const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString()
+    toStderr(redact(text))
+    done?.()
+    return true
+  }
+  process.stdout.write = written as typeof process.stdout.write
+  process.stderr.write = written as typeof process.stderr.write
+  return () => {
+    for (const [name, original] of originals) console[name] = original
+    process.stdout.write = stdoutWrite
+    process.stderr.write = write
+  }
+}
+
+function unknownOutput(field: string, ref: Required<OutputRef>): Error {
+  return Object.assign(
+    new Error(`${field} needs "${ref.output}" of "${ref.from}", which exists only after an apply`),
+    { [UNKNOWN_OUTPUT]: true },
+  )
+}
+
+/** Whether the module behind `instance` has an output of this name at all. */
+function mayEmit(instance: ModuleInstance, key: string): boolean {
+  const shape = (instance._outputsSchema as unknown as { shape?: object }).shape
+  return shape === undefined || Object.hasOwn(shape, key)
+}
+
+/**
+ * The context a `plan` gets: apply's own, over the outputs already known. Asking
+ * for any other output of an import throws, marked, so a module can tell it
+ * from a broken reference.
+ */
+function planContext(
+  instance: ModuleInstance,
+  secrets: Record<string, string>,
+  projectRoot: string,
+  known: Map<string, Record<string, unknown>>,
+): ApplyContext {
+  const declared = new Map(instance.imports.map((dep) => [dep.name, dep]))
+  const imports = Object.fromEntries(
+    instance.imports.map((dep) => [dep.name, { ...known.get(dep.name) }]),
+  )
+  const base = createApplyContext({ secrets, imports, projectRoot })
+  const ask = (ref: OutputRef, field: string) => {
+    const dep = ref.from === undefined ? undefined : declared.get(ref.from)
+    if (!dep || !ref.output || !mayEmit(dep, ref.output)) return
+    const value = imports[dep.name]![ref.output]
+    if (value === undefined || value === null) {
+      throw unknownOutput(field, { from: dep.name, output: ref.output })
+    }
+  }
+  return {
+    ...base,
+    output(ref, field, opts) {
+      ask(ref, field)
+      return base.output(ref, field, opts)
+    },
+    outputValue(ref, field) {
+      ask(ref, field)
+      return base.outputValue(ref, field)
+    },
+  }
+}
+
+/** A plan's outputs as an importer may have them: no credential among them. */
+function knownOutputs(instance: ModuleInstance, outputs: unknown): Record<string, unknown> {
+  if (outputs === null || typeof outputs !== 'object') return {}
+  const secret = new Set(declaredSecrets(instance).map(([key]) => key))
+  return Object.fromEntries(
+    Object.entries(outputs).filter(([key, value]) => !secret.has(key) && value !== undefined),
+  )
+}
+
+const stepsStatus = (steps: PlanStep[]): PlanStatus => {
+  if (steps.some((step) => step.action === 'unknown')) return 'unknown'
+  return steps.some((step) => step.action !== 'keep') ? 'change' : 'none'
+}
+
+/** A module's steps, checked: it is a module's code that made them. */
+function readSteps(answer: unknown): PlanStep[] {
+  const steps = (answer as { steps?: unknown } | null | undefined)?.steps
+  if (
+    !Array.isArray(steps) ||
+    !steps.every((step) => ACTIONS.has(step?.action) && typeof step?.what === 'string')
+  ) {
+    throw new Error('its plan did not answer with a list of steps')
+  }
+  return steps as PlanStep[]
+}
+
+async function planInstance(
+  instance: ModuleInstance,
+  opts: { secrets: Record<string, string>; projectRoot: string },
+  known: Map<string, Record<string, unknown>>,
+): Promise<{ steps: PlanStep[]; reason?: string }> {
+  if (isEphemeral(instance)) {
+    // What it emits is made anew by the apply, so no importer can be told it.
+    return {
+      steps: [
+        { action: 'delete', what: instance.name, why: 'ephemeral: an apply destroys it first' },
+        { action: 'create', what: instance.name, why: 'ephemeral: and makes it again' },
+      ],
+    }
+  }
+  const plan = instance._definition.plan
+  if (!plan) {
+    return {
+      steps: [],
+      reason: `module "${instance.moduleName}" has no plan, so an apply would run it`,
+    }
+  }
+  const { refused, result, error } = await collectingRefusals(async () => {
+    const [failure] = await checkConfigs([instance])
+    if (failure) throw new Error(`an apply refuses its config: ${failure.issues.join('; ')}`)
+    const config = parseInstanceConfig(instance)
+    const ctx = planContext(instance, opts.secrets, opts.projectRoot, known)
+    const answer = await plan(config, ctx)
+    return { steps: readSteps(answer), outputs: answer.outputs }
+  })
+  if (refused.length > 0) {
+    return {
+      steps: result?.steps ?? [],
+      reason: `its plan tried to write (${refused.join(', ')}), which was refused`,
+    }
+  }
+  if (error !== undefined || !result) {
+    return { steps: [], reason: error instanceof Error ? error.message : String(error) }
+  }
+  known.set(instance.name, knownOutputs(instance, result.outputs))
+  return { steps: result.steps }
+}
+
+/** Plan in-memory instances. Every write is refused while it runs. */
+export async function planInstances(
+  instances: ModuleInstance[],
+  opts: PlanInstancesOptions,
+): Promise<EnvironmentPlan> {
+  // Apply's order and apply's refusals, from apply's own functions.
+  const sorted = resolveOrder(instances, { target: opts.target, envLabel: opts.envLabel })
+  assertEphemeralDestroyable(sorted)
+  assertRotationSafe(sorted)
+
+  const redact = redactor(opts.secrets, process.env)
+  const secrets = Object.freeze({ ...opts.secrets })
+  const known = new Map<string, Record<string, unknown>>()
+  const planned: InstancePlan[] = []
+
+  const release = holdReadOnly()
+  let restore: (() => void) | undefined
+  try {
+    restore = captureOutput(redact)
+    for (const instance of sorted) {
+      const { steps, reason } = await planInstance(
+        instance,
+        { secrets, projectRoot: opts.projectRoot },
+        known,
+      )
+      const cleaned = steps.map(
+        (step) =>
+          Object.fromEntries(
+            Object.entries(step)
+              .filter(([, value]) => value !== undefined)
+              .map(([key, value]) => [key, redact(String(value))]),
+          ) as unknown as PlanStep,
+      )
+      planned.push({
+        name: instance.name,
+        module: instance.moduleName,
+        status: reason === undefined ? stepsStatus(cleaned) : 'unknown',
+        ...(reason === undefined ? {} : { reason: redact(reason) }),
+        steps: cleaned,
+      })
+    }
+  } finally {
+    if (!opts.keepHeld) {
+      restore?.()
+      release()
+    }
+  }
+
+  const any = (status: PlanStatus) => planned.some((each) => each.status === status)
+  return {
+    result: any('unknown') ? 'unknown' : any('change') ? 'change' : 'none',
+    instances: planned,
+  }
+}
+
+/**
+ * The I/O half: decrypt the environment's secrets, then discover and plan with
+ * writing already held off, so an instance file cannot write as it loads.
+ */
+export async function planEnvironment(
+  projectRoot: string,
+  envDir: string,
+  opts: { target?: string | string[]; keepHeld?: boolean } = {},
+): Promise<EnvironmentPlan> {
+  // Before the hold: opening a file may sign in to the key broker.
+  const secrets = await loadRunSecrets(envDir)
+  // With the root held there, every read made with it signs in again.
+  if (Object.values(secrets).includes(ROOT_HELD_BY_BROKER)) await keepSignIn(envDir)
+  const release = holdReadOnly()
+  try {
+    const instances = await discoverInstances(envDir)
+    return await planInstances(instances, {
+      secrets,
+      projectRoot,
+      target: opts.target,
+      envLabel: envDir,
+      keepHeld: opts.keepHeld,
+    })
+  } finally {
+    if (!opts.keepHeld) release()
+  }
+}

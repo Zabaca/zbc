@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import type * as FsModule from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { promisify } from 'node:util'
+import { collectingRefusals, holdReadOnly, installReadOnly } from './read-only'
+
+// The builtins as `require` gives them once wrapped. A name imported at the top
+// of this file was bound before that; `commands/plan.test.ts` covers the named
+// imports of an instance file, in a process of its own.
+installReadOnly()
+const fs = require('node:fs') as typeof FsModule
+const childProcess = require('node:child_process') as typeof import('node:child_process')
+
+const REFUSED = /zbc plan writes nothing/
+const realFetch = globalThis.fetch
+
+let dir: string
+let release: () => void
+let sent: string[]
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-read-only-'))
+  fs.writeFileSync(path.join(dir, 'there'), 'as it was')
+  sent = []
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    sent.push(`${init?.method ?? input?.method ?? 'GET'} ${input?.url ?? input}`)
+    return new Response('{}')
+  }) as typeof fetch
+  release = holdReadOnly()
+})
+
+afterEach(() => {
+  release()
+  globalThis.fetch = realFetch
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+const unchanged = () => {
+  expect(fs.readdirSync(dir)).toEqual(['there'])
+  expect(fs.readFileSync(path.join(dir, 'there'), 'utf8')).toBe('as it was')
+}
+
+describe('under a hold', () => {
+  test('fetch sends GET and HEAD and nothing else', async () => {
+    await fetch('https://api.example.com/a')
+    await fetch('https://api.example.com/a', { method: 'head' })
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expect(fetch('https://api.example.com/a', { method })).rejects.toThrow(REFUSED)
+    }
+    await expect(
+      fetch(new Request('https://api.example.com/b', { method: 'POST', body: 'x' })),
+    ).rejects.toThrow(REFUSED)
+    expect(sent).toEqual(['GET https://api.example.com/a', 'head https://api.example.com/a'])
+  })
+
+  test('a refusal names the request without its query', async () => {
+    const { refused } = await collectingRefusals(() =>
+      fetch('https://api.example.com/a?key=abcdef', { method: 'POST' }),
+    )
+    expect(refused).toEqual(['POST https://api.example.com/a'])
+  })
+
+  test('no process starts', async () => {
+    const file = path.join(dir, 'ran')
+    expect(() => childProcess.spawnSync('touch', [file])).toThrow(REFUSED)
+    expect(() => childProcess.execSync(`touch ${file}`)).toThrow(REFUSED)
+    expect(() => childProcess.execFileSync('touch', [file])).toThrow(REFUSED)
+    expect(() => childProcess.spawn('touch', [file])).toThrow(REFUSED)
+    expect(() => childProcess.exec(`touch ${file}`)).toThrow(REFUSED)
+    expect(() => promisify(childProcess.exec)(`touch ${file}`)).toThrow(REFUSED)
+    expect(() => Bun.spawn(['touch', file])).toThrow(REFUSED)
+    expect(() => Bun.spawnSync(['touch', file])).toThrow(REFUSED)
+    expect(() => Bun.$`touch ${file}`).toThrow(REFUSED)
+    unchanged()
+  })
+
+  test('no file is written, and files are still read', async () => {
+    const file = path.join(dir, 'new')
+    const there = path.join(dir, 'there')
+    const attempts: Array<() => unknown> = [
+      () => fs.writeFileSync(file, 'x'),
+      () => fs.appendFileSync(there, 'x'),
+      () => fs.rmSync(there),
+      () => fs.unlinkSync(there),
+      () => fs.renameSync(there, file),
+      () => fs.mkdirSync(file),
+      () => fs.createWriteStream(file),
+      () => fs.openSync(file, 'w'),
+      () => fs.promises.writeFile(file, 'x'),
+      () => Bun.write(file, 'x'),
+      () => Bun.file(file).writer(),
+      () => Bun.file(there).delete(),
+    ]
+    for (const attempt of attempts) expect(attempt).toThrow(REFUSED)
+    expect(await Bun.file(there).text()).toBe('as it was')
+    expect(fs.readFileSync(there, 'utf8')).toBe('as it was')
+    fs.closeSync(fs.openSync(there, 'r'))
+    unchanged()
+  })
+
+  test('a refusal the caller swallowed is still recorded', async () => {
+    const { refused, result, error } = await collectingRefusals(async () => {
+      try {
+        fs.writeFileSync(path.join(dir, 'new'), 'x')
+      } catch {}
+      return 'nothing to do'
+    })
+    expect(result).toBe('nothing to do')
+    expect(error).toBeUndefined()
+    expect(refused).toEqual(['writing a file (fs.writeFileSync)'])
+  })
+
+  test('released, everything works again', async () => {
+    release()
+    fs.writeFileSync(path.join(dir, 'new'), 'x')
+    await fetch('https://api.example.com/a', { method: 'POST' })
+    expect(sent).toEqual(['POST https://api.example.com/a'])
+  })
+})
