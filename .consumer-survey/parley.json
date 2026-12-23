@@ -1,0 +1,55 @@
+{
+  "id": "parley",
+  "repo": "Zabaca/parley",
+  "mode": "copy",
+  "tier": "consumer",
+  "ref": "2a58bf77be4c80aea9f4b738508f561f2d1f19ce",
+  "surveyedAt": "2026-12-23T08:25:23.998Z",
+  "environments": {
+    "production": 1
+  },
+  "modules": [
+    {
+      "name": "cloudflare",
+      "location": "own",
+      "path": "packages/infra/modules/cloudflare/index.ts",
+      "lines": 1601,
+      "configKeys": [
+        "workdir",
+        "accountId",
+        "apiToken",
+        "build",
+        "workerSecrets",
+        "workerVars",
+        "r2Bindings",
+        "bindings",
+        "deployIdVar",
+        "deployCheck",
+        "immediateContainerRollout",
+        "wranglerEnv",
+        "workerName",
+        "routes",
+        "pruneCustomDomains"
+      ],
+      "outputKeys": [
+        "deployUrl",
+        "deployId",
+        "workerName"
+      ],
+      "upstreamFirstSeen": "2026-06-23",
+      "verdict": "divergent",
+      "nearestRev": "05af44197e62653c1a10dfa67b3be377c22a3086",
+      "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+      "similarity": 0.99
+    }
+  ],
+  "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false,
+      "cliVersion": "0.36.0"
+    }
+  ],
+  "escapeHatches": []
+}

@@ -22,6 +22,7 @@ import {
   lastGoodSurvey,
   normalize,
   parseModuleLog,
+  publishable,
   revision as rev,
   schemaKeys,
   shippedModules,
@@ -247,6 +248,50 @@ describe('parseModuleLog', () => {
     const nested =
       '@abc 2026-01-01\npackages/cli/templates/infra/modules/vm/node_modules/x/index.ts'
     expect(parseModuleLog(nested)).toEqual([])
+  })
+})
+
+describe('publishable', () => {
+  const survey = {
+    id: 'acme',
+    environments: { production: ['site', 'preview-some-prospect'] },
+    escapeHatches: [
+      {
+        file: 'packages/infra/environments/production/preview-some-prospect.ts',
+        line: 20,
+        tool: 'wrangler',
+        snippet: "wranglerConfig: 'some-prospect.jsonc'",
+      },
+      {
+        file: 'packages/infra/environments/production/scripts/some-prospect.sh',
+        line: 4,
+        tool: 'sops',
+        snippet: 'sops -d secrets.yaml',
+      },
+      { file: 'scripts/release.sh', line: 3, tool: 'sops', snippet: 'sops -d secrets.yaml' },
+    ],
+  }
+
+  test('a private repo publishes where a hatch is, never its code or an instance name', () => {
+    const out = publishable(survey, {})
+    expect(JSON.stringify(out)).not.toContain('some-prospect')
+    expect(out.environments).toEqual({ production: 2 })
+    expect(out.escapeHatches).toEqual([
+      { file: 'packages/infra/environments/production/*', line: 20, tool: 'wrangler' },
+      { file: 'packages/infra/environments/production/*', line: 4, tool: 'sops' },
+      { file: 'scripts/release.sh', line: 3, tool: 'sops' },
+    ])
+  })
+
+  test('a public repo keeps its hatches; its instances are still only counted', () => {
+    const out = publishable(survey, { public: true })
+    expect(out.escapeHatches).toEqual(survey.escapeHatches)
+    expect(out.environments).toEqual({ production: 2 })
+  })
+
+  test('a survey carried from an earlier run can be put through again', () => {
+    const once = publishable(survey, {})
+    expect(publishable(once, {})).toEqual(once)
   })
 })
 

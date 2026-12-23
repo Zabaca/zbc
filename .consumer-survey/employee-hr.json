@@ -3,13 +3,10 @@
   "repo": "Zabaca/employee-hr",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "efc8344bc656067d66b480216e165e9e6291ed4e",
-  "surveyedAt": "2026-11-29T21:00:49.416Z",
+  "ref": "9d386e169110cf304be3733aa53f4288a3eb2ba3",
+  "surveyedAt": "2026-12-23T08:25:22.921Z",
   "environments": {
-    "production": [
-      "rightscheckup",
-      "rightscheckup-app"
-    ]
+    "production": 2
   },
   "modules": [
     {
@@ -47,12 +44,18 @@
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false,
+      "cliVersion": "0.23.1"
+    }
+  ],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",
       "line": 16,
-      "tool": "wrangler",
-      "snippet": "\"wrangler\": \"^4.0.0\""
+      "tool": "wrangler"
     }
   ]
 }

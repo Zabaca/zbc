@@ -1,19 +1,13 @@
 {
   "id": "youbuzz",
-  "repo": null,
+  "repo": "artsmedia-dev/youbuzz",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "f3e9bac50ea8bfdc9f84fa46f15854aa9c06ccf2",
-  "surveyedAt": "2026-11-29T21:00:46.928Z",
+  "ref": "2e82640337ed6c71f9eddb193dec1f4a42c1e225",
+  "surveyedAt": "2026-12-23T08:25:19.319Z",
   "environments": {
-    "production": [
-      "main-db",
-      "web"
-    ],
-    "preview": [
-      "main-db",
-      "web"
-    ]
+    "production": 2,
+    "preview": 2
   },
   "modules": [
     {
@@ -59,5 +53,11 @@
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false
+    }
+  ],
   "escapeHatches": []
 }

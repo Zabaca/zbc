@@ -1,104 +1,69 @@
-# single-consumer-modules — new (parked)
+# single-consumer-modules: new (parked), and one deleted upstream
 
-**Consumers:** ceo, crux, leeandco, varnick (frozen at 2026-10-19); web and railmid have two of the needs without a module  ·  **Deployed in production by:** leeandco and ceo declare theirs in production (applied by hand, not shown); crux's ruleset was applied once with `gh api`; varnick's never ran
+**Consumers:** ceo, crux, leeandco, web, youbuzz; varnick (frozen at 2026-10-19); railmid has one of the needs without a module (7)  ·  **Deployed in production by:** leeandco's membership (applied 2026-12-07), ceo's rented server (applied), crux's ruleset (active, applied with `gh api`), youbuzz's `vercel` (applied by CI 2026-11-10); ceo's PostHog and Neon are declared, apply not shown
 
-None has a module on main, and nothing converges inside this case: each need has one implementation, or two that share no code. Paths on main start at `packages/cli/`.
+None has a module on main. Each need has one implementation, or two that share no code, so nothing converges here; the question for each is whether it belongs upstream at all.
 
 | Parked need | Who | Where the bar is in question |
 |---|---|---|
-| Cloudflare account membership | leeandco, varnick (frozen) | administering an account a client owns |
-| A required check on `main` | crux; web and ceo could not | a code-host setting needing an admin credential |
-| PostHog dashboards | ceo | analytics configuration on a personal API key |
-| Neon | ceo | one test-named instance |
-| OBS Studio | ceo | one machine |
+| Cloudflare account membership | leeandco; varnick (frozen) | administering an account a client owns |
+| A required check on `main` | crux, web; ceo cannot | a code-host setting that needs an admin credential, and a paid plan on a private repository |
+| A rented dedicated server | ceo | one provider, one machine, a module that can spend money |
+| PostHog dashboards | ceo; railmid by hand | analytics configuration on a personal API key |
+| Neon | ceo | one test instance |
+| OBS Studio | ceo | one desktop machine |
 | varnick's client estate | varnick (frozen) | one product, never run |
+| `vercel` | youbuzz | deleted here in July 2026, still deploying there |
 
 ## Cloudflare account membership
 
-**Needed.** Who may administer a Cloudflare account, as repo state. leeandco's `cloudflare-account-member` converges a declared list of members and role names, removing one only with `allowDelete: true`, and refusing to remove the last administrator or everybody even then. varnick's `client-account` (frozen, never run) only verifies that a named owner is an accepted Super Administrator.
+**Needed.** Who may administer an account, as repo state. leeandco converges a declared list of members and role names. varnick's `client-account` only verifies that a named owner is an accepted Super Administrator.
 
-**Interface.** leeandco: `members[{ email, roles[] }]`, `allowDelete`, `apiToken: { from, output }`; outputs `members`, `pending`, `created`, `undeclared`, `removed`, `changed`; no `destroy`. Role names resolve to ids over a list it asks for at 200 per page, because the role it hinges on sits past the default page. A pending invitation is its own output: converged is not the same as able to sign in. POST and PUT take opposite role shapes. The two implementations share no code and differ on which roles count as administrators and on exact against prefix role matching.
+**Interface.** `members[{ email, roles[] }]`, `allowDelete` (default false), `apiToken: { from, output }`; outputs `members`, `pending`, `created`, `undeclared`, `removed`, `changed`; no `destroy`. Even with `allowDelete` it refuses to remove the last administrator or the whole membership. A pending invitation is its own output, because converged is not the same as able to sign in. POST and PUT want opposite role shapes. The two disagree on which roles count as administrator.
 
-**Upstream.** A new module from leeandco's 512 lines and 292-line test, on main's `cloudflare-api` and `ctx.output`; nothing on main reads `/members`. Adding a member needs Account Settings Write, which can also create a Super Administrator and has no narrower group, so leeandco mints a token for this module alone; main's `cloudflare-token` probes Account Settings Read (`templates/infra/modules/cloudflare-token/index.ts:147`).
+**Upstream.** A new module from leeandco's 512 lines and 292-line test, on main's `cloudflare-api`. Nothing on main reads `/members`. The write scope, Account Settings Write, can also create a Super Administrator, so leeandco mints a token for this module alone; main probes only the Read half (`cloudflare-token/index.ts:147`).
 
 ## A required check on `main`
 
-**Needed.** A `main` that refuses deletion, force-pushes and any change whose check has not passed. crux's ruleset is a JSON payload applied once by an admin with `gh api`, because CI's token lacks `administration`; it requires a pull request and one check named after a workflow job, with an admin bypass for its release commit, and its runbook warns that renaming the job blocks every later pull request. web had protection for about an hour, until the repository went private; ceo's plan refuses rulesets outright.
+**Needed, twice.** A `main` that refuses deletion, force-pushes and any change whose check has not passed. crux keeps the ruleset as JSON and an admin applied it once; it is active. web had branch protection for a day at most in August 2026, until the repository went private; its settings are kept in a document for whoever restores them. ceo's plan refuses rulesets outright.
 
-**Upstream.** A module converging a repository ruleset over GitHub's REST API. No module on main calls `api.github.com` (only `templates/apps/warehouse/connectors/github.py:140`). Three facts bear on it: the credential that converges the rule can lift it, and crux keeps it off CI; two of three repositories cannot have the rule on their plan; the live one is public.
+**Interface.** Both require one check named after a workflow job, forbid deletion and force-push, and ask for no reviewer. Both warn that renaming the job blocks every later pull request with no error saying why. They differ on the admin: crux bypasses for its release commit, web left `enforce_admins` off.
 
-## PostHog dashboards
+**Upstream.** A module converging one repository ruleset over GitHub's REST API; no module on main calls it. It would close crux's case only: for web and ceo the blocker is the plan. The credential that converges the rule can also lift it, and crux keeps it off CI. A check that the job name still exists needs no credential and would serve both.
 
-**Needed.** ceo declares insights and dashboards in one production instance, upserted by name. railmid keeps its funnel in the console because CI "must not acquire" a personal API key.
+## A rented dedicated server (new)
 
-**Interface.** Config `projectId`, `host`, `dashboards[{ name, description }]`, `insights[{ name, description, query, dashboards }]`; output `dashboardUrls`; secret `POSTHOG_FULL`, read from the raw secrets record. Names are the key, and PostHog allows duplicates, so nothing detects orphans or drift.
+**Needed.** What the provider holds for one OVH server, as code: edge firewall, boot mode, monitoring, reverse DNS; and its order, delivery and end.
 
-**Upstream.** ceo's 119 lines, plus pagination and drift handling it deferred. `git grep -il posthog -- packages/cli/templates/infra` is empty.
+**Interface.** `keySecret`, `server` and `address` (both or neither), `fence`, `firewall`, `boot`, `monitoring`, `noIntervention`, `reverse`, `plan` with the approved price, `adoptedOrder`. `apply` converges settings and never orders; `check`, `quote`, `delivery` and `renewal` only read; `order`, `end` and `reboot` are irreversible. It reads everything back and fails unless equal.
 
-## Neon
+**Upstream.** Nothing on main names a server provider. About 1,300 lines plus tests, used by two repositories of one author. The reusable part is the order's gate, told in [engine-verbs](./engine-verbs.md).
 
-**Needed.** One Neon project per catalog: project, database, a writer role, and a read-only role made and proved by SQL, with the direct host as output.
+## PostHog, Neon, OBS
 
-**Interface.** Config `orgId`, `projectName`, `regionId`, `pgVersion`, `secretsFile`, `writerPasswordSecret`, `readerPasswordSecret`, `apiKeyEnv`, `roll`. It repeats the three workarounds of ceo's `r2-keys`: passwords written to a sops file by the module itself, the API key read from the apply's environment so CI's key cannot decrypt it, and a warning in place of a throw when the key is absent. Those belong to [cloudflare-token](./cloudflare-token.md) (a credential that outlives the apply) and [engine-credential-lifecycle](./engine-credential-lifecycle.md) (the write).
+- **PostHog** (119 lines). `projectId`, `host`, `dashboards[]`, `insights[]`; upserted by name. PostHog allows duplicate names, so nothing detects orphans or drift. railmid keeps its funnel in the console because CI "must not acquire" a personal key.
+- **Neon** (769 lines). A project, a database, a writer and a proven read-only role. It writes passwords to a sops file from `apply` and reads its API key from the environment. Main now has a pattern for both: an action that stores (#239), and a root read from the environment (#242). The file it writes belongs to no environment, which is still open ([engine-credential-lifecycle](./engine-credential-lifecycle.md)).
+- **OBS** (768 lines). Scenes, sources and settings over obs-websocket, `prune` off by default. The general part is `capture`, which writes the instance file from the running app: main has no such command (`src/index.ts:20-29`; [engine-undeclared-state](./engine-undeclared-state.md) carries adoption).
 
-**Upstream.** A new module; no file under `packages/cli/templates/infra/modules/` names Neon.
+## `vercel`, deleted upstream
 
-## OBS Studio
-
-**Needed.** ceo reconciles OBS Studio's scenes, sources, filters and settings over obs-websocket against the running app, since OBS rewrites its files on exit. `capture.ts` writes the instance file from the running app.
-
-**Interface.** Config `host`, `port`, `configPath`, `scenes`, `video`, `currentScene`, `recordDirectory`, `profileParameters`, `prune` (off by default); outputs `url`, `scenes`.
-
-**Upstream.** The general part is capture, an instance file written from live state: main has no capture or import command (`src/index.ts:20-27`), and an action takes no per-run `--out` ([engine-verbs](./engine-verbs.md)).
+youbuzz's copy matches our last revision but for formatting; the two repositories wrote it between them in April 2026. It still deploys a Next.js monorepo to production, and it never pulls from us, so the deletion (feee322, 2026-07-10) cost it nothing. One consumer on its own copy is not demand to bring it back. Two things it does that a Worker here does not: one Vercel project per environment, so previews of two open pull requests share one and closing either deletes it; and every string output of every import becomes a runtime variable, a forwarding main dropped from `cloudflare` on purpose.
 
 ## varnick's client estate (frozen at 2026-10-19)
 
-A client's Cloudflare estate in an account the client owns: `client-account`, `client-domain`, `client-preview` and their library `client-core`. None of it ran. Carried from the last run, and still absent on main:
+`client-account`, `client-domain`, `client-preview` and their library, for a Cloudflare estate in an account the client owns. None of it ran. Still absent on main: an account-name check before writing (`cloudflare-zone/index.ts:209,770-777` compares the zone's account id only), a registrar read, and a deploy over REST multipart. The shared `{ from, output }` schema is mostly closed by #236 (`cloudflare-api/index.ts:309-312`, five modules); `cloudflare`, `cloudflare-access` and `cloudflare-zone` keep their own. `context.ts:93-96` still justifies `ctx.outputValue` with a consumer that never read it.
 
-- an account-name check before writing: every `accountId` is a plain `z.string()` (e.g. `templates/infra/modules/cloudflare-zone/index.ts:209`), and the zone module checks only its zone's account id (`:768-773`);
-- a registrar read;
-- a deploy from memory over REST multipart (`git grep -E 'FormData|multipart|cfUpload'` over `templates/infra` and `src` is empty);
-- a shared `{ from, output }` schema: five Cloudflare modules declare their own `apiToken` (`cloudflare-access/index.ts:105`, now a union taking `{ secret }`; `cloudflare-tunnel/index.ts:111`; `cloudflare-zone/index.ts:219`; `cloudflare/index.ts:475`; `d1/index.ts:231`), and `ctx.imports` is still the raw record (`templates/infra/src/types.ts:100`).
-
-A citation on main does not hold: `templates/infra/src/context.ts:92-95` justifies `ctx.outputValue` with `client-account`'s `nameServers`, which nothing in varnick read or re-derived. `client-domain` as an action would take no arguments ([engine-verbs](./engine-verbs.md)).
-
-Closed by #192: zone creation, which the last run pointed to as open, shipped as `createIfAbsent` ([cloudflare-zone](./cloudflare-zone.md)).
+Moved out this run: `mac-agent` ([host-modules](./host-modules.md)), `gcp-pubsub` ([gcp](./gcp.md)).
 
 ## Evidence
 
-Main is `a38b837`. Consumer paths are under `.consumer-survey/repos/<id>/`.
+Main is d450030; `<module>/index.ts` is under `packages/cli/templates/infra/modules/`, `context.ts` under `packages/cli/templates/infra/src/`, `src/` under `packages/cli/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
 
-**Cloudflare account membership**
-
-- leeandco (`eaa5958`; novel): `packages/infra/modules/cloudflare-account-member/index.ts:49-58,132,161,163,203,265-293,328,341,374-393,399-409,457,478-485` and its 292-line `index.test.ts`; instance `packages/infra/environments/production/leeandco-members.ts:59-83` (three Super Administrators, `allowDelete: false`); token `leeandco-members-token.ts:9,26-27,57`.
-- varnick (frozen at 2026-10-19; never run, `EXIT.md:309-311`): `packages/infra/modules/client-account/index.ts:49,112-198,274-324,394-441`, `index.test.ts:123-139`.
-- main: `git grep -i -E '/members|account_members|Super Administrator'` over `templates/infra` and `src` finds nothing.
-
-**A required check on `main`**
-
-- crux (`85719e7`; re-verified this run): `.github/main-ruleset.json:1-28`; `docs/runbooks/protect-main.md:10,20,33,84-85`.
-- web: `WORKSPACE.md:109-114`. ceo: `.github/workflows/test.yml:16-19`.
-
-**PostHog dashboards**
-
-- ceo (`88a55e3`; novel): `packages/infra/modules/posthog/index.ts:6,46-58,95`; instance `packages/infra/environments/production/roamside-analytics.ts:19-24`, outside the four instances CI applies (`.github/workflows/production.yml:113,137,162,186`).
-- railmid: `docs/analytics/funnel.md:599-602`; `packages/infra/scripts/posthog.sh:8-18`.
-
-**Neon**
-
-- ceo (novel): `packages/infra/modules/neon/index.ts:11,21-31,72-92,107-128,141-151,207-219,254-256`; instance `packages/infra/environments/production/croft-catalog-neon-test.ts:16-20,30`.
-
-**OBS Studio**
-
-- ceo (novel): `packages/infra/modules/obs/index.ts:409-453,475-488` (768 lines); `capture.ts:1-14`; instance `packages/infra/environments/workstation/obs.ts:9-13`; the environment applies from one machine, `zbc.config.ts:10-11`.
-- main: `git grep -i -E 'obs-websocket|obsws' -- packages/cli` finds nothing; `zbc run` takes an environment, an instance, an action and `--yes` (`src/commands/run.ts:20-37`).
-
-**varnick's client estate** (frozen at 2026-10-19; carried unchanged from that run; all novel, surveyed at 93d7243)
-
-- `client-account`: `packages/infra/modules/client-account/index.ts:13-108,112-198,343-345,365-390,475-492`, `EXIT.md:304-321`.
-- `client-domain`: `index.ts:14-64,211-274`, `purchase.ts:467-474`.
-- `client-preview`: `index.ts:23-100,285-314,534-562`, `index.test.ts:1165-1178`.
-- `client-core`: `index.ts:3-154`, its token resolver's string rule at `:147-152`.
-- The citation: outside `vendor/`, `nameServers` appears only in `client-account`; `vendor/zbc/src/types.ts:7-11` passes importers raw outputs.
-- Lineage: written in foundry from 7d55a3bc (2026-08-05), removed in ab0cede2 (2026-08-08).
-- main: "registrar" appears only in `cloudflare-zone` comments and messages (`templates/infra/modules/cloudflare-zone/index.ts:85-93`); the `--yes` gate at `src/engine/actions.ts:106-109`.
+- **Membership.** leeandco (3d4d3a2; novel; applied, 38fcad92): `packages/infra/modules/cloudflare-account-member/index.ts:49-58,161,254-293,325-344,374-393,399-409,451-457`; instance `packages/infra/environments/production/leeandco-members.ts`; token `leeandco-members-token.ts:56`. varnick (never run): `packages/infra/modules/client-account/index.ts:49,112-198,274-324,394-441`. main: `git grep -i -E '/members|Super Administrator'` over `templates/infra` and `src` is empty.
+- **Required check.** crux (5696603; `active` in GitHub's rulesets API, 2026-12-23): `.github/main-ruleset.json:1-28`; `docs/runbooks/protect-main.md:10-14,20,84-85`. web (59fc638; not live): `WORKSPACE.md:109-152`. ceo (2ece5ca): `.github/workflows/test.yml:30-31`. main: `api.github.com` appears only in `templates/apps/warehouse/connectors/github.py`.
+- **Dedicated server.** ceo (novel): `packages/infra/modules/ovh-dedicated-server/index.ts:420-473`, `plan.ts:74-113`, `order.ts:116,176`; instance `packages/infra/environments/ryzen-9/ovh-1-server.ts` (`retain: true`); applied and read back equal, `packages/infra/environments/ryzen-9/README.md:4288-4290`.
+- **PostHog.** ceo (novel): `packages/infra/modules/posthog/index.ts:4-18,46-58`; instance `packages/infra/environments/production/roamside-analytics.ts`, outside the five instances CI applies. railmid (a78f08e): `docs/analytics/funnel.md:599-602`; `packages/infra/scripts/posthog.sh:15-17`.
+- **Neon.** ceo (novel): `packages/infra/modules/neon/index.ts:21-31,72-97,107-128`; instance `packages/infra/environments/production/croft-catalog-neon-test.ts`.
+- **OBS.** ceo (novel): `packages/infra/modules/obs/index.ts:407-453`; `capture.ts:1-14`; instance `packages/infra/environments/workstation/obs.ts`, applied from one machine.
+- **vercel.** youbuzz (2e82640; stale at d82840f, formatting only; production runs succeeded 2026-04-27 to 04-29 and 2026-11-10): `packages/infra/modules/vercel/index.ts:200-236,269-293,344`; `packages/infra/environments/production/web.ts:4-19`; `.github/workflows/preview.yml:71-91`.
+- **varnick's estate** (frozen at 2026-10-19; novel, at 93d7243; written in foundry from 7d55a3bc, removed there in ab0cede2): `client-account/index.ts:13-198,343-390,475-492`; `client-domain/index.ts:14-64,211-274`, `purchase.ts:467-474`; `client-preview/index.ts:23-100,285-314,534-562`; `client-core/index.ts:3-154`; `EXIT.md:304-321`.

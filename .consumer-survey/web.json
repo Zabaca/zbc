@@ -3,17 +3,11 @@
   "repo": "Zabaca/web",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "c189ee7b1659bb238afbc001c8d966c1ac7147a3",
-  "surveyedAt": "2026-11-29T21:00:34.423Z",
+  "ref": "59fc638877daa977a4e94a83ce6941ae8d832027",
+  "surveyedAt": "2026-12-23T08:24:47.779Z",
   "environments": {
-    "production": [
-      "web-contracts-db",
-      "web-access-token",
-      "web-email",
-      "web-access",
-      "web"
-    ],
-    "preview": []
+    "production": 5,
+    "preview": 0
   },
   "modules": [
     {
@@ -39,53 +33,52 @@
       "name": "cloudflare-api",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-api/index.ts",
-      "lines": 181,
+      "lines": 349,
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "stale",
-      "matchedRev": "76007535ed540c63a8caaccf274bb170c9f6db62",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts"
     },
     {
       "name": "cloudflare",
       "location": "own",
       "path": "packages/infra/modules/cloudflare/index.ts",
-      "lines": 512,
+      "lines": 1089,
       "configKeys": [
         "workdir",
         "accountId",
+        "apiToken",
         "build",
         "workerSecrets",
         "workerVars",
         "r2Bindings",
+        "bindings",
+        "deployIdVar",
+        "deployCheck",
         "immediateContainerRollout",
         "wranglerEnv",
-        "workerName"
+        "workerName",
+        "routes",
+        "pruneCustomDomains"
       ],
       "outputKeys": [
         "deployUrl",
+        "deployId",
         "workerName"
       ],
       "upstreamFirstSeen": "2026-06-23",
       "verdict": "stale",
-      "matchedRev": "9f1326815be69993c85ba94340fbf2e591c695fa",
+      "matchedRev": "88933560e9f8b38da6827828332493dde729bd9f",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
     },
     {
       "name": "cloudflare-email",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-email/index.ts",
-      "lines": 513,
-      "configKeys": [
-        "accountId",
-        "zoneId",
-        "domain",
-        "enableSending",
-        "enableRouting",
-        "catchAll",
-        "addresses"
-      ],
+      "lines": 607,
+      "configKeys": [],
       "outputKeys": [
         "sendingEnabled",
         "routingEnabled",
@@ -95,21 +88,21 @@
         "domain"
       ],
       "upstreamFirstSeen": "2026-07-15",
-      "verdict": "stale",
-      "matchedRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
+      "verdict": "current",
+      "matchedRev": "88933560e9f8b38da6827828332493dde729bd9f",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
     },
     {
       "name": "cloudflare-token",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-token/index.ts",
-      "lines": 265,
+      "lines": 392,
       "configKeys": [
         "accountId",
         "tokenName",
         "permissions",
         "zones",
-        "ephemeral"
+        "rootTokenSecret"
       ],
       "outputKeys": [
         "tokenId",
@@ -118,15 +111,15 @@
         "s3SecretAccessKey"
       ],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "stale",
-      "matchedRev": "ec24ecb833461ee66cc57ba685ef0236bc82572a",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-token/index.ts"
     },
     {
       "name": "cloudflare-access",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-access/index.ts",
-      "lines": 1231,
+      "lines": 1712,
       "configKeys": [],
       "outputKeys": [
         "appId",
@@ -142,25 +135,30 @@
         "serviceTokenIds",
         "serviceTokenId",
         "clientId",
-        "clientSecret",
         "created",
         "appCreated",
         "undeclared",
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "stale",
-      "matchedRev": "c96dd453ab3676ac89eb4648fb513e52242e0fb9",
+      "verdict": "current",
+      "matchedRev": "76b5002e3495d302f30838a7bbc6f592d31e787e",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false,
+      "cliVersion": "0.30.2"
+    }
+  ],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",
       "line": 15,
-      "tool": "wrangler",
-      "snippet": "\"wrangler\": \"^4.0.0\""
+      "tool": "wrangler"
     }
   ]
 }

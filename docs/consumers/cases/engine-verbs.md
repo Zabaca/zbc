@@ -1,80 +1,69 @@
-# engine-verbs — engine
+# engine-verbs: engine
 
-**Consumers:** ceo, claude-mitm-proxy, crux, railmid, web; foundry, varnick (frozen at 2026-10-19) (7)  ·  **Deployed in production by:** none through zbc. Each act is a script or runbook step run by hand against production; varnick's never ran.
+**Consumers:** ceo, crux, railmid, splown, web, and weakly varnick-app; foundry, varnick (frozen at 2026-10-19) (8)  ·  **Deployed in production by:** ceo, whose modules' actions are its documented procedure; crux's, railmid's and web's acts are scripts or runbook steps against production; splown's restore is only rehearsed; varnick's never ran
 
-Actions ([ADR-0017](../../adr/0017-a-third-verb-and-a-value-typed-imports-edge.md)) first shipped in zbc-cli-v0.16.0. No built-in declares one. Two consumers do, independently: agent-lab's `stored-token` (`mint`, `rotate`; [cloudflare-token](./cloudflare-token.md)) and ceo's `talos`, `vm-image` and `qemu-vm` (`upgrade`, `apply-with-reboot`, `restart`, each `irreversible`; [talos-kubernetes](./talos-kubernetes.md), [incus](./incus.md)). Every act below is outside zbc.
+Actions ([ADR-0017](../../adr/0017-a-third-verb-and-a-value-typed-imports-edge.md)) are in use now. Three built-ins declare them, all to store a credential: `cloudflare-access`, `cloudflare-tunnel`, `cloudflare-stored-token`. ceo declares them in `talos`, `vm-image`, `qemu-vm` and `ovh-dedicated-server`; agent-lab in `stored-token`. The acts below still sit outside zbc, mostly for one reason: an action takes no input.
 
 ## What they needed
 
-A deliberate act on one declared resource, done by hand and never by `apply` or `destroy`:
+- **crux** wipes its production D1 and restores one identity row, for schema changes additive DDL cannot express.
+- **web** inserts a signing-link row and backfills agreement text in a production database.
+- **splown** restores its database and objects from a daily backup: into an empty database only, never overwriting an object, with row counts checked against the manifest. It must run before `zbc apply`, which would create and migrate the database it needs empty.
+- **railmid** rotates one Worker secret without a release, and reads back what an apply set (secrets held, a bucket's lifecycle, database rows).
+- **ceo** named which step of a Durable Object class move an apply deploys; no instance reads that now.
+- **varnick-app** mentions `wrangler rollback` in one sentence. No consumer has built a rollback.
+- **foundry** and **varnick** (frozen): a single-use incus trust token; a price-capped domain purchase; a founding-operator mint.
 
-- **crux** wipes its production D1 and restores one identity row, for schema changes additive DDL cannot express, and gives its product agent a standing read-only query path.
-- **web** inserts a signing-link row and backfills agreement text in its production D1.
-- **railmid** rotates one Worker secret without a release, and reads back what an apply set: a bucket's lifecycle rule, D1 rows, which secrets the Worker holds, an analytics dataset.
-- **claude-mitm-proxy** rotates, revokes and forgets against its deployed control plane from a product CLI. Most of it is the product's; the overlap is an irreversible act that needs the environment's secret and the instance's URL.
-- **ceo** names which step of a Durable Object class transfer one apply deploys.
-- **foundry** and **varnick** (frozen): a single-use incus trust token; a price-capped domain purchase and a founding-operator mint.
+## The interface, where implementations agree
 
-Ad-hoc remote SQL under a token that lives as long as the command (leeandco, qom, radiolo) is [d1](./d1.md)'s; a Google OAuth consent step (employee-hr) is [gcp](./gcp.md)'s; ceo's `roll`, a config key standing in for an action, is [cloudflare-token](./cloudflare-token.md)'s.
-
-## The interface, from seven implementations
-
-Where they agree, already in `actions`:
-
-- **A declared instance is the target**, though only crux reads it: its script imports the d1 instance file for `accountId` and `databaseName`, defensively, because `ModuleInstance.config` is `unknown`. web and railmid retype the database name; claude-mitm-proxy defaults the URL and does not read `deployUrl`.
-- **The environment's secrets**: `sops -d` piped through `grep` (crux), sops in the CLI (claude-mitm-proxy), the operator's wrangler login (web, railmid). Reading a secret for a script is [cli-gaps](./cli-gaps.md)'s.
-- **By hand**, never from CI.
-
-Where they disagree, the config surface:
+A declared instance is the target, the environment's secrets are the credential, and a person runs it, never CI. The scripts disagree on gate and input:
 
 | | Gate | Input per run |
 |---|---|---|
-| crux | `--confirm <database name>`, "rather than `--yes`", checked before the token is read so a rehearsal needs no credential | `--email`, `--name` |
-| web | none | client, email, slug |
-| railmid | none; the order is the procedure (sops and commit first, or the next apply pushes the old value back) | one secret name |
-| claude-mitm-proxy | per verb, not read | the verb's arguments |
-| ceo | an unknown step is an error | a step number, in an environment variable |
-| varnick, purchase | typed `--max-price`: "a confirmation flag people learn to add reflexively is not a gate" | none: flags mirror config |
-| varnick, founding operator | a bootstrap secret, void once an operator exists | email, password, display name |
-| foundry | refusals: already enrolled, token pending, tokens never expire | none |
+| crux | `--confirm <database name>`, "rather than `--yes`", checked before any token is read | email, name |
+| web | none | several values |
+| splown | refuses a database that has any table | what to restore, a stamp, a target |
+| railmid | none; the order is the procedure (file first, then push) | one secret name |
+| ceo, server order | `--yes`, plus OVH's price must equal the declared one to the cent, plus a duplicate-order guard | none |
+| varnick, purchase (frozen) | typed `--max-price` | none: flags mirror config |
+| foundry (frozen) | refuses when already enrolled or pending | none |
 
-Read-only acts are the larger group this run (railmid, crux). They are weak evidence of a module gap except where they prove a deploy, which is [cloudflare](./cloudflare.md)'s.
+**ceo's order is the new design for a gate:** the approved price sits in the reviewed instance file and the action compares, which gives varnick's cap with no per-run input. It is tested, not proven: the one order here was placed outside the module and adopted. It does not answer crux's case, where the operator names what is about to be lost.
 
 ## What it takes upstream
 
-1. **Input per run.** `ActionFn` is `(config, ctx)` (`types.ts:8`), and `zbc run` declares only `env`, `instance`, `action` and `--yes` (`commands/run.ts:20-37`), so web's mint has no way in. One shape: a zod `args` schema on `ActionDeclaration` (`types.ts:33-42`), parsed before the gate. `apply` has the same hole: `InstanceOptions` (`types.ts:263-296`) holds nothing per run, which is why ceo's step is an environment variable.
-2. **The gate.** ADR-0017 chose `--yes` on purpose (`ADR-0017:155-158`). The alternative crux and varnick built: `confirm: (config) => config.databaseName`. main refuses after decrypting `secrets.yaml` (`engine/actions.ts:153`; gate `:109-114`) but before parsing config (`:116`), so a refusal needs a key and cannot name the database. Open: should it refuse first?
-3. **The environment on the context.** `ApplyContextInput` is `secrets, imports, projectRoot` (`types.ts:98-102`); agent-lab restates the environment in config, unchecked against the one `zbc run` resolves (`commands/run.ts:49`).
-4. **`d1`**, one consumer each: a no-input read of schema and row counts for crux's runbook (`query()` discards rows, `d1/index.ts:99-116`), and an irreversible `drop-all`. `migrationsDir` and `retain` (#193) removed part of the motive, not the wipe. Agents' open-ended reads (crux, web) need item 1. Open: should a built-in carry a production wipe?
-5. **`cloudflare`**: push `workerSecrets` without the build and deploy the loop follows (`cloudflare/index.ts:754-798`, after `:654-661`), keeping its guards against wrangler exiting 0 after writing to a draft or another script (`:771-796`), which railmid's bare `secret put` lacks. railmid's `ANALYTICS_TOKEN`, a `cloudflare-token` output, would be re-applied and rolled first (`cloudflare-token/index.ts:292-317`).
-6. **A credential that lives as long as the act**: varnick's 15-minute registrar token and the per-command D1 tokens [d1](./d1.md) carries. main's only `expires_on` is a comment (`types.ts:17`), and an import an action applies is left standing, `ephemeral` or not (`ADR-0017:94-99`, `engine/actions.ts:73-76`).
-7. **A registrar purchase.** None upstream; one lineage ([single-consumer-modules](./single-consumer-modules.md)).
+1. **Input per run.** `ActionFn` is `(config, ctx)` (`types.ts:8`) and `zbc run` declares `env`, `instance`, `action` and `--yes` (`commands/run.ts:22-39`). One shape: a zod `args` schema on `ActionDeclaration` (`types.ts:33-42`). web, splown and crux's restore need it; web's engine now has actions, so an old copy is no longer its reason.
+2. **The gate.** `--yes` only (`engine/actions.ts:118-123`), chosen in ADR-0017 (`:155-158`). It refuses before config is parsed (`:125`), so it cannot name the target, but after secrets are decrypted (`:175`), so a rehearsal needs a key. Open: let a module ask for a typed value taken from its config?
+3. **Revoke.** `cloudflare-stored-token` and `cloudflare-access` have `mint` and `rotate` and nothing that ends the credential (`cloudflare-stored-token/index.ts:295`; `cloudflare-access/index.ts:1652`). ceo's `r2-keys` revokes by exact name on destroy, tries every token, and throws naming any that still work.
+4. **`d1`.** No actions; `query()` discards rows (`d1/index.ts:106-124`). Asked for: a read of schema and counts (crux, railmid), a wipe (crux), a restore into an empty database (splown). The last two have one consumer each. Open: should a built-in carry a production wipe?
+5. **`cloudflare`.** No action pushes `workerSecrets` alone. railmid only, and since #319 secrets travel with the deploy (`cloudflare/index.ts:1394-1442`).
+6. **A credential that lives as long as the act.** An import an action applies is left standing (`engine/actions.ts:71-85`). varnick (frozen) wanted a 15-minute token; throwaway database tokens are [d1](./d1.md)'s.
+7. **An app's own act.** Only a module declares actions (`types.ts:290-292`). crux's and web's acts write app tables, so each would wrap or fork `d1`; wrapping is undocumented (`plugin/skills/zbc-module/SKILL.md:161-200`).
 
-**Where an app's own act attaches.** crux's and web's acts write app tables. Only a module declares actions (`types.ts:255-257`): a consumer wraps `d1Module`'s bound `apply`, `destroy` and `ready` with its own `actions` (undocumented; crux's report could not confirm it works without a fork), forks `d1`, or adds an instance importing the database, whose required `apply` (`define-module.ts:19`) no-ops every `zbc apply`.
+A rollback is not on this list: re-applying the earlier commit covers the one sentence that asks for it, and games notes that migrations only go forward.
 
-**Before any of this reaches them.** crux's and web's copy-mode engines and railmid's and claude-mitm-proxy's subtrees carry no `actions` ([distribution-drift](./distribution-drift.md)). In copy mode `zbc run`'s "declares none" error names `vendor/zbc/src` (`engine/actions.ts:88-93`). varnick has no `zbc.config.ts`, which `zbc run` (`commands/run.ts:39-47`) and `zbc secret get` (`commands/secret.ts:327-335`) need.
+Residue: no built-in reads `ctx.outputValue`; ADR-0017 (`:147-149`) credits #124 with a change #114 made; `zbc run` needs a `zbc.config.ts` (`commands/run.ts:41-49`), which varnick lacks.
 
-**Residue.** No built-in reads `ctx.outputValue` (`types.ts:153-164`), though `cloudflare-zone/index.ts:746` emits `nameServers` as an array, and only an action's test covers it (`commands/run.test.ts:196`). `ADR-0017:147-149` credits to #124 a change #114 made.
+Elsewhere: read-only `plan` and `check` actions standing in for a dry run ([engine-apply-scope](./engine-apply-scope.md)); OAuth consent ([gcp](./gcp.md)); the "declares none" hint ([distribution-drift](./distribution-drift.md)).
 
-Closed since the last run: none.
+## Closed since the last run
+
+- **An action can store what it minted**, #239, with `mint` and `rotate` on Access, #240: ceo, leeandco, radiolo and railmid declare or run them.
+- **The environment's name on the context** was decided against in ADR-0023; `ctx.storeSecret` meets the need. agent-lab still restates the environment in config.
+- **An old engine without `actions`**: web, railmid and claude-mitm-proxy now have them. crux does not.
+- **claude-mitm-proxy** leaves this case: its rotate and revoke verbs now address the product's own admin door, not a zbc instance.
 
 ## Evidence
 
-Escape hatches, not forks, so no `nearestRev`.
+Scripts and runbooks, not forks, so no `nearestRev`.
 
-- **ceo** (88a55e3; run by hand): `packages/infra/src/transfer.ts:27,42-47`; actions at `packages/infra/modules/talos/index.ts:819,827`, `vm-image/index.ts:522`, `qemu-vm/index.ts:423`.
-- **claude-mitm-proxy** (83a56a7; against the declared `fleet` instance): `scripts/fleet.ts:55,167`; `AGENTS.md:31`; `packages/infra/environments/production/fleet.ts:34`; `vendor/zbc/src/types.ts`, no `actions`.
-- **crux** (85719e7; run against production per its runbook, date not shown): `scripts/rebuild-production-db.ts:19-36,91-99,118-131`; `package.json:11-12`; `docs/runbooks/rebuild-production-database.md:54,126`; `.claude/agents/crux-product.md:134-135`; target `packages/infra/environments/production/d1.ts:19-20`; `packages/infra/src/`, no `actions`.
-- **web** (c189ee7; the backfill's first remote run is recorded at `backfill-agreement-text.ts:108-112`): `apps/web/scripts/mint-contract-link.ts:33-34,131-141`; `apps/web/scripts/backfill-agreement-text.ts:103-125`; `packages/infra/src/`, no `actions`.
-- **railmid** (5c82972; runbook procedures, no recorded run): `docs/runbooks/admin-tokens.md:206-228` (rotation), `:103,249,476` (`secret list`); `docs/runbooks/tapes-bucket.md:104,142-187`; `docs/runbooks/handle-reservations.md:116`; `README.md:3445`; `packages/infra/environments/production/railmid.ts:133`; `vendor/zbc/src/types.ts:3-5`, two verbs.
-- **varnick** (frozen at 2026-10-19), no `zbc.config.ts` or `packages/infra/environments/`, engine `vendor/zbc/src/types.ts:3-5`; neither act is in foundry's checkout now:
-  - purchase (foundry ef094227, 2026-08-06; varnick 93d7243, 2026-08-15; tests only): `packages/infra/modules/client-domain/purchase.ts:3-14,252-322,467-474,518-552`; `client-domain/index.ts:164-172`; `client-domain/README.md:99-114`; `package.json:14`.
-  - founding operator (foundry 5992e6e8, 2026-08-05): `services/varnick-control-plane/README.md:18-19` ("Not yet deployed"), `:1786-1816`; `app.ts:627-655`; `env.ts:31-38`.
-- **foundry** (frozen at 2026-10-19; da1a626c, ADR-0027, 2026-08-18): `package.json:15`; `scripts/incus-enrol.ts:17-31,94-101,114-180`; `packages/infra/modules/incus-trust/index.ts:224-266`; `docs/adr/0027-a-trust-token-is-an-act-not-machine-state.md:3,21-24`; `vendor/zbc/src/types.ts:13-20`, no `actions`. Production: ec5c499d (2026-08-19) quotes it refusing to reissue the enrolled cedarpad's token, and `LEARNINGS.md:381-396` records the enrolment of agent-lab against the daemon, 2026-08-23.
-- **main at a38b837** (`engine/` and `commands/` under `packages/cli/src/`; `types.ts`, `define-module.ts` under `packages/cli/templates/infra/src/`; modules under `packages/cli/templates/infra/modules/`):
-  - `types.ts:8,17,33-42,98-102,153-164,255-257,263-296`; `define-module.ts:19`
-  - `engine/actions.ts:73-76,88-93,109-116,153`
-  - `commands/run.ts:20-49`; `commands/run.test.ts:196`; `commands/secret.ts:327-335`
-  - `d1/index.ts:99-116`; `cloudflare/index.ts:654-661,754-798`; `cloudflare-token/index.ts:292-317`; `cloudflare-zone/index.ts:746`
-  - no module declares `actions`: the only `actions:` keys under modules are routing-rule fields, `cloudflare-email/index.ts:100,399,425,488`
-  - `docs/adr/0017-a-third-verb-and-a-value-typed-imports-edge.md:75-76,94-99,147-149,155-158`
+- **ceo** (2ece5ca): `packages/infra/modules/ovh-dedicated-server/index.ts:420-473` (eight actions, three irreversible), `order.ts:12,116,176`; the adopted order, `packages/infra/environments/ryzen-9/ovh-1-server.ts`; `packages/infra/modules/talos/index.ts:1090-1140`; `vm-image/index.ts:551`; `qemu-vm/index.ts:423`; `packages/infra/modules/r2-keys/index.ts:408-441`; `packages/infra/lib/transfer.ts:35-49`; documented restarts through `zbc run … --yes`, `packages/infra/environments/ryzen-9/README.md:2338,3114`.
+- **crux** (5696603; run against production per its runbook, date not shown): `scripts/rebuild-production-db.ts:19-36,91-99,118-131`; `package.json:11-12`; `docs/runbooks/rebuild-production-database.md:126`; `.claude/agents/crux-product.md:134-135`; `packages/infra/src/` has no `actions`.
+- **web** (59fc638; the backfill's first remote run was 2026-09-14): `apps/web/scripts/mint-contract-link.ts:125-141`; `apps/web/scripts/backfill-agreement-text.ts:103-125`.
+- **splown** (d9669f9; rehearsed locally 2026-12-12): `scripts/restore-backup.ts:1-12,43,50,68,72-90,82,108`; `docs/backups.md:36-46`.
+- **railmid** (a78f08e; runbook, no recorded run): `docs/runbooks/admin-tokens.md:115,216-240,261,488`; `docs/runbooks/tapes-bucket.md:104,142-187`; `docs/runbooks/handle-reservations.md:121`.
+- **varnick-app** (11cb2f9): `site/README.md:19-20`. **games** (bf2d7f8): `scripts/release.mjs:498-516`.
+- **agent-lab** (1dfbb2b): `packages/infra/modules/stored-token/index.ts:209-247`.
+- **varnick** (frozen at 2026-10-19; tests only): `packages/infra/modules/client-domain/purchase.ts:3-14,252-322,467-474,518-552`; `client-domain/index.ts:164-172`; the founding operator at `services/varnick-control-plane/README.md:1786-1816`, "Not yet deployed" at `:18-19`.
+- **foundry** (frozen at 2026-10-19): `scripts/incus-enrol.ts:17-31,94-101,114-180`; `packages/infra/modules/incus-trust/index.ts:224-266`; `docs/adr/0027-a-trust-token-is-an-act-not-machine-state.md:3,21-24`.
+- **main** at d450030. `engine/` and `commands/` are under `packages/cli/src/`, `plugin/` is `packages/cli/plugin/`, `types.ts` is under `packages/cli/templates/infra/src/`, `<module>/index.ts` under `packages/cli/templates/infra/modules/`.

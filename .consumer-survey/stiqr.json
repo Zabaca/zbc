@@ -3,13 +3,11 @@
   "repo": "Zabaca/stiqr",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "606da27b48f6daba29db5433d6d50801a8abff35",
-  "surveyedAt": "2026-11-29T21:00:38.888Z",
+  "ref": "0c878826bed5125090f3609be3d425ad69fe4b9e",
+  "surveyedAt": "2026-12-23T08:25:09.811Z",
   "environments": {
-    "production": [
-      "web"
-    ],
-    "preview": []
+    "production": 1,
+    "preview": 0
   },
   "modules": [
     {
@@ -39,6 +37,12 @@
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false
+    }
+  ],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",

@@ -3,17 +3,11 @@
   "repo": "Zabaca/games",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "aa7a40483e72188096d77acb69a94d5a5040a67a",
-  "surveyedAt": "2026-11-29T21:00:37.564Z",
+  "ref": "bf2d7f85aea3e00f67a51a4b5db7beb0c0e5c463",
+  "surveyedAt": "2026-12-23T08:25:08.723Z",
   "environments": {
-    "production": [
-      "games-db",
-      "games-access",
-      "games-access-token",
-      "games",
-      "games-deploy-token"
-    ],
-    "preview": []
+    "production": 5,
+    "preview": 0
   },
   "modules": [
     {
@@ -33,7 +27,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-dir/index.ts"
     },
@@ -45,7 +39,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-exec/index.ts"
     },
@@ -57,7 +51,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/provision-core/index.ts"
     },
@@ -107,7 +101,7 @@
         "ipv6"
       ],
       "upstreamFirstSeen": "2026-08-21",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/fly/index.ts"
     },
@@ -122,7 +116,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "58d32bc00d7cca46c6e1f7f2f707653c6566a5db",
       "matchedPath": "packages/cli/templates/infra/modules/docker-compose-stack/index.ts"
     },
@@ -134,7 +128,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts"
     },
@@ -146,7 +140,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/incus-core/index.ts"
     },
@@ -161,7 +155,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/systemd-mask/index.ts"
     },
@@ -211,7 +205,7 @@
         "authToken"
       ],
       "upstreamFirstSeen": "2026-04-24",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/turso/index.ts"
     },
@@ -229,7 +223,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts"
     },
@@ -244,7 +238,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-symlink/index.ts"
     },
@@ -271,7 +265,7 @@
         "domain"
       ],
       "upstreamFirstSeen": "2026-07-15",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
     },
@@ -288,7 +282,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/incus-storage-pool/index.ts"
     },
@@ -300,7 +294,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-09-08",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "5b8d0114cb05ca312449a977c9ba483fa1ea0840",
       "matchedPath": "packages/cli/templates/infra/modules/gcp-api/index.ts"
     },
@@ -323,7 +317,7 @@
         "s3SecretAccessKey"
       ],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "40ef70650c1260a43fc32336580eb522647f32b8",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-token/index.ts"
     },
@@ -343,7 +337,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/vm/index.ts"
     },
@@ -368,7 +362,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/vm-provision/index.ts"
     },
@@ -380,7 +374,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/host-file/index.ts"
     },
@@ -425,7 +419,7 @@
         "saKeyId"
       ],
       "upstreamFirstSeen": "2026-09-08",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "5b8d0114cb05ca312449a977c9ba483fa1ea0840",
       "matchedPath": "packages/cli/templates/infra/modules/gcp-service-account/index.ts"
     },
@@ -473,7 +467,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/systemd-unit/index.ts"
     },
@@ -501,7 +495,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/remote-provision/index.ts"
     },
@@ -519,162 +513,146 @@
         "bucketName"
       ],
       "upstreamFirstSeen": "2026-07-16",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": true,
+      "repository": "zbc-core",
+      "ref": "zbc-core-v0.22.0",
+      "cliVersion": "0.22.0"
+    }
+  ],
   "escapeHatches": [
     {
       "file": "scripts/new-game.mjs",
       "line": 196,
-      "tool": "wrangler",
-      "snippet": "'#   bunx wrangler dev --port 8797 --var ONLINE_DEV:1',"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/release.mjs",
       "line": 513,
-      "tool": "wrangler",
-      "snippet": "`${short(HEAD)}'s wrangler.jsonc has.`,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/smoke.mjs",
       "line": 37,
-      "tool": "wrangler",
-      "snippet": "wranglerDev,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/smoke.mjs",
       "line": 53,
-      "tool": "wrangler",
-      "snippet": "if (values.local) base = (await wranglerDev({ vars: DEV_VARS })).base"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/smoke.mjs",
       "line": 63,
-      "tool": "wrangler",
-      "snippet": "if (local && !values.deploy) report.note('site', 'deploy', deploy ?? 'none (no DEPLOY_ID under wrangler dev)')"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 446,
-      "tool": "wrangler",
-      "snippet": "const WRANGLER = `${MARKETPLACE}/node_modules/wrangler/bin/wrangler.js`"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 457,
-      "tool": "wrangler",
-      "snippet": "export async function wranglerDev({"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 467,
-      "tool": "wrangler",
-      "snippet": "const persist = scratch('wrangler')"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 495,
-      "tool": "wrangler",
-      "snippet": "const flags = main ? [main, '--config', 'wrangler.jsonc'] : []"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 529,
-      "tool": "wrangler",
-      "snippet": "if (exited !== null && up) console.error(`wrangler dev exited (${exited}) mid-run:\\n${output.join('\\n')}`)"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 558,
-      "tool": "wrangler",
-      "snippet": "`wrangler dev ${health === 'exited' ? `exited (${exited})` : 'never answered /api/health'}:\\n${output.join('\\n')}`,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/lib.mjs",
       "line": 646,
-      "tool": "wrangler",
-      "snippet": "if (!res.ok || !body?.success) throw new Error(`wrangler's local store of the logs answered ${res.status}`)"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/boot.mjs",
       "line": 59,
-      "tool": "wrangler",
-      "snippet": "wranglerDev,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/boot.mjs",
       "line": 192,
-      "tool": "wrangler",
-      "snippet": "await gate('boot', 'online:boot: every local game’s page, from the built site under wrangler dev', async (report) => {"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/boot.mjs",
       "line": 208,
-      "tool": "wrangler",
-      "snippet": "const server = await wranglerDev({ dist: site, schema: true, seed: accountFromBefore(masked, 'hunter22') })"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/boot.mjs",
       "line": 884,
-      "tool": "wrangler",
-      "snippet": ": \"wrangler's local store of the logs couldn't be read\","
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/browser.mjs",
       "line": 66,
-      "tool": "wrangler",
-      "snippet": "wranglerDev,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/browser.mjs",
       "line": 139,
-      "tool": "wrangler",
-      "snippet": "'online:browser: today’s pages, as production serves them (wrangler dev), in headless Chromium',"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/browser.mjs",
       "line": 143,
-      "tool": "wrangler",
-      "snippet": "const server = await wranglerDev({ dist: site, schema: true })"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/browser.mjs",
       "line": 465,
-      "tool": "wrangler",
-      "snippet": "const server = await wranglerDev({ dist: site, schema: true, vars: DEV_VARS })"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/e2e.mjs",
       "line": 80,
-      "tool": "wrangler",
-      "snippet": "wranglerDev,"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/e2e.mjs",
       "line": 134,
-      "tool": "wrangler",
-      "snippet": "'online:e2e: real workerd (wrangler dev), the games’ own clients over Node’s WebSocket',"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/e2e.mjs",
       "line": 138,
-      "tool": "wrangler",
-      "snippet": "const [server, test] = await Promise.all([wranglerDev({ vars: DEV_VARS }), wranglerDev({ main: TEST_WORKER })])"
+      "tool": "wrangler"
     },
     {
       "file": "scripts/online/e2e.mjs",
       "line": 237,
-      "tool": "aws",
-      "snippet": "[a, b].map((p) => `${p.picked?.draws ?? 0} route(s), best ${p.picked?.ms?.toFixed(0) ?? '?'} ms`).join('; '),"
+      "tool": "aws"
     },
     {
       "file": "scripts/online/e2e.mjs",
       "line": 1112,
-      "tool": "wrangler",
-      "snippet": ")}${unlisted.length ? `; unlisted, not named: ${unlisted.join(', ')}` : ''}); deploy ${said?.deploy ?? 'none, as under wrangler dev'}; live ${said?.live}`,"
+      "tool": "wrangler"
     }
   ]
 }

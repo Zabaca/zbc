@@ -4,12 +4,10 @@
   "root": "deploy",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "49249ebe5f9a2dddf46ab16dcf3db727be9a23d0",
-  "surveyedAt": "2026-11-29T21:00:46.785Z",
+  "ref": "2f1bcffcf904687b9f1b381c333a61bd95b08f8a",
+  "surveyedAt": "2026-12-23T08:25:18.081Z",
   "environments": {
-    "production": [
-      "varnick-site"
-    ]
+    "production": 1
   },
   "modules": [
     {
@@ -37,13 +35,26 @@
         "workerName"
       ],
       "upstreamFirstSeen": "2026-06-23",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "3f30e5fede7b5a6300bbe7dd3656b6276740839b",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false,
+      "cliVersion": "0.23.1"
+    }
+  ],
   "escapeHatches": [
+    {
+      "file": "scripts/check-kit.ts",
+      "line": 166,
+      "tool": "aws",
+      "snippet": "return [`${version}: ${galleryFiles.pieces} is missing or unreadable (${(error as Error).message}); the gallery draws Varnick's pieces from it`];"
+    },
     {
       "file": "deploy/packages/infra/package.json",
       "line": 16,
