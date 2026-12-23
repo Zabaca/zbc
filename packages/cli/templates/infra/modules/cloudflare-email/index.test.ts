@@ -301,6 +301,9 @@ const catchAll = (enabled: boolean, name = 'zbc:catch-all') => ({
   actions: [{ type: 'worker', value: ['other-worker'] }],
 })
 
+const declare = (...names: string[]) =>
+  names.map((localPart) => ({ localPart, action: 'worker', workerName: 'w' }))
+
 const isAll = (entry: any) => entry.matchers.some((m: any) => m.type === 'all')
 
 describe('destroy', () => {
@@ -364,6 +367,7 @@ describe('destroy', () => {
       domain: 'example.com',
       enableSending: true,
       enableRouting: true,
+      addresses: declare('a', 'b'),
       catchAll: { action: 'drop' },
     })
   const thrown = () =>
@@ -404,8 +408,8 @@ describe('destroy', () => {
   })
 
   test('rules past the first page are removed too', async () => {
-    const many = Array.from({ length: 51 }, (_, i) => rule(`r-${i}`, `${i}@example.com`))
-    const calls = install({}, many)
+    const many = Array.from({ length: 50 }, (_, i) => rule(`r-${i}`, `${i}@x.test`, false))
+    const calls = install({}, [...many, rule('r-50', 'a@example.com')])
     expect(await thrown()).toBeUndefined()
     expect(calls).toContain('DELETE /email/routing/rules/r-50')
   })
@@ -478,7 +482,7 @@ describe('destroy', () => {
 
   test('a catch-all this instance does not declare is another one’s, and stays', async () => {
     const calls = install()
-    await run({ enableRouting: true, enableSending: false })
+    await run({ enableRouting: true, enableSending: false, addresses: declare('a', 'b') })
 
     expect(writes(calls)).toEqual([
       'DELETE /email/routing/rules/r-a',
@@ -494,13 +498,44 @@ describe('destroy', () => {
       rule('r-other', 'a@notexample.com'),
       rule('r-bare'),
     ])
-    const log = await run({ enableRouting: true, enableSending: false })
+    const log = await run({
+      enableRouting: true,
+      enableSending: false,
+      addresses: declare('a', 'b'),
+    })
 
     expect(writes(calls)).toEqual([
       'DELETE /email/routing/rules/r-own',
       'DELETE /email/routing/rules/r-case',
     ])
     expect(log).toContain('Left rule zbc:r-bare')
+  })
+
+  test('another instance’s address on the same domain is left, and keeps routing on', async () => {
+    const calls = install({}, [
+      rule('r-a', 'a@example.com'),
+      rule('r-sibling', 'sibling@example.com'),
+    ])
+    const log = await run({ enableRouting: true, enableSending: false, addresses: declare('a') })
+
+    expect(writes(calls)).toEqual(['DELETE /email/routing/rules/r-a'])
+    expect(log).toContain('Left rule zbc:sibling@example.com')
+    expect(log).toContain('rule zbc:sibling@example.com (sibling@example.com)')
+  })
+
+  test('a listing that still shows a rule just deleted does not keep routing on', async () => {
+    const calls = install({ 'GET /email/routing/rules': [[rule('r-a', 'a@example.com')]] }, [])
+    await run({ enableRouting: true, enableSending: false, addresses: declare('a') })
+
+    expect(writes(calls)).toEqual(['DELETE /email/routing/rules/r-a', DISABLE_STEP])
+  })
+
+  test('turning routing off says what may rely on it without a rule', async () => {
+    install({}, [])
+    const log = await run({ enableRouting: true, enableSending: false })
+
+    expect(log).toContain('edited to point at another provider')
+    expect(log).toContain('without Email Sending can no longer send')
   })
 
   test('routing DNS still on the domain is printed', async () => {
@@ -520,6 +555,7 @@ describe('destroy', () => {
     const log = await run({
       enableRouting: true,
       enableSending: false,
+      addresses: declare('a', 'b'),
       catchAll: { action: 'drop' },
     })
 
@@ -534,6 +570,7 @@ describe('destroy', () => {
   const own = {
     enableRouting: true,
     enableSending: false,
+    addresses: declare('a'),
     catchAll: { action: 'drop' },
   }
   test.each([
@@ -560,7 +597,7 @@ describe('destroy', () => {
 
   test('an enabled catch-all that is not this instance’s keeps routing on', async () => {
     const calls = install({}, [rule('r-a', 'a@example.com'), catchAll(true, '')])
-    const log = await run({ enableRouting: true, enableSending: false })
+    const log = await run({ enableRouting: true, enableSending: false, addresses: declare('a') })
 
     expect(writes(calls)).toEqual(['DELETE /email/routing/rules/r-a'])
     expect(log).toContain('the catch-all (worker → other-worker)')

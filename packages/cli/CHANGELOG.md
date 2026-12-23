@@ -31,12 +31,15 @@ covers running one without the other). An import a destroy applied on demand now
 stays, and is named, when that destroy fails.
 
 **`cloudflare-email` destroy removes less.** Only an instance with
-`enableRouting` touches routing; it deletes the rules of its own domain rather
-than every `zbc:` rule in the zone, and resets the catch-all only when it
+`enableRouting` touches routing; it deletes the rules of the addresses it
+declares rather than every `zbc:` rule in the zone (another one on its domain is
+left and named), and resets the catch-all only when it
 declares `catchAll`. Rules of an instance that turned routing off are left.
 Routing is turned off for the zone only when no enabled rule and no enabled
 catch-all is left, whether zbc made it or not; otherwise the destroy says what
-still uses it and leaves it on. If that cannot be listed, routing stays on and
+still uses it and leaves it on. A Worker that sends from the zone without Email
+Sending, and routing records pointed at another provider, use it without a rule:
+turning it off says so. If that cannot be listed, routing stays on and
 the destroy fails.
 
 ## 0.36.0
