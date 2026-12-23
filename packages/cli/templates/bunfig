@@ -1,0 +1,4 @@
+# The engine at vendor/zbc is outside every workspace package, so what it imports has to be installed
+# where the root can see it. Bun 1.3 and later installs a new workspace otherwise unless told to.
+[install]
+linker = "hoisted"

@@ -63,6 +63,11 @@ async function layWorkflows(tplRoot: string, repoTop: string, subdir: string): P
   }
 }
 
+async function hoists(bunfig: string): Promise<boolean> {
+  const file = Bun.file(bunfig)
+  return (await file.exists()) && /^\s*linker\s*=\s*["']hoisted["']/m.test(await file.text())
+}
+
 /** The CLI version a scaffold names, so a release reaches no unattended run by itself. */
 const PIN = { ZBC_VERSION: pkg.version }
 
@@ -213,29 +218,50 @@ export const initCommand = defineCommand({
         path.join(cwd, 'package.json'),
         { vars },
       )
-      await copyTemplateFile(
-        path.join(tplRoot, 'root/tsconfig.json'),
-        path.join(cwd, 'tsconfig.json'),
-        { vars },
-      )
       await copyTemplateFile(path.join(tplRoot, 'gitignore'), path.join(cwd, '.gitignore'))
     } else {
       await pinExisting(path.join(cwd, 'package.json'))
     }
+    // packages/infra/tsconfig.json extends the root's, so a workspace without
+    // one gets it too.
+    await copyTemplateFile(
+      path.join(tplRoot, 'root/tsconfig.json'),
+      path.join(cwd, 'tsconfig.json'),
+      {
+        vars,
+      },
+    )
 
-    // 2. zbc.config.ts (both modes). Subtree mode rewrites the engine import:
-    //    the '@<project>/infra' package's exports point at packages/infra/src,
-    //    which subtree mode deliberately doesn't copy — the engine lives at
-    //    vendor/zbc/src instead.
+    // 2. zbc.config.ts (both modes). It imports the engine by path: a package
+    //    name would need the package linked at the root, which an install need
+    //    not do. Subtree mode doesn't copy packages/infra/src (the engine lives
+    //    at vendor/zbc/src), so it rewrites the import.
     const configPath = path.join(cwd, 'zbc.config.ts')
     await copyTemplateFile(path.join(tplRoot, 'zbc.config.ts'), configPath, { vars })
     if (args.subtree) {
       // Rewrite whether we just wrote the file or it pre-existed (brownfield
-      // migration): any '@<name>/infra' engine import must become the vendor
-      // path, since subtree mode doesn't provide packages/infra/src.
+      // migration): an engine import, by path or by '@<name>/infra', must become
+      // the vendor path, since subtree mode doesn't provide packages/infra/src.
       const body = await Bun.file(configPath).text()
-      const rewritten = body.replace(/'@[^']+\/infra'/g, `'./${VENDOR_PREFIX}/src/index'`)
+      const rewritten = body.replace(
+        /'(?:@[^']+\/infra|\.\/packages\/infra\/src\/index)'/g,
+        `'./${VENDOR_PREFIX}/src/index'`,
+      )
       if (rewritten !== body) await Bun.write(configPath, rewritten)
+    }
+
+    // 2b. Subtree mode: how this project's installs are laid out. An existing
+    //     Bun workspace's layout is not init's to change, so it is told.
+    if (args.subtree) {
+      const bunfig = path.join(cwd, 'bunfig.toml')
+      if (mode.kind === 'greenfield' && !(await Bun.file(bunfig).exists())) {
+        // Named without its extension in the templates: a pack leaves bunfig.toml out.
+        await copyTemplateFile(path.join(tplRoot, 'bunfig'), bunfig)
+      } else if (!(await hoists(bunfig))) {
+        console.warn(
+          `  warn: ${VENDOR_PREFIX}/ finds what it imports only in a hoisted install. If a module cannot find a package, add \`linker = "hoisted"\` under \`[install]\` in bunfig.toml and run \`bun install\`.`,
+        )
+      }
     }
 
     // 3. .sops.yaml (unless --no-sops)

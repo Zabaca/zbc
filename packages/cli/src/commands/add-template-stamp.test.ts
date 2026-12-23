@@ -100,3 +100,12 @@ test('a built-in module adds no template record: a module is the engine, which t
   expect(zbc(dir, ['add', 'cloudflare-api', '--no-prompt']).status).toBe(0)
   expect(fs.existsSync(path.join(dir, STAMP))).toBe(false)
 })
+
+test("a template's bunfig, held without its extension so a pack keeps it, lands with it", () => {
+  const dir = project()
+  expect(zbc(dir, ['add', 'warehouse', '--no-prompt']).status).toBe(0)
+  expect(fs.readFileSync(path.join(dir, 'packages/warehouse/bunfig.toml'), 'utf8')).toContain(
+    'preload',
+  )
+  expect(fs.existsSync(path.join(dir, 'packages/warehouse/bunfig'))).toBe(false)
+}, 240_000)

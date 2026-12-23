@@ -19,8 +19,7 @@ From an empty folder to a Cloudflare Worker deployed by `zbc apply`. You need [B
 mkdir hello && cd hello && git init && git commit --allow-empty -m "start"
 bunx @zabaca/zbc init hello --subtree
 
-# 2. Install flat, because the vendored modules import zod from the project root
-printf '[install]\nlinker = "hoisted"\n' > bunfig.toml
+# 2. Commit the scaffold and install
 git add -A && git commit -m "zbc init"
 bun install
 
@@ -76,6 +75,7 @@ Run `apply` again and nothing changes except the code deploy. Each later step is
 │   │       │   └── src/                    # defineModule helpers + shared types
 │   │       ├── workflows/                  # CI workflows (preview.yml, production.yml)
 │   │       ├── root/                       # package.json, tsconfig.json scaffolds
+│   │       ├── bunfig                      # written as bunfig.toml in a new subtree project
 │   │       ├── sops.yaml
 │   │       └── zbc.config.ts
 │   └── infra/                              # live consumer of the templates above

@@ -427,6 +427,16 @@ describe('zbc update on an engine the project typed a key into', () => {
   })
 
   for (const [name, content] of [
+    [
+      'a comment written on a key that was there, with no key typed',
+      config('').replace('  project: string', '  // Ours: never rename.\n  project: string'),
+    ],
+    [
+      'a comment added to our own version of the type',
+      fs
+        .readFileSync(path.join(TEMPLATES, 'src/config.ts'), 'utf8')
+        .replace('  project: string', '  // Ours: never rename.\n  project: string'),
+    ],
     ['a key ours does not have', config('  region: string\n')],
     ['another type for a key of ours', config('  keyBroker?: { url: number }\n')],
     ['code of its own', config('', "return { ...config, project: 'x' }")],
@@ -438,6 +448,23 @@ describe('zbc update on an engine the project typed a key into', () => {
       expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(content)
     })
   }
+})
+
+test('a module file the project deleted is said to have come back', () => {
+  const consumer = initCopy()
+  addModule(consumer, 'd1', {
+    'index.ts': fs.readFileSync(path.join(TEMPLATES, 'modules/d1/index.ts'), 'utf8'),
+    'registry.json': fs.readFileSync(path.join(TEMPLATES, 'modules/d1/registry.json'), 'utf8'),
+  })
+  sh(consumer, 'git add -A && git commit -qm scaffold')
+  sh(consumer, 'git rm -q packages/infra/modules/d1/index.ts && git commit -qm "drop it"')
+
+  const res = zbc(consumer, ['update'])
+
+  expect(res.status).toBe(0)
+  expect(res.out).toContain(
+    'packages/infra/modules/d1/index.ts: deleted here since it was vendored, and back',
+  )
 })
 
 describe('zbc add against a copied engine that is behind', () => {
