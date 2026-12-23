@@ -6,8 +6,8 @@ import * as path from 'node:path'
 
 /**
  * This repository is public and its modules grew out of private projects: no
- * file under `packages/cli` names one, its people or its hosts. Say what the
- * sentence needs instead ("one consumer's own module"), and invent the names in
+ * tracked file names one, its people or its hosts. Say what the sentence needs
+ * instead ("one consumer's own module"), and invent the names in
  * a test.
  *
  * The names are not listed here, only the first 16 hex characters of each one's
@@ -22,7 +22,9 @@ import * as path from 'node:path'
  * - see a name inside a longer word (`someprojects`), or one of more than three
  *   words, or one broken over two lines;
  * - read base64: a long unbroken run with capitals, small letters and digits
- *   spells short names by chance, so it is skipped.
+ *   spells short names by chance, so it is skipped;
+ * - guard the font lists under `.claude/skills/ui-ux-pro-max/data`, someone
+ *   else's data full of names that are words.
  */
 const PRIVATE = `
   01484d723634157f 037c07b23a199016 0765b48639052909 0f6360072cf8ed9f 119c9ae6f9ca741b
@@ -33,17 +35,26 @@ const PRIVATE = `
   96834dfac8fcec9a 988bd3e8acf41cc8 9a6de47c70541d08 9baf49839728805d 9d7ab7eb4fa42d59
   a36845840e05669c a49aea3ed7d6f13c b84dd41affb8c9d6 bfaa65a1b7a6da9b d942991b53e6c046
   de940cd708cd7789 dfb316701857783d e4a8fecfef7aba47 e6be0588fd484bfa ec020cb57510f509
-  ee6de848d5dfd827 fb2491a71b28ce86
+  ee6de848d5dfd827 fb2491a71b28ce86 13bbbbfaaf34c58e 45989895066fdbdc
 `
 
-/** A name one file has to hold, by the same hash. */
-const ALLOWED: Record<string, string> = {
+/** Names a file has to hold, by the same hash. */
+const ALLOWED: Record<string, string[]> = {
   // The space's own check for a private package scope, changed where the space is.
-  'templates/apps/space/packages/workspace/src/public-check.ts': '31d123108dba5fd3',
-  'templates/apps/space/packages/workspace/test/public-check.test.ts': '31d123108dba5fd3',
+  'packages/cli/templates/apps/space/packages/workspace/src/public-check.ts': ['31d123108dba5fd3'],
+  'packages/cli/templates/apps/space/packages/workspace/test/public-check.test.ts': [
+    '31d123108dba5fd3',
+  ],
+  // Live DNS records and a live hostname: renaming one is a change to what runs.
+  'packages/infra/environments/production/zabaca-zone.ts': ['0765b48639052909', '3b6eacba866af413'],
+  'packages/landing/wrangler.jsonc': ['119c9ae6f9ca741b'],
+  // Microsoft's product of the same name.
+  'docs/research/claude-code-wire.html': ['dfb316701857783d'],
 }
 
-const PACKAGE = path.join(import.meta.dir, '..')
+const ROOT = path.join(import.meta.dir, '../../..')
+
+const SKIPPED = '.claude/skills/ui-ux-pro-max/data/'
 
 const hashes = new Map<string, string>()
 
@@ -106,24 +117,30 @@ describe('no private name is published', () => {
     expect(findNames('/home/someone/projects/zephyrwidget/packages/infra', names)).not.toEqual([])
   })
 
-  test('no tracked file of the package holds one, in its text or its path', () => {
+  test('no tracked file holds one, in its text or its path', () => {
     const names = new Set(PRIVATE.split(/\s+/).filter(Boolean))
     const listed = spawnSync('git', ['ls-files', '-z'], {
-      cwd: PACKAGE,
+      cwd: ROOT,
       maxBuffer: 64 * 1024 * 1024,
     })
-    const files = listed.stdout.toString().split('\0').filter(Boolean)
+    const files = listed.stdout
+      .toString()
+      .split('\0')
+      .filter((file) => file && !file.startsWith(SKIPPED))
     // A list or a tree with nothing in it would pass by matching nothing.
     expect(names.size).toBeGreaterThan(30)
     expect(files.length).toBeGreaterThan(300)
 
     const found = files.flatMap((file) => {
-      const full = path.join(PACKAGE, file)
+      const full = path.join(ROOT, file)
       // A file deleted and not yet committed is still listed.
-      const text = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : ''
+      // A link's target is listed under its own path, and a folder is not a file.
+      const text = fs.statSync(full, { throwIfNoEntry: false })?.isFile()
+        ? fs.readFileSync(full, 'utf8')
+        : ''
       return findNames(`${file}\n${text.includes('\0') ? '' : text}`, names)
-        .filter((hit) => ALLOWED[file] !== hash(hit.name))
-        .map((hit) => `packages/cli/${file}:${hit.line - 1}  ${hit.name}`)
+        .filter((hit) => !ALLOWED[file]?.includes(hash(hit.name)))
+        .map((hit) => `${file}:${hit.line - 1}  ${hit.name}`)
     })
 
     expect(found).toEqual([])
