@@ -42,7 +42,10 @@ In CI the job has to be able to fetch from the remote (on GitHub Actions,
     ran, and still succeeds. That now fails the apply. If such SQL was run by
     hand and never recorded, the error prints the `INSERT` that records it. A
     migration re-dated after it ran is matched by its file's hash, and counts as
-    run; a `.sql` file the journal does not name is warned about.
+    run; a `.sql` file the journal does not name is warned about. One matched by
+    date alone (edited since it ran, or dated like a row of other SQL) counts as
+    run and is warned about: "its SQL is not what ran on this database". Line
+    endings are not a difference.
 - **`d1`: `CLOUDFLARE_ENV` no longer reaches the migrator.** wrangler is run
   with `--env=`, so migrations go to the database the instance names.
 - **A test that stubs the D1 API** for such an instance must now answer
