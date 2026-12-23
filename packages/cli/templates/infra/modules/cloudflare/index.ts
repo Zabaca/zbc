@@ -1574,8 +1574,9 @@ export const cloudflareModule = defineModule({
       CLOUDFLARE_ACCOUNT_ID: config.accountId,
     }
     const workdir = path.resolve(ctx.projectRoot, config.workdir)
-    // `wrangler delete` removes the Worker (and its DO/container). --env / --name target the same worker `apply` deployed
-    // (named environment and/or per-PR preview name). Both flags together are
+    // `wrangler delete` removes the Worker (and its DO/container). --env / --name
+    // target the same worker `apply` deployed (named environment and/or per-PR
+    // preview name). Both flags together are
     // safe HERE, unlike on the secret push: `getLegacyScriptName`, the helper
     // that concatenates them, is called only by wrangler's `secret` family
     // (`put`/`delete`/`list`/`bulk` and their `versions secret` twins; verified
