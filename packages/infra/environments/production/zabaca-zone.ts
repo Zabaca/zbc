@@ -89,13 +89,11 @@ export default cloudflareZoneModule.instance({
       { type: 'AAAA', name: 'investment.zabaca.com', content: '100::', proxied: true },
       // zbc's Key Broker (ADR-0024), routed on the `key-broker` instance, behind Access.
       { type: 'AAAA', name: 'keys.zabaca.com', content: '100::', proxied: true },
-      { type: 'AAAA', name: 'ceo.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'crux.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'ledger.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'leeandco.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'qom.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'recon.zabaca.com', content: '100::', proxied: true },
-      { type: 'AAAA', name: 'stiqr.zabaca.com', content: '100::', proxied: true },
 
       // Cloudflare Tunnel origins. `agent` and `agent-stage` share one tunnel.
       {
