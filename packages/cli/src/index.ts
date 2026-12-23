@@ -11,6 +11,7 @@ const { runMain } = await import('citty')
 const { main } = await import('./main')
 const { argumentFault } = await import('./utils/argument-faults')
 const { splitPassthrough } = await import('./utils/passthrough')
+const { oldBunWarning } = await import('./utils/bun-version')
 
 const argv = splitPassthrough(process.argv.slice(2))
 
@@ -20,5 +21,8 @@ if (fault) {
   console.error(fault)
   process.exit(1)
 }
+
+const oldBun = oldBunWarning(process.argv.slice(2), Bun.version)
+if (oldBun) console.error(oldBun)
 
 runMain(main, { rawArgs: argv })
