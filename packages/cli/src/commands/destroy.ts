@@ -3,7 +3,7 @@ import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 import { DestroyIncomplete, destroyEnvironment } from '../engine/destroy'
-import { refuseExtraArguments } from '../utils/extra-arguments'
+import { offeredName, refuseExtraArguments } from '../utils/extra-arguments'
 
 export const destroyCommand = defineCommand({
   meta: {
@@ -27,7 +27,9 @@ export const destroyCommand = defineCommand({
       [
         `zbc destroy takes one instance: ${ignored} would be ignored. Nothing was destroyed.`,
         'Destroy one per command, an instance before anything it imports:',
-        ...[args.instance, ...extra].map((name) => `  zbc destroy ${args.env} ${name}`),
+        ...[args.instance, ...extra].map(
+          (name) => `  zbc destroy ${offeredName(args.env, 'env')} ${offeredName(name)}`,
+        ),
       ].join('\n'),
     )
 

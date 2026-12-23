@@ -87,10 +87,12 @@ export const initCommand = defineCommand({
       description: 'CI provider to scaffold (e.g. "github")',
       required: false,
     },
-    'no-sops': {
+    // Declared as `sops` so that `--no-sops` reaches it: the parser reads
+    // `--no-x` as x = false, never as a flag named `no-x`.
+    sops: {
       type: 'boolean',
-      description: 'Skip writing .sops.yaml',
-      default: false,
+      description: 'Write .sops.yaml (--no-sops skips it)',
+      default: true,
     },
     'non-interactive': {
       type: 'boolean',
@@ -217,7 +219,7 @@ export const initCommand = defineCommand({
     }
 
     // 3. .sops.yaml (unless --no-sops)
-    if (!args['no-sops']) {
+    if (args.sops) {
       await copyTemplateFile(path.join(tplRoot, 'sops.yaml'), path.join(cwd, '.sops.yaml'))
     }
 
@@ -302,16 +304,14 @@ export const initCommand = defineCommand({
     console.log('')
     if (args.dir)
       console.log(`Run the next steps from ${path.relative(process.cwd(), cwd) || '.'}/.`)
-    if (mode.kind === 'greenfield') {
-      console.log('Next steps:')
-      console.log('  1. bun install')
-      console.log('  2. Add your age public keys to .sops.yaml')
-      console.log('  3. bunx @zabaca/zbc add turso       # or cloudflare')
-    } else {
-      console.log('Next steps:')
-      console.log('  1. bun install                       # pick up packages/infra')
-      console.log('  2. Add your age public keys to .sops.yaml')
-      console.log('  3. bunx @zabaca/zbc add turso       # or cloudflare')
-    }
+    const steps = [
+      mode.kind === 'greenfield'
+        ? 'bun install'
+        : 'bun install                       # pick up packages/infra',
+      ...(args.sops ? ['Add your age public keys to .sops.yaml'] : []),
+      'bunx @zabaca/zbc add turso       # or cloudflare',
+    ]
+    console.log('Next steps:')
+    steps.forEach((step, i) => console.log(`  ${i + 1}. ${step}`))
   },
 })

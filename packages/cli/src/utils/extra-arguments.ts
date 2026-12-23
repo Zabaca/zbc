@@ -1,4 +1,12 @@
 /**
+ * A word as a name in a suggested command: a placeholder where it is blank or
+ * begins with `-`, which copied back would be read as a flag or end the line and
+ * leave the command the whole environment.
+ */
+export const offeredName = (word: string | undefined, slot = 'instance'): string =>
+  word?.trim() && !word.startsWith('-') ? word : `<${slot}>`
+
+/**
  * Refuse the positional arguments a command has no place for.
  *
  * citty fills the declared positionals from the front and ignores the rest

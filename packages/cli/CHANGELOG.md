@@ -7,13 +7,41 @@ has to read before upgrading.
 
 ## Unreleased
 
-Two things that failed without saying so now exit non-zero.
+Things that failed without saying so now exit non-zero.
 
 **An argument a command has no place for is refused**, before anything is read
 or touched. `zbc apply <env> a b` applied `a`, dropped `b` and exited 0; to
 apply both, write `zbc apply <env> --only a,b`. The same holds for `destroy`,
 `run`, `list`, `add`, `init`, `update` and the `secret` commands (`secret
 request` still takes several keys). A script that passed a stray word now stops.
+
+**An unknown flag is refused**, on every command, before anything is read or
+touched. The parser kept it aside, with the word after it, so
+`zbc destroy <env> --only a` tore down the whole environment. A camelCase
+spelling of a flag that has a default (`--overwriteEdits`), a lone `-`, and a
+`--version` after a command were all ignored before and are refused now.
+Everything after `--` in `secret exec` is the child command's, as before.
+
+**An empty or blank name is refused**, for an environment, an instance or a list
+such as `--only ""`. `zbc destroy <env> "$NAME"` with `NAME` unset destroyed
+the whole environment. A list with one blank entry (`a,b,`) still works.
+
+**A flag that takes a value refuses an empty one**, such as `--dir ""`,
+`--ref=` or a bare `--json`. `--flag=` with nothing after it took the next word:
+`zbc apply <env> --json= a` applied every instance and wrote the result to a
+file named `a`.
+
+**A value that starts with `-` is written with `=`** (`--reason=<value>`).
+`--reason "--urgent"` was read as another flag, so the reason was dropped; it is
+now refused.
+
+`zbc init --no-sops` is honoured; it was silently ignored.
+
+**No message offers more than was asked.** The commands these refusals suggest
+keep every name you gave. A destroy that cannot have an import's outputs, one
+by name or one behind a credential that rotates `'never'`, now says the instance
+is deleted in the provider by hand. It used to advise steps that could not work,
+since outputs are not kept between runs.
 
 **`zbc destroy` no longer reports `destroyed` over what is still there.**
 `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and

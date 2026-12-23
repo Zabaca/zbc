@@ -29,9 +29,10 @@ function tmpdir(prefix: string): string {
   return dir
 }
 
-function init(cwd: string, args: string[] = []): void {
+function init(cwd: string, args: string[] = []): string {
   const res = spawnSync('bun', [CLI, 'init', 'testproj', ...args], { cwd, encoding: 'utf8' })
   if (res.status !== 0) throw new Error(`zbc init failed:\n${res.stdout}\n${res.stderr}`)
+  return res.stdout
 }
 
 function filesUnder(dir: string): string[] {
@@ -105,4 +106,15 @@ describe('what the templates carry', () => {
     })
     expect(withEmDash(files, TEMPLATES)).toEqual([])
   })
+})
+
+test('--no-sops writes no .sops.yaml, and no next step points at one', () => {
+  const cwd = tmpdir('zbc-init-no-sops-')
+
+  const said = init(cwd, ['--no-sops'])
+
+  expect(fs.existsSync(path.join(cwd, '.sops.yaml'))).toBe(false)
+  expect(fs.existsSync(path.join(cwd, 'zbc.config.ts'))).toBe(true)
+  expect(said).not.toContain('.sops.yaml')
+  expect(said).toContain('2. bunx @zabaca/zbc add turso')
 })
