@@ -17,6 +17,50 @@ does is unchanged.
 
 A CLI without the command refuses it (`Unknown command plan`) and does nothing.
 
+**A database change can be refused until it is merged, and every apply proves
+none was left out.** For the `d1` and `turso` modules with `migrationsDir`; run
+`zbc update` to get it.
+
+### Opt in: `requireMerged`
+
+```ts
+config: { ..., migrationsDir: 'db/migrations', requireMerged: true }
+```
+
+Nothing is touched unless every migration file in the folder (for `turso`, every
+one the journal names, and its journal entry) is on the main branch of the
+`origin` remote with the same content. The remote is asked, so it works in a
+shallow, detached CI checkout and on a laptop that is behind. `true` takes the
+branch the remote's HEAD names; `{ branch: 'release' }` another. It is off until
+set, because an instance cannot tell production from a preview, where unmerged
+migrations are the point: set `false` there. To run unmerged files once, set
+`ZBC_ALLOW_UNMERGED` for that run to the value the refusal prints; that is a
+person's decision, so an agent asks its user first. A migration on the main
+branch that is neither in the checkout nor in the database is named in a warning.
+
+In CI the job has to be able to fetch from the remote (on GitHub Actions,
+`contents: read` and `persist-credentials` left on).
+
+### On every apply with `migrationsDir`, without opting in
+
+- **One line says `requireMerged` is unset**, where it is. `false` silences it.
+- **The ledger is read back** after migrating, and the apply fails naming any
+  migration with no row. A ledger row with no file is warned about.
+  - `d1`: a symlinked `.sql` file, which wrangler skips while reporting success,
+    now fails the apply.
+  - `turso`: drizzle skips an entry dated (`when`) no later than the last one it
+    ran, and still succeeds. That now fails the apply. If such SQL was run by
+    hand and never recorded, the error prints the `INSERT` that records it. A
+    migration re-dated after it ran is matched by its file's hash, and counts as
+    run; a `.sql` file the journal does not name is warned about. One matched by
+    date alone (edited since it ran, or dated like a row of other SQL) counts as
+    run and is warned about: "its SQL does not match what the ledger recorded". Line
+    endings are not a difference.
+- **`d1`: `CLOUDFLARE_ENV` no longer reaches the migrator.** wrangler is run
+  with `--env=`, so migrations go to the database the instance names.
+- **A test that stubs the D1 API** for such an instance must now answer
+  `SELECT name FROM d1_migrations` with a row per migration.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without
