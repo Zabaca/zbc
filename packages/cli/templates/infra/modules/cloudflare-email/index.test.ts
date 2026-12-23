@@ -535,7 +535,7 @@ describe('destroy', () => {
     const log = await run({ enableRouting: true, enableSending: false })
 
     expect(log).toContain('edited to point at another provider')
-    expect(log).toContain('without Email Sending can no longer send')
+    expect(log).toContain('a Worker or an API call, may stop working')
   })
 
   test('routing DNS still on the domain is printed', async () => {

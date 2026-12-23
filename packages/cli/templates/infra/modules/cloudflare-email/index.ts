@@ -35,16 +35,17 @@ import {
  * - Sending onboarding adds an SPF record; if the (sub)domain already has one,
  *   merge them manually: two SPF records break SPF evaluation entirely.
  *
- * Destroy, for an instance with `enableRouting` (one without it asks nothing
- * of routing): it deletes the `zbc:` rules of the addresses it declares and
- * resets the catch-all if it declares one. Another `zbc:` rule on the domain is
+ * Destroy, for an instance with `enableRouting` (one without it asks nothing of
+ * routing): it deletes the `zbc:` rules of the addresses it declares and resets
+ * the catch-all if it declares one. Another `zbc:` rule on the domain is
  * another instance's, or an address since taken out of the config: it is left
  * and named. Routing is one switch for the whole zone, so it is turned off only
- * when no enabled rule and no enabled catch-all is left, WHOEVER made it, because someone's mail depends on a rule
- * made by hand as much as on one of ours. Otherwise it stays on, what still
- * uses it is named, and that is a success. If what is left cannot be listed,
- * it is not turned off and the destroy fails. A second destroy finds routing
- * off and leaves it, or looks again and turns it off if the last user has gone.
+ * when no enabled rule and no enabled catch-all is left, WHOEVER made it,
+ * because someone's mail depends on a rule made by hand as much as on one of
+ * ours. Otherwise it stays on, what still uses it is named, and that is a
+ * success. If what is left cannot be listed, it is not turned off and the
+ * destroy fails. A second destroy finds routing off and leaves it, or looks
+ * again and turns it off if the last user has gone.
  *
  * Two things rely on routing with no rule to show for it, and the API does not
  * tell: a Worker that sends from a zone with Email Routing and no Email Sending,
@@ -685,7 +686,10 @@ export const cloudflareEmailModule = defineModule({
         // Exactly this domain: a sub-domain's rules are its own instance's.
         if (!address.toLowerCase().endsWith(`@${domain.toLowerCase()}`)) continue
         if (!declared.has(address.toLowerCase())) {
-          console.log(`  Left rule ${rule.name}: this instance does not declare that address`)
+          console.log(
+            `  Left rule ${rule.name}: this instance does not declare that address. If nothing\n` +
+              `  uses it, delete it in the Cloudflare dashboard and run destroy again.`,
+          )
           continue
         }
         await attempt(
@@ -760,9 +764,10 @@ export const cloudflareEmailModule = defineModule({
           await cf(token, 'POST', `/zones/${zoneId}/email/routing/disable`, undefined, OPTS)
           turnedOff = true
           console.log(
-            `  Routing disabled on zone: no enabled rule or catch-all was left. Its MX, SPF and\n` +
-              `  DKIM records go with it, even ones edited to point at another provider, and a\n` +
-              `  Worker that sends from this zone without Email Sending can no longer send.`,
+            `  Routing disabled on zone: no enabled rule or catch-all was left. Cloudflare also\n` +
+              `  removes the MX, SPF and DKIM records it added to the root domain for routing, even\n` +
+              `  ones since edited to point at another provider. Anything that sends from this zone\n` +
+              `  without Email Sending set up, a Worker or an API call, may stop working.`,
           )
         },
         isOff,
