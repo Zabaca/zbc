@@ -97,6 +97,7 @@ describe('zbc plan', () => {
         unknown: [],
         unknownThatChange: [],
         none: [],
+        applyWouldFail: [],
       },
     })
     expect(result.stderr).toContain('working')
@@ -258,6 +259,9 @@ describe('zbc plan', () => {
             () => new Socket().connect(9, '127.0.0.1'),
             () => new WriteStream(ctx.projectRoot + '/streamed'),
             () => build({ entrypoints: [ctx.projectRoot + '/package.json'], outdir: ctx.projectRoot + '/out' }),
+            () => nodeFetch(url, { method: 'POST' }),
+            () => isoFetch(url, { method: 'POST' }),
+            () => new WebSocket('ws://127.0.0.1:9/'),
           ]
           for (const attempt of attempts) {
             try { await attempt() } catch {}
@@ -268,7 +272,10 @@ describe('zbc plan', () => {
            import { WriteStream } from 'node:fs'
            import { ClientRequest, get } from 'node:http'
            import { Socket } from 'node:net'
-           import { fetch as undiciFetch } from 'undici'`,
+           import { fetch as undiciFetch } from 'undici'
+           import nodeFetch from 'node-fetch'
+           import isoFetch from 'isomorphic-fetch'
+           import WebSocket from 'ws'`,
         ),
       },
     })
@@ -284,6 +291,9 @@ describe('zbc plan', () => {
       'Socket.connect',
       'fs.WriteStream',
       'Bun.build',
+      '(node-fetch)',
+      '(isomorphic-fetch)',
+      '(ws)',
     ]) {
       expect(result.stdout).toContain(what)
     }
@@ -309,6 +319,8 @@ describe('zbc plan', () => {
         'a.ts': instance(
           'a',
           `console.error(ctx.secret('API_KEY'))
+           process.stdout._write(ctx.secret('API_KEY'), 'utf8', () => {})
+           process.stdout.end(ctx.secret('API_KEY'))
            return { steps: [{ action: 'change', what: 'x', to: ctx.secret('API_KEY') }] }`,
         ),
       },
@@ -337,6 +349,137 @@ describe('zbc plan', () => {
     expect(json.result).toBe('every-apply')
     expect(json.instances.find((each: any) => each.name === 'a').steps[0].every).toBe(true)
   })
+
+  test('a delete made on every apply is not filed under what every apply does', async () => {
+    const wipes = `return { steps: [
+      { action: 'create', what: 'table t', every: true },
+      { action: 'delete', what: 'database d', every: true },
+    ] }`
+    const root = makeProject({ instances: { 'a.ts': instance('a', wipes) } })
+
+    const result = await runCli(root, ['plan', 'production'])
+    expect(result.stdout).toContain('Would change (1): a-module:a')
+    expect(result.stdout).not.toContain('Only what every apply does')
+    expect(result.stdout.indexOf('database d')).toBeLessThan(result.stdout.indexOf('table t'))
+  })
+
+  test('what would make an apply fail is a field, not only words', async () => {
+    const fails = `return { steps: [{ action: 'unknown', what: 'w', why: 'y', applyFails: true }] }`
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', fails), 'b.ts': instance('b', KEEPS) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+    expect(result.stdout).toContain('An apply would fail (1): a-module:a')
+
+    const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
+    expect(json.summary.applyWouldFail).toEqual(['a-module:a'])
+    expect(json.instances.find((each: any) => each.name === 'a').applyFails).toBe(true)
+  })
+
+  /**
+   * Bun answers these names itself, over an installed package too, so a library
+   * that imports one reaches the network round `fetch` and `http`.
+   */
+  test('a library in node_modules sends nothing but reads', async () => {
+    const reached: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(request, serving) {
+        reached.push(`${request.method} ${new URL(request.url).pathname}`)
+        if (serving.upgrade(request)) return
+        return new Response('the body', { status: 201, headers: { 'x-read': 'yes' } })
+      },
+      // Closed at once: an open one would keep a run that got through alive.
+      websocket: { open: (socket) => socket.close(), message() {} },
+    })
+    const root = makeProject({
+      instances: {
+        'a.ts': instance(
+          'a',
+          `
+          const base = '${`http://127.0.0.1:`}${server.port}'
+          for (const post of [...esm.posts, ...cjs.posts]) {
+            try { await post(base) } catch {}
+          }
+          const reads = []
+          for (const read of [...esm.reads, ...cjs.reads]) {
+            const res = await read(base)
+            reads.push([res.status, res.headers.get('x-read'), await res.text()].join(' '))
+          }
+          const failed = await esm.reads[0]('http://127.0.0.1:1').catch((error) => error.message)
+          return { steps: [{ action: 'keep', what: reads.join(', '), why: failed }] }
+          `,
+          `import * as esm from 'esm-lib'
+           const cjs = require('cjs-lib')`,
+        ),
+      },
+    })
+    const library = (name: string, files: Record<string, string>) => {
+      const dir = path.join(root, 'node_modules', name)
+      fs.mkdirSync(dir, { recursive: true })
+      for (const [file, source] of Object.entries(files)) {
+        fs.writeFileSync(path.join(dir, file), source)
+      }
+    }
+    // Installed, and not what Bun answers with.
+    library('node-fetch', { 'index.js': `module.exports = () => { throw Error('installed') }` })
+    library('esm-lib', {
+      'package.json': '{"name":"esm-lib","type":"module","main":"index.js"}',
+      'index.js': `
+        import nodeFetch, { fetch as named } from 'node-fetch'
+        import * as space from 'node-fetch'
+        import isoFetch from 'isomorphic-fetch'
+        import next from 'next/dist/compiled/node-fetch'
+        import { fetch as undici } from 'undici'
+        import WebSocket from 'ws'
+        import Lib from 'ws/lib/websocket'
+        import { ClientRequest } from 'node:_http_client'
+        const all = [nodeFetch, named, space.default, isoFetch, next, undici]
+        const sent = (make) => new Promise((done, failed) => {
+          const request = make()
+          request.on('error', failed)
+          request.on('response', done)
+          request.on('open', done)
+          request.end?.()
+        })
+        export const reads = all.map((send) => (base) => send(base + '/read'))
+        export const posts = [
+          ...all.map((send) => (base) => send(base + '/esm', { method: 'POST' })),
+          (base) => sent(() => new WebSocket(base.replace('http', 'ws') + '/esm-ws')),
+          (base) => sent(() => new Lib(base.replace('http', 'ws') + '/esm-ws-lib')),
+          (base) => sent(() => new ClientRequest(base + '/esm-client', { method: 'POST' })),
+        ]
+      `,
+    })
+    library('cjs-lib', {
+      'index.js': `
+        const names = ['node-fetch', 'isomorphic-fetch', 'next/dist/compiled/node-fetch']
+        const all = [
+          ...names.map((name) => (...args) => require(name)(...args)),
+          (...args) => require('node-fetch').default(...args),
+          (...args) => require('undici').fetch(...args),
+        ]
+        exports.reads = all.map((send) => (base) => send(base + '/read'))
+        exports.posts = [
+          ...all.map((send) => (base) => send(base + '/cjs', { method: 'POST' })),
+          async (base) => new (require('ws'))(base.replace('http', 'ws') + '/cjs-ws'),
+          async (base) => new (require('_http_client').ClientRequest)(base, { method: 'POST' }).end(),
+        ]
+      `,
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+    await Bun.sleep(200)
+    server.stop(true)
+
+    expect(reached).toEqual(Array(11).fill('GET /read'))
+    expect(result.exitCode).toBe(3)
+    const [only] = JSON.parse(result.stdout).instances
+    expect(only.reason).toContain('which was refused')
+    expect(only.steps[0].what).toBe(Array(11).fill('201 yes the body').join(', '))
+    expect(only.steps[0].why).toContain('Unable to connect')
+  }, 30_000)
 
   test('takes one instance or --only, as apply does', async () => {
     const root = makeProject({

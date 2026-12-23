@@ -115,6 +115,27 @@ describe('a cloudflare-token plan', () => {
     ])
   })
 
+  test('what an apply leaves out of its update is not read as kept', async () => {
+    const held: Array<[Record<string, unknown>, string]> = [
+      [{ condition: { request_ip: { in: ['192.0.2.0/24'] } } }, 'an IP restriction'],
+      [{ expires_on: '2027-01-01T00:00:00Z' }, 'an expiry'],
+      [{ not_before: '2026-01-01T00:00:00Z' }, 'a start date'],
+      [{ status: 'disabled' }, 'the status "disabled"'],
+    ]
+    for (const [field, said] of held) {
+      tokens = []
+      await apply(token())
+      Object.assign(tokens[0], { status: 'active', condition: {} }, field)
+
+      const result = await planned([token()])
+
+      expect(result.result).toBe('unknown')
+      expect(result.instances[0]!.steps.find((step) => step.action === 'unknown')!.why).toContain(
+        said,
+      )
+    }
+  })
+
   test('its id is handed on, and its value is said to exist only after an apply', async () => {
     await apply(token())
     const reader = fakeInstance('reader', {
@@ -163,5 +184,7 @@ describe('a cloudflare-stored-token plan', () => {
 
     expect(result.result).toBe('unknown')
     expect(result.instances[0]!.steps[0]!.why).toContain('is not minted')
+    expect(result.instances[0]!.steps[0]!.applyFails).toBe(true)
+    expect(result.instances[0]!.applyFails).toBe(true)
   })
 })

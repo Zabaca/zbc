@@ -15,8 +15,10 @@ modules your project holds, so after upgrading the CLI run `zbc update`: until
 then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
 `cloudflare-email`, `cloudflare-access`, `cloudflare-token`,
 `cloudflare-stored-token`, `r2` and `d1` have a plan. What an apply does is
-unchanged. A module `zbc update` keeps because you edited it has its old code,
-so it reads "can't tell" until you take the new one.
+unchanged. To read behind a minted token, a plan takes `CLOUDFLARE_PLAN_TOKEN`;
+the permission names listed for it come from Cloudflare's documentation and have
+not been tried against an account. A module `zbc update` keeps because you
+edited it has its old code, so it reads "can't tell" until you take the new one.
 
 A CLI without the command refuses it (`Unknown command plan`) and does nothing.
 

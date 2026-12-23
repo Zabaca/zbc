@@ -78,8 +78,18 @@ describe('the environment', () => {
     const [only] = (await plan([scratch])).instances
 
     expect(only!.steps.map((step) => step.action)).toEqual(['delete', 'create'])
-    expect(only!.status).toBe('every-apply')
+    // It deletes, every time, and that is what a script must not wave through.
+    expect(only!.status).toBe('change')
     expect(only!.steps.every((step) => step.every)).toBe(true)
+  })
+
+  test('a delete is a change however often it is made', async () => {
+    const wipes = fakeInstance(
+      'wipes',
+      answering([{ action: 'delete', what: 'thing', every: true }]),
+    )
+
+    expect((await plan([wipes])).result).toBe('change')
   })
 
   test('an ephemeral instance with a config apply refuses is not planned as made', async () => {
@@ -168,6 +178,7 @@ describe("can't tell is never no change", () => {
 
     expect(only!.status).toBe('unknown')
     expect(only!.reason).toContain('region')
+    expect(only!.applyFails).toBe(true)
   })
 })
 
