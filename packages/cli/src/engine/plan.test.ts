@@ -83,6 +83,15 @@ describe('the environment', () => {
     expect(only!.steps.every((step) => step.every)).toBe(true)
   })
 
+  test('a step an apply would fail at is never "nothing would change"', async () => {
+    const stuck = fakeInstance('stuck', answering([{ ...KEEP, applyFails: true }]))
+
+    const result = await plan([stuck])
+
+    expect(result.result).toBe('unknown')
+    expect(result.instances[0]!.applyFails).toBe(true)
+  })
+
   test('a delete is a change however often it is made', async () => {
     const wipes = fakeInstance(
       'wipes',

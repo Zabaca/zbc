@@ -19,7 +19,18 @@ unchanged. To read behind a minted token, a plan takes `CLOUDFLARE_PLAN_TOKEN`;
 the permission names listed for it come from Cloudflare's documentation and have
 not been tried against an account.
 
+Opening the secrets may start `cloudflared` (a Key Broker sign-in) or the
+command in `SOPS_AGE_KEY_CMD`; after that a plan starts no process except the
+git reads `requireMerged` makes. With it, a `d1` plan says whether the files are
+merged, which of them `ZBC_ALLOW_UNMERGED` lets through, or "run git fetch"
+where the checkout does not hold the main branch's newest commit.
+
 A CLI without the command refuses it (`Unknown command plan`) and does nothing.
+
+**Use Bun 1.4.3 or later.** Below it, a command that starts another program
+(sops, git, wrangler) can hang ([oven-sh/bun#34069](https://github.com/oven-sh/bun/issues/34069)).
+`apply`, `destroy`, `plan` and `secret` say so on stderr, and run all the same;
+beside `--json` they say nothing.
 
 **A database change can be refused until it is merged, and every apply proves
 none was left out.** For the `d1` and `turso` modules with `migrationsDir`; run
