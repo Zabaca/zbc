@@ -990,7 +990,7 @@ async function workerDomains<T>(
   if (!res.ok || !body?.success) {
     const said = (body?.errors ?? []).map((e) => `${e.code ?? ''} ${e.message ?? ''}`.trim())
     throw new Error(
-      `custom domains: ${method} workers/domains answered ${res.status}${said.length ? `: ${said.join('; ')}` : ''}. ` +
+      `pruneCustomDomains: ${method} workers/domains answered ${res.status}${said.length ? `: ${said.join('; ')}` : ''}. ` +
         'The deploy token needs Account → Workers Scripts: Edit to list and remove custom domains.',
     )
   }

@@ -90,7 +90,8 @@ must change nothing.
 
 - **Secrets**: `ctx.secret(key, { field })` throws naming the key when it is
   missing or blank. Read secrets only through `ctx.secret`, never from
-  `process.env`.
+  `process.env`. The one exception is a `plan` looking for the optional
+  `CLOUDFLARE_PLAN_TOKEN` (`cloudflare-api`'s `planTokenFor`).
 - **Imports**: `ctx.output(ref, 'apiKey')` for a string,
   `ctx.outputValue(ref, 'records')` for any other shape. The second argument is
   the config path to blame in the error. Read imports only through these two
@@ -148,8 +149,8 @@ async plan(config, ctx) {
 },
 ```
 
-- Only `GET` and `HEAD` leave; a process or a file write is refused, and the
-  instance is reported "can't tell".
+- Only `GET` and `HEAD` leave (and D1's ledger read); a process or a file write
+  is refused, and the instance is reported "can't tell".
 - A step's `action` is `create`, `change` (give `from` and `to`), `delete`,
   `redeploy`, `keep` or `unknown`. Say `unknown` for any part not read.
 - Set `every: true` on a step an apply does whatever the config says (a value

@@ -116,6 +116,65 @@ function sealed(holder: any, name: string, label: string): void {
   })
 }
 
+/**
+ * `Bun.$` is stood in for whole: `$.Shell` cannot be replaced on it, and it
+ * makes a shell of its own. A method that answers `$` answers the stand-in.
+ */
+function guardShell(bun: any): void {
+  const shell = bun.$
+  const label = 'starting a process (Bun.$)'
+  const stand: any = new Proxy(() => {}, {
+    apply(_target, thisArg, args) {
+      if (held > 0) refuse(label)
+      return Reflect.apply(shell, thisArg, args)
+    },
+    get(_target, property) {
+      const value = Reflect.get(shell, property)
+      if (property === 'Shell') return guarded(value, label)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        const answer = Reflect.apply(value, shell, args)
+        return answer === shell ? stand : answer
+      }
+    },
+    set: (_target, property, value) => Reflect.set(shell, property, value),
+  })
+  bun.$ = stand
+}
+
+/** What a handle can change on a file opened only to be read, among the rest. */
+const HANDLE_WRITES = [
+  'appendFile',
+  'chmod',
+  'chown',
+  'createWriteStream',
+  'truncate',
+  'utimes',
+  'write',
+  'writeFile',
+  'writev',
+]
+
+/** `fs/promises.open`, with every handle it gives guarded. */
+function guardHandles(promises: any): void {
+  const open = promises.open
+  promises.open = new Proxy(open, {
+    apply(target, thisArg, args) {
+      return (Reflect.apply(target, thisArg, args) as Promise<any>).then((handle) => {
+        for (const name of HANDLE_WRITES) {
+          if (typeof handle[name] !== 'function') continue
+          Object.defineProperty(handle, name, {
+            value: guarded(handle[name].bind(handle), `writing a file (FileHandle.${name})`),
+            configurable: true,
+            writable: true,
+          })
+        }
+        return handle
+      })
+    },
+  })
+}
+
 /** A write to stdout or stderr by its number goes round the redaction. */
 const notToTerminal = ([fd]: unknown[]) => fd !== 1 && fd !== 2
 
@@ -199,6 +258,10 @@ export function installReadOnly(): void {
   wrap(fs, 'open', 'opening a file to write (fs.open)', opensToRead)
   wrap(fs, 'openSync', 'opening a file to write (fs.openSync)', opensToRead)
   wrap(promises, 'open', 'opening a file to write (fs/promises.open)', opensToRead)
+  guardHandles(promises)
+  if (fs.promises !== promises) guardHandles(fs.promises)
+  wrap(require('node:v8'), 'writeHeapSnapshot', 'writing a file (v8.writeHeapSnapshot)')
+  wrap(process.report, 'writeReport', 'writing a file (process.report.writeReport)')
 
   for (const name of ['net', 'tls']) {
     const socket = require(`node:${name}`)
@@ -234,8 +297,9 @@ export function installReadOnly(): void {
     sealed(sqlite, name, 'opening a database (bun:sqlite)')
 
   const bun = Bun as any
-  for (const name of ['spawn', 'spawnSync', '$', 'openInEditor', 'Terminal'])
+  for (const name of ['spawn', 'spawnSync', 'openInEditor', 'Terminal'])
     wrap(bun, name, `starting a process (Bun.${name})`)
+  guardShell(bun)
   wrap(bun.cron, 'remove', 'changing the crontab (Bun.cron.remove)')
   wrap(bun, 'cron', 'changing the crontab (Bun.cron)')
   wrap(bun, 'write', 'writing a file (Bun.write)')
@@ -258,33 +322,9 @@ export function installReadOnly(): void {
       delete: guarded(secrets.delete.bind(secrets), 'writing to the keychain (Bun.secrets.delete)'),
     }
   }
-  // Writers on these go round the redaction and into `--json`.
-  for (const stream of [bun.stdout, bun.stderr]) {
-    for (const name of ['write', 'writer']) {
-      const original = stream[name].bind(stream)
-      Object.defineProperty(stream, name, {
-        value: guarded(original, `writing to the terminal (Bun.stdout.${name})`),
-        configurable: true,
-        writable: true,
-      })
-    }
-  }
-  const file = bun.file
-  bun.file = new Proxy(file, {
-    apply(target, thisArg, args) {
-      const made = Reflect.apply(target, thisArg, args) as any
-      for (const name of ['delete', 'unlink', 'write', 'writer']) {
-        if (typeof made[name] !== 'function') continue
-        const original = made[name].bind(made)
-        Object.defineProperty(made, name, {
-          value: guarded(original, `writing a file (Bun.file().${name})`),
-          configurable: true,
-          writable: true,
-        })
-      }
-      return made
-    },
-  })
+  // Every `Bun.file`, a slice of one, stdout and stderr: all are Blobs.
+  for (const name of ['delete', 'unlink', 'write', 'writer'])
+    wrap(Blob.prototype, name, `writing a file (Bun.file().${name})`)
 
   const globals = globalThis as any
   wrap(globals, 'WebSocket', 'opening a socket (WebSocket)')

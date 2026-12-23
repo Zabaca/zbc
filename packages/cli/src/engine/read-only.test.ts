@@ -148,6 +148,32 @@ describe('under a hold', () => {
     unchanged()
   })
 
+  test('nothing is written through what a guarded thing hands out', async () => {
+    const there = path.join(dir, 'there')
+    const shell = Bun.$ as any
+    const attempts: Array<() => unknown> = [
+      () => new shell.Shell(),
+      () => shell.nothrow()`touch ${path.join(dir, 'new')}`,
+      () => (Bun.file(there).slice(0, 1) as any).writer(),
+      () => (Bun.file(there).slice(0, 1) as any).write('x'),
+    ]
+    for (const attempt of attempts) expect(attempt).toThrow(REFUSED)
+
+    const handle = await fs.promises.open(there, 'r')
+    const before = fs.statSync(there)
+    for (const attempt of [
+      () => handle.chmod(0o777),
+      () => handle.chown(before.uid, before.gid),
+      () => handle.utimes(1, 1),
+    ]) {
+      expect(attempt).toThrow(REFUSED)
+    }
+    expect(await handle.readFile('utf8')).toBe('as it was')
+    await handle.close()
+    expect(fs.statSync(there).mode).toBe(before.mode)
+    unchanged()
+  })
+
   test('nothing ends the run', () => {
     expect(() => process.exit(0)).toThrow(REFUSED)
     expect(() => process.abort()).toThrow(REFUSED)
