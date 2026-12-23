@@ -171,6 +171,19 @@ describe('a d1 plan', () => {
     ])
   })
 
+  test('with requireMerged and nothing pending, an apply still asks git', async () => {
+    d1.ledger = ['0001_a.sql', '0002_b.sql']
+
+    const plan = await planDatabase({ requireMerged: true })
+
+    expect(plan.status).toBe('unknown')
+    expect(lines(plan)).toEqual([
+      'keep database app',
+      'unknown whether they are merged',
+      'keep 2 migration(s)',
+    ])
+  })
+
   test('statements replayed on a database that is there are not compared', async () => {
     const plan = await planDatabase({
       migrationsDir: undefined,

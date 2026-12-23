@@ -155,7 +155,9 @@ async plan(config, ctx) {
   `redeploy`, `keep` or `unknown`. Say `unknown` for any part not read.
 - Set `every: true` on a step an apply does whatever the config says (a value
   rolled, code uploaded again). It is listed apart from a difference. A value
-  that can't be compared is not `keep`.
+  that can't be compared is not `keep`. A `delete` counts as a difference even
+  with `every`.
+- Set `applyFails: true` on the step that says an apply would stop.
 - Let a failed read throw: it becomes "can't tell". Never answer no change for
   something that was not compared.
 - `ctx.output` throws for an output that only an apply produces. Let it, or
