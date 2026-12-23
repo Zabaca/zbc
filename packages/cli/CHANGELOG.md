@@ -122,7 +122,8 @@ Also in this release:
   refreshed too.
 - Copy mode: a library a refreshed module imports is added rather than named,
   and an engine `config.ts` edited only to type a key the new one declares no
-  longer stops the update.
+  longer stops the update, when `.zbc-vendor.json` says the release you vendored
+  lacked that key.
 - **Copy mode: a comment you added or rewrote is now your edit.** A file is
   replaced only when it is one zbc published, or a formatter's rewriting of one;
   comments and string contents count. Before, a comment was ignored, and some
