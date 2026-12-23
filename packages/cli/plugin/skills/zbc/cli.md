@@ -96,12 +96,14 @@ zbc plan <env> [instance] [--only a,b] [--json]
 What an apply would do now, in apply's order: create, change (from, to),
 delete, redeploy, keep, or can't tell. Differences are named first, apart from
 what every apply does whatever the config says (a minted token rolled, a Worker
-deployed again, its secrets uploaded again). It applies nothing: while it plans,
+deployed again, its secrets uploaded again); a delete is a difference even when
+every apply makes it. Where an apply would refuse or stop, the instance carries
+`applyFails` (`summary.applyWouldFail` in `--json`). It applies nothing: while it plans,
 requests only read, and starting a process, writing a file, opening a socket or
 ending the run is refused, while `zbc.config.ts` and the instance files load
 too; a refusal there makes the whole plan "can't tell". No secret value is
 printed. This guards against a module's mistake and is not a sandbox:
-`Bun.fetch`, `Bun.WebView` and native code are not held.
+`Bun.fetch`, `Bun.WebView`, `@vercel/fetch` and native code are not held.
 
 | Exit | Meaning |
 | ---- | ------- |
@@ -119,12 +121,15 @@ but `cloudflare`, `cloudflare-zone`, `cloudflare-email`, `cloudflare-access`,
 `cloudflare-token`, `cloudflare-stored-token`, `r2` and `d1`, and any module
 vendored before plans (run `zbc update`). What a plan does not tell:
 
-- `cloudflare`: the code, vars, crons and Durable Object migrations are not
-  compared, nor is a secret's value. With `build` set, routes and custom domains
+- `cloudflare`: the code, vars, bindings, crons and Durable Object migrations
+  are not compared, nor is a secret's value. With `build` set, routes and custom domains
   are "can't tell": the build writes the config a deploy reads.
 - `d1`: which migrations the ledger lacks; `statements` and `additiveColumns`
-  on an existing database are "can't tell", and with `requireMerged`, so is
-  whether the pending ones are merged.
+  on an existing database are "can't tell". With `requireMerged`, so is whether
+  the files are merged, pending or not, so such an instance always reads "can't
+  tell".
+- `cloudflare-token`: an IP restriction, an expiry, a start date or a disabled
+  status is "can't tell": an apply's update does not send it.
 - `cloudflare-access`: a setting made in the dashboard that the instance does
   not declare is "can't tell": an apply sends the whole application without it.
 
@@ -160,6 +165,9 @@ zbc run production plan-token mint   # then commit secrets.yaml
 
 Mint before the next apply: an apply of the environment stops at a stored token
 that is not minted.
+
+The names below are taken from Cloudflare's documentation and have not been
+tried against an account.
 
 | Module | Permissions to read with |
 | ------ | ------------------------ |

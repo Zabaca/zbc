@@ -97,6 +97,7 @@ describe('zbc plan', () => {
         unknown: [],
         unknownThatChange: [],
         none: [],
+        applyWouldFail: [],
       },
     })
     expect(result.stderr).toContain('working')
@@ -258,6 +259,9 @@ describe('zbc plan', () => {
             () => new Socket().connect(9, '127.0.0.1'),
             () => new WriteStream(ctx.projectRoot + '/streamed'),
             () => build({ entrypoints: [ctx.projectRoot + '/package.json'], outdir: ctx.projectRoot + '/out' }),
+            () => nodeFetch(url, { method: 'POST' }),
+            () => isoFetch(url, { method: 'POST' }),
+            () => new WebSocket('ws://127.0.0.1:9/'),
           ]
           for (const attempt of attempts) {
             try { await attempt() } catch {}
@@ -268,7 +272,10 @@ describe('zbc plan', () => {
            import { WriteStream } from 'node:fs'
            import { ClientRequest, get } from 'node:http'
            import { Socket } from 'node:net'
-           import { fetch as undiciFetch } from 'undici'`,
+           import { fetch as undiciFetch } from 'undici'
+           import nodeFetch from 'node-fetch'
+           import isoFetch from 'isomorphic-fetch'
+           import WebSocket from 'ws'`,
         ),
       },
     })
@@ -284,6 +291,9 @@ describe('zbc plan', () => {
       'Socket.connect',
       'fs.WriteStream',
       'Bun.build',
+      '(node-fetch)',
+      '(isomorphic-fetch)',
+      '(ws)',
     ]) {
       expect(result.stdout).toContain(what)
     }
@@ -309,6 +319,8 @@ describe('zbc plan', () => {
         'a.ts': instance(
           'a',
           `console.error(ctx.secret('API_KEY'))
+           process.stdout._write(ctx.secret('API_KEY'), 'utf8', () => {})
+           process.stdout.end(ctx.secret('API_KEY'))
            return { steps: [{ action: 'change', what: 'x', to: ctx.secret('API_KEY') }] }`,
         ),
       },
@@ -336,6 +348,33 @@ describe('zbc plan', () => {
     const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
     expect(json.result).toBe('every-apply')
     expect(json.instances.find((each: any) => each.name === 'a').steps[0].every).toBe(true)
+  })
+
+  test('a delete made on every apply is not filed under what every apply does', async () => {
+    const wipes = `return { steps: [
+      { action: 'create', what: 'table t', every: true },
+      { action: 'delete', what: 'database d', every: true },
+    ] }`
+    const root = makeProject({ instances: { 'a.ts': instance('a', wipes) } })
+
+    const result = await runCli(root, ['plan', 'production'])
+    expect(result.stdout).toContain('Would change (1): a-module:a')
+    expect(result.stdout).not.toContain('Only what every apply does')
+    expect(result.stdout.indexOf('database d')).toBeLessThan(result.stdout.indexOf('table t'))
+  })
+
+  test('what would make an apply fail is a field, not only words', async () => {
+    const fails = `return { steps: [{ action: 'unknown', what: 'w', why: 'y', applyFails: true }] }`
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', fails), 'b.ts': instance('b', KEEPS) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+    expect(result.stdout).toContain('An apply would fail (1): a-module:a')
+
+    const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
+    expect(json.summary.applyWouldFail).toEqual(['a-module:a'])
+    expect(json.instances.find((each: any) => each.name === 'a').applyFails).toBe(true)
   })
 
   test('takes one instance or --only, as apply does', async () => {
