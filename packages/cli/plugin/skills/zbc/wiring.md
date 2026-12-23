@@ -66,6 +66,19 @@ binding arrays into a named environment.
 Keep real ids out of `wrangler.jsonc`. The resource's own instance is the
 source of truth for its id.
 
+## Migrations on a production database
+
+`d1` and `turso` with `migrationsDir` migrate on the database's own apply, then
+read the ledger back and fail naming any migration with no row. On production,
+add `requireMerged: true` to the instance's config: the apply stops before
+anything is touched unless every migration file is on the main branch of the
+`origin` remote, byte for byte (`{ branch: 'release' }` for another branch).
+Leave it off a preview.
+
+A refusal prints a `ZBC_ALLOW_UNMERGED=…` value that runs exactly those files
+once. Put it before that one command, and only when the user has said to run
+unmerged migrations on that database: never export it or commit it.
+
 ## Routes, not custom domains, and not in wrangler.jsonc
 
 A route declared in `wrangler.jsonc` would be claimed by every preview deploy

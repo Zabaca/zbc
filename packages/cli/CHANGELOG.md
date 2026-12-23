@@ -5,6 +5,41 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**A database change can be refused until it is merged, and every apply proves
+none was left out.** For the `d1` and `turso` modules with `migrationsDir`; run
+`zbc update` to get it.
+
+### Opt in: `requireMerged`
+
+```ts
+config: { ..., migrationsDir: 'db/migrations', requireMerged: true }
+```
+
+Nothing is touched unless every migration file in the folder (for `turso`, every
+one the journal names, and its journal entry) is on the main branch of the
+`origin` remote with the same content. The remote is asked, so it works in a
+shallow, detached CI checkout and on a laptop that is behind. `true` takes the
+branch the remote's HEAD names; `{ branch: 'release' }` another. It is off until
+set, because an instance cannot tell production from a preview, where unmerged
+migrations are the point. To run unmerged files once, put the
+`ZBC_ALLOW_UNMERGED=…` value the refusal prints before that one command.
+
+### On every apply with `migrationsDir`, without opting in
+
+- **The ledger is read back** after migrating, and the apply fails naming any
+  migration with no row. A ledger row with no file is warned about.
+  - `d1`: a symlinked `.sql` file, which wrangler skips while reporting success,
+    now fails the apply.
+  - `turso`: drizzle skips an entry dated (`when`) no later than the last one it
+    ran, and still succeeds. That now fails the apply. If such SQL was run by
+    hand and never recorded, the error prints the `INSERT` that records it.
+- **`d1`: `CLOUDFLARE_ENV` no longer reaches the migrator.** wrangler is run
+  with `--env=`, so migrations go to the database the instance names.
+- **A test that stubs the D1 API** for such an instance must now answer
+  `SELECT name FROM d1_migrations` with a row per migration.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without

@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { defineModule } from '../../src/define-module'
+import { type MainFolder, requireMerged } from '../../src/merged'
 import {
   type ApiTokenSource,
   apiTokenFor,
@@ -33,6 +34,15 @@ import {
  * deploys: `migrationsDir`, a versioned history in wrangler's own format and
  * ledger (`d1_migrations`), applied by `wrangler d1 migrations apply`; then
  * `statements` and `additiveColumns`, end-state DDL replayed every apply.
+ *
+ * WHAT `migrationsDir` GUARDS. After wrangler, on every apply, the ledger is
+ * read back through the API, by the database's id, and the apply fails naming
+ * any file with no row in it: wrangler's exit code is not proof. With
+ * `requireMerged`, nothing is touched unless every file in the folder is on the
+ * main branch of the remote (`../../src/merged`). It is opt-in because an
+ * instance cannot tell production from a preview, where unmerged migrations
+ * are the point. It covers the folder only: `statements` and `additiveColumns`
+ * live in the instance file and are replayed as they read in the checkout.
  *
  * Token scope: CLOUDFLARE_API_TOKEN needs Account → D1: Edit. Or set
  * `apiToken: { from, output }` to use an imported instance's output instead
@@ -88,10 +98,11 @@ async function listDatabases(
 interface D1StatementResult {
   success?: boolean
   error?: string
+  results?: Array<Record<string, unknown>>
 }
 
 /**
- * Run one SQL statement against the database.
+ * Run one SQL statement against the database, and answer with its rows.
  *
  * The envelope's `success` is NOT the whole verdict here, which is the one
  * thing this endpoint does differently from every other Cloudflare call:
@@ -109,7 +120,7 @@ async function query(
   databaseId: string,
   sql: string,
   OPTS: CfOptions,
-): Promise<void> {
+): Promise<Array<Record<string, unknown>>> {
   const results = await cf<D1StatementResult[] | null>(
     token,
     'POST',
@@ -121,6 +132,82 @@ async function query(
   if (failed) {
     throw new CfError(200, [], `D1 statement failed: ${failed.error ?? 'no error reported'}`)
   }
+  return results?.[0]?.results ?? []
+}
+
+/**
+ * The `.sql` files directly in a migrations folder, which is what wrangler's
+ * migrator is meant to run. A symlink is listed though wrangler skips it, so
+ * the read-back says it did not run.
+ */
+function migrationFiles(folder: string): string[] {
+  return fs
+    .readdirSync(folder, { withFileTypes: true })
+    .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && e.name.endsWith('.sql'))
+    .map((e) => e.name)
+    .toSorted()
+}
+
+/**
+ * Read wrangler's ledger back and throw unless every file in the folder has a
+ * row. A row with no file is said, not thrown: an older checkout and a branch
+ * that migrated a shared database both look like that.
+ *
+ * Through the API and by id, not through wrangler: whatever sent wrangler
+ * elsewhere, this asks the database this instance names.
+ */
+async function proveApplied(opts: {
+  projectRoot: string
+  migrationsDir: string
+  accountId: string
+  apiToken: string
+  databaseName: string
+  databaseId: string
+  main: MainFolder | undefined
+  OPTS: CfOptions
+}): Promise<void> {
+  const label = `d1 "${opts.databaseName}"`
+  let rows: Array<Record<string, unknown>>
+  try {
+    rows = await query(
+      opts.apiToken,
+      opts.accountId,
+      opts.databaseId,
+      'SELECT name FROM d1_migrations ORDER BY id',
+      opts.OPTS,
+    )
+  } catch (err) {
+    throw new Error(
+      `${label}: wrangler reported success, and the ledger (d1_migrations) could not be read back, ` +
+        `so nothing shows the migrations ran: ${(err as Error).message}`,
+      { cause: err },
+    )
+  }
+  const ledger = rows.map((row) => String(row.name))
+  const files = migrationFiles(path.resolve(opts.projectRoot, opts.migrationsDir))
+
+  const orphans = ledger.filter((name) => !files.includes(name))
+  if (orphans.length > 0) {
+    const listed = orphans.map((name) =>
+      opts.main?.read(name) === undefined ? name : `${name} (on ${opts.main.ref})`,
+    )
+    console.warn(
+      `  ⚠ ${label}: the ledger lists ${orphans.length} migration(s) with no file in ` +
+        `${opts.migrationsDir}: ${listed.join(', ')}. This checkout is behind, or they ran from ` +
+        'another branch, or their files were removed or renamed.',
+    )
+  }
+
+  const pending = files.filter((name) => !ledger.includes(name))
+  if (pending.length > 0) {
+    throw new Error(
+      `${label}: ${pending.length} migration(s) in ${opts.migrationsDir} are still pending after ` +
+        `wrangler d1 migrations apply: ${pending.join(', ')}. The ledger (d1_migrations) of database ` +
+        `${opts.databaseId} has no row for them. Wrangler runs only regular .sql files directly in ` +
+        'the folder, so a symlink is skipped.',
+    )
+  }
+  console.log(`  Ledger read back: none of ${files.length} migration(s) is pending`)
 }
 
 /**
@@ -200,6 +287,10 @@ function applyMigrations(opts: {
       '--remote',
       '--config',
       configPath,
+      // The top level of that config, whatever CLOUDFLARE_ENV says in the shell
+      // or in a .env file: the flag outranks both, and an empty variable does
+      // not outrank a .env file.
+      '--env=',
     ]
     const res = spawnSync(cmd, args, {
       cwd: opts.projectRoot,
@@ -283,6 +374,16 @@ export const d1Module = defineModule({
      */
     wranglerWorkdir: z.string().min(1).optional(),
     /**
+     * Run `migrationsDir` only when every `.sql` file in it is on the main
+     * branch of the remote, with the same content; otherwise the apply stops
+     * before anything is touched. `true` takes the branch the remote's HEAD
+     * names, `{ branch }` another. Set it where the database is one whose
+     * history must be merged history (production), and leave it off a preview.
+     * `ZBC_ALLOW_UNMERGED` lets named files through for one run; see
+     * `../../src/merged`.
+     */
+    requireMerged: z.union([z.boolean(), z.object({ branch: z.string().min(1) })]).optional(),
+    /**
      * Columns added to an existing table, applied after `statements`. Separate
      * from them because `ALTER TABLE … ADD COLUMN` is the one thing SQLite
      * gives no `IF NOT EXISTS` spelling, so replaying it needs the
@@ -322,6 +423,12 @@ export const d1Module = defineModule({
       }
     }
 
+    if (config.requireMerged && config.migrationsDir === undefined) {
+      throw new Error(
+        'requireMerged guards the files of migrationsDir, and this instance declares no migrationsDir: set it, or remove the key.',
+      )
+    }
+
     // Checked before anything is called: a typo'd folder must not leave a
     // freshly created, empty database behind it.
     if (
@@ -332,6 +439,20 @@ export const d1Module = defineModule({
         `migrationsDir "${config.migrationsDir}" does not exist under the project root (${ctx.projectRoot})`,
       )
     }
+
+    // Also before anything is called.
+    const main =
+      config.requireMerged && config.migrationsDir !== undefined
+        ? requireMerged({
+            label: `d1 "${databaseName}"`,
+            database: databaseName,
+            projectRoot: ctx.projectRoot,
+            dir: config.migrationsDir,
+            files: migrationFiles(path.resolve(ctx.projectRoot, config.migrationsDir)),
+            branch:
+              typeof config.requireMerged === 'object' ? config.requireMerged.branch : undefined,
+          })
+        : undefined
 
     const existing = (await listDatabases(apiToken, accountId, OPTS)).find(
       (d) => d.name === databaseName,
@@ -364,6 +485,11 @@ export const d1Module = defineModule({
     }
 
     if (config.migrationsDir !== undefined) {
+      if (process.env.CLOUDFLARE_ENV) {
+        console.log(
+          `  CLOUDFLARE_ENV=${process.env.CLOUDFLARE_ENV} is not applied to migrations: they go to database "${databaseName}" (${databaseId})`,
+        )
+      }
       const said = applyMigrations({
         projectRoot: ctx.projectRoot,
         migrationsDir: config.migrationsDir,
@@ -380,6 +506,16 @@ export const d1Module = defineModule({
         .filter((line) => /No migrations to apply|✅|Migrations to be applied|\.sql/.test(line))
         .join('; ')
       console.log(`  Migrated from ${config.migrationsDir}: ${summary || 'done'}`)
+      await proveApplied({
+        projectRoot: ctx.projectRoot,
+        migrationsDir: config.migrationsDir,
+        accountId,
+        apiToken,
+        databaseName,
+        databaseId,
+        main,
+        OPTS,
+      })
     }
 
     for (const statement of config.statements) {
