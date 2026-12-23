@@ -379,9 +379,9 @@ function Code({ children }: { children: string }) {
  */
 function C9sTerminal() {
   const rows = [
-    ['agent-canvas', '8', '2', '2', '3', '0', '1'],
+    ['acme-board', '8', '2', '2', '3', '0', '1'],
     ['acme-space', '4', '1', '0', '1', '1', '1'],
-    ['tour-guide', '3', '1', '0', '1', '0', '1'],
+    ['town-map', '3', '1', '0', '1', '0', '1'],
     ['zbc-landing', '3', '1', '0', '1', '0', '1'],
     ['zbc-nats', '3', '1', '1', '1', '0', '0'],
   ]

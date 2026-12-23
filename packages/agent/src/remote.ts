@@ -29,7 +29,7 @@ import { join } from 'node:path'
 
 /** Where the agent-host is and how to be allowed in. */
 export type RemoteConfig = {
-  /** e.g. http://100.67.134.53:8794 — reachable over the operator's tailnet. */
+  /** e.g. http://192.0.2.10:8794, reachable over the operator's tailnet. */
   host: string
   /** The host's bearer (AGENT_HOST_TOKEN on the host side). */
   token: string

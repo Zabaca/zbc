@@ -140,7 +140,7 @@ longer wants removed — so pruning had to go inside `apply` and the module
 defines no `destroy` at all. A pruning verb is a different shape from all three
 verbs here: it needs the engine to know which provider objects an instance
 *owns*, which is ownership metadata no module reports today, and getting it
-wrong deletes a client's production Worker. that consumer made deletion safe by hand
+wrong deletes a client's production Worker. That consumer made deletion safe by hand
 with branded `asOwnedScript`/`asOwnedRoute` types precisely because nothing
 generic could. That is worth doing and is worth its own investigation; adding a
 fourth verb here without the ownership half would ship the danger and none of

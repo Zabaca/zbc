@@ -141,8 +141,8 @@ implementations as one deriving from the other. Every finding carries
 similarity is mostly upstream having moved on since.
 
 **Then check the finding against current upstream, not just against the fork
-point.** A consumer's divergence is real by construction — they edited our code
-; but their *reason* for it can be as stale as the code they forked. One consumer's
+point.** A consumer's divergence is real by construction (they edited our code),
+but their *reason* for it can be as stale as the code they forked. One consumer's
 `cloudflare-token` gave three reasons; one of them, a permission-group name
 collision that mints a token which authenticates and then 403s, had already
 been fixed on `main` **and fixed more completely than their version**, from the

@@ -349,7 +349,7 @@ model's answer (3.1s restore + 12.1s turn there).
 ```ts
 import { runRemote, continueRemote, collectRemote, destroyRemote } from '@zabaca/agent/remote'
 
-const config = { host: 'http://100.67.134.53:8794', token: process.env.AGENT_HOST_TOKEN! }
+const config = { host: 'http://192.0.2.10:8794', token: process.env.AGENT_HOST_TOKEN! }
 const run = await runRemote('coding', 'Fix the failing test', config, {
   repo: 'https://github.com/Zabaca/zbc.git',
   claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN!,
