@@ -7,6 +7,26 @@ has to read before upgrading.
 
 ## Unreleased
 
+**`zbc plan` no longer says "to create" about a Cloudflare Access object the
+token may not read** (needs `zbc update`). Cloudflare answers those lists with
+nothing in them instead of refusing, so a plan read with a deploy token said it
+would create an application that exists. It now says "can't tell" and names the
+permission to read with.
+
+**An apply asks the same before it creates** an Access application, policy or
+sign-in method, and so does `mint` before a service token. A permission just
+granted takes a moment to work, and until then the list is empty too: a refusal
+(or a rate limit or a server error) is waited out for half a minute, then the
+apply fails and, for a refusal, names the permission.
+
+**Other "create" lines read off a list:** a bucket not listed is asked for by
+name, and where there is no such read (custom domains, routes, sending domains,
+destination addresses) the line says that one the token may not see reads the
+same.
+
+A plan that hid text as `[redacted]` now says underneath what that means
+(`redacted` in `--json`).
+
 **`zbc update` no longer brings back a key you deleted from the engine's
 `config.ts`.** Where the file also held a key typed by hand, it was replaced
 whole. The update now stops, and whenever it stops on that file it says why,
@@ -18,7 +38,10 @@ with the line: a missing `.zbc-vendor.json` is named where it is the cause.
   that is not Email Routing's, is no longer read as set up: a plan says it
   can't tell, and an apply asks for the records.
 - At the apex, whose records carry no status, an apply now warns when the zone's
-  Email Routing does not report `ready`.
+  Email Routing reports itself unconfigured or misconfigured, and a plan says
+  so.
+- A destination address that is not listed is asked for among the unverified
+  too before it is called new, or created.
 - An apply finds rules and destination addresses past the first 50, where it
   would have made them again.
 - An `errors` or `records` entry that is not an object no longer fails the

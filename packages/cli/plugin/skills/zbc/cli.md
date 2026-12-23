@@ -132,7 +132,8 @@ requests only read, and starting a process (but for the git reads of
 `requireMerged`), writing a file, opening a socket or ending the run is refused, while `zbc.config.ts` and the instance files load
 too; a refusal there makes the whole plan "can't tell". Before that, opening the
 secrets may start `cloudflared` (a Key Broker sign-in) or the command in
-`SOPS_AGE_KEY_CMD`. No secret value is printed. This guards against a module's mistake and is not a sandbox:
+`SOPS_AGE_KEY_CMD`. No secret value is printed (a plain name equal to one is
+hidden too, and `--json` then says so in `redacted`). This guards against a module's mistake and is not a sandbox:
 `Bun.fetch`, `Bun.WebView`, `@vercel/fetch` and native code are not held.
 
 | Exit | Meaning |
@@ -201,6 +202,13 @@ that is not minted.
 
 The names below are taken from Cloudflare's documentation and have not been
 tried against an account.
+
+Cloudflare answers the Access lists (applications, identity providers, service
+tokens) with nothing in them, not a refusal, to a token that may not read them.
+So where one of those is not listed, a plan first makes a read that is refused,
+and says "can't tell", naming the permission, unless that read answers as it
+should. An apply makes the same read before it creates, waits out a refusal for
+half a minute and then fails.
 
 | Module | Permissions to read with |
 | ------ | ------------------------ |

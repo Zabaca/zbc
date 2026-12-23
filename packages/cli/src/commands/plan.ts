@@ -8,6 +8,7 @@ import {
   loadHeld,
   planEnvironment,
 } from '../engine/plan'
+import { REDACTED } from '../engine/secret-outputs'
 import { findProjectRoot } from '../utils/find-project-root'
 import { instanceTarget } from '../utils/instance-target'
 import { loadConfig } from '../utils/load-config'
@@ -94,7 +95,7 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
   const unknown = summary.unknown.map((name) =>
     summary.unknownThatChange.includes(name) ? `${name} (and would change)` : name,
   )
-  return [
+  const lines = [
     `Plan for ${env}: what an apply would do now. Nothing was applied.`,
     ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
     '',
@@ -104,7 +105,24 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
     ...summaryLine("Can't tell", unknown),
     ...summaryLine('Nothing would change', summary.none),
     ...plan.instances.flatMap(describeInstance),
-  ].join('\n')
+  ]
+  const text = lines.join('\n')
+  return text.includes(REDACTED) ? `${text}\n\n${REDACTED_MEANS}` : text
+}
+
+/** Said under a plan that hid something: a hidden name otherwise reads as a fault. */
+const REDACTED_MEANS =
+  `${REDACTED} is text equal to a value in secrets.yaml or in a credential variable, hidden ` +
+  'wherever it appears. Where it hides a plain name (a Worker, a bucket), that name is stored ' +
+  'there too and stays hidden while it is.'
+
+/** The plan as `--json` prints it, with the same word on what was hidden. */
+export function jsonPlan(env: string, plan: EnvironmentPlan): string {
+  const body = { env, ...plan, summary: summarizePlan(plan) }
+  const text = JSON.stringify(body, null, 2)
+  return text.includes(REDACTED)
+    ? JSON.stringify({ ...body, redacted: REDACTED_MEANS }, null, 2)
+    : text
 }
 
 /**
@@ -184,11 +202,7 @@ export const planCommand = defineCommand({
       refusedAtLoad: refused,
     })
 
-    print(
-      args.json
-        ? `${JSON.stringify({ env: args.env, ...plan, summary: summarizePlan(plan) }, null, 2)}\n`
-        : `${describePlan(args.env, plan)}\n`,
-    )
+    print(`${args.json ? jsonPlan(args.env, plan) : describePlan(args.env, plan)}\n`)
     planned()
     // Not `process.exit`: a long plan piped to another program must drain.
     process.exitCode = PLAN_EXIT[plan.result]
