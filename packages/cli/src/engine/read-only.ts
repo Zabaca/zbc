@@ -1,5 +1,6 @@
 // What `zbc plan` holds while the project's code runs (ADR-0029): requests read
-// and nothing else, no process starts, no file is written, nothing ends the run.
+// and nothing else, no process starts but git for a few named reads, no file is
+// written, nothing ends the run.
 //
 // The wrappers go onto the builtins once and pass everything through until a
 // hold is taken. They have to be there BEFORE anything imports the builtin:
@@ -212,6 +213,61 @@ function guardBunPackages(): void {
   }
 }
 
+const COMMIT = /^[0-9a-f]{40,64}$/
+
+/**
+ * The reads `requireMerged` asks git for, each by its whole argument list: what
+ * an apply runs before it migrates, its `fetch` left out. Change them together
+ * with `templates/infra/src/merged.ts`.
+ */
+const GIT_READS: Record<string, (rest: string[]) => boolean> = {
+  'rev-parse': (rest) => rest.length === 1 && rest[0] === '--show-toplevel',
+  remote: (rest) => rest.length === 0,
+  // A remote by name: a `:` would make it an address, and `ext::` one that runs.
+  'ls-remote': ([flag, remote, ref, ...more]) =>
+    flag === '--symref' &&
+    /^[^-:][^:]*$/.test(remote ?? '') &&
+    (ref === 'HEAD' || (ref ?? '').startsWith('refs/heads/')) &&
+    more.length === 0,
+  'cat-file': ([flag, object, ...more]) =>
+    flag === '-e' && COMMIT.test((object ?? '').replace(/\^\{commit\}$/, '')) && more.length === 0,
+  'ls-tree': ([recurse, zero, commit, dashes, ...paths]) =>
+    recurse === '-r' &&
+    zero === '-z' &&
+    COMMIT.test(commit ?? '') &&
+    (dashes === undefined || (dashes === '--' && paths.length === 1)),
+  // Without `-w`, so the object is named and not stored.
+  'hash-object': ([dashes, ...paths]) => dashes === '--' && paths.length > 0,
+}
+
+/** `spawnSync('git', ...)` of one of those, with no shell to read it again. */
+function isGitRead([file, args, options]: unknown[]): boolean {
+  if (file !== 'git' || !Array.isArray(args)) return false
+  if ((options as { shell?: unknown } | undefined)?.shell) return false
+  const [flag, setting, verb, ...rest] = args.map(String)
+  if (flag !== '-c' || setting !== 'core.fsmonitor=false') return false
+  return verb !== undefined && Object.hasOwn(GIT_READS, verb) && GIT_READS[verb]!(rest)
+}
+
+/** Set while one of those runs: Node's `spawnSync` starts it through `Bun.spawnSync`. */
+let gitReading = false
+
+/** `child_process.spawnSync`, which under a hold starts nothing but those reads. */
+function guardSpawnSync(childProcess: any): void {
+  childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
+    apply(target, thisArg, args) {
+      if (held === 0) return Reflect.apply(target, thisArg, args)
+      if (!isGitRead(args)) refuse('starting a process (child_process.spawnSync)')
+      gitReading = true
+      try {
+        return Reflect.apply(target, thisArg, args)
+      } finally {
+        gitReading = false
+      }
+    },
+  })
+}
+
 /** A write to stdout or stderr by its number goes round the redaction. */
 const notToTerminal = ([fd]: unknown[]) => fd !== 1 && fd !== 2
 
@@ -265,17 +321,10 @@ export function installReadOnly(): void {
   void process.stderr
 
   const childProcess = require('node:child_process')
-  for (const name of [
-    'exec',
-    'execFile',
-    'execFileSync',
-    'execSync',
-    'fork',
-    'spawn',
-    'spawnSync',
-  ]) {
+  for (const name of ['exec', 'execFile', 'execFileSync', 'execSync', 'fork', 'spawn']) {
     wrap(childProcess, name, `starting a process (child_process.${name})`)
   }
+  guardSpawnSync(childProcess)
   wrap(childProcess.ChildProcess?.prototype, 'spawn', 'starting a process (ChildProcess.spawn)')
   wrap(require('node:cluster'), 'fork', 'starting a process (cluster.fork)')
   wrap(require('node:worker_threads'), 'Worker', 'starting a worker')
@@ -338,8 +387,9 @@ export function installReadOnly(): void {
     sealed(sqlite, name, 'opening a database (bun:sqlite)')
 
   const bun = Bun as any
-  for (const name of ['spawn', 'spawnSync', 'openInEditor', 'Terminal'])
+  for (const name of ['spawn', 'openInEditor', 'Terminal'])
     wrap(bun, name, `starting a process (Bun.${name})`)
+  wrap(bun, 'spawnSync', 'starting a process (Bun.spawnSync)', () => gitReading)
   guardShell(bun)
   wrap(bun.cron, 'remove', 'changing the crontab (Bun.cron.remove)')
   wrap(bun, 'cron', 'changing the crontab (Bun.cron)')

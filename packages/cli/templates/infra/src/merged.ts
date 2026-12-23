@@ -53,6 +53,11 @@ export interface GuardMergedOptions {
   /** The files in it that would run, by path in the folder. Asked only when they are checked. */
   files: () => string[]
   /** What else than its content decides how a file runs, for a module that has such a thing. */
+  /**
+   * Ask with reads alone, for a plan: nothing is fetched, and a main branch this
+   * checkout does not hold is an error marked `zbc.merged.notFetched`.
+   */
+  readOnly?: boolean
   decidedBy?: {
     /** As this checkout has it. It is part of what the override names. */
     here: (file: string) => string
@@ -66,9 +71,24 @@ export interface GuardMergedOptions {
 /** Long enough for a first fetch, short enough that a stuck connection fails the apply. */
 const GIT_TIMEOUT_MS = 120_000
 
+/**
+ * What `zbc plan` sets before every command: `core.fsmonitor` names a program.
+ * The plan's guard matches this and the arguments after it (`read-only.ts`).
+ */
+const QUIETLY = ['-c', 'core.fsmonitor=false']
+
+/** Keeps a read from writing: no index refresh, no object a partial clone lacks. */
+const READS_ONLY = { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' }
+
+type Git = (cwd: string, args: string[]) => string
+
 /** Run git in `cwd`, or throw with what it said. */
-function git(cwd: string, args: string[]): string {
-  const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+function runGit(cwd: string, args: string[], extra: Record<string, string> = {}): string {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    ...extra,
+  }
   // Set by a git hook that runs an apply, and each of them outranks `cwd`.
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'])
     delete env[key]
@@ -86,10 +106,14 @@ function git(cwd: string, args: string[]): string {
   return res.stdout.toString()
 }
 
+const git: Git = (cwd, args) => runGit(cwd, args)
+
+const readingGit: Git = (cwd, args) => runGit(cwd, [...QUIETLY, ...args], READS_ONLY)
+
 /** `git`, for a command that reaches the remote: in CI a failure is usually the job's credentials. */
-function askRemote(cwd: string, args: string[]): string {
+function askRemote(run: Git, cwd: string, args: string[]): string {
   try {
-    return git(cwd, args)
+    return run(cwd, args)
   } catch (err) {
     if (!process.env.CI) throw err
     throw new Error(
@@ -101,8 +125,8 @@ function askRemote(cwd: string, args: string[]): string {
 }
 
 /** The remote asked: `origin`, or the only one there is. */
-function remoteOf(top: string): string {
-  const remotes = git(top, ['remote']).split('\n').filter(Boolean)
+function remoteOf(run: Git, top: string): string {
+  const remotes = run(top, ['remote']).split('\n').filter(Boolean)
   if (remotes.includes('origin')) return 'origin'
   if (remotes.length === 1) return remotes[0]!
   throw new Error(
@@ -112,10 +136,18 @@ function remoteOf(top: string): string {
   )
 }
 
-/** The main branch's newest commit, fetched if this checkout does not hold it. */
-function mainCommit(top: string, branch?: string): { label: string; name: string; commit: string } {
-  const remote = remoteOf(top)
-  const listed = askRemote(top, [
+/**
+ * The main branch's newest commit, fetched if this checkout does not hold it,
+ * or refused when only reads are to be made.
+ */
+function mainCommit(
+  run: Git,
+  top: string,
+  branch: string | undefined,
+  readOnly: boolean,
+): { label: string; name: string; commit: string } {
+  const remote = remoteOf(run, top)
+  const listed = askRemote(run, top, [
     'ls-remote',
     '--symref',
     remote,
@@ -131,15 +163,19 @@ function mainCommit(top: string, branch?: string): { label: string; name: string
   if (sha === undefined) throw new Error(`${remote} has no branch "${name}"`)
   const label = `${remote}/${name}`
   try {
-    git(top, ['cat-file', '-e', `${sha}^{commit}`])
+    run(top, ['cat-file', '-e', `${sha}^{commit}`])
     return { label, name, commit: sha }
   } catch {
+    if (readOnly) {
+      const message = `${label} is at ${sha.slice(0, 7)}, which this checkout does not hold: run git fetch`
+      throw Object.assign(new Error(message), { [Symbol.for('zbc.merged.notFetched')]: true })
+    }
     // Not here yet. Fetched into a ref of our own, removed at once, so that
     // nothing of the checkout's moves: `--refmap=` keeps git from updating
     // `origin/<name>` on the side. No `--depth`, which would cut a shallow
     // checkout's history at this commit and leave it no merge base.
     const ref = `refs/zbc/merged/${randomUUID()}`
-    askRemote(top, [
+    askRemote(run, top, [
       'fetch',
       '--quiet',
       '--no-tags',
@@ -150,9 +186,9 @@ function mainCommit(top: string, branch?: string): { label: string; name: string
       `+refs/heads/${name}:${ref}`,
     ])
     try {
-      return { label, name, commit: git(top, ['rev-parse', ref]).trim() }
+      return { label, name, commit: run(top, ['rev-parse', ref]).trim() }
     } finally {
-      git(top, ['update-ref', '-d', ref])
+      run(top, ['update-ref', '-d', ref])
     }
   }
 }
@@ -179,12 +215,13 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
   }
   if (!setting) return undefined
 
+  const run = opts.readOnly ? readingGit : git
   const files = opts.files()
   const local = new Map<string, string>()
   const onMain = new Map<string, string>()
   let main: MainFolder
   try {
-    const top = fs.realpathSync(git(opts.projectRoot, ['rev-parse', '--show-toplevel']).trim())
+    const top = fs.realpathSync(run(opts.projectRoot, ['rev-parse', '--show-toplevel']).trim())
     const folder = fs.realpathSync(path.resolve(opts.projectRoot, dir))
     const inRepo = path.relative(top, folder).split(path.sep).join('/')
     if (inRepo === '..' || inRepo.startsWith('../')) {
@@ -195,8 +232,13 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
       label: remoteBranch,
       name,
       commit,
-    } = mainCommit(top, typeof setting === 'object' ? setting.branch : undefined)
-    const listed = git(top, ['ls-tree', '-r', '-z', commit, ...(prefix ? ['--', prefix] : [])])
+    } = mainCommit(
+      run,
+      top,
+      typeof setting === 'object' ? setting.branch : undefined,
+      opts.readOnly === true,
+    )
+    const listed = run(top, ['ls-tree', '-r', '-z', commit, ...(prefix ? ['--', prefix] : [])])
     for (const entry of listed.split('\0')) {
       const found = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry)
       if (found) onMain.set(found[2]!.slice(prefix.length), found[1]!)
@@ -205,7 +247,7 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
     // so a checkout that rewrote them still compares equal.
     const present = files.filter((f) => fs.existsSync(path.join(folder, f)))
     if (present.length > 0) {
-      const ids = git(top, ['hash-object', '--', ...present.map((f) => prefix + f)]).split('\n')
+      const ids = run(top, ['hash-object', '--', ...present.map((f) => prefix + f)]).split('\n')
       present.forEach((file, i) => local.set(file, ids[i]!))
     }
     main = {
@@ -214,7 +256,7 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
       files: [...onMain.keys()],
       read: (file) => {
         const id = onMain.get(file)
-        return id === undefined ? undefined : git(top, ['cat-file', 'blob', id])
+        return id === undefined ? undefined : run(top, ['cat-file', 'blob', id])
       },
     }
   } catch (err) {
@@ -254,7 +296,7 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
   }
 
   if (refused.length > 0) {
-    throw new Error(
+    const error = new Error(
       `${label}: not migrating, and nothing was touched: requireMerged is on, and these files ` +
         `in ${dir} are not what ${main.ref} holds:\n` +
         refused.map((r) => `  ${r.file} (${r.why})`).join('\n') +
@@ -264,6 +306,8 @@ export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
         `asks its user first. For one run, ${ALLOW_UNMERGED} takes:\n` +
         `  ${refused.map((r) => r.token).join(',')}`,
     )
+    // Told apart from a branch that could not be read, which is not a refusal.
+    throw Object.assign(error, { [Symbol.for('zbc.merged.refused')]: true })
   }
   if (passed.length > 0) {
     console.warn(

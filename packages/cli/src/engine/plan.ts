@@ -210,7 +210,8 @@ export const isDifference = (step: PlanStep): boolean =>
   step.action === 'delete' || (!step.every && step.action !== 'keep' && step.action !== 'unknown')
 
 const stepStatus = (step: PlanStep): PlanStatus => {
-  if (step.action === 'unknown') return 'unknown'
+  // Whatever it is said of: an apply that stops is not one that changes nothing.
+  if (step.action === 'unknown' || step.applyFails) return 'unknown'
   if (step.action === 'keep') return 'none'
   return isDifference(step) ? 'change' : 'every-apply'
 }

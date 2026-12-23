@@ -12,7 +12,7 @@ Projects live here under `packages/<project>/`; per-environment module instances
 
 ## Quickstart
 
-From an empty folder to a Cloudflare Worker deployed by `zbc apply`. You need [Bun](https://bun.sh), git, [sops](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age), and a Cloudflare account with an [API token](https://dash.cloudflare.com/profile/api-tokens) that can edit Workers.
+From an empty folder to a Cloudflare Worker deployed by `zbc apply`. You need [Bun](https://bun.sh) 1.4.3 or later (below it, a command that starts another program can hang), git, [sops](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age), and a Cloudflare account with an [API token](https://dash.cloudflare.com/profile/api-tokens) that can edit Workers.
 
 ```sh
 # 1. A repo with one commit (init vendors the engine as a git subtree), then scaffold zbc into it
@@ -127,7 +127,7 @@ zbc update space                            # pull a newer copy of the space ove
 
 **See a deploy before it runs.** `zbc plan <env> [instance] [--only a,b] [--json]` shows, in apply's order, what an apply would create, change (from what to what), delete, redeploy or leave alone, and applies nothing ([ADR-0029](./docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)). Differences are named first, apart from what every apply does anyway (a minted token rolled, a Worker deployed again). It exits `0` when an apply would do nothing, `2` when it would do something, `3` when something could not be told and `1` when it did not run. A module without a plan is reported "can't tell", never "no change".
 
-While it plans, requests only read, and starting a process, writing a file, opening a socket or ending the run is refused, as your files load too. That guards against a module's mistake and is not a sandbox: `Bun.fetch`, `Bun.WebView`, `@vercel/fetch` and native code are not held. No secret value is printed. A plan cannot mint, so a module whose token comes from a `cloudflare-token` instance needs a read-only one in `CLOUDFLARE_PLAN_TOKEN`: the [plugin's CLI reference](./packages/cli/plugin/skills/zbc/cli.md#a-token-for-planning) says how to make it and which permissions each module needs (names taken from Cloudflare's documentation, not yet tried).
+While it plans, requests only read, and starting a process, writing a file, opening a socket or ending the run is refused, as your files load too. The one exception is the git reads `requireMerged` makes, the same ones an apply makes, which run what git is configured to run (ssh, a credential helper, filters). That guards against a module's mistake and is not a sandbox: `Bun.fetch`, `Bun.WebView`, `@vercel/fetch` and native code are not held. No secret value is printed. A plan cannot mint, so a module whose token comes from a `cloudflare-token` instance needs a read-only one in `CLOUDFLARE_PLAN_TOKEN`: the [plugin's CLI reference](./packages/cli/plugin/skills/zbc/cli.md#a-token-for-planning) says how to make it and which permissions each module needs (names taken from Cloudflare's documentation, not yet tried).
 
 **Getting things back out.** Five surfaces exist because consumers kept
 rebuilding them in shell:

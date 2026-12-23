@@ -222,6 +222,49 @@ describe('under a hold', () => {
     await server.stop(true)
   })
 
+  test('git is let through for the merged check’s own reads and no others', () => {
+    const quiet = ['-c', 'core.fsmonitor=false']
+    const sha = 'a'.repeat(40)
+    const reads = [
+      ['rev-parse', '--show-toplevel'],
+      ['remote'],
+      ['ls-remote', '--symref', 'origin', 'HEAD'],
+      ['ls-remote', '--symref', 'origin', 'refs/heads/main'],
+      ['cat-file', '-e', `${sha}^{commit}`],
+      ['ls-tree', '-r', '-z', sha],
+      ['ls-tree', '-r', '-z', sha, '--', 'db/'],
+      ['hash-object', '--', 'there'],
+    ]
+    for (const read of reads) {
+      expect(() => childProcess.spawnSync('git', [...quiet, ...read], { cwd: dir })).not.toThrow()
+    }
+
+    const others: string[][] = [
+      ['remote'],
+      ['-c', 'core.fsmonitor=touch new', 'remote'],
+      [...quiet, 'fetch', 'origin'],
+      [...quiet, 'remote', 'add', 'a', 'b'],
+      [...quiet, 'rev-parse', '--show-toplevel', '--output=new'],
+      [...quiet, 'ls-remote', '--symref', '--upload-pack=touch new', 'origin', 'HEAD'],
+      [...quiet, 'ls-remote', '--symref', 'ext::sh -c x', 'HEAD'],
+      [...quiet, 'cat-file', '-e', 'HEAD'],
+      [...quiet, 'ls-tree', '-r', '-z', sha, '--output=new'],
+      [...quiet, 'hash-object', '-w', '--', 'there'],
+      [...quiet, 'hash-object', 'there'],
+    ]
+    for (const args of others) {
+      expect(() => childProcess.spawnSync('git', args, { cwd: dir })).toThrow(REFUSED)
+    }
+    expect(() => childProcess.spawnSync('git', [...quiet, 'remote'], { shell: true })).toThrow(
+      REFUSED,
+    )
+    expect(() => childProcess.spawnSync(path.join(dir, 'git'), [...quiet, 'remote'])).toThrow(
+      REFUSED,
+    )
+    expect(() => childProcess.execFileSync('git', [...quiet, 'remote'])).toThrow(REFUSED)
+    unchanged()
+  })
+
   test('nothing ends the run', () => {
     expect(() => process.exit(0)).toThrow(REFUSED)
     expect(() => process.abort()).toThrow(REFUSED)

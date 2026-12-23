@@ -120,6 +120,13 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
   }
 }
 
+/**
+ * The line an old Bun gets says something of the machine the tests run on, not
+ * of the command, so it is left out of `stderr` here (`bun-version.test.ts`
+ * reads it).
+ */
+const OLD_BUN_LINE = /^⚠ Bun [^\n]*can hang on this version[^\n]*\n/m
+
 /** Run the CLI to completion. */
 export async function runCli(
   cwd: string,
@@ -137,5 +144,5 @@ export async function runCli(
     new Response(proc.stderr).text(),
     proc.exited,
   ])
-  return { exitCode, stdout, stderr }
+  return { exitCode, stdout, stderr: stderr.replace(OLD_BUN_LINE, '') }
 }
