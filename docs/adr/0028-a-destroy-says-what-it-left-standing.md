@@ -18,7 +18,7 @@ That includes what the run itself brought up. An import applied on demand for a 
 
 Only `imports` holds anything. An order between two instances that no import declares was never protected: reverse dependency order does not promise one.
 
-**A failed command is not a resource still there.** `wrangler delete` before 4.129.0 deletes the Worker and then lists KV namespaces, and with a token that cannot, exits 1 over a Worker that is gone. So after a failed delete `cloudflare` asks the Cloudflare API, and calls the Worker standing only when Cloudflare still has it, or will not say (or the config gives no name to ask with); the message says which.
+**A failed command is not a resource still there.** `wrangler delete` deletes the Worker, then lists KV namespaces, and with a token that cannot, exits 1 over a Worker that is gone. So after a failed delete `cloudflare` asks the Cloudflare API, and calls the Worker standing only when Cloudflare still has it, asked several times over a few seconds in case the answer trails the delete, or will not say (or the config gives no name to ask with); the message says which.
 
 **A module removes only what its instance declares.** A `cloudflare-email` instance with no routing asks nothing of the zone's routing; one with routing removes the rules of its own domain, and resets the catch-all only if it declares `catchAll`.
 
