@@ -16,7 +16,7 @@ import { applyImportsEagerly, withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { resolveOrder } from './resolve'
 import { createSecretOutputRegistry, redactError } from './secret-outputs'
-import { loadRunSecrets, writeSecrets } from './secrets'
+import { loadRunSecrets, runWording, saying, writeSecrets } from './secrets'
 import { parseInstanceConfig } from './config'
 
 export interface RunActionOptions extends InstanceRunOptions {
@@ -174,7 +174,8 @@ export async function runEnvironmentAction(
   const instances = await discoverInstances(envDir)
   const secrets = await loadRunSecrets(envDir)
   const file = path.relative(projectRoot, path.join(envDir, 'secrets.yaml'))
-  await runAction(instances, {
+  const say = await runWording(envDir)
+  const acting = runAction(instances, {
     ...opts,
     secrets,
     projectRoot,
@@ -197,6 +198,7 @@ export async function runEnvironmentAction(
       console.log(`  Stored ${key} in ${written}. Commit that file.`)
     },
   })
+  await saying(say, acting)
 }
 
 /** The I/O half of "what can this instance do": no secrets, no provider, no run. */

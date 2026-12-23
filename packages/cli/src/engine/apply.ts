@@ -14,7 +14,7 @@ import {
   redactError,
   type SecretOutputRegistry,
 } from './secret-outputs'
-import { loadRunSecrets } from './secrets'
+import { loadRunSecrets, runWording, saying } from './secrets'
 import { parseInstanceConfig } from './config'
 
 /** What one instance's apply needs, whichever path called it. */
@@ -193,13 +193,11 @@ export async function applyEnvironment(
   const instances = await discoverInstances(envDir)
   const secrets = await loadRunSecrets(envDir)
   const secretOutputs = createSecretOutputRegistry()
-  const outputs = await applyInstances(instances, {
-    secrets,
-    projectRoot,
-    target,
-    envLabel: envDir,
-    secretOutputs,
-  })
+  const say = await runWording(envDir)
+  const outputs = await saying(
+    say,
+    applyInstances(instances, { secrets, projectRoot, target, envLabel: envDir, secretOutputs }),
+  )
 
   // `outputs` is written once per instance as the sorted loop runs, so its
   // insertion order IS the apply order — which is what a reader of the result

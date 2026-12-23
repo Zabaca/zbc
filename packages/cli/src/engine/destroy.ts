@@ -5,7 +5,7 @@ import { OutputsOutOfReach, withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { isRetained, resolveOrder } from './resolve'
 import { createSecretOutputRegistry, heldCredentials } from './secret-outputs'
-import { loadRunSecrets } from './secrets'
+import { loadRunSecrets, runWording, saying } from './secrets'
 import { parseInstanceConfig } from './config'
 
 export interface DestroyInstancesOptions extends InstanceRunOptions {
@@ -264,5 +264,6 @@ export async function destroyEnvironment(
 ): Promise<void> {
   const instances = await discoverInstances(envDir)
   const secrets = await loadRunSecrets(envDir)
-  await destroyInstances(instances, { secrets, projectRoot, target, envLabel: envDir })
+  const say = await runWording(envDir)
+  await saying(say, destroyInstances(instances, { secrets, projectRoot, target, envLabel: envDir }))
 }

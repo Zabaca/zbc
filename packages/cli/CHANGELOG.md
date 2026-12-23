@@ -27,8 +27,10 @@ with the line: a missing `.zbc-vendor.json` is named where it is the cause.
 **A root token the Key Broker holds no longer reads as missing from
 `secrets.yaml`.** With an age key named (`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
 `SOPS_AGE_KEY_CMD`) the broker is not asked, and `plan`, `apply`, `destroy` and
-`run` now say that, and which setting to unset. `secret get` and `secret exec`
-say the broker never hands it out. A key that is only missing reads as before.
+`run` now say that, which setting to unset, and that the root can be set in the
+environment instead. `secret get` and `secret exec` say the broker never hands it
+out. Only the words changed: a key that is only missing reads as before, and a
+module that can go without the root still reads it as absent.
 
 ## 0.37.0
 
