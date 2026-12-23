@@ -45,8 +45,8 @@ where there is one.
 - **A value that starts with `-` and no `=`.** `--reason "--urgent"` was read as
   another flag and the reason was dropped. Write `--reason=<value>`.
 - **A flag given twice** where only one value is read. The command crashed or
-  misread the pair. Write `--only a --only b` as `--only a,b`. `secret exec --only` and
-  `update --overwrite-module` still add up.
+  misread the pair. Write `--only a --only b` as `--only a,b`.
+  `secret exec --only` and `update --overwrite-module` still add up.
 
 `zbc init --no-sops` is now honoured; it was ignored.
 
