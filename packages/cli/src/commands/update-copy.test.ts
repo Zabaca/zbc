@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { reformatted, removeRepos } from './update-fixtures'
+import { ADDED_IN, configKeys } from '../utils/superseded-config'
 
 /**
  * `zbc update` in a copy-mode project: the CLI already carries the templates,
@@ -400,9 +401,15 @@ const config = (members: string, body = 'return config') =>
 describe('zbc update on an engine the project typed a key into', () => {
   const CONFIG = 'packages/infra/src/config.ts'
 
-  function withConfig(content: string): string {
+  /** A project that vendored its engine from `release`, a stamp or none, and now holds `content`. */
+  function withConfig(content: string, release: string | null = '0.30.2'): string {
     const consumer = initCopy()
     fs.writeFileSync(path.join(consumer, CONFIG), content)
+    const stamp = path.join(consumer, '.zbc-vendor.json')
+    if (release === null) fs.rmSync(stamp)
+    else {
+      fs.writeFileSync(stamp, JSON.stringify({ mode: 'copy', cliVersion: release, vendoredAt: '' }))
+    }
     sh(consumer, 'git add -A && git commit -qm scaffold')
     return consumer
   }
@@ -424,6 +431,66 @@ describe('zbc update on an engine the project typed a key into', () => {
     const res = zbc(consumer, ['update'])
     expect(res.status).toBe(0)
     expect(res.out).toContain('"Ours: the account is shared."')
+  })
+
+  const ourType = () => fs.readFileSync(path.join(TEMPLATES, 'src/config.ts'), 'utf8')
+  const rootToken = '  keyBroker?: { url: string; rootToken?: string }\n'
+
+  test('a key typed after the release that had the rest is replaced, our comments kept', () => {
+    const before = ourType().replace(
+      /\n\s*\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n\s*rootToken\?: string/,
+      '',
+    )
+    const typed = before.replace(
+      '    audience?: string\n',
+      '    audience?: string\n    rootToken?: string\n',
+    )
+    expect(typed).not.toBe(before)
+    const res = zbc(withConfig(typed, '0.31.0'), ['update'])
+    expect(res.status).toBe(0)
+    expect(res.out).toContain(`replaced ${CONFIG}`)
+  })
+
+  for (const [name, content, release] of [
+    [
+      'a comment on a key that was there, beside a key typed',
+      config(rootToken).replace('  project: string', '  // Ours: never rename.\n  project: string'),
+      '0.30.2',
+    ],
+    [
+      'the same comment at the end of its line',
+      config(rootToken).replace('  project: string', '  project: string // Ours: never rename.'),
+      '0.30.2',
+    ],
+    [
+      'only our comment on a key reworded, with no key typed',
+      ourType().replace('Where it answers', 'Where ours answers'),
+      '0.33.0',
+    ],
+    [
+      'our comment moved to another key',
+      config(`  // Where it answers, e.g. \`https://keys.example.com\`.\n${rootToken}`).replace(
+        '  project: string',
+        '  /** Default: the origin. */\n  project: string',
+      ),
+      '0.30.2',
+    ],
+    ['keys the release it vendored already had', config(rootToken), '0.33.0'],
+    ['no record of the release it vendored', config(rootToken), null],
+  ] as const) {
+    test(`stops for ${name}`, () => {
+      const consumer = withConfig(content, release)
+      const res = zbc(consumer, ['update'])
+      expect(res.status).not.toBe(0)
+      expect(res.out).toContain(CONFIG)
+      expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(content)
+    })
+  }
+
+  test('every key added to the type says which release added it', () => {
+    expect(configKeys(ourType()).toSorted()).toEqual(
+      ['project', 'environments', ...Object.keys(ADDED_IN)].toSorted(),
+    )
   })
 
   for (const [name, content] of [

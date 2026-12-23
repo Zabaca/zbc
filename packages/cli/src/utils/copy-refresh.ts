@@ -48,6 +48,8 @@ export interface RefreshOptions {
   overwriteEngine?: boolean
   /** Replace built-in-named modules the consumer edited or wrote with ours: all of them, or the ones named. */
   overwriteModules?: boolean | string[]
+  /** The release the copy was vendored from, when the project's stamp says. */
+  vendored?: string
   /** The fingerprints of every past revision; the shipped list by default. */
   history?: TemplateHistory
 }
@@ -271,7 +273,7 @@ export async function refreshCopiedTemplates(
       const [theirs, ours] = await Promise.all(
         [engineDest, engineSrc].map((dir) => fs.readFile(path.join(dir, 'config.ts'), 'utf8')),
       )
-      const superseded = supersededConfig(theirs!, ours!)
+      const superseded = supersededConfig(theirs!, ours!, options.vendored)
       if (superseded) {
         engine.edited = engine.edited.filter((file) => file !== 'config.ts')
         result.superseded.push({
