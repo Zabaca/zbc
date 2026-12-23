@@ -75,6 +75,10 @@ _Avoid_: protected, locked (both suggest a provider-side setting; this is only w
 What `zbc destroy` was to delete and did not: an Instance whose `destroy` threw, and every Instance it imports, directly or through others, which is not tried because the survivor still needs it. The rest of the run goes on, and ends by naming each and exiting non-zero. A resource already gone is not left standing, it is a success. See [ADR-0028](./docs/adr/0028-a-destroy-says-what-it-left-standing.md).
 _Avoid_: skipped (a retained Instance or one with no `destroy` is skipped on purpose), orphan (that is a resource no Instance declares)
 
+**Merged** (of a migration):
+A file whose content here is the same as on the project's main branch, as its remote has it now. What `requireMerged` asks of every migration before a `d1` or `turso` apply touches anything.
+_Disambiguate_: not walgit's **Merged**, which is a Proposal whose tip is an ancestor of its target. This reads content and no history, so a squash merge or the same file committed again counts.
+
 **Shared Library**:
 A `kind: "library"` directory under `modules/` holding code the Modules beside it import as `../<name>` — an API envelope, a host `exec` seam, a zod schema fragment — and defining no Module of its own. It has no config, no `apply` and no Instance; `zbc add` installs it like a Module and says so. A Module or Library names the ones it imports in its manifest's `modules` key, and `zbc add` installs that graph first. See [ADR-0015](./docs/adr/0015-a-library-is-a-registry-kind.md).
 _Avoid_: core module (the four bundled ones are named `*-core`, but "module" is the thing it is not), util

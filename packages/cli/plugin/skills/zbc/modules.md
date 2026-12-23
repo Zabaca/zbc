@@ -22,7 +22,7 @@ together with the modules it deploys through.
 | `cloudflare-tunnel` | module | A remotely-managed tunnel, its ingress and DNS records | `tunnelId`, `runToken`*, `hostnames` | `apiToken`, required: a ref or `{ secret }` |
 | `cloudflare-access` | module | A Zero Trust application and its allow / service-auth policies, or a bypass for a path whose Worker authenticates every request itself | `appId`, `aud`, `teamDomain`, `clientId`, … | `apiToken` ref, or `apiToken: { secret }` |
 | `cloudflare-email` | module | Email Service for a domain (beta): sending (SPF/DKIM/DMARC) and inbound routing rules. The zone is `zoneId` (an id or `{ from, output }`) or `zone` (a name, looked up; needs Zone Read) | `domain`, `addresses`, `dnsStatus`, … | `CLOUDFLARE_API_TOKEN` (extra Email scopes), or `apiToken` |
-| `d1` | module | A D1 database, a versioned history (`migrationsDir`, wrangler's migrator) and idempotent schema (`statements`, `additiveColumns`). Has a readiness probe | `databaseName`, `databaseId` | `CLOUDFLARE_API_TOKEN` (D1: Edit), or `apiToken` |
+| `d1` | module | A D1 database, a versioned history (`migrationsDir`, wrangler's migrator, the ledger read back after it; `requireMerged` for merged files only) and idempotent schema (`statements`, `additiveColumns`). Has a readiness probe | `databaseName`, `databaseId` | `CLOUDFLARE_API_TOKEN` (D1: Edit), or `apiToken` |
 | `r2` | module | An R2 bucket, with optional `lifecycle` expiry rules (the whole set is PUT each apply) | `bucketName` | `CLOUDFLARE_API_TOKEN` (R2 Storage: Edit), or `apiToken` |
 | `queue` | module | A Queue and the Email Sending event subscriptions that fill it. `destroy` leaves the queue | `queueName`, `queueId`, `subscriptionIds` | `CLOUDFLARE_API_TOKEN` (Queues: Edit), or `apiToken` |
 | `cloudflare-api` | library | API root, response envelope, `cf()` helper, errors | — | — |
@@ -64,7 +64,7 @@ into a `cloudflare-zone` instance's `zoneId`.
 
 | Name | Kind | Converges | Outputs | Credential |
 | --- | --- | --- | --- | --- |
-| `turso` | module | A Turso database (optionally `migrationsDir`) | `databaseUrl`, `authToken` | `TURSO_API_TOKEN` |
+| `turso` | module | A Turso database (optionally `migrationsDir`, a drizzle history read back after it; `requireMerged` for merged files only) | `databaseUrl`, `authToken` | `TURSO_API_TOKEN` |
 | `fly` | module | A Fly.io app deploy, for payloads that need raw inbound TCP | `appName`, `hostname` | `FLY_API_TOKEN` |
 | `gcp-service-account` | module | A GCP service account plus a fresh key every apply, pruned to `maxKeys`. Has a readiness probe | `saEmail`, `saKey`*, `saKeyId` | `GCP_SERVICE_ACCOUNT_KEY` (`credentialSecret`) |
 | `gcp-api` | library | Google REST root, RS256 JWT bearer grant, error shape | — | — |
