@@ -1,0 +1,186 @@
+import * as path from 'node:path'
+import { defineCommand } from 'citty'
+import type { PlanStep } from '../../templates/infra/src/types'
+import { type EnvironmentPlan, type InstancePlan, loadHeld, planEnvironment } from '../engine/plan'
+import { findProjectRoot } from '../utils/find-project-root'
+import { instanceTarget } from '../utils/instance-target'
+import { loadConfig } from '../utils/load-config'
+import { isVendorMode } from '../utils/subtree'
+import { engineIsLinked, readStamp, vendorVintage } from '../utils/vendor-stamp'
+import pkg from '../../package.json' with { type: 'json' }
+
+/**
+ * What a script reads: nothing would change, something would (a difference, or
+ * only what every apply does), could not tell.
+ */
+export const PLAN_EXIT = { none: 0, change: 2, 'every-apply': 2, unknown: 3 } as const
+
+const MARKS: Record<PlanStep['action'], string> = {
+  create: '+ create  ',
+  change: '~ change  ',
+  delete: '- delete  ',
+  redeploy: '> redeploy',
+  keep: '= keep    ',
+  unknown: '? unknown ',
+}
+
+const HEADINGS = {
+  change: 'would change',
+  'every-apply': 'only what every apply does',
+  none: 'nothing would change',
+  unknown: "can't tell",
+}
+
+function describeStep(step: PlanStep): string[] {
+  const why = step.why ? ` (${step.why})` : ''
+  const every = step.every ? ' [every apply]' : ''
+  const head = `  ${MARKS[step.action]}  ${step.what}${every}`
+  if (step.from === undefined && step.to === undefined) return [`${head}${why}`]
+  return [
+    `${head}${why}`,
+    ...(step.from === undefined ? [] : [`                from  ${step.from}`]),
+    ...(step.to === undefined ? [] : [`                to    ${step.to}`]),
+  ]
+}
+
+function describeInstance(instance: InstancePlan): string[] {
+  return [
+    '',
+    `${instance.module}:${instance.name}: ${HEADINGS[instance.status]}`,
+    ...(instance.reason ? [`  ${MARKS.unknown}  ${instance.reason}`] : []),
+    // What differs first; what every apply does after it.
+    ...instance.steps
+      .toSorted((a, b) => Number(!!a.every) - Number(!!b.every))
+      .flatMap(describeStep),
+  ]
+}
+
+const differs = (instance: InstancePlan): boolean =>
+  instance.steps.some((step) => !step.every && !['keep', 'unknown'].includes(step.action))
+
+const summaryLine = (label: string, names: string[]): string[] =>
+  names.length ? [`${label} (${names.length}): ${names.join(', ')}`] : []
+
+/** Which instances are which, so a real difference is read before the detail. */
+export function summarizePlan(plan: EnvironmentPlan) {
+  const named = (status: InstancePlan['status']) =>
+    plan.instances
+      .filter((each) => each.status === status)
+      .map((each) => `${each.module}:${each.name}`)
+  return {
+    change: named('change'),
+    everyApply: named('every-apply'),
+    unknown: named('unknown'),
+    /** Those of `unknown` that also list a difference. */
+    unknownThatChange: plan.instances
+      .filter((each) => each.status === 'unknown' && differs(each))
+      .map((each) => `${each.module}:${each.name}`),
+    none: named('none'),
+  }
+}
+
+/** The plan as a person reads it. */
+export function describePlan(env: string, plan: EnvironmentPlan): string {
+  const summary = summarizePlan(plan)
+  const unknown = summary.unknown.map((name) =>
+    summary.unknownThatChange.includes(name) ? `${name} (and would change)` : name,
+  )
+  return [
+    `Plan for ${env}: what an apply would do now. Nothing was applied.`,
+    ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
+    '',
+    ...summaryLine('Would change', summary.change),
+    ...summaryLine('Only what every apply does', summary.everyApply),
+    ...summaryLine("Can't tell", unknown),
+    ...summaryLine('Nothing would change', summary.none),
+    ...plan.instances.flatMap(describeInstance),
+  ].join('\n')
+}
+
+/**
+ * Start as a failure, and say so if the run drains with no plan made: a plan
+ * that never answers would otherwise end it silently, with exit 0.
+ */
+function failUnlessPlanned(): () => void {
+  let planned = false
+  const say = process.stderr.write.bind(process.stderr)
+  process.exitCode = 1
+  process.once('beforeExit', () => {
+    if (planned) return
+    process.exitCode = 1
+    say('zbc plan: stopped before the plan was made: a plan never answered. Nothing was applied.\n')
+  })
+  return () => {
+    planned = true
+  }
+}
+
+export const planCommand = defineCommand({
+  meta: {
+    name: 'plan',
+    description:
+      'Show what an apply would do, applying nothing. Exit 0: no change; 2: changes; 3: could not tell',
+  },
+  args: {
+    env: {
+      type: 'positional',
+      description: 'Environment name (e.g., production, preview)',
+      required: true,
+    },
+    instance: {
+      type: 'positional',
+      description: 'Specific instance to plan (+ its dependencies)',
+      required: false,
+    },
+    only: {
+      type: 'string',
+      description: 'Comma-separated instances to plan (+ their dependencies)',
+      required: false,
+    },
+    json: {
+      type: 'boolean',
+      description: 'Print the plan as JSON on stdout',
+      default: false,
+    },
+  },
+  async run({ args }) {
+    const planned = failUnlessPlanned()
+    const target = instanceTarget('plan', args)
+    // The plan's own way out, kept from before anything else is redirected.
+    const print = process.stdout.write.bind(process.stdout)
+    const projectRoot = await findProjectRoot()
+    const vintage = vendorVintage({
+      vendorMode: await isVendorMode(projectRoot),
+      cliVersion: pkg.version,
+      stamp: await readStamp(projectRoot),
+      engineIsLinked: await engineIsLinked(projectRoot),
+    })
+    for (const line of vintage.warnings) console.warn(line)
+
+    // Project code too, so held like the instance files.
+    const { refused, result: config, error } = await loadHeld({}, () => loadConfig(projectRoot))
+    if (!config && refused.length === 0) throw error
+    if (config && !config.environments.includes(args.env)) {
+      console.error(
+        `Unknown environment: "${args.env}". Available: ${config.environments.join(', ')}`,
+      )
+      process.exit(1)
+    }
+
+    const envDir = path.join(projectRoot, 'packages', 'infra', 'environments', args.env)
+    const plan = await planEnvironment(projectRoot, envDir, {
+      target,
+      keepHeld: true,
+      refusedAtLoad: refused,
+    })
+
+    print(
+      args.json
+        ? `${JSON.stringify({ env: args.env, ...plan, summary: summarizePlan(plan) }, null, 2)}\n`
+        : `${describePlan(args.env, plan)}\n`,
+    )
+    planned()
+    // Not `process.exit`: a long plan piped to another program must drain.
+    process.exitCode = PLAN_EXIT[plan.result]
+  },
+})

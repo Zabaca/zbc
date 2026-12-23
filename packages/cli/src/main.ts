@@ -5,6 +5,7 @@ import { applyCommand } from './commands/apply'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
 import { listCommand } from './commands/list'
+import { planCommand } from './commands/plan'
 import { runCommand } from './commands/run'
 import { secretCommand } from './commands/secret'
 import { updateCommand } from './commands/update'
@@ -17,6 +18,7 @@ export const main = defineCommand({
     description: 'Zabaca stack CLI',
   },
   subCommands: {
+    plan: planCommand,
     apply: applyCommand,
     destroy: destroyCommand,
     init: initCommand,

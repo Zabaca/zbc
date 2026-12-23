@@ -114,6 +114,91 @@ before writing anything; run `zbc update` first.
 ## Converge
 
 ```bash
+zbc plan <env> [instance] [--only a,b] [--json]
+```
+
+What an apply would do now, in apply's order: create, change (from, to),
+delete, redeploy, keep, or can't tell. Differences are named first, apart from
+what every apply does whatever the config says (a minted token rolled, a Worker
+deployed again, its secrets uploaded again). It applies nothing: while it plans,
+requests only read, and starting a process, writing a file, opening a socket or
+ending the run is refused, while `zbc.config.ts` and the instance files load
+too; a refusal there makes the whole plan "can't tell". No secret value is
+printed. This guards against a module's mistake and is not a sandbox:
+`Bun.fetch`, `Bun.WebView` and native code are not held.
+
+| Exit | Meaning |
+| ---- | ------- |
+| `0` | an apply would change nothing |
+| `2` | it would do something: a difference, or only what every apply does |
+| `3` | something could not be told, whatever else is listed |
+| `1` | the plan did not run |
+
+Read `3` before the list: the listed changes may not be all of them. To tell
+the two kinds of `2` apart, read `result` in `--json` (`change` or
+`every-apply`).
+
+A module without a plan is "can't tell, an apply would run it": every built-in
+but `cloudflare`, `cloudflare-zone`, `cloudflare-email`, `cloudflare-access`,
+`cloudflare-token`, `cloudflare-stored-token`, `r2` and `d1`, and any module
+vendored before plans (run `zbc update`). What a plan does not tell:
+
+- `cloudflare`: the code, vars, crons and Durable Object migrations are not
+  compared, nor is a secret's value. With `build` set, routes and custom domains
+  are "can't tell": the build writes the config a deploy reads.
+- `d1`: which migrations the ledger lacks; `statements` and `additiveColumns`
+  on an existing database are "can't tell", and with `requireMerged`, so is
+  whether the pending ones are merged.
+- `cloudflare-access`: a setting made in the dashboard that the instance does
+  not declare is "can't tell": an apply sends the whole application without it.
+
+### A token for planning
+
+A plan mints nothing. A `cloudflare-token` instance is read with the root token,
+but what takes its token from one needs another credential to read with. The
+Cloudflare modules use, in order, `CLOUDFLARE_PLAN_TOKEN` (environment variable
+or `secrets.yaml`), the instance's own token, then `CLOUDFLARE_API_TOKEN` when
+the own one exists only after an apply, and the plan says which. Make a
+read-only one once:
+
+```ts
+// packages/infra/environments/production/plan-token.ts
+import { cloudflareStoredTokenModule } from '../../modules/cloudflare-stored-token'
+
+export default cloudflareStoredTokenModule.instance({
+  name: 'plan-token',
+  config: {
+    accountId: '<account id>',
+    tokenName: '<project>-plan',
+    // Only the lines for the modules the environment uses.
+    permissions: ['Zone Read', 'DNS Read'],
+    store: { tokenValue: 'CLOUDFLARE_PLAN_TOKEN' },
+  },
+})
+```
+
+```bash
+zbc add cloudflare-stored-token
+zbc run production plan-token mint   # then commit secrets.yaml
+```
+
+Mint before the next apply: an apply of the environment stops at a stored token
+that is not minted.
+
+| Module | Permissions to read with |
+| ------ | ------------------------ |
+| `cloudflare-zone` | `Zone Read`, `DNS Read`, `Zone Settings Read` |
+| `cloudflare-email` | `Zone Read`, `DNS Read`, `Zone Settings Read`, `Email Routing Rules Read`, `Email Routing Addresses Read`, `Email Sending Read` |
+| `cloudflare-access` | `Access: Apps and Policies Read`, `Access: Organizations, Identity Providers, and Groups Read`, `Access: Service Tokens Read` |
+| `cloudflare` (Worker) | `Workers Scripts Read`, `Workers Routes Read` |
+| `r2` | `Workers R2 Storage Read` |
+| `d1` | `D1 Read` |
+
+One `CLOUDFLARE_PLAN_TOKEN` reads one account. `cloudflare-token` instances
+need the root token and nothing else, and a root held by the Key Broker is
+enough.
+
+```bash
 zbc apply <env> [instance] [--only a,b] [--json <path>]
 ```
 
@@ -153,7 +238,7 @@ an empty name or value and a second `--flag` where only one value is read, befor
 doing anything: `zbc apply <env> a b` is an error (`--only a,b` is how to name
 two), and so are `zbc apply <env> --only a --only b`, `zbc destroy <env> --only a`
 and `zbc destroy <env> ""`. `secret exec --only` and `update --overwrite-module`
-may be repeated. There is no dry run.
+may be repeated. `apply` has no `--dry-run`: that is `zbc plan`.
 
 ```bash
 zbc run <env> <instance> [action] [--yes]

@@ -1,0 +1,399 @@
+// What `zbc plan` holds while the project's code runs (ADR-0029): requests read
+// and nothing else, no process starts, no file is written, nothing ends the run.
+//
+// The wrappers go onto the builtins once and pass everything through until a
+// hold is taken. They have to be there BEFORE anything imports the builtin:
+// Bun copies a builtin's named exports at its first import, and every later
+// `import { spawnSync }` gets the copy. So `src/index.ts` installs them ahead
+// of the rest of the CLI, and this file imports neither `fs` nor
+// `child_process` itself.
+//
+// This guards against a module's mistake, not against code written to get round
+// it. Known to stay open: `Bun.fetch` and `Bun.WebView` (read-only properties of
+// Bun), native code (`bun:ffi`, a native addon), and a re-bound native.
+
+import { createRequire } from 'node:module'
+import { promisify } from 'node:util'
+
+const require = createRequire(import.meta.url)
+
+/** How many holds are out. Everything passes through at 0. */
+let held = 0
+let installed = false
+/** Where refusals are recorded, for whoever is asking about one instance. */
+let record: string[] | undefined
+
+/** The only methods `fetch` and `http.request` send under a hold. */
+const READING = new Set(['GET', 'HEAD'])
+
+// The one read a provider spells as a POST: D1 takes SQL in a body. Matched
+// whole, the address and every byte of the body, so nothing else rides on it.
+const D1_QUERY =
+  /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[\w-]+\/d1\/database\/[\w-]+\/query$/
+const D1_LEDGER = JSON.stringify({ sql: 'SELECT name FROM d1_migrations ORDER BY id' })
+
+function isLedgerRead(method: string, input: unknown, init: RequestInit | undefined): boolean {
+  return (
+    method === 'POST' &&
+    !(input instanceof Request) &&
+    D1_QUERY.test(String(input)) &&
+    init?.body === D1_LEDGER
+  )
+}
+
+export class WriteRefused extends Error {
+  constructor(what: string) {
+    super(`zbc plan writes nothing: ${what} was refused`)
+    this.name = 'WriteRefused'
+  }
+}
+
+function refuse(what: string): never {
+  record?.push(what)
+  throw new WriteRefused(what)
+}
+
+type AnyFunction = (...args: any[]) => any
+
+/** `original`, refusing under a hold unless `reads` says the call only reads. */
+function guarded(
+  original: AnyFunction,
+  label: string,
+  reads?: (args: unknown[]) => boolean,
+): AnyFunction {
+  const check = (args: unknown[]) => {
+    if (held > 0 && !reads?.(args)) refuse(label)
+  }
+  return new Proxy(original, {
+    apply(target, thisArg, args) {
+      check(args)
+      return Reflect.apply(target, thisArg, args)
+    },
+    construct(target, args, newTarget) {
+      check(args)
+      return Reflect.construct(target, args, newTarget)
+    },
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver)
+      // `promisify(exec)` calls a function of its own, not the one wrapped.
+      return property === promisify.custom && typeof value === 'function'
+        ? guarded(value as AnyFunction, label, reads)
+        : value
+    },
+  })
+}
+
+function wrap(
+  holder: any,
+  name: string,
+  label: string,
+  reads?: (args: unknown[]) => boolean,
+): void {
+  if (typeof holder?.[name] !== 'function') return
+  holder[name] = guarded(holder[name], label, reads)
+}
+
+/** A client with no use in a plan: calling it, making it, or calling a method of it. */
+function sealed(holder: any, name: string, label: string): void {
+  const original = holder?.[name]
+  if (original === null || (typeof original !== 'function' && typeof original !== 'object')) return
+  holder[name] = new Proxy(original, {
+    apply(target, thisArg, args) {
+      if (held > 0) refuse(label)
+      return Reflect.apply(target as AnyFunction, thisArg, args)
+    },
+    construct(target, args, newTarget) {
+      if (held > 0) refuse(label)
+      return Reflect.construct(target as AnyFunction, args, newTarget)
+    },
+    get(target, property) {
+      const value = Reflect.get(target, property)
+      // Only named methods: `instanceof` looks one up by symbol.
+      return typeof property === 'string' && typeof value === 'function'
+        ? guarded(value.bind(target), label)
+        : value
+    },
+  })
+}
+
+/** The methods of `$` that answer `$` itself. */
+const SHELL_CHAINS = new Set<PropertyKey>(['cwd', 'env', 'nothrow', 'throws'])
+
+/**
+ * `Bun.$` is stood in for whole: `$.Shell` cannot be replaced on it, and it
+ * makes a shell of its own. A method that answers `$` answers the stand-in, and
+ * the error and promise classes are handed out as they are.
+ */
+function guardShell(bun: any): void {
+  const shell = bun.$
+  const label = 'starting a process (Bun.$)'
+  const stand: any = new Proxy(() => {}, {
+    apply(_target, thisArg, args) {
+      if (held > 0) refuse(label)
+      return Reflect.apply(shell, thisArg, args)
+    },
+    get(_target, property) {
+      const value = Reflect.get(shell, property)
+      if (property === 'Shell') return guarded(value, label)
+      if (!SHELL_CHAINS.has(property)) return value
+      return (...args: unknown[]) => {
+        Reflect.apply(value, shell, args)
+        return stand
+      }
+    },
+    set: (_target, property, value) => Reflect.set(shell, property, value),
+  })
+  bun.$ = stand
+}
+
+/** What a handle can change on a file opened only to be read, among the rest. */
+const HANDLE_WRITES = [
+  'appendFile',
+  'chmod',
+  'chown',
+  'createWriteStream',
+  'truncate',
+  'utimes',
+  'write',
+  'writeFile',
+  'writev',
+]
+
+/** `fs/promises.open`, with every handle it gives guarded. */
+function guardHandles(promises: any): void {
+  const open = promises.open
+  promises.open = new Proxy(open, {
+    apply(target, thisArg, args) {
+      return (Reflect.apply(target, thisArg, args) as Promise<any>).then((handle) => {
+        for (const name of HANDLE_WRITES) {
+          if (typeof handle[name] !== 'function') continue
+          Object.defineProperty(handle, name, {
+            value: guarded(handle[name].bind(handle), `writing a file (FileHandle.${name})`),
+            configurable: true,
+            writable: true,
+          })
+        }
+        return handle
+      })
+    },
+  })
+}
+
+/** A write to stdout or stderr by its number goes round the redaction. */
+const notToTerminal = ([fd]: unknown[]) => fd !== 1 && fd !== 2
+
+/** `open` for reading: no flag, a callback in its place, or a read-only one. */
+function opensToRead(args: unknown[]): boolean {
+  const flags = args[1]
+  if (flags === undefined || flags === null || typeof flags === 'function') return true
+  if (typeof flags === 'string') return ['r', 'rs', 'sr'].includes(flags)
+  const { O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND } = require('node:fs').constants
+  return (Number(flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) === 0
+}
+
+function requestsToRead(args: unknown[]): boolean {
+  const methods = args.map((arg) => (arg as { method?: unknown } | null)?.method)
+  const method = methods.find((each) => typeof each === 'string') as string | undefined
+  return READING.has((method ?? 'GET').toUpperCase())
+}
+
+const FILE_WRITES = [
+  'appendFile',
+  'chmod',
+  'chown',
+  'copyFile',
+  'cp',
+  'fchmod',
+  'fchown',
+  'ftruncate',
+  'futimes',
+  'lchmod',
+  'lchown',
+  'link',
+  'lutimes',
+  'mkdir',
+  'mkdtemp',
+  'rename',
+  'rm',
+  'rmdir',
+  'symlink',
+  'truncate',
+  'unlink',
+  'utimes',
+  'writeFile',
+]
+
+/** Put the wrappers on, once. Call it before anything under a hold is imported. */
+export function installReadOnly(): void {
+  if (installed) return
+  installed = true
+  // Bun makes these streams on first use, by opening a file writer.
+  void process.stdout
+  void process.stderr
+
+  const childProcess = require('node:child_process')
+  for (const name of [
+    'exec',
+    'execFile',
+    'execFileSync',
+    'execSync',
+    'fork',
+    'spawn',
+    'spawnSync',
+  ]) {
+    wrap(childProcess, name, `starting a process (child_process.${name})`)
+  }
+  wrap(childProcess.ChildProcess?.prototype, 'spawn', 'starting a process (ChildProcess.spawn)')
+  wrap(require('node:cluster'), 'fork', 'starting a process (cluster.fork)')
+  wrap(require('node:worker_threads'), 'Worker', 'starting a worker')
+
+  const fs = require('node:fs')
+  const promises = require('node:fs/promises')
+  for (const name of FILE_WRITES) {
+    wrap(fs, name, `writing a file (fs.${name})`)
+    wrap(fs, `${name}Sync`, `writing a file (fs.${name}Sync)`)
+    wrap(promises, name, `writing a file (fs/promises.${name})`)
+    if (fs.promises !== promises) wrap(fs.promises, name, `writing a file (fs.promises.${name})`)
+  }
+  for (const name of ['createWriteStream', 'WriteStream', 'FileWriteStream'])
+    wrap(fs, name, `writing a file (fs.${name})`)
+  for (const name of ['write', 'writeSync', 'writev', 'writevSync'])
+    wrap(fs, name, `writing to the terminal (fs.${name})`, notToTerminal)
+  wrap(fs, 'open', 'opening a file to write (fs.open)', opensToRead)
+  wrap(fs, 'openSync', 'opening a file to write (fs.openSync)', opensToRead)
+  wrap(promises, 'open', 'opening a file to write (fs/promises.open)', opensToRead)
+  guardHandles(promises)
+  if (fs.promises !== promises) guardHandles(fs.promises)
+  wrap(require('node:v8'), 'writeHeapSnapshot', 'writing a file (v8.writeHeapSnapshot)')
+  wrap(process.report, 'writeReport', 'writing a file (process.report.writeReport)')
+
+  for (const name of ['net', 'tls']) {
+    const socket = require(`node:${name}`)
+    wrap(socket, 'connect', `opening a socket (${name}.connect)`)
+    wrap(socket, 'createConnection', `opening a socket (${name}.createConnection)`)
+  }
+  // `new net.Socket().connect()` goes through neither of those.
+  wrap(require('node:net').Socket?.prototype, 'connect', 'opening a socket (Socket.connect)')
+  for (const name of ['http', 'https']) {
+    const http = require(`node:${name}`)
+    for (const call of ['request', 'get'])
+      wrap(http, call, 'sending a request that writes', requestsToRead)
+  }
+  wrap(require('node:http'), 'ClientRequest', 'sending a request that writes', requestsToRead)
+  wrap(require('node:http2'), 'connect', 'opening a connection (http2.connect)')
+  const dgram = require('node:dgram')
+  wrap(dgram, 'createSocket', 'opening a socket (dgram.createSocket)')
+  wrap(dgram, 'Socket', 'opening a socket (dgram.Socket)')
+
+  // Bun's own `undici`, which an installed one does not replace.
+  const undici = require('undici')
+  wrap(undici, 'fetch', 'sending a request that writes (undici.fetch)', ([input, init]) =>
+    READING.has(methodOf(input, init as RequestInit | undefined)),
+  )
+  wrap(undici, 'request', 'sending a request that writes (undici.request)', requestsToRead)
+  for (const name of ['stream', 'pipeline', 'connect', 'upgrade', 'getGlobalDispatcher'])
+    wrap(undici, name, `sending a request (undici.${name})`)
+  for (const name of ['Client', 'Pool', 'BalancedPool', 'Agent', 'ProxyAgent', 'WebSocket'])
+    wrap(undici, name, `opening a connection (undici.${name})`)
+
+  const sqlite = require('bun:sqlite')
+  for (const name of ['Database', 'default'])
+    sealed(sqlite, name, 'opening a database (bun:sqlite)')
+
+  const bun = Bun as any
+  for (const name of ['spawn', 'spawnSync', 'openInEditor', 'Terminal'])
+    wrap(bun, name, `starting a process (Bun.${name})`)
+  guardShell(bun)
+  wrap(bun.cron, 'remove', 'changing the crontab (Bun.cron.remove)')
+  wrap(bun, 'cron', 'changing the crontab (Bun.cron)')
+  wrap(bun, 'write', 'writing a file (Bun.write)')
+  wrap(bun, 'mmap', 'mapping a file for writing (Bun.mmap)')
+  wrap(bun, 'build', 'writing a build (Bun.build)')
+  wrap(bun.Archive, 'write', 'writing a file (Bun.Archive.write)')
+  wrap(bun, 'Archive', 'writing an archive (Bun.Archive)')
+  for (const name of ['connect', 'listen', 'serve', 'udpSocket'])
+    wrap(bun, name, `opening a socket (Bun.${name})`)
+  for (const name of ['SQL', 'sql', 'postgres'])
+    sealed(bun, name, `opening a database (Bun.${name})`)
+  for (const name of ['S3Client', 's3']) sealed(bun, name, `calling an object store (Bun.${name})`)
+  for (const name of ['RedisClient', 'redis']) sealed(bun, name, `calling Redis (Bun.${name})`)
+  // Its methods can't be replaced, so the object is.
+  const secrets = bun.secrets
+  if (secrets) {
+    bun.secrets = {
+      get: secrets.get.bind(secrets),
+      set: guarded(secrets.set.bind(secrets), 'writing to the keychain (Bun.secrets.set)'),
+      delete: guarded(secrets.delete.bind(secrets), 'writing to the keychain (Bun.secrets.delete)'),
+    }
+  }
+  // Every `Bun.file`, a slice of one, stdout and stderr: all are Blobs.
+  for (const name of ['delete', 'unlink', 'write', 'writer'])
+    wrap(Blob.prototype, name, `writing a file (Bun.file().${name})`)
+
+  const globals = globalThis as any
+  wrap(globals, 'WebSocket', 'opening a socket (WebSocket)')
+  wrap(globals, 'Worker', 'starting a worker')
+  wrap(process, 'kill', 'signalling a process')
+  // A module that ends the run would end it with no plan, and exit 0.
+  for (const name of ['exit', 'reallyExit', 'abort', 'execve'])
+    wrap(process, name, `ending the run (process.${name})`)
+}
+
+function methodOf(input: unknown, init: RequestInit | undefined): string {
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+  return method.toUpperCase()
+}
+
+/** `before`, sending only reads while a hold is out. */
+function readingFetch(before: typeof fetch): typeof fetch {
+  const reading = async (input: any, init?: RequestInit) => {
+    if (held > 0) {
+      const method = methodOf(input, init)
+      if (!READING.has(method) && !isLedgerRead(method, input, init)) {
+        const url = input instanceof Request ? input.url : String(input)
+        // Without its query: a signature or a key may be in one.
+        refuse(`${method} ${url.split('?')[0]}`)
+      }
+    }
+    return before(input, init)
+  }
+  return Object.assign(reading, before) as typeof fetch
+}
+
+/**
+ * Hold everything to reading until the returned function is called. `fetch` is
+ * wrapped here and not at install, so that whatever stands in for it by now
+ * (the key broker's routing, a test's stub) is behind the guard.
+ */
+export function holdReadOnly(): () => void {
+  installReadOnly()
+  const before = globalThis.fetch
+  globalThis.fetch = readingFetch(before)
+  held += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    held -= 1
+    globalThis.fetch = before
+  }
+}
+
+/**
+ * Run `body` and hand back what was refused meanwhile, so that a module which
+ * caught the error and answered "nothing to do" is not taken at its word.
+ */
+export async function collectingRefusals<T>(
+  body: () => Promise<T>,
+): Promise<{ refused: string[]; result?: T; error?: unknown }> {
+  const refused: string[] = []
+  const before = record
+  record = refused
+  try {
+    return { refused, result: await body() }
+  } catch (error) {
+    return { refused, error }
+  } finally {
+    record = before
+  }
+}
