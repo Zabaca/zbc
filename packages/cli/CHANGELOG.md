@@ -7,6 +7,16 @@ has to read before upgrading.
 
 ## Unreleased
 
+**`cloudflare-email` reads Cloudflare's answer about a subdomain's routing
+records (needs `zbc update`).** It took the answer for a list, which the API no
+longer sends for a subdomain, so it said the records were lacking whatever was
+there: `zbc plan` showed a change on every run and each apply asked for them
+again. A record is now lacking when Cloudflare names it as missing. An answer it
+cannot read shows as can't tell in a plan, and an apply asks for the records as
+before. On a zone's root domain, an apply no longer warns that its routing
+records are not verified, and `dnsStatus` says `unreported` for them where it
+said `unknown`: Cloudflare sends no status.
+
 **A fresh `zbc init` loads again.** Since Bun 1.3, a new project's install is
 "isolated": a package reaches only what it declares. So `zbc.config.ts` could
 not find `@<project>/infra` (copy mode, every published version), and a module
