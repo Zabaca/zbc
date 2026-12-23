@@ -91,9 +91,9 @@ Also in this release:
 - A new project from `zbc init` names the version it was made with, in
   `package.json` and in the scaffolded workflows.
 - `zbc update` ends with one report: what it changed, what it kept because you
-  edited it, what is left to do by hand (ending with `zbc plan <env>`, to look
-  before the next apply), and these notes from your old version on. It then loads every environment (`zbc list <env> --check`) and reports
-  what fails. A failure part way leaves the tree as it was, so it does not start
+  edited it, what is left to do by hand (`zbc plan <env>` among it, to look
+  before the next apply), and these notes from your old version on. It then
+  loads every environment (`zbc list <env> --check`) and reports what fails. A failure part way leaves the tree as it was, so it does not start
   during a git operation or over changed files git was told to ignore.
 - Subtree mode: a subtree whose squash commit a squash-merged pull request
   dropped is linked again; a conflicted file that reads exactly like an older
@@ -103,6 +103,14 @@ Also in this release:
 - Copy mode: a library a refreshed module imports is added rather than named,
   and an engine `config.ts` edited only to type a key the new one declares no
   longer stops the update.
+- **Copy mode: a comment you added or rewrote is now your edit.** A file is
+  replaced only when it is one zbc published, or a formatter's rewriting of one;
+  comments and string contents count. Before, a comment was ignored, and some
+  real code was hidden from the comparison with it, so an edit could be replaced
+  unsaid. So an update may now keep a module, or stop for the engine, that an
+  earlier one replaced.
+- Where a repository holds more than one zbc project, a pin moves only where the
+  folder the call runs in is certain; the rest are listed.
 - `zbc add` in copy mode refuses, before writing, a module your copied engine is
   too old to load.
 - `zbc list <env> --check` warns of `ephemeral: true` written inside `config`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Writes packages/cli/templates/history.json: a fingerprint of every revision
+ * Writes packages/cli/templates/history.json: the fingerprints of every revision
  * of every file the engine `src/` and each built-in module have ever held.
  * `zbc update` reads it in a copy-mode project to tell our own old code, which
  * it may replace, from a file the consumer wrote or edited, which it may not.
@@ -16,7 +16,11 @@
 import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { fingerprint, type TemplateHistory } from '../packages/cli/src/utils/template-history'
+import {
+  exactPrint,
+  shapePrint,
+  type TemplateHistory,
+} from '../packages/cli/src/utils/template-history'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..')
 const TEMPLATES = 'packages/cli/templates'
@@ -49,7 +53,11 @@ function git(args: string[], input?: string): Buffer {
   return r.stdout
 }
 
-/** Every (unit, blob) the homes have held in any commit reachable from HEAD. */
+/**
+ * Every (unit, file name, blob) the homes have held in any commit reachable from
+ * HEAD: by blob, each `unit:extension` it was held as, the extension saying how
+ * it is read.
+ */
 function historicalBlobs(): Map<string, Set<string>> {
   const homes = [...SRC_HOMES, ...MODULE_HOMES]
   const commits = git(['rev-list', '--full-history', 'HEAD', '--', ...homes])
@@ -66,7 +74,7 @@ function historicalBlobs(): Map<string, Set<string>> {
       if (!unit) continue
       let units = blobs.get(sha)
       if (!units) blobs.set(sha, (units = new Set()))
-      units.add(unit)
+      units.add(`${unit}\n${file}`)
     }
   }
   return blobs
@@ -100,40 +108,49 @@ function walk(dir: string, base = ''): string[] {
   return out
 }
 
-/** The fingerprints of what the working tree ships today, per unit. */
-export function currentFingerprints(repoRoot = REPO_ROOT): Map<string, Set<string>> {
-  const found = new Map<string, Set<string>>()
+/** Per `exact` or `shape` and unit: `exact src`, `shape module:d1`. */
+type Found = Map<string, Set<string>>
+
+function add(into: Found, key: string, print: string): void {
+  let prints = into.get(key)
+  if (!prints) into.set(key, (prints = new Set()))
+  prints.add(print)
+}
+
+function record(into: Found, unit: string, file: string, content: string): void {
+  add(into, `exact ${unit}`, exactPrint(content))
+  const shape = shapePrint(content, file)
+  if (shape !== null) add(into, `shape ${unit}`, shape)
+}
+
+/** The fingerprints of what the working tree ships today. */
+export function currentFingerprints(repoRoot = REPO_ROOT): Found {
+  const found: Found = new Map()
   const infra = path.join(repoRoot, TEMPLATES, 'infra')
   for (const sub of ['src', 'modules']) {
     for (const rel of walk(path.join(infra, sub))) {
       const unit = unitOf(`${TEMPLATES}/infra/${sub}/${rel}`)
-      if (!unit) continue
-      const print = fingerprint(fs.readFileSync(path.join(infra, sub, rel), 'utf8'))
-      let prints = found.get(unit)
-      if (!prints) found.set(unit, (prints = new Set()))
-      prints.add(print)
+      if (unit) record(found, unit, rel, fs.readFileSync(path.join(infra, sub, rel), 'utf8'))
     }
   }
   return found
 }
 
-function readExisting(): Map<string, Set<string>> {
-  const found = new Map<string, Set<string>>()
+function readExisting(): Found {
+  const found: Found = new Map()
   if (!fs.existsSync(OUT)) return found
   const parsed = JSON.parse(fs.readFileSync(OUT, 'utf8')) as TemplateHistory
-  found.set('src', new Set(parsed.src))
-  for (const [name, prints] of Object.entries(parsed.modules)) {
-    found.set(`module:${name}`, new Set(prints))
+  const units = { src: parsed.src, ...parsed.modules }
+  for (const [name, prints] of Object.entries(units)) {
+    const unit = name === 'src' ? 'src' : `module:${name}`
+    for (const print of prints.exact) add(found, `exact ${unit}`, print)
+    for (const print of prints.shape) add(found, `shape ${unit}`, print)
   }
   return found
 }
 
-function merge(into: Map<string, Set<string>>, from: Map<string, Set<string>>): void {
-  for (const [unit, prints] of from) {
-    let have = into.get(unit)
-    if (!have) into.set(unit, (have = new Set()))
-    for (const print of prints) have.add(print)
-  }
+function merge(into: Found, from: Found): void {
+  for (const [key, prints] of from) for (const print of prints) add(into, key, print)
 }
 
 function main() {
@@ -155,27 +172,26 @@ function main() {
   merge(known, current)
   const blobs = historicalBlobs()
   const contents = readBlobs([...blobs.keys()])
-  const past = new Map<string, Set<string>>()
-  for (const [sha, units] of blobs) {
-    const print = fingerprint(contents.get(sha) ?? '')
-    for (const unit of units) {
-      let prints = past.get(unit)
-      if (!prints) past.set(unit, (prints = new Set()))
-      prints.add(print)
+  for (const [sha, held] of blobs) {
+    for (const entry of held) {
+      const [unit = '', file = ''] = entry.split('\n')
+      record(known, unit, file, contents.get(sha) ?? '')
     }
   }
-  merge(known, past)
 
-  const history: TemplateHistory = { src: [...(known.get('src') ?? [])].toSorted(), modules: {} }
-  for (const unit of [...known.keys()].toSorted()) {
-    if (!unit.startsWith('module:')) continue
-    history.modules[unit.slice('module:'.length)] = [...(known.get(unit) ?? [])].toSorted()
+  const prints = (unit: string) => ({
+    exact: [...(known.get(`exact ${unit}`) ?? [])].toSorted(),
+    shape: [...(known.get(`shape ${unit}`) ?? [])].toSorted(),
+  })
+  const history: TemplateHistory = { src: prints('src'), modules: {} }
+  const modules = [...known.keys()].filter((key) => key.startsWith('exact module:'))
+  for (const key of modules.toSorted()) {
+    const unit = key.slice('exact '.length)
+    history.modules[unit.slice('module:'.length)] = prints(unit)
   }
   fs.writeFileSync(OUT, `${JSON.stringify(history)}\n`)
-  const total =
-    history.src.length + Object.values(history.modules).reduce((n, p) => n + p.length, 0)
   console.error(
-    `${total} fingerprints: ${history.src.length} of the engine, ${Object.keys(history.modules).length} modules → ${path.relative(REPO_ROOT, OUT)}`,
+    `${[...known.values()].reduce((n, p) => n + p.size, 0)} fingerprints of the engine and ${modules.length} modules → ${path.relative(REPO_ROOT, OUT)}`,
   )
 }
 

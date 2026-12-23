@@ -11,6 +11,7 @@ import { expect } from 'bun:test'
 
 export const CLI = path.resolve(import.meta.dir, '../index.ts')
 export const TEMPLATES = path.resolve(import.meta.dir, '../../templates/infra')
+const OXFMT = path.resolve(import.meta.dir, '../../../../node_modules/.bin/oxfmt')
 
 const roots: string[] = []
 /** Every test file that makes repositories here calls this from its own `afterEach`. */
@@ -45,6 +46,15 @@ export function makeRepo(prefix: string): string {
   sh(dir, 'git init -q -b main && git config user.email t@t && git config user.name t')
   commit(dir, 'init')
   return dir
+}
+
+/** The content of a file as a formatter set up unlike ours leaves it. */
+export function reformatted(content: string, name = 'file.ts'): string {
+  const dir = tmpdir('format-')
+  write(dir, '.oxfmtrc.json', '{ "semi": true, "singleQuote": false, "printWidth": 40 }\n')
+  write(dir, name, content)
+  sh(dir, `${JSON.stringify(OXFMT)} -c .oxfmtrc.json ${name}`)
+  return read(dir, name)
 }
 
 /** A module file with room between two lines, so edits to each merge or conflict apart. */

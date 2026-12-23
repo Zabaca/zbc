@@ -19,6 +19,7 @@ import {
   markFinished,
   markStarted,
   operationInProgress,
+  stillOnItsBranch,
   unfinishedRun,
   wayBack,
 } from '../utils/update-guard'
@@ -112,6 +113,8 @@ function changedByProject(projectRoot: string, start: string, files: string[]): 
     'log',
     vendored ? `${vendored}..${start}` : start,
     '--diff-filter=M',
+    // A conflict resolved, or an edit made while merging.
+    '--diff-merges=cc',
     '--format=',
     '--name-only',
     '--relative',
@@ -128,23 +131,7 @@ function changedByProject(projectRoot: string, start: string, files: string[]): 
 async function startingPoint(projectRoot: string): Promise<string> {
   const head = git(projectRoot, ['rev-parse', 'HEAD']).trim()
   const operation = operationInProgress(projectRoot)
-  const unfinished = unfinishedRun(projectRoot)
-  if (unfinished) {
-    const dirty = git(projectRoot, ['status', '--porcelain', '--untracked-files=normal']).trim()
-    if (dirty || operation) {
-      const since =
-        unfinished === head
-          ? ''
-          : `\n  Commits made since, by that run or by you, leave the branch with it: git log ${unfinished.slice(0, 12)}..HEAD`
-      fail(
-        `An earlier zbc update was stopped part way (it began at ${unfinished.slice(0, 7)}). To set aside what it left and go back to there:${since}`,
-        wayBack(projectRoot, unfinished),
-      )
-    }
-    markFinished(projectRoot)
-  }
-  if (operation) fail(`${operation} is in progress here. Finish it or abort it, then update.`)
-  ensureCleanGitTree(projectRoot)
+  // Asked first: the way back below would erase these edits.
   const hidden = hiddenEdits(projectRoot)
   if (hidden.length > 0) {
     fail(
@@ -156,6 +143,35 @@ async function startingPoint(projectRoot: string): Promise<string> {
       'git update-index --no-assume-unchanged <file>   (or --no-skip-worktree), then git stash',
     )
   }
+  const unfinished = unfinishedRun(projectRoot)
+  // A run leaves at most a merge; any other operation was started since.
+  if (unfinished && (!operation || operation === 'a merge')) {
+    const dirty = git(projectRoot, ['status', '--porcelain', '--untracked-files=normal']).trim()
+    if (dirty || operation) {
+      const began = unfinished.start.slice(0, 7)
+      if (!stillOnItsBranch(projectRoot, unfinished)) {
+        const branch = unfinished.branch.replace('refs/heads/', '') || 'a detached HEAD'
+        fail(
+          [
+            `An earlier zbc update was stopped part way, on ${branch} (it began at ${began}), and this is not there.`,
+            '  What is uncommitted here may be yours, so zbc prints no command that would move it.',
+            `  Go back to ${branch} and run this again, or commit or stash what is here first.`,
+          ].join('\n'),
+        )
+      }
+      const since =
+        unfinished.start === head
+          ? ''
+          : `\n  Commits made since, by that run or by you, leave the branch with it: git log ${unfinished.start.slice(0, 12)}..HEAD`
+      fail(
+        `An earlier zbc update was stopped part way (it began at ${began}). To set aside what it left and go back to there:${since}`,
+        wayBack(projectRoot, unfinished.start),
+      )
+    }
+    markFinished(projectRoot)
+  }
+  if (operation) fail(`${operation} is in progress here. Finish it or abort it, then update.`)
+  ensureCleanGitTree(projectRoot)
   if (fs.lstatSync(stampPath(projectRoot), { throwIfNoEntry: false })?.isSymbolicLink()) {
     fail(`${STAMP_FILE} is a symbolic link, and zbc does not write through one.`)
   }
@@ -171,9 +187,14 @@ const dateOf = (stamp: VendorStamp | null, mode: string, ref?: string) =>
 
 /** The copy refresh's findings, as the report says them. */
 function addCopyResult(report: UpdateReport, copy: RefreshResult, again: string): void {
-  for (const file of copy.superseded) {
-    console.log(`  replaced ${file}: the keys added to it by hand are in this version's type`)
-    report.replaced.push(`${file}: the keys added to it by hand are in this version's type`)
+  for (const { path: file, comments } of copy.superseded) {
+    const said =
+      `${file}: the keys added to it by hand are in this version's type` +
+      (comments.length > 0
+        ? `. Gone with them, the comments this version does not have: ${comments.map((c) => `"${c}"`).join(' ')}`
+        : '')
+    console.log(`  replaced ${said}`)
+    report.replaced.push(said)
   }
   report.replaced.push(
     ...copy.overwritten.map((file) => `${file}: your edit, replaced because you asked`),
@@ -407,6 +428,11 @@ export const updateCommand = defineCommand({
           console.log(
             `  ${prefix}/'s squash commit was lost (a squash-merged pull request does that); linked to ${pull.reconnected.slice(0, 7)} again`,
           )
+        }
+        const held = stamp?.coreRef ?? 'the version pulled before'
+        if (pull.back) report.engine = `The engine went BACK: ${held} → ${ref}`
+        else if (stamp?.cliVersion === pkg.version && stamp.coreRef && stamp.coreRef !== ref) {
+          report.engine = `The engine went ${stamp.coreRef} → ${ref}`
         }
         for (const file of pull.replaced) {
           console.log(`  replaced ${file}: it read exactly like a version zbc published`)

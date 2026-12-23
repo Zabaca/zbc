@@ -20,6 +20,7 @@
     "templates",
     "!src/**/*.test.ts",
     "!src/**/fixtures.ts",
+    "!src/**/*-fixtures.ts",
     "!templates/**/node_modules",
     "!templates/**/*.test.ts",
     "!templates/**/.wrangler",
@@ -34,6 +35,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@babel/parser": "7.29.2",
     "citty": "^0.1.6",
     "sops-age": "^4.0.2",
     "yaml": "^2.8.3"

@@ -25,6 +25,8 @@ export interface PullResult {
   reconnected: string | null
   /** Project-relative files that conflicted and read like an older published version. */
   replaced: string[]
+  /** The pull took the engine to a commit behind the one last pulled. */
+  back: boolean
 }
 
 export class SubtreeConflict extends Error {
@@ -260,10 +262,12 @@ export function pullEngine(
   const rebuilt = reconnect(top, prefix, opts.url, opts.stampRef)
   git(top, ['fetch', '--quiet', '--no-tags', opts.url, opts.ref])
   const target = git(top, ['rev-parse', 'FETCH_HEAD^{commit}']).trim()
-  const last = opts.older ? null : lastPulled(top, prefix, opts.url)
-  if (last && last !== target && ask(top, ['merge-base', '--is-ancestor', target, last]) !== null) {
-    throw new OlderRef(opts.ref, last)
-  }
+  const last = lastPulled(top, prefix, opts.url)
+  const back =
+    last !== null &&
+    last !== target &&
+    ask(top, ['merge-base', '--is-ancestor', target, last]) !== null
+  if (back && !opts.older) throw new OlderRef(opts.ref, last!)
   let replaced: string[] = []
   try {
     subtreePull(projectRoot, { url: opts.url, ref: opts.ref })
@@ -276,7 +280,7 @@ export function pullEngine(
       throw failure
     }
   }
-  return { target, reconnected: rebuilt?.base ?? null, replaced }
+  return { target, reconnected: rebuilt?.base ?? null, replaced, back }
 }
 
 export interface PrefixAudit {

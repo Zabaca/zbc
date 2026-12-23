@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import { gitTopLevel, projectSubdir } from './subtree'
 import { throughLink } from './update-guard'
 import { compareVersions } from './vendor-stamp'
@@ -10,7 +11,8 @@ import { compareVersions } from './vendor-stamp'
  * serves that day, so a release reaches its unattended deploys by itself, ahead
  * of the engine it vendored. `zbc init` writes the pin and `zbc update` moves it
  * with the engine. A pin is never moved back, never written through a link, and
- * a workflow that may be another project's is not touched.
+ * where the repository holds several projects, a call moves only when the folder
+ * it runs in is certain to be this one's. Every other one is listed.
  */
 
 const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`
@@ -19,6 +21,10 @@ const RUNNER = String.raw`\b(?:bunx|bun x|npx|pnpm dlx|yarn dlx)(?: --bun| --yes
 const COMMENT = /^\s*(#|\/\/|\*|\/\*)/
 /** A version, range or tag, as opposed to a placeholder in a message (`@<version>`, `@${v}`). */
 const SPECIFIER = /^([\^~=*]|[<>]=?\s*\d|v?\d|(latest|next|beta)$)/
+/** In a file that deploys, any word is a dist-tag and `$` is a version decided when it runs. */
+const TAG = /^[A-Za-z][\w.-]*$/
+/** Where a script leaves the folder its step started in. */
+const MOVES = /\b(cd|pushd|popd)\b|--cwd|\s-C\s|GITHUB_WORKSPACE/g
 /** `zbc update` is how a project moves up, so a call to it is meant to float. */
 const UPDATE_CALL = /^(@latest)?\s+update\b/
 
@@ -69,8 +75,11 @@ export function pinManifest(text: string, version: string): string {
   )
 }
 
+/** How a file's calls run: a workflow and a script deploy; other code only talks about them. */
+type Kind = 'workflow' | 'script' | 'code'
+
 /** Why a line that names the CLI is not on `version`, or null when nothing is owed. */
-function owed(line: string, version: string, workflow: boolean): string | null {
+function owed(line: string, version: string, kind: Kind, pinned = true): string | null {
   if (COMMENT.test(line)) return null
   const dependency = /"@zabaca\/zbc"\s*:\s*"([^"]+)"/.exec(line)?.[1]
   if (dependency !== undefined && !/^(workspace|file|link):/.test(dependency)) {
@@ -80,14 +89,21 @@ function owed(line: string, version: string, workflow: boolean): string | null {
   }
   for (const match of line.matchAll(/@zabaca\/zbc(?![\w-])(@([^\s"'`);|&\\]+))?/g)) {
     const spec = match[2]
-    if (UPDATE_CALL.test(line.slice(match.index + '@zabaca/zbc'.length))) continue
+    const end = match.index + '@zabaca/zbc'.length
+    if (UPDATE_CALL.test(line.slice(end))) continue
     if (spec === undefined) {
-      // Outside a workflow an unnamed call runs the version the project installed.
-      if (workflow) return 'names no version, in a form zbc does not rewrite'
-    } else if (!SPECIFIER.test(spec)) continue
-    else if (!EXACT.test(spec)) return 'not an exact version'
-    else if (spec !== version) {
-      return newer(spec, version) ? 'newer than this CLI' : 'another version'
+      if (kind === 'workflow') return 'names no version, in a form zbc does not rewrite'
+      // Elsewhere an unnamed call runs the version the project installed.
+      const called = new RegExp(`${RUNNER}$`).test(line.slice(0, end))
+      if (kind === 'script' && called && !pinned) {
+        return 'names no version, and package.json pins none'
+      }
+    } else if (EXACT.test(spec)) {
+      if (spec !== version) return newer(spec, version) ? 'newer than this CLI' : 'another version'
+    } else if (kind !== 'code' && spec.startsWith('$')) {
+      return 'the version is decided when it runs'
+    } else if (SPECIFIER.test(spec) || (kind !== 'code' && TAG.test(spec))) {
+      return 'not an exact version'
     }
   }
   return null
@@ -124,21 +140,91 @@ function otherProjects(top: string, mine: string): string[] {
     .filter((dir) => dir !== mine)
 }
 
-/** Whether a workflow sends a command into `dir`. */
-const entersFolder = (text: string, dir: string) =>
-  new RegExp(
-    `(?:working-directory:\\s*|--cwd[= ]|\\bcd\\s+)["']?(?:\\./)?${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`,
-  ).test(text)
+const folder = (dir: string) => path.posix.normalize(dir).replace(/^(\.\/?)$|\/$/, '')
 
-/**
- * Whether a workflow is this project's, in a repository that holds others: the
- * folders it enters say so, and one that enters none runs at the top.
- */
-function ownWorkflow(text: string, mine: string, others: string[]): boolean {
-  if (others.length === 0) return true
-  const entered = [mine, ...others].filter((dir) => dir !== '' && entersFolder(text, dir))
-  const deepest = entered.filter((dir) => !entered.some((other) => other.startsWith(`${dir}/`)))
-  return mine === '' ? deepest.length === 0 : deepest.length === 1 && deepest[0] === mine
+interface Run {
+  from: number
+  to: number
+  script: string
+  /** The step's folder from the repository's top, or null when the file does not settle it. */
+  dir: string | null
+}
+
+/** Every `run` of a workflow or composite action, with where it sits in the text. */
+function runs(text: string): Run[] {
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0) return []
+  const root = doc.contents
+  if (!isMap(root)) return []
+  const out: Run[] = []
+  const inherited = (node: unknown, fallback: unknown) =>
+    (isMap(node) ? node.getIn(['defaults', 'run', 'working-directory']) : undefined) ?? fallback
+  const steps = (list: unknown, fallback: unknown) => {
+    if (!isSeq(list)) return
+    for (const step of list.items) {
+      if (!isMap(step)) continue
+      const run = step.get('run', true)
+      if (!isScalar(run) || !run.range) continue
+      const dir = String(step.get('working-directory') ?? fallback ?? '')
+      out.push({
+        from: run.range[0],
+        to: run.range[1],
+        script: String(run.value),
+        dir: dir.includes('$') ? null : folder(dir || '.'),
+      })
+    }
+  }
+  const top = inherited(root, undefined)
+  const jobs = root.get('jobs')
+  if (isMap(jobs)) {
+    for (const { value: job } of jobs.items) {
+      if (isMap(job)) steps(job.get('steps'), inherited(job, top))
+    }
+  }
+  // A composite action's steps, or a fragment with no jobs.
+  steps(root.getIn(['runs', 'steps']), undefined)
+  steps(root.get('steps'), top)
+  return out
+}
+
+/** The folder a call on this line runs in, or null when it is not certain. */
+function calledIn(line: string, run: Run): string | null {
+  const script = run.script
+    .split('\n')
+    .filter((each) => !COMMENT.test(each))
+    .join('\n')
+  const moves = script.match(MOVES) ?? []
+  if (moves.length === 0) return run.dir
+  // The one certain move: named outright, on the call's own line, from the top.
+  if (moves.length > 1 || run.dir !== '') return null
+  const into =
+    /(?:^\s*(?:-\s+)?(?:run:\s*)?cd\s+["']?([\w./-]+)["']?\s*&&\s*(?=.*@zabaca\/zbc))|--cwd[= ]["']?([\w./-]+)/.exec(
+      line,
+    )
+  const named = into?.[1] ?? into?.[2]
+  return named === undefined ? null : folder(named)
+}
+
+/** Which lines of a workflow may be rewritten for the project at `mine`. */
+function mineOf(text: string, mine: string, others: string[]): (line: number) => boolean {
+  if (others.length === 0) return () => true
+  const projects = [mine, ...others].toSorted((a, b) => b.length - a.length)
+  // zbc walks up from where it runs to the nearest project.
+  const projectOf = (dir: string) =>
+    projects.find((project) => project === '' || `${dir}/`.startsWith(`${project}/`))
+  const blocks = runs(text)
+  const rows = text.split('\n')
+  let offset = 0
+  const spans = rows.map((line) => {
+    const span = { from: offset, to: offset + line.length }
+    offset = span.to + 1
+    return span
+  })
+  return (i) => {
+    const run = blocks.find((each) => each.from <= spans[i]!.to && each.to > spans[i]!.from)
+    const dir = run ? calledIn(rows[i]!, run) : null
+    return dir !== null && projectOf(dir) === mine
+  }
 }
 
 export async function movePins(projectRoot: string, version: string): Promise<PinMoves> {
@@ -147,37 +233,54 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
   const mine = projectSubdir(projectRoot)
   const others = otherProjects(top, mine)
 
-  /** Rewrite one file, or say why not. Returns the text it had when it was rewritten. */
+  let manifest = ''
+  try {
+    manifest = await fs.readFile(path.join(projectRoot, 'package.json'), 'utf8')
+  } catch {}
+  const pinned = /"@zabaca\/zbc"\s*:/.test(manifest)
+
+  /** Rewrite one file, leaving and saying what is not mine. Returns the lines it had that moved. */
   const rewrite = async (
     base: string,
     shown: string,
-    workflow: boolean,
-    foreign: (text: string) => boolean,
-  ): Promise<string | null> => {
+    kind: Kind,
+    mayMove: (text: string) => (line: number, text: string) => boolean,
+  ): Promise<string[]> => {
     const file = path.join(base, shown)
     let before: string
     try {
       before = await fs.readFile(file, 'utf8')
     } catch {
       // Not on disk (a sparse checkout, a broken link): nothing to move.
-      return null
+      return []
     }
-    const pin = workflow ? pinWorkflow : pinManifest
-    const after = pin(before, version)
-    const refused = throughLink(base, file)
-      ? 'a symbolic link, not written through'
-      : foreign(before)
-        ? 'may be another zbc project’s'
-        : null
-    const kept = refused ? before : after
-    for (const [i, line] of kept.split('\n').entries()) {
-      const why = refused && pin(line, version) !== line ? refused : owed(line, version, workflow)
-      if (why) moves.left.push(shownAt(shown, i + 1, line, why))
-    }
-    if (kept === before) return null
+    const pin = kind === 'workflow' ? pinWorkflow : pinManifest
+    const linked = throughLink(base, file)
+    const allowed = mayMove(before)
+    const moved: string[] = []
+    const after = before
+      .split('\n')
+      .map((line, i) => {
+        const next = pin(line, version)
+        const refused =
+          next === line
+            ? null
+            : linked
+              ? 'a symbolic link, not written through'
+              : allowed(i, line)
+                ? null
+                : 'may be another zbc project’s'
+        const kept = refused ? line : next
+        const why = refused ?? owed(kept, version, kind, pinned)
+        if (why) moves.left.push(shownAt(shown, i + 1, line, why))
+        if (kept !== line) moved.push(line)
+        return kept
+      })
+      .join('\n')
+    if (moved.length === 0) return []
     await fs.writeFile(file, after)
     moves.moved.push(`${shown}: @zabaca/zbc pinned to ${version}`)
-    return before
+    return moved
   }
 
   for (const file of lines(projectRoot, ['ls-files', '-z'])) {
@@ -187,16 +290,18 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
       (dir) =>
         dir !== '' && full.startsWith(`${dir}/`) && (mine === '' || dir.startsWith(`${mine}/`)),
     )
-    await rewrite(projectRoot, file, false, () => nested)
+    // A script that changes folder may run another project's CLI.
+    await rewrite(projectRoot, file, 'script', () => (_, line) => {
+      if (nested) return false
+      return others.length === 0 || !line.match(MOVES)
+    })
   }
   // GitHub reads workflows and local actions from the repository's top level only.
   const replaced: string[] = []
   for (const file of lines(top, ['ls-files', '-z', '--', '.github/workflows', '.github/actions'])) {
     if (!/\.ya?ml$/.test(file)) continue
-    const before = await rewrite(top, file, true, (text) => !ownWorkflow(text, mine, others))
-    for (const line of before?.split('\n') ?? []) {
-      if (pinWorkflow(line, version) !== line) replaced.push(...callsOn(line))
-    }
+    const moved = await rewrite(top, file, 'workflow', (text) => mineOf(text, mine, others))
+    for (const line of moved) replaced.push(...callsOn(line))
   }
 
   // A project's own test may compare a workflow with the call as it was.
@@ -209,7 +314,7 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
       )
       .map(({ file, line, text }) => `${file}:${line}  ${text.slice(0, 120)}`)
   }
-  const elsewhere = grep(projectRoot, '@zabaca/zbc@', [
+  const elsewhere = grep(projectRoot, '@zabaca/zbc', [
     '.',
     ':(exclude)*.md',
     ':(exclude)*.test.*',
@@ -221,7 +326,8 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
     ':(exclude).zbc-vendor.json',
   ])
   for (const { file, line, text } of elsewhere) {
-    const why = owed(text, version, false)
+    const deploys = /(\.sh$|(^|\/)(\.circleci\/|\.gitlab-ci\.yml$|Makefile$))/.test(file)
+    const why = owed(text, version, deploys ? 'script' : 'code', pinned)
     if (why) moves.left.push(shownAt(file, line, text, why))
   }
   return moves

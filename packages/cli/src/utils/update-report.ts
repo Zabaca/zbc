@@ -4,6 +4,8 @@ import { CHANGELOG_URL, changelogPath, type Change } from './changes'
 export interface UpdateReport {
   from: string | null
   to: string
+  /** The engine's own move, when the two versions above do not say it. */
+  engine?: string
   mode: 'copy' | 'subtree'
   changed: string[]
   /** Files of the project's own making or changing that were replaced, by name. */
@@ -52,6 +54,7 @@ export function renderReport(report: UpdateReport): string[] {
   const { from, to, mode } = report
   const moved = from === to ? `already on ${to}` : `${from ?? 'an unrecorded version'} → ${to}`
   const out = ['', `✓ zbc update: ${moved} (${mode} mode)`]
+  if (report.engine) out.push(report.engine)
   const section = (title: string, lines: string[]) => {
     out.push('', title, ...lines.map((line) => `  ${line}`))
   }
