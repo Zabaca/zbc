@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { z } from 'zod'
 
 /**
  * Is each file a module is about to run merged: on the project's main branch,
@@ -10,7 +12,8 @@ import * as path from 'node:path'
  * migration first among them. The answer is the remote's, never a local
  * `origin/main`: a CI checkout has none, and a laptop that is behind has a
  * stale one. Only the files named are compared, so nothing else a checkout
- * holds (an edited instance file, an unrelated commit) is refused.
+ * holds (an edited instance file, an unrelated commit) is refused. Asking moves
+ * no ref of the checkout's, nor its `FETCH_HEAD`, nor its shallow boundary.
  */
 
 /**
@@ -20,28 +23,42 @@ import * as path from 'node:path'
  */
 export const ALLOW_UNMERGED = 'ZBC_ALLOW_UNMERGED'
 
+/** The `requireMerged` key of a module's config. */
+export const requireMergedSchema = z
+  .union([z.boolean(), z.object({ branch: z.string().min(1) })])
+  .optional()
+
 /** The folder as the main branch holds it. */
 export interface MainFolder {
   /** `origin/main (1a2b3c4)`. */
   ref: string
-  /** That branch's text of a file, by its path in the folder; undefined when it has none. */
+  /** Every file that branch holds in the folder, by its path in it. */
+  files: string[]
+  /** That branch's text of one; undefined when it has none. */
   read(file: string): string | undefined
 }
 
-export interface RequireMergedOptions {
-  /** How an error names the caller: `d1 "app-prod"`. */
+export interface GuardMergedOptions {
+  /** The instance's `requireMerged`, as configured. */
+  setting: z.infer<typeof requireMergedSchema>
+  /** How a message names the caller: `d1 "app-prod"`. */
   label: string
   /** The database the files would run on. */
   database: string
   projectRoot: string
-  /** The folder, relative to the project root. */
-  dir: string
-  /** The files in it that would run, by path in the folder. */
-  files: string[]
-  /** The main branch, when it is not the one the remote's HEAD names. */
-  branch?: string
-  /** A difference of the module's own, for a file whose content is the same. */
-  alsoDiffers?: (file: string, main: MainFolder) => string | undefined
+  /** `migrationsDir`, relative to the project root. */
+  dir: string | undefined
+  /** The files in it that would run, by path in the folder. Asked only when they are checked. */
+  files: () => string[]
+  /** What else than its content decides how a file runs, for a module that has such a thing. */
+  decidedBy?: {
+    /** As this checkout has it. It is part of what the override names. */
+    here: (file: string) => string
+    /** As the main branch has it; undefined when it has none. */
+    there: (file: string, main: MainFolder) => string | undefined
+    /** What a refusal says when the two differ. */
+    why: string
+  }
 }
 
 /** Long enough for a first fetch, short enough that a stuck connection fails the apply. */
@@ -67,6 +84,20 @@ function git(cwd: string, args: string[]): string {
   return res.stdout.toString()
 }
 
+/** `git`, for a command that reaches the remote: in CI a failure is usually the job's credentials. */
+function askRemote(cwd: string, args: string[]): string {
+  try {
+    return git(cwd, args)
+  } catch (err) {
+    if (!process.env.CI) throw err
+    throw new Error(
+      `${(err as Error).message}\nIn CI the job has to be able to fetch from the remote. On GitHub ` +
+        'Actions: `permissions: contents: read`, and leave `persist-credentials` on at actions/checkout.',
+      { cause: err },
+    )
+  }
+}
+
 /** The remote asked: `origin`, or the only one there is. */
 function remoteOf(top: string): string {
   const remotes = git(top, ['remote']).split('\n').filter(Boolean)
@@ -82,7 +113,7 @@ function remoteOf(top: string): string {
 /** The main branch's newest commit, fetched if this checkout does not hold it. */
 function mainCommit(top: string, branch?: string): { name: string; commit: string } {
   const remote = remoteOf(top)
-  const listed = git(top, [
+  const listed = askRemote(top, [
     'ls-remote',
     '--symref',
     remote,
@@ -101,39 +132,67 @@ function mainCommit(top: string, branch?: string): { name: string; commit: strin
     git(top, ['cat-file', '-e', `${sha}^{commit}`])
     return { name: label, commit: sha }
   } catch {
-    // Not here yet. A shallow checkout stays one commit deep; a full one must
-    // not be made shallow by asking.
-    const shallow = git(top, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
-    git(top, [
+    // Not here yet. Fetched into a ref of our own, removed at once, so that
+    // nothing of the checkout's moves: `--refmap=` keeps git from updating
+    // `origin/<name>` on the side. No `--depth`, which would cut a shallow
+    // checkout's history at this commit and leave it no merge base.
+    const ref = `refs/zbc/merged/${randomUUID()}`
+    askRemote(top, [
       'fetch',
       '--quiet',
       '--no-tags',
-      ...(shallow ? ['--depth=1'] : []),
+      '--no-recurse-submodules',
+      '--no-write-fetch-head',
+      '--refmap=',
       remote,
-      `refs/heads/${name}`,
+      `+refs/heads/${name}:${ref}`,
     ])
-    return { name: label, commit: git(top, ['rev-parse', 'FETCH_HEAD']).trim() }
+    try {
+      return { name: label, commit: git(top, ['rev-parse', ref]).trim() }
+    } finally {
+      git(top, ['update-ref', '-d', ref])
+    }
   }
 }
 
 /**
- * Throw, naming each file, unless every file is on the main branch as it reads
- * here, or is named in `ZBC_ALLOW_UNMERGED`. Call it before anything is
- * touched.
+ * A module's whole `requireMerged` rule, called before it touches anything.
+ * Unset, it says once what setting it would do. `true`, or a branch, throws
+ * naming each file that is not on the main branch as it reads here and is not
+ * named in `ZBC_ALLOW_UNMERGED`; else it answers with that branch's folder.
  */
-export function requireMerged(opts: RequireMergedOptions): MainFolder {
+export function guardMerged(opts: GuardMergedOptions): MainFolder | undefined {
+  const { setting, label, dir } = opts
+  if (dir === undefined) {
+    if (!setting) return undefined
+    throw new Error(
+      'requireMerged guards the files of migrationsDir, and this instance declares no migrationsDir: set it, or remove the key.',
+    )
+  }
+  if (setting === undefined) {
+    console.log(
+      `  ${label}: requireMerged is unset, so migrations run whether or not they are merged. ` +
+        'requireMerged: true lets only what is on the main branch reach this database; false (a preview) silences this line.',
+    )
+  }
+  if (!setting) return undefined
+
+  const files = opts.files()
   const local = new Map<string, string>()
   const onMain = new Map<string, string>()
   let main: MainFolder
   try {
     const top = fs.realpathSync(git(opts.projectRoot, ['rev-parse', '--show-toplevel']).trim())
-    const folder = fs.realpathSync(path.resolve(opts.projectRoot, opts.dir))
+    const folder = fs.realpathSync(path.resolve(opts.projectRoot, dir))
     const inRepo = path.relative(top, folder).split(path.sep).join('/')
     if (inRepo === '..' || inRepo.startsWith('../')) {
-      throw new Error(`${opts.dir} is outside this repository (${top})`)
+      throw new Error(`${dir} is outside this repository (${top})`)
     }
     const prefix = inRepo === '' ? '' : `${inRepo}/`
-    const { name, commit } = mainCommit(top, opts.branch)
+    const { name, commit } = mainCommit(
+      top,
+      typeof setting === 'object' ? setting.branch : undefined,
+    )
     const listed = git(top, ['ls-tree', '-r', '-z', commit, ...(prefix ? ['--', prefix] : [])])
     for (const entry of listed.split('\0')) {
       const found = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry)
@@ -141,13 +200,14 @@ export function requireMerged(opts: RequireMergedOptions): MainFolder {
     }
     // `hash-object` on a path applies the same line-ending filters as a commit,
     // so a checkout that rewrote them still compares equal.
-    const present = opts.files.filter((f) => fs.existsSync(path.join(folder, f)))
+    const present = files.filter((f) => fs.existsSync(path.join(folder, f)))
     if (present.length > 0) {
       const ids = git(top, ['hash-object', '--', ...present.map((f) => prefix + f)]).split('\n')
       present.forEach((file, i) => local.set(file, ids[i]!))
     }
     main = {
       ref: `${name} (${commit.slice(0, 7)})`,
+      files: [...onMain.keys()],
       read: (file) => {
         const id = onMain.get(file)
         return id === undefined ? undefined : git(top, ['cat-file', 'blob', id])
@@ -155,7 +215,7 @@ export function requireMerged(opts: RequireMergedOptions): MainFolder {
     }
   } catch (err) {
     throw new Error(
-      `${opts.label}: not migrating, and nothing was touched: requireMerged is on, and the main ` +
+      `${label}: not migrating, and nothing was touched: requireMerged is on, and the main ` +
         `branch could not be read. ${(err as Error).message}`,
       { cause: err },
     )
@@ -164,9 +224,10 @@ export function requireMerged(opts: RequireMergedOptions): MainFolder {
   const allowed = new Set((process.env[ALLOW_UNMERGED] ?? '').split(',').map((t) => t.trim()))
   const refused: Array<{ file: string; why: string; token: string }> = []
   const passed: string[] = []
-  for (const file of opts.files) {
+  for (const file of files) {
     const here = local.get(file)
     const there = onMain.get(file)
+    const decided = here === undefined ? undefined : opts.decidedBy?.here(file)
     const why =
       here === undefined
         ? 'cannot be read here'
@@ -174,27 +235,34 @@ export function requireMerged(opts: RequireMergedOptions): MainFolder {
           ? 'not on that branch'
           : there !== here
             ? "differs from that branch's"
-            : opts.alsoDiffers?.(file, main)
+            : opts.decidedBy && opts.decidedBy.there(file, main) !== decided
+              ? opts.decidedBy.why
+              : undefined
     if (why === undefined) continue
-    const token = `${opts.database}:${file}@${(here ?? '').slice(0, 12)}`
+    const content =
+      decided === undefined
+        ? (here ?? '')
+        : createHash('sha256').update(`${here}\n${decided}`).digest('hex')
+    const token = `${opts.database}:${file}@${content.slice(0, 12)}`
     if (allowed.has(token)) passed.push(file)
     else refused.push({ file, why, token })
   }
 
   if (refused.length > 0) {
     throw new Error(
-      `${opts.label}: not migrating, and nothing was touched: requireMerged is on, and these files ` +
-        `in ${opts.dir} are not what ${main.ref} holds:\n` +
+      `${label}: not migrating, and nothing was touched: requireMerged is on, and these files ` +
+        `in ${dir} are not what ${main.ref} holds:\n` +
         refused.map((r) => `  ${r.file} (${r.why})`).join('\n') +
-        '\nCommit them, merge them into the main branch and push, then apply again. If that branch ' +
-        'already has them, bring this checkout up to date.\n' +
-        'To run exactly these files unmerged, this once, put this before the same command:\n' +
-        `  ${ALLOW_UNMERGED}='${refused.map((r) => r.token).join(',')}'`,
+        '\nMerge them: commit, merge into the main branch, push, and apply again. If that branch ' +
+        'already has them, bring this checkout up to date instead.\n' +
+        `Running them unmerged on database "${opts.database}" is a person's decision: an agent ` +
+        `asks its user first. For one run, ${ALLOW_UNMERGED} takes:\n` +
+        `  ${refused.map((r) => r.token).join(',')}`,
     )
   }
   if (passed.length > 0) {
     console.warn(
-      `  ⚠ ${opts.label}: running unmerged, allowed by ${ALLOW_UNMERGED}: ${passed.join(', ')}`,
+      `  ⚠ ${label}: running unmerged, allowed by ${ALLOW_UNMERGED}: ${passed.join(', ')}`,
     )
   }
   return main

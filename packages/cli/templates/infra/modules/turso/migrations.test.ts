@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import { join } from 'node:path'
@@ -13,14 +14,21 @@ import { tursoModule } from './index'
  * does, run only entries dated later than the last one recorded.
  */
 
-/** `__drizzle_migrations`' `created_at` values. */
-let ledger: number[]
+/** `__drizzle_migrations`. */
+let ledger: Array<{ hash: string; created_at: number }>
 let migrated: number
+
+const sqlOf = (tag: string) => `CREATE TABLE t_${tag} (id);\n`
+/** The row drizzle writes for a file as `folder` writes it: the sha256 of its text, and the entry's `when`. */
+const ledgerRow = (tag: string, when: number) => ({
+  hash: createHash('sha256').update(sqlOf(tag)).digest('hex'),
+  created_at: when,
+})
 
 mock.module('@libsql/client', () => ({
   createClient: () => ({
     execute: async (sql: string) => ({
-      rows: sql.includes('__drizzle_migrations') ? ledger.map((at) => ({ created_at: at })) : [],
+      rows: sql.includes('__drizzle_migrations') ? ledger : [],
     }),
     close: () => {},
   }),
@@ -31,9 +39,11 @@ mock.module('drizzle-orm/libsql/migrator', () => ({
     migrated++
     const journal = JSON.parse(
       fs.readFileSync(join(opts.migrationsFolder, 'meta', '_journal.json'), 'utf8'),
-    ) as { entries: Array<{ when: number }> }
-    const last = ledger.length > 0 ? Math.max(...ledger) : -1
-    for (const { when } of journal.entries) if (when > last) ledger.push(when)
+    ) as { entries: Array<{ tag: string; when: number }> }
+    const last = Math.max(-1, ...ledger.map((row) => row.created_at))
+    for (const { tag, when } of journal.entries) {
+      if (when > last) ledger.push(ledgerRow(tag, when))
+    }
   },
 }))
 afterAll(() => mock.restore())
@@ -82,7 +92,7 @@ function git(...args: string[]): void {
 function folder(entries: Array<[tag: string, when: number]>): void {
   fs.mkdirSync(join(root, 'drizzle', 'meta'), { recursive: true })
   for (const [tag] of entries) {
-    fs.writeFileSync(join(root, 'drizzle', `${tag}.sql`), `CREATE TABLE t_${tag} (id);\n`)
+    fs.writeFileSync(join(root, 'drizzle', `${tag}.sql`), sqlOf(tag))
   }
   fs.writeFileSync(
     join(root, 'drizzle', 'meta', '_journal.json'),
@@ -120,6 +130,20 @@ async function apply(over: Record<string, unknown> = {}): Promise<Error | undefi
     )
 }
 
+/** Everything `run` printed. */
+async function said(run: () => Promise<unknown>): Promise<string> {
+  const lines: string[] = []
+  const { log, warn } = console
+  console.log = console.warn = (...args: unknown[]) => void lines.push(args.join(' '))
+  try {
+    await run()
+  } finally {
+    console.log = log
+    console.warn = warn
+  }
+  return lines.join('\n')
+}
+
 // The client is an optional dependency of a vendored copy.
 const installed = await import('@tursodatabase/api').then(
   () => true,
@@ -133,7 +157,7 @@ describe.skipIf(!installed)('the ledger read back', () => {
       ['0001_b', 200],
     ])
     expect(await apply()).toBeUndefined()
-    expect(ledger).toEqual([100, 200])
+    expect(ledger.map((r) => r.created_at)).toEqual([100, 200])
   })
 
   test('an entry drizzle skipped for its date fails the apply, with the way through', async () => {
@@ -142,27 +166,68 @@ describe.skipIf(!installed)('the ledger read back', () => {
       ['0001_future', 900],
       ['0002_b', 300],
     ])
-    ledger = [100, 900]
+    ledger = [ledgerRow('0000_a', 100), ledgerRow('0001_future', 900)]
     const error = await apply()
     expect(error?.message).toContain('1 migration(s) in drizzle did not run: 0002_b (when 300)')
     expect(error?.message).toContain('the last one it recorded (900)')
-    expect(error?.message).toMatch(
-      /INSERT INTO __drizzle_migrations \(hash, created_at\) VALUES \('[0-9a-f]{64}', 300\);/,
+    expect(error?.message).toContain(
+      'this runs its SQL a second time on any database that already ran it',
     )
+    expect(error?.message).toContain('That is safe only if it really ran')
+    expect(error?.message).toContain(
+      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${ledgerRow('0002_b', 300).hash}', 300);`,
+    )
+  })
+
+  test('a migration re-dated since it ran has run: its SQL is what the ledger holds', async () => {
+    folder([
+      ['0000_a', 100],
+      ['0001_b', 200],
+    ])
+    ledger = [ledgerRow('0000_a', 100), ledgerRow('0001_b', 900)]
+    const output = await said(async () => expect(await apply()).toBeUndefined())
+    expect(output).toContain(
+      're-dated since it ran, and counted as run because its SQL is the same: 0001_b (when 200, recorded as 900)',
+    )
+    expect(output).not.toContain('with no entry')
+  })
+
+  test('a re-dated row is not lent to a new migration given its old date', async () => {
+    folder([
+      ['0000_a', 100],
+      ['0001_b', 200],
+      ['0002_c', 900],
+    ])
+    ledger = [ledgerRow('0000_a', 100), ledgerRow('0001_b', 900), ledgerRow('other', 1000)]
+    expect((await apply())?.message).toContain('did not run: 0002_c (when 900)')
+  })
+
+  test('a file edited after it ran has run: its date is what the ledger holds', async () => {
+    folder([['0000_a', 100]])
+    ledger = [{ hash: 'as it was', created_at: 100 }]
+    expect(await apply()).toBeUndefined()
+  })
+
+  test('a .sql file the journal does not name is said', async () => {
+    folder([['0000_a', 100]])
+    fs.writeFileSync(join(root, 'drizzle', '0001_loose.sql'), 'DROP TABLE t;\n')
+    const output = await said(async () => expect(await apply()).toBeUndefined())
+    expect(output).toContain(
+      '0001_loose.sql in drizzle has no entry in meta/_journal.json, so drizzle does not run it.',
+    )
+  })
+
+  test('requireMerged unset says what it would do; false says nothing', async () => {
+    folder([['0000_a', 100]])
+    expect(await said(() => apply())).toContain('turso "proj-prod": requireMerged is unset')
+    expect(await said(() => apply({ requireMerged: false }))).not.toContain('requireMerged')
   })
 
   test('a row with no journal entry is said, and does not fail the apply', async () => {
     folder([['0000_a', 100]])
-    ledger = [100, 555]
-    const said: string[] = []
-    const { warn } = console
-    console.warn = (line: string) => void said.push(line)
-    try {
-      expect(await apply()).toBeUndefined()
-    } finally {
-      console.warn = warn
-    }
-    expect(said.join('\n')).toContain(
+    ledger = [ledgerRow('0000_a', 100), ledgerRow('gone', 555)]
+    const output = await said(async () => expect(await apply()).toBeUndefined())
+    expect(output).toContain(
       'the ledger lists 1 migration(s) with no entry in drizzle/meta/_journal.json (created_at 555)',
     )
   })
@@ -199,6 +264,39 @@ describe.skipIf(!installed)('requireMerged', () => {
       '0000_a.sql (its entry in meta/_journal.json is not on that branch)',
     )
     expect(migrated).toBe(0)
+  })
+
+  test('an override printed for one journal difference lets no later one through', async () => {
+    folder([['0000_a', 100]])
+    merge()
+    const takes = async () =>
+      /ZBC_ALLOW_UNMERGED takes:\n {2}(\S+)/.exec(
+        (await apply({ requireMerged: true }))!.message,
+      )![1]!
+    folder([['0000_a', 101]])
+    process.env.ZBC_ALLOW_UNMERGED = await takes()
+    expect(await apply({ requireMerged: true })).toBeUndefined()
+
+    ledger = []
+    folder([['0000_a', 102]])
+    expect((await apply({ requireMerged: true }))?.message).toContain('0000_a.sql (its entry in')
+    expect(migrated).toBe(1)
+  })
+
+  test('a merged migration neither here nor in the database is named', async () => {
+    folder([
+      ['0000_a', 100],
+      ['0001_b', 200],
+    ])
+    merge()
+    folder([['0000_a', 100]])
+    fs.rmSync(join(root, 'drizzle', '0001_b.sql'))
+    const output = await said(async () =>
+      expect(await apply({ requireMerged: true })).toBeUndefined(),
+    )
+    expect(output).toMatch(
+      /on origin\/main \([0-9a-f]{7}\) and neither in this checkout nor in the database: 0001_b\./,
+    )
   })
 
   test('without migrationsDir it is refused', async () => {

@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { defineModule } from '../../src/define-module'
-import { type MainFolder, requireMerged } from '../../src/merged'
+import { guardMerged, type MainFolder, requireMergedSchema } from '../../src/merged'
 import {
   type ApiTokenSource,
   apiTokenFor,
@@ -136,17 +136,23 @@ async function query(
 }
 
 /**
- * The `.sql` files directly in a migrations folder, which is what wrangler's
- * migrator is meant to run. A symlink is listed though wrangler skips it, so
- * the read-back says it did not run.
+ * Every `.sql` file directly in a migrations folder. A symlink is listed though
+ * wrangler skips it, so the read-back says it did not run.
  */
-function migrationFiles(folder: string): string[] {
+function sqlFiles(folder: string): string[] {
   return fs
     .readdirSync(folder, { withFileTypes: true })
-    .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && e.name.endsWith('.sql'))
+    .filter((e) => !e.isDirectory() && e.name.endsWith('.sql'))
     .map((e) => e.name)
     .toSorted()
 }
+
+/**
+ * A file every wrangler runs. A dotfile is not one: older releases run it and
+ * newer ones skip it, so it is guarded by `requireMerged` and never called
+ * pending.
+ */
+const alwaysRun = (name: string) => !name.startsWith('.')
 
 /**
  * Read wrangler's ledger back and throw unless every file in the folder has a
@@ -184,9 +190,10 @@ async function proveApplied(opts: {
     )
   }
   const ledger = rows.map((row) => String(row.name))
-  const files = migrationFiles(path.resolve(opts.projectRoot, opts.migrationsDir))
+  const present = sqlFiles(path.resolve(opts.projectRoot, opts.migrationsDir))
+  const files = present.filter(alwaysRun)
 
-  const orphans = ledger.filter((name) => !files.includes(name))
+  const orphans = ledger.filter((name) => !present.includes(name))
   if (orphans.length > 0) {
     const listed = orphans.map((name) =>
       opts.main?.read(name) === undefined ? name : `${name} (on ${opts.main.ref})`,
@@ -195,6 +202,24 @@ async function proveApplied(opts: {
       `  ⚠ ${label}: the ledger lists ${orphans.length} migration(s) with no file in ` +
         `${opts.migrationsDir}: ${listed.join(', ')}. This checkout is behind, or they ran from ` +
         'another branch, or their files were removed or renamed.',
+    )
+  }
+
+  // A checkout behind the main branch passes the check above with fewer files
+  // than were merged, and nothing else would say a merged one has not run.
+  const main = opts.main
+  const behind = (main?.files ?? []).filter(
+    (name) =>
+      !name.includes('/') &&
+      name.endsWith('.sql') &&
+      alwaysRun(name) &&
+      !present.includes(name) &&
+      !ledger.includes(name),
+  )
+  if (behind.length > 0) {
+    console.warn(
+      `  ⚠ ${label}: on ${main!.ref} and neither in this checkout nor in the database: ` +
+        `${behind.join(', ')}. This checkout is behind: bring it up to date and apply again to run them.`,
     )
   }
 
@@ -378,11 +403,11 @@ export const d1Module = defineModule({
      * branch of the remote, with the same content; otherwise the apply stops
      * before anything is touched. `true` takes the branch the remote's HEAD
      * names, `{ branch }` another. Set it where the database is one whose
-     * history must be merged history (production), and leave it off a preview.
-     * `ZBC_ALLOW_UNMERGED` lets named files through for one run; see
+     * history must be merged history (production), and set `false` on a preview:
+     * unset, each apply says it is. `ZBC_ALLOW_UNMERGED` lets named files through for one run; see
      * `../../src/merged`.
      */
-    requireMerged: z.union([z.boolean(), z.object({ branch: z.string().min(1) })]).optional(),
+    requireMerged: requireMergedSchema,
     /**
      * Columns added to an existing table, applied after `statements`. Separate
      * from them because `ALTER TABLE … ADD COLUMN` is the one thing SQLite
@@ -423,12 +448,6 @@ export const d1Module = defineModule({
       }
     }
 
-    if (config.requireMerged && config.migrationsDir === undefined) {
-      throw new Error(
-        'requireMerged guards the files of migrationsDir, and this instance declares no migrationsDir: set it, or remove the key.',
-      )
-    }
-
     // Checked before anything is called: a typo'd folder must not leave a
     // freshly created, empty database behind it.
     if (
@@ -441,18 +460,15 @@ export const d1Module = defineModule({
     }
 
     // Also before anything is called.
-    const main =
-      config.requireMerged && config.migrationsDir !== undefined
-        ? requireMerged({
-            label: `d1 "${databaseName}"`,
-            database: databaseName,
-            projectRoot: ctx.projectRoot,
-            dir: config.migrationsDir,
-            files: migrationFiles(path.resolve(ctx.projectRoot, config.migrationsDir)),
-            branch:
-              typeof config.requireMerged === 'object' ? config.requireMerged.branch : undefined,
-          })
-        : undefined
+    const { migrationsDir } = config
+    const main = guardMerged({
+      setting: config.requireMerged,
+      label: `d1 "${databaseName}"`,
+      database: databaseName,
+      projectRoot: ctx.projectRoot,
+      dir: migrationsDir,
+      files: () => sqlFiles(path.resolve(ctx.projectRoot, migrationsDir!)),
+    })
 
     const existing = (await listDatabases(apiToken, accountId, OPTS)).find(
       (d) => d.name === databaseName,

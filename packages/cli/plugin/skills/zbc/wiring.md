@@ -73,11 +73,13 @@ read the ledger back and fail naming any migration with no row. On production,
 add `requireMerged: true` to the instance's config: the apply stops before
 anything is touched unless every migration file is on the main branch of the
 `origin` remote, byte for byte (`{ branch: 'release' }` for another branch).
-Leave it off a preview.
+Set it `false` on a preview, where unmerged migrations are the point; unset,
+each apply prints one line saying so.
 
-A refusal prints a `ZBC_ALLOW_UNMERGED=…` value that runs exactly those files
-once. Put it before that one command, and only when the user has said to run
-unmerged migrations on that database: never export it or commit it.
+A refusal means: get the files merged. It also prints a value for
+`ZBC_ALLOW_UNMERGED` that runs exactly those files once. Using it is the user's
+decision: ask first, naming the files and the database. Set it for that one run
+only, never exported or committed.
 
 ## Routes, not custom domains, and not in wrangler.jsonc
 

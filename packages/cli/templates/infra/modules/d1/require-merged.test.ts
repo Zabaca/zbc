@@ -144,6 +144,20 @@ async function apply(
 
 const ran = () => fs.existsSync(process.env.STUB_LEDGER!)
 
+/** Everything `run` printed. */
+async function said(run: () => Promise<unknown>): Promise<string> {
+  const lines: string[] = []
+  const { log, warn } = console
+  console.log = console.warn = (...args: unknown[]) => void lines.push(args.join(' '))
+  try {
+    await run()
+  } finally {
+    console.log = log
+    console.warn = warn
+  }
+  return lines.join('\n')
+}
+
 /** Refused, naming `file`, with the database neither looked up nor migrated. */
 function expectRefused(error: Error | undefined, file: string): void {
   expect(error?.message).toContain('not migrating, and nothing was touched')
@@ -166,8 +180,16 @@ describe('requireMerged on a laptop', () => {
     expectRefused(error, '0002_next.sql (not on that branch)')
     expect(error?.message).not.toContain('0001_init.sql (')
     expect(error?.message).toContain('are not what origin/main (')
-    expect(error?.message).toContain('merge them into the main branch and push')
-    expect(error?.message).toMatch(/ZBC_ALLOW_UNMERGED='app-prod:0002_next\.sql@[0-9a-f]{12}'/)
+    // What to do comes first, then whose call the way past it is.
+    const message = error!.message
+    expect(message.indexOf('Merge them:')).toBeGreaterThan(0)
+    expect(message.indexOf('ZBC_ALLOW_UNMERGED')).toBeGreaterThan(message.indexOf('Merge them:'))
+    expect(message).toContain(
+      `Running them unmerged on database "app-prod" is a person's decision: an agent asks its user first.`,
+    )
+    expect(message).toMatch(/ZBC_ALLOW_UNMERGED takes:\n {2}app-prod:0002_next\.sql@[0-9a-f]{12}$/)
+    // Not a command line to paste.
+    expect(message).not.toContain('ZBC_ALLOW_UNMERGED=')
   })
 
   test('a file git ignores is not merged either', async () => {
@@ -212,15 +234,8 @@ describe('requireMerged on a laptop', () => {
     commit(other, NEXT, 'CREATE TABLE b (id TEXT);\n')
     git(other, 'push', '-q', 'origin', 'main')
     fs.writeFileSync(process.env.STUB_LEDGER!, '0001_init.sql\n0002_next.sql\n')
-    const said: string[] = []
-    const { warn } = console
-    console.warn = (line: string) => void said.push(line)
-    try {
-      expect(await apply(laptop)).toBeUndefined()
-    } finally {
-      console.warn = warn
-    }
-    expect(said.join('\n')).toMatch(/0002_next\.sql \(on origin\/main \([0-9a-f]{7}\)\)/)
+    const output = await said(async () => expect(await apply(laptop)).toBeUndefined())
+    expect(output).toMatch(/0002_next\.sql \(on origin\/main \([0-9a-f]{7}\)\)/)
   })
 
   test('a project in a folder of its repository is compared at that folder', async () => {
@@ -252,11 +267,51 @@ describe('requireMerged on a laptop', () => {
     expectRefused(await apply(lone), 'the main branch could not be read')
   })
 
-  test('unset, unmerged migrations run: a preview is for exactly those', async () => {
+  test('false, unmerged migrations run and nothing is said: a preview is for exactly those', async () => {
     const { laptop } = project()
     write(laptop, NEXT, 'CREATE TABLE b (id TEXT);\n')
-    expect(await apply(laptop, {})).toBeUndefined()
+    const output = await said(async () =>
+      expect(await apply(laptop, { requireMerged: false })).toBeUndefined(),
+    )
+    expect(output).not.toContain('requireMerged')
     expect(fs.readFileSync(process.env.STUB_LEDGER!, 'utf8')).toContain('0002_next.sql')
+  })
+
+  test('unset, they run, and one line says what requireMerged would do', async () => {
+    const { laptop } = project()
+    write(laptop, NEXT, 'CREATE TABLE b (id TEXT);\n')
+    const output = await said(async () => expect(await apply(laptop, {})).toBeUndefined())
+    expect(output.split('\n').filter((line) => line.includes('requireMerged'))).toEqual([
+      '  d1 "app-prod": requireMerged is unset, so migrations run whether or not they are merged. requireMerged: true lets only what is on the main branch reach this database; false (a preview) silences this line.',
+    ])
+    expect(ran()).toBe(true)
+  })
+
+  test('a merged migration neither here nor in the database is named', async () => {
+    const { remote, laptop } = project()
+    const other = join(base, 'other')
+    git(base, 'clone', '-q', remote, other)
+    commit(other, NEXT, 'CREATE TABLE b (id TEXT);\n')
+    git(other, 'push', '-q', 'origin', 'main')
+    const output = await said(async () => expect(await apply(laptop)).toBeUndefined())
+    expect(output).toMatch(
+      /on origin\/main \([0-9a-f]{7}\) and neither in this checkout nor in the database: 0002_next\.sql\./,
+    )
+  })
+
+  test('a dotfile, which older wranglers run, is guarded, and never called pending or unknown', async () => {
+    const { laptop } = project()
+    write(laptop, 'db/migrations/.0002_hidden.sql', 'DROP TABLE a;\n')
+    expectRefused(await apply(laptop), '.0002_hidden.sql (not on that branch)')
+
+    commit(laptop, 'db/migrations/.0002_hidden.sql', 'DROP TABLE a;\n')
+    git(laptop, 'push', '-q', 'origin', 'main')
+    // A newer wrangler skips it: not pending.
+    expect(await apply(laptop)).toBeUndefined()
+    // An older one ran it: its row has a file.
+    fs.appendFileSync(process.env.STUB_LEDGER!, '.0002_hidden.sql\n')
+    const output = await said(async () => expect(await apply(laptop)).toBeUndefined())
+    expect(output).not.toContain('with no file')
   })
 })
 
@@ -276,19 +331,70 @@ describe('requireMerged in a CI checkout', () => {
     expectRefused(await apply(ciCheckout(remote, 'feature')), '0002_next.sql (not on that branch)')
   })
 
-  test('main having moved on is fetched, and the checkout stays shallow', async () => {
+  test('main having moved on is fetched, and nothing of the checkout’s moves', async () => {
     const { remote, laptop } = project()
-    const ci = ciCheckout(remote, 'main')
+    commit(laptop, 'one', '1')
+    commit(laptop, 'two', '2')
+    git(laptop, 'push', '-q', 'origin', 'main')
+    const ci = join(base, 'deep')
+    git(base, 'clone', '-q', '--depth=3', `file://${remote}`, ci)
+    install(ci)
     commit(laptop, NEXT, 'CREATE TABLE b (id TEXT);\n')
     git(laptop, 'push', '-q', 'origin', 'main')
+    fs.writeFileSync(join(ci, '.git', 'FETCH_HEAD'), 'as the job left it\n')
+    const state = () => [
+      git(ci, 'for-each-ref'),
+      fs.readFileSync(join(ci, '.git', 'FETCH_HEAD'), 'utf8'),
+      fs.readFileSync(join(ci, '.git', 'shallow'), 'utf8'),
+    ]
+    const before = state()
+
     expect(await apply(ci)).toBeUndefined()
-    expect(git(ci, 'rev-parse', '--is-shallow-repository')).toBe('true')
-    expect(git(ci, 'rev-list', '--count', 'FETCH_HEAD')).toBe('1')
+
+    expect(state()).toEqual(before)
+    // And a later step can still diff against main: fetch it, as CI would, and there is a merge base.
+    git(ci, 'fetch', '-q', 'origin', 'main')
+    expect(git(ci, 'merge-base', 'HEAD', 'origin/main')).toBe(git(ci, 'rev-parse', 'HEAD'))
+  })
+
+  test('a submodule whose remote is gone does not refuse a merged migration', async () => {
+    const { remote, laptop } = project()
+    const lib = join(base, 'lib.git')
+    git(base, 'init', '-q', '--bare', '-b', 'main', lib)
+    const seed = join(base, 'seed')
+    git(base, 'clone', '-q', lib, seed)
+    git(seed, 'checkout', '-q', '-b', 'main')
+    commit(seed, 'lib.txt', 'lib')
+    git(seed, 'push', '-q', 'origin', 'main')
+    git(laptop, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib')
+    git(laptop, 'commit', '-qm', 'submodule')
+    git(laptop, 'push', '-q', 'origin', 'main')
+    const other = join(base, 'other')
+    git(base, 'clone', '-q', remote, other)
+    commit(other, 'unrelated', 'x')
+    git(other, 'push', '-q', 'origin', 'main')
+    git(laptop, 'config', 'fetch.recurseSubmodules', 'true')
+    fs.rmSync(lib, { recursive: true })
+
+    expect((await apply(laptop))?.message).toBeUndefined()
+    expect(ran()).toBe(true)
+  })
+
+  test('a fetch that fails in CI names what the job needs', async () => {
+    const { remote } = project()
+    const ci = ciCheckout(remote, 'main')
+    fs.rmSync(remote, { recursive: true })
+    process.env.CI = 'true'
+    const error = await apply(ci)
+    expectRefused(error, 'the main branch could not be read')
+    expect(error?.message).toContain('contents: read')
+    expect(error?.message).toContain('persist-credentials')
   })
 })
 
-/** The value a refusal says to set. */
-const token = (error: Error | undefined) => /ZBC_ALLOW_UNMERGED='([^']+)'/.exec(error!.message)![1]!
+/** The value a refusal says the override takes. */
+const token = (error: Error | undefined) =>
+  /ZBC_ALLOW_UNMERGED takes:\n {2}(\S+)/.exec(error!.message)![1]!
 
 describe('ZBC_ALLOW_UNMERGED', () => {
   test('the value the refusal prints lets exactly those files through', async () => {
