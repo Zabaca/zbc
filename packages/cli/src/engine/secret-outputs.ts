@@ -8,10 +8,10 @@
 // minted credential actually leaked in the survey:
 //
 //   1. Text the engine prints — an apply's error, a readiness probe's last
-//      failure. leeandco's `cloudflare-token` mints a token and hands it to a
+//      failure. One consumer's `cloudflare-token` mints a token and hands it to a
 //      dependent; when the dependent's provider call fails, the provider
 //      echoes the Authorization header back into the message the engine then
-//      prints. foundry's `incus-trust` gave up returning its credential at all
+//      prints. Another's `incus-trust` gave up returning its credential at all
 //      after mint-and-return "put a live bearer token into an agent's
 //      persisted transcript twice in one morning".
 //   2. `zbc apply --json`, which is a FILE. Its doc comment says "treat the
@@ -220,7 +220,7 @@ export function declaredSecrets(
 /**
  * One declared output as a redactable literal.
  *
- * A credential is not always a string: ceo's `gcp` emits a service-account KEY,
+ * A credential is not always a string: one consumer's `gcp` emits a service-account KEY,
  * which is a JSON object, and recording only strings would write `[redacted]`
  * for it on disk while printing it verbatim in every error. Serialized, its
  * literal is exactly what a message quoting it would contain.

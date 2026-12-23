@@ -4,7 +4,7 @@
 // module asks, the answer is already in the run's outputs map. The other two
 // verbs have no such pass — a `destroy` runs in reverse order, and an action is
 // one instance the operator named — and the old answer was `imports: {}`, which
-// pushed the judgment into every module (leeandco's `cloudflare-email` refuses
+// pushed the judgment into every module (one consumer's `cloudflare-email` refuses
 // a referenced `zoneId` outright and falls back to secrets.yaml for
 // `apiToken`).
 //

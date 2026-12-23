@@ -10,7 +10,7 @@
 // and charging every apply for a wait nobody is waiting on is how a contract
 // gets worked around. The load-bearing one is that the edge is the only place
 // the engine knows a reader exists at all: readiness is a claim about a
-// capability someone is about to use, which is exactly what leeandco measured —
+// capability someone is about to use, which is exactly what one consumer measured:
 // `/tokens/verify` answering 200 at ~112ms while the scope-gated call was still
 // refusing at ~1621ms. A probe with no reader proves nothing about a reader.
 //
