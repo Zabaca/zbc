@@ -86,7 +86,7 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
   const decoder = new TextDecoder()
   const waiters: Array<{ re: RegExp; resolve: (m: string) => void }> = []
   const capture = (m: RegExpMatchArray): string => m[1] ?? m[0]
-  const done = (async () => {
+  const drained = (async () => {
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -106,7 +106,7 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
     proc,
     result: (async () => {
       const [stdout, stderr, exitCode] = await Promise.all([
-        done,
+        drained,
         new Response(proc.stderr as ReadableStream).text(),
         proc.exited,
       ])
@@ -119,6 +119,13 @@ export function spawnCli(cwd: string, args: string[], env: Record<string, string
     },
   }
 }
+
+/**
+ * The line an old Bun gets says something of the machine the tests run on, not
+ * of the command, so it is left out of `stderr` here (`bun-version.test.ts`
+ * reads it).
+ */
+const OLD_BUN_LINE = /^⚠ Bun [^\n]*can hang on this version[^\n]*\n/m
 
 /** Run the CLI to completion. */
 export async function runCli(
@@ -137,5 +144,5 @@ export async function runCli(
     new Response(proc.stderr).text(),
     proc.exited,
   ])
-  return { exitCode, stdout, stderr }
+  return { exitCode, stdout, stderr: stderr.replace(OLD_BUN_LINE, '') }
 }
