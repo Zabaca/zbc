@@ -95,7 +95,6 @@ export default cloudflareZoneModule.instance({
       { type: 'AAAA', name: 'leeandco.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'qom.zabaca.com', content: '100::', proxied: true },
       { type: 'AAAA', name: 'recon.zabaca.com', content: '100::', proxied: true },
-      { type: 'AAAA', name: 'stiqr.zabaca.com', content: '100::', proxied: true },
 
       // Cloudflare Tunnel origins. `agent` and `agent-stage` share one tunnel.
       {
