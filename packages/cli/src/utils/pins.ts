@@ -205,8 +205,23 @@ function calledIn(line: string, run: Run): string | null {
   return named === undefined ? null : folder(named)
 }
 
-/** Which lines of a workflow may be rewritten for the project at `mine`. */
-function mineOf(text: string, mine: string, others: string[]): (line: number) => boolean {
+/** Every folder of the repository, from its top, which is `''`. */
+function foldersOf(top: string): Set<string> {
+  const folders = new Set([''])
+  for (const file of lines(top, ['ls-files', '-z'])) {
+    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+      folders.add(dir)
+    }
+  }
+  return folders
+}
+
+/**
+ * Which lines of a workflow may be rewritten for the project at `mine`. A folder
+ * the repository does not have (a checkout into `repo/`, one a step makes) is
+ * not placed in any project.
+ */
+function mineOf(text: string, mine: string, others: string[], folders: Set<string>) {
   if (others.length === 0) return () => true
   const projects = [mine, ...others].toSorted((a, b) => b.length - a.length)
   // zbc walks up from where it runs to the nearest project.
@@ -220,10 +235,10 @@ function mineOf(text: string, mine: string, others: string[]): (line: number) =>
     offset = span.to + 1
     return span
   })
-  return (i) => {
+  return (i: number) => {
     const run = blocks.find((each) => each.from <= spans[i]!.to && each.to > spans[i]!.from)
     const dir = run ? calledIn(rows[i]!, run) : null
-    return dir !== null && projectOf(dir) === mine
+    return dir !== null && folders.has(dir) && projectOf(dir) === mine
   }
 }
 
@@ -232,6 +247,7 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
   const top = gitTopLevel(projectRoot) ?? projectRoot
   const mine = projectSubdir(projectRoot)
   const others = otherProjects(top, mine)
+  const folders = foldersOf(top)
 
   let manifest = ''
   try {
@@ -300,7 +316,9 @@ export async function movePins(projectRoot: string, version: string): Promise<Pi
   const replaced: string[] = []
   for (const file of lines(top, ['ls-files', '-z', '--', '.github/workflows', '.github/actions'])) {
     if (!/\.ya?ml$/.test(file)) continue
-    const moved = await rewrite(top, file, 'workflow', (text) => mineOf(text, mine, others))
+    const moved = await rewrite(top, file, 'workflow', (text) =>
+      mineOf(text, mine, others, folders),
+    )
     for (const line of moved) replaced.push(...callsOn(line))
   }
 

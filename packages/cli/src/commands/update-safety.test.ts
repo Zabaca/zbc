@@ -468,6 +468,25 @@ describe('pins where the repository holds two projects', () => {
     }
   })
 
+  test('a folder that is not in the repository is not taken for the top project', () => {
+    const repo = twoProjects([
+      '      - uses: actions/checkout@v4',
+      '        with:',
+      '          path: repo',
+      `      - run: ${call}`,
+      '        working-directory: repo/deploy/a',
+      `      - run: cd repo/deploy/a && ${call}`,
+    ])
+
+    const res = zbc(repo, ['update'])
+
+    expect(res.status).toBe(0)
+    expect(movedLines(repo)).toEqual([])
+    for (const line of [7, 9]) {
+      expect(res.out).toMatch(new RegExp(`production\\.yml:${line} .*another zbc project`))
+    }
+  })
+
   test('updating the other moves only the calls certain to run in its folder', () => {
     const repo = twoProjects(steps)
 

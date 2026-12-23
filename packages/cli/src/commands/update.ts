@@ -93,11 +93,16 @@ async function hasCopiedEngine(projectRoot: string): Promise<boolean> {
 }
 
 /**
- * Of these files, the ones a commit changed since the engine was last vendored:
- * a comment the project rewrote, or a file it put back to an older release,
- * reads to the refresh like a stale copy of ours.
+ * Of these files, the ones a commit changed (`M`) or deleted (`D`) since the
+ * engine was last vendored. A comment the project rewrote, or a file it put
+ * back to an older release, reads to the refresh like a stale copy of ours.
  */
-function changedByProject(projectRoot: string, start: string, files: string[]): string[] {
+function sinceVendored(
+  projectRoot: string,
+  start: string,
+  filter: 'M' | 'D',
+  files: string[],
+): string[] {
   if (files.length === 0) return []
   // The engine's own date in the stamp, not a vendored app's beside it.
   const vendored = git(projectRoot, [
@@ -112,7 +117,8 @@ function changedByProject(projectRoot: string, start: string, files: string[]): 
   const out = git(projectRoot, [
     'log',
     vendored ? `${vendored}..${start}` : start,
-    '--diff-filter=M',
+    `--diff-filter=${filter}`,
+    '--no-renames',
     // A conflict resolved, or an edit made while merging.
     '--diff-merges=cc',
     '--format=',
@@ -122,6 +128,12 @@ function changedByProject(projectRoot: string, start: string, files: string[]): 
     ...files,
   ])
   return [...new Set(out.split('\n').filter(Boolean))]
+}
+
+/** Of the files this run wrote, those the project had deleted since it vendored them. */
+function deletedByProject(projectRoot: string, start: string, files: string[]): string[] {
+  const back = files.filter((file) => fs.existsSync(path.join(projectRoot, file)))
+  return sinceVendored(projectRoot, start, 'D', back)
 }
 
 /**
@@ -516,9 +528,12 @@ export const updateCommand = defineCommand({
       const said = new Set(report.replaced.map((line) => line.split(':')[0]))
       const copied = files.filter((file) => file.startsWith('packages/infra/'))
       report.replaced.push(
-        ...changedByProject(projectRoot, start, copied)
+        ...sinceVendored(projectRoot, start, 'M', copied)
           .filter((file) => !said.has(file))
           .map((file) => `${file}: changed here since it was vendored`),
+        ...deletedByProject(projectRoot, start, copied)
+          .filter((file) => !said.has(file))
+          .map((file) => `${file}: deleted here since it was vendored, and back`),
       )
       if (pins.quoted.length > 0) {
         report.byHand.push(
