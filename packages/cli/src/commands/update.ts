@@ -393,6 +393,8 @@ export const updateCommand = defineCommand({
     const refresh = {
       overwriteEngine: args['overwrite-engine-edits'] || args['overwrite-edits'],
       overwriteModules: args['overwrite-edits'] || (named.length > 0 ? named : false),
+      // Only a copy's own stamp says which release its `config.ts` came from.
+      vendored: stamp?.mode === 'copy' ? stamp.cliVersion : undefined,
     }
 
     // A command printed for later names this version: the bare `zbc update`
