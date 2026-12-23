@@ -43,7 +43,7 @@ env:        GIT_CONFIG_GLOBAL + XDG_CONFIG_HOME → into the Workspace
   attributable without anyone remembering to configure that.
 - `settingSources: ['project']` is safe **only because** the Workspace is outside
   `$HOME`. CLAUDE.md discovery walks up the directory tree: from
-  `packages/agent/` it loaded this repo's CLAUDE.md _and_ `/Users/uptown/CLAUDE.md`
+  `packages/agent/` it loaded this repo's CLAUDE.md _and_ the home directory's `CLAUDE.md`
   (19,817-byte request vs 1,069 with `settingSources: []`). From `/private/tmp`
   the walk terminates harmlessly — only the clone's own CLAUDE.md loads.
 

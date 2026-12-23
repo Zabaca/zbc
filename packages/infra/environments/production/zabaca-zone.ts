@@ -7,7 +7,7 @@ import zabacaDnsToken from './zabaca-dns-token'
 // nameserver; this instance converges the records inside it. It does not create
 // or move the zone, and the module has no `destroy` that could remove it.
 //
-// It was adopted for `git.zabaca.com` — walgit's front door on Fly. That name
+// It was adopted for walgit's front door on Fly. That hostname
 // is retired: walgit dropped SSH and moved onto a Cloudflare Container
 // (docs/adr/0008), which removed the raw-TCP requirement that needed an
 // unproxied record pointing at a dedicated Fly IP. The A, AAAA and
@@ -20,7 +20,7 @@ import zabacaDnsToken from './zabaca-dns-token'
 //
 // The Container deployment's hostname, and the successor to the name above.
 //
-// `proxied: true` where `git.zabaca.com` had to be grey-clouded. That record
+// `proxied: true` where the Fly record had to be grey-clouded. That record
 // was unproxied for exactly one reason — Cloudflare's proxy carries only its
 // documented HTTP(S) ports, and walgit served SSH on 22. With SSH gone the
 // reason is gone, and proxying is now REQUIRED rather than merely allowed: the
@@ -79,13 +79,13 @@ export default cloudflareZoneModule.instance({
       // zbc's own site. The route itself is declared on the `landing` instance,
       // not here and not in wrangler.jsonc.
       { type: 'AAAA', name: 'zbc.zabaca.com', content: '100::', proxied: true },
-      // Zabaca/claude-mitm-proxy's fleet control plane (a Worker routed on this host).
+      // A fleet control plane (a Worker routed on this host).
       { type: 'AAAA', name: 'proxy.zabaca.com', content: '100::', proxied: true },
-      // Zabaca/games' marketplace directory (a Worker routed on this host).
+      // A marketplace directory (a Worker routed on this host).
       { type: 'AAAA', name: 'games.zabaca.com', content: '100::', proxied: true },
       // Zabaca/croft's website and docs (a Worker routed on this host).
       { type: 'AAAA', name: 'croft.zabaca.com', content: '100::', proxied: true },
-      // Zabaca/investment's private sleeve dashboard (a Worker routed on this host, behind Access).
+      // A private dashboard (a Worker routed on this host, behind Access).
       { type: 'AAAA', name: 'investment.zabaca.com', content: '100::', proxied: true },
       // zbc's Key Broker (ADR-0024), routed on the `key-broker` instance, behind Access.
       { type: 'AAAA', name: 'keys.zabaca.com', content: '100::', proxied: true },

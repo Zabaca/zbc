@@ -75,7 +75,7 @@ describe('checkRelease', () => {
   })
 
   test('refuses off main — a release tags main and nowhere else', () => {
-    expect(codes({ branch: 'foundry-release-core' })).toContain('not-main')
+    expect(codes({ branch: 'acme-release-core' })).toContain('not-main')
   })
 
   test('refuses a dirty tree, and names the paths', () => {

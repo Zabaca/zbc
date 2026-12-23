@@ -1,6 +1,6 @@
 ---
 name: consumer-mining
-description: Mine zbc's consumer repos for what the next module should be and how the existing ones should change. Reads every consumer listed in docs/consumers/registry.json, strips the copies of our own old code, and writes one case file per module — the capability someone had to build themselves, the code that proves it, and what it would take upstream. Use when deciding what to build next in packages/cli/templates/infra/modules/, when a module keeps getting worked around, or when asked what consumers need from zbc.
+description: Mine zbc's consumer repos for what the next module should be and how the existing ones should change. Reads every registered consumer (.consumer-survey/registry.local.json and docs/consumers/registry.json), strips the copies of our own old code, and writes one case file per module: the capability someone had to build themselves, the code that proves it, and what it would take upstream. Use when deciding what to build next in packages/cli/templates/infra/modules/, when a module keeps getting worked around, or when asked what consumers need from zbc.
 user-invocable: true
 ---
 
@@ -11,7 +11,7 @@ shell script is a thing `defineModule` could not express. This reads that
 record and turns it into per-module cases.
 
 **The deliverable is per module, not per repo.** Repos are where evidence
-lives; nobody acts on "here is what leeandco does". They act on "here is what
+lives; nobody acts on "here is what one repo does". They act on "here is what
 `cloudflare-zone` is missing, from four independent implementations".
 
 ## The mistake this exists to prevent
@@ -25,14 +25,14 @@ as feedback.
 So the collector hashes each consumer module against **every historical
 revision** of the template of the same name. Verbatim match at any revision →
 `stale`, dropped, no case, no zbc change. On the first three repos surveyed
-that alone dropped `stiqr/cloudflare` and `leeandco/cloudflare` — the two
+that alone dropped `stiqr/cloudflare` and one other copy, the two
 loudest "forks" — while keeping `crux/cloudflare`, which is genuinely edited.
 "Every revision" includes modules main has since deleted, and every path a
 module has lived at: until 2026-10-18 the index read only what main ships
-today, so ceo's byte-identical copy of our deleted `vercel` came back `novel`.
+today, so one consumer's byte-identical copy of our deleted `vercel` came back `novel`.
 
 `stale` means "nothing here we did not have"; it does not say who wrote it
-first. youbuzz is where zbc's CLI and module system began, two weeks before
+first. One consumer is where zbc's CLI and module system began, two weeks before
 zbc's first commit, so its "stale" `turso` and `vercel` are the originals ours
 were taken from. The dates settle direction, as they do for `divergent`.
 
@@ -42,7 +42,7 @@ running prettier against our biome produces a file that differs on every line
 and means nothing by any of it — crux's `cloudflare` scored 0.538 similarity
 with zero real edits. Such a match reports `formattingOnly: true` and is still
 dropped. Comments are deliberately *not* stripped: a consumer's comment is
-frequently the finding — ceo's `cloudflare` carries two production incidents in
+frequently the finding: one consumer's `cloudflare` carries two production incidents in
 its comment blocks.
 
 Never diff a consumer module against `main` by hand, and never read a raw diff
@@ -53,7 +53,7 @@ Those are the two ways to reach a confidently wrong answer here.
 
 ```bash
 bun scripts/consumer-survey.ts            # every consumer in the registry
-bun scripts/consumer-survey.ts crux ceo   # or named ones, while iterating
+bun scripts/consumer-survey.ts crux        # or named ones, while iterating
 ```
 
 Pull `main` first. The survey reads this checkout's history as "ours", so a
@@ -72,23 +72,21 @@ older copy of ours.
 
 A consumer the collector cannot read keeps its last survey, marked
 `fetchError`, and the run names it. Until 2026-11-29 it was dropped from the
-index while the totals printed as usual, which is how foundry and varnick left
+index while the totals printed as usual, which is how two consumers left
 every case they were evidence for. Carry such a consumer's findings forward as
 frozen at the date of that survey, and say so wherever it is counted.
 
-Writes to `.consumer-survey/` (checked in; only the `repos/` clones are gitignored): `<id>.json` per consumer, plus
-`index.json` — the same findings regrouped by module name, which is the shape
-the rest of this works from. GitHub consumers are cloned shallow; the ones with
-no readable remote are archived at HEAD, over ssh or off this machine, as the
-registry's `access` says.
+Writes to `.consumer-survey/`: `<id>.json` per consumer, plus `index.json`,
+the same findings regrouped by module name, which is the shape the rest of this
+works from. GitHub consumers are cloned shallow; the ones with no readable
+remote are archived at HEAD, over ssh or off this machine, as the registry's
+`access` says.
 
-These files are public and most consumers are not. `publishable` in the
-collector decides what of a consumer they may hold: environments as counts for
-everyone (an instance is often named for a client or a prospect), and, unless
-the registry marks the consumer `public`, escape hatches without their code or
-the name of the instance file they sit in. Read those lines in the checkout. The
-same care is owed by hand in the cases: no person, prospect, address, account
-id, token name or commit text of a private repo.
+**This repository is public and most consumers are not**, so git ignores the
+whole folder: the private registry, the evidence, the cases and the clones
+exist only on the machine where they were written, and a run elsewhere starts
+with nothing. Nothing from it goes into a tracked file, commit, issue or pull
+request except about a consumer whose repository is public: say "one consumer".
 
 Escape hatches are a regex over `scripts/`, `packages/infra/` and `.github/`
 (and a `root` consumer's own `scripts/` and `packages/infra/`): provider CLIs
@@ -135,7 +133,7 @@ diff /tmp/base.ts .consumer-survey/repos/<id>/<path>
 **Check which side is older before you read the diff as a fork.** `divergent`
 assumes the consumer edited our module. That is false when ours is the younger
 one — `cloudflare-access` entered the templates on 2026-08-19 by promoting
-foundry's version, and leeandco's copy already existed. Its `nearestRev` is
+one consumer's version, and another's copy already existed. Its `nearestRev` is
 then not a fork point at all, and diffing against it presents two independent
 implementations as one deriving from the other. Every finding carries
 `upstreamFirstSeen`; when it postdates the consumer's work, the diff is a
@@ -144,7 +142,7 @@ similarity is mostly upstream having moved on since.
 
 **Then check the finding against current upstream, not just against the fork
 point.** A consumer's divergence is real by construction — they edited our code
-— but their *reason* for it can be as stale as the code they forked. leeandco's
+; but their *reason* for it can be as stale as the code they forked. One consumer's
 `cloudflare-token` gave three reasons; one of them, a permission-group name
 collision that mints a token which authenticates and then 403s, had already
 been fixed on `main` **and fixed more completely than their version**, from the
@@ -206,7 +204,7 @@ Weight the evidence:
 
 ## Write the cases
 
-One file per module at `docs/consumers/cases/<module>.md`, overwritten each run
+One file per module at `.consumer-survey/cases/<module>.md`, overwritten each run
 — the cases are derived, and `.consumer-survey/` holds the evidence they came
 from:
 
@@ -232,7 +230,7 @@ from:
 (`index.json` kind `deleted-upstream`, `upstreamDeleted` on the finding): the
 question is whether deleting it was right, not what to add to it.
 
-Then a rollup at `docs/consumers/cases/README.md`: every case, one line each,
+Then a rollup at `.consumer-survey/cases/README.md`: every case, one line each,
 ordered by consumer count, `new` and `upgrade` split apart.
 
 Each finding belongs to exactly one case, and the others link to it. Cases are
@@ -254,12 +252,13 @@ own promotion has overstepped; it should make the need legible enough that the
 call is easy.
 
 Registry maintenance is manual: a new consumer means a new entry in
-`docs/consumers/registry.json`. The collector will not discover one on its own,
+`.consumer-survey/registry.local.json`, or in `docs/consumers/registry.json`
+only if its repository is public. The collector will not discover one on its own,
 by design — `access` and `tier` are facts no script can derive.
 `access` is `github`, `local:<path>` (a repo on this machine, archived at HEAD
 — pull it first) or `ssh:<host>:<path>`; set `root` when `zbc.config.ts` is not
 at the repo root. To find unregistered ones, look for `zbc.config.ts` /
-`.zbc-vendor.json` under `~/Projects` and on ryzen-9, and skip worktrees
+`.zbc-vendor.json` under `~/Projects` and on the other machines, and skip worktrees
 (`.git` is a file) — most of the hits are worktrees of a registered repo. Then
 read every repository's tree in the organisation for the same two files
 (`gh api repos/<repo>/git/trees/<branch>?recursive=1`); code search does not

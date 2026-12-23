@@ -6,7 +6,7 @@ A deployment that sets `WALGIT_MERGE` answers `POST /_walgit/merge?repo=<name>`:
 
 ## Why
 
-ADR-0018 refused a merge endpoint for two reasons: it "puts the host's name on a write", and "the conflict it hits has nowhere to be resolved". Both were true for agentgit, whose users are agents with clones, and both are still the default. The request that reopens it (GitHub issue Zabaca/zbc#205) is a host serving people **with no checkout at all** — Fredrin hosting git for users with no GitHub account — who can already review a branch without one (the compare endpoint, `op=compare`) and then have no way to ship it short of cloning. For them a merge endpoint is the missing half of the review, and the conflict question has an honest answer: refuse it, name the paths, and let the conflict be resolved where git resolves them, in a clone.
+ADR-0018 refused a merge endpoint for two reasons: it "puts the host's name on a write", and "the conflict it hits has nowhere to be resolved". Both were true for agentgit, whose users are agents with clones, and both are still the default. The request that reopens it (GitHub issue Zabaca/zbc#205) is a host serving people **with no checkout at all** (one hosting git for users with no GitHub account) who can already review a branch without one (the compare endpoint, `op=compare`) and then have no way to ship it short of cloning. For them a merge endpoint is the missing half of the review, and the conflict question has an honest answer: refuse it, name the paths, and let the conflict be resolved where git resolves them, in a clone.
 
 ## What was decided
 

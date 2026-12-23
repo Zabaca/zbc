@@ -8,7 +8,7 @@
 # storage is ever lost, since the broker returns none of its keys and has no
 # copy of them. Keep it on every rule.
 #
-# age1mkwj... is James's Mac, kept as a direct way in beside the broker.
+# age1mkwj... is the owner's Mac, kept as a direct way in beside the broker.
 # CI has no key of its own: a run is admitted by the broker.
 creation_rules:
   - path_regex: environments/production/

@@ -32,7 +32,7 @@ import agentgitZone from './agentgit-zone'
 //
 // The AAAA records live in `agentgit-zone` (agentgit.co, www) and `zabaca-zone`
 // (the two legacy names), proxied, and this instance imports both for ORDER,
-// not for a value: the record has to exist before the route is claimed. Proxied is now correct where `git.zabaca.com` had to be grey —
+// not for a value: the record has to exist before the route is claimed. Proxied is now correct where the Fly record had to be grey:
 // that record was unproxied only because SSH needs raw TCP, and SSH is gone.
 //
 // A wrangler custom domain is deliberately NOT used: it creates its own managed

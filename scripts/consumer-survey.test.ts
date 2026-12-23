@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {
+  allConsumers,
   appCases,
   appPackageOf,
   buildAncestorIndex,
@@ -22,7 +23,6 @@ import {
   lastGoodSurvey,
   normalize,
   parseModuleLog,
-  publishable,
   revision as rev,
   schemaKeys,
   shippedModules,
@@ -251,47 +251,31 @@ describe('parseModuleLog', () => {
   })
 })
 
-describe('publishable', () => {
-  const survey = {
-    id: 'acme',
-    environments: { production: ['site', 'preview-some-prospect'] },
-    escapeHatches: [
-      {
-        file: 'packages/infra/environments/production/preview-some-prospect.ts',
-        line: 20,
-        tool: 'wrangler',
-        snippet: "wranglerConfig: 'some-prospect.jsonc'",
-      },
-      {
-        file: 'packages/infra/environments/production/scripts/some-prospect.sh',
-        line: 4,
-        tool: 'sops',
-        snippet: 'sops -d secrets.yaml',
-      },
-      { file: 'scripts/release.sh', line: 3, tool: 'sops', snippet: 'sops -d secrets.yaml' },
-    ],
-  }
+const registered = (id: string) => ({
+  id,
+  repo: null,
+  access: 'local:~/x',
+  mode: 'copy',
+  tier: 'consumer',
+})
 
-  test('a private repo publishes where a hatch is, never its code or an instance name', () => {
-    const out = publishable(survey, {})
-    expect(JSON.stringify(out)).not.toContain('some-prospect')
-    expect(out.environments).toEqual({ production: 2 })
-    expect(out.escapeHatches).toEqual([
-      { file: 'packages/infra/environments/production/*', line: 20, tool: 'wrangler' },
-      { file: 'packages/infra/environments/production/*', line: 4, tool: 'sops' },
-      { file: 'scripts/release.sh', line: 3, tool: 'sops' },
-    ])
+describe('the registry in two files', () => {
+  test('the private file adds to the committed one', () => {
+    const all = allConsumers([registered('open')], [registered('closed')])
+    expect(all.map((c) => c.id)).toEqual(['open', 'closed'])
   })
 
-  test('a public repo keeps its hatches; its instances are still only counted', () => {
-    const out = publishable(survey, { public: true })
-    expect(out.escapeHatches).toEqual(survey.escapeHatches)
-    expect(out.environments).toEqual({ production: 2 })
+  test('an id in both is refused, since both write one survey file', () => {
+    expect(() => allConsumers([registered('a')], [registered('a')])).toThrow('registered twice')
   })
 
-  test('a survey carried from an earlier run can be put through again', () => {
-    const once = publishable(survey, {})
-    expect(publishable(once, {})).toEqual(once)
+  test('nothing the survey writes, the private registry among it, can be committed', () => {
+    for (const file of ['registry.local.json', 'index.json', 'acme.json', 'cases/d1.md']) {
+      const res = spawnSync('git', ['check-ignore', '-q', `.consumer-survey/${file}`], {
+        cwd: path.resolve(import.meta.dir, '..'),
+      })
+      expect(res.status, file).toBe(0)
+    }
   })
 })
 
@@ -454,8 +438,8 @@ describe('normalize', () => {
   })
 
   test('comments survive — a consumer comment is often the finding', () => {
-    expect(normalize('// recon was public for 20 minutes\ncode()')).toContain(
-      '// recon was public for 20 minutes',
+    expect(normalize('// the bucket was public for 20 minutes\ncode()')).toContain(
+      '// the bucket was public for 20 minutes',
     )
   })
 })

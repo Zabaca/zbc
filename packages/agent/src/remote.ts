@@ -2,7 +2,7 @@
 // a clone on this machine.
 //
 // An agent-host is a box running sessions as containers (the reference
-// implementation lives on foundry's ryzen-9; see the "Running somewhere else"
+// implementation lives on one consumer's box; see the "Running somewhere else"
 // section of the README). The container is the boundary there, so
 // sandbox-runtime does not apply — and sleep is `incus stop`, so there is no
 // snapshot pipeline and nothing to restore: ADR 0004's measured 1.3s/3.1s

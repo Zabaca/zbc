@@ -338,7 +338,7 @@ Read `0002` before widening anything.
 A second tier — the agent in a container on another machine rather than a
 clone on your laptop — exists in two designs. The Cloudflare shape (ADR 0003/
 0004) is designed and measured but not built. A reference implementation runs
-on foundry's ryzen-9 (**agent-host**): sessions are incus containers, sleep is
+on one consumer's box (**agent-host**): sessions are incus containers, sleep is
 `incus stop`, and the snapshot/restore machinery ADR 0004 needed does not
 exist there — the disk never goes anywhere. Measured against the ADR numbers:
 create+first-turn 8.9s (28.0s cold there), wake+resume 3.1s including the

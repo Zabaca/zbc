@@ -22,7 +22,7 @@ committed normally — the prefix boundary, not gitignore, is what separates
 - **npm package for modules**: versioned, but modules become read-only
   dependencies — against the design intent that modules are consumer-editable
   infrastructure code.
-- **Subtree of the whole zbc monorepo**: works (foundry does it for authoring)
+- **Subtree of the whole zbc monorepo**: works (one consumer does it for authoring)
   but drags design-system, apps, and agent code into every consumer. Rejected
   for consumers; the slim split exists precisely for them.
 
