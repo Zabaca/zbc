@@ -106,3 +106,12 @@ describe('what the templates carry', () => {
     expect(withEmDash(files, TEMPLATES)).toEqual([])
   })
 })
+
+test('--no-sops writes no .sops.yaml', () => {
+  const cwd = tmpdir('zbc-init-no-sops-')
+
+  init(cwd, ['--no-sops'])
+
+  expect(fs.existsSync(path.join(cwd, '.sops.yaml'))).toBe(false)
+  expect(fs.existsSync(path.join(cwd, 'zbc.config.ts'))).toBe(true)
+})

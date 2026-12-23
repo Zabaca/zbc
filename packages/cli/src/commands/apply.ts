@@ -68,9 +68,10 @@ export const applyCommand = defineCommand({
     }
 
     // `--only a,b` is the positional's plural. Empty entries are dropped so a
-    // trailing comma — the shape a shell loop produces when its list is empty —
-    // does not become an instance named "", which would fail as "not found"
-    // and read as a bug in the environment rather than in the caller.
+    // trailing comma, the shape a shell loop produces, does not become an
+    // instance named "", which would fail as "not found" and read as a bug in
+    // the environment rather than in the caller. A list naming nothing at all
+    // never gets here (`argument-faults.ts`).
     const only = (args.only ?? '')
       .split(',')
       .map((name) => name.trim())
@@ -78,14 +79,6 @@ export const applyCommand = defineCommand({
 
     if (args.instance && only.length > 0) {
       console.error('Pass either an instance positional or --only, not both.')
-      process.exit(1)
-    }
-
-    // An `--only` that was given but resolved to nothing is a caller that meant
-    // to scope and produced an empty list. Applying the whole environment there
-    // is the opposite of what it asked for, so refuse rather than widen.
-    if (args.only !== undefined && only.length === 0) {
-      console.error('--only was given but named no instances.')
       process.exit(1)
     }
 

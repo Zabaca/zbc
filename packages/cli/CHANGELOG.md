@@ -7,13 +7,26 @@ has to read before upgrading.
 
 ## Unreleased
 
-Two things that failed without saying so now exit non-zero.
+Things that failed without saying so now exit non-zero.
 
 **An argument a command has no place for is refused**, before anything is read
 or touched. `zbc apply <env> a b` applied `a`, dropped `b` and exited 0; to
 apply both, write `zbc apply <env> --only a,b`. The same holds for `destroy`,
 `run`, `list`, `add`, `init`, `update` and the `secret` commands (`secret
 request` still takes several keys). A script that passed a stray word now stops.
+
+**An unknown flag is refused**, on every command, before anything is read or
+touched. The parser kept it aside, with the word after it, so
+`zbc destroy <env> --only a` tore down the whole environment. A camelCase
+spelling of a flag that has a default (`--overwriteEdits`), a lone `-`, and a
+`--version` after a command were all ignored before and are refused now.
+Everything after `--` in `secret exec` is the child command's, as before.
+
+**An empty or blank name is refused**, for an environment, an instance or a list
+such as `--only ""`. `zbc destroy <env> "$NAME"` with `NAME` unset destroyed
+the whole environment. A list with one blank entry (`a,b,`) still works.
+
+`zbc init --no-sops` is honoured; it was silently ignored.
 
 **`zbc destroy` no longer reports `destroyed` over what is still there.**
 `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and

@@ -87,10 +87,12 @@ export const initCommand = defineCommand({
       description: 'CI provider to scaffold (e.g. "github")',
       required: false,
     },
-    'no-sops': {
+    // Declared as `sops` so that `--no-sops` reaches it: the parser reads
+    // `--no-x` as x = false, never as a flag named `no-x`.
+    sops: {
       type: 'boolean',
-      description: 'Skip writing .sops.yaml',
-      default: false,
+      description: 'Write .sops.yaml (--no-sops skips it)',
+      default: true,
     },
     'non-interactive': {
       type: 'boolean',
@@ -217,7 +219,7 @@ export const initCommand = defineCommand({
     }
 
     // 3. .sops.yaml (unless --no-sops)
-    if (!args['no-sops']) {
+    if (args.sops) {
       await copyTemplateFile(path.join(tplRoot, 'sops.yaml'), path.join(cwd, '.sops.yaml'))
     }
 

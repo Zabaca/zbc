@@ -121,8 +121,10 @@ imports, directly or through others, are left standing, the rest are destroyed,
 and the command ends by naming what still stands and exits non-zero. A resource
 that is already gone is a success. Fix what failed and run it again.
 
-Every command refuses an argument it has no place for, before doing anything:
-`zbc apply <env> a b` is an error, and `--only a,b` is how to name two.
+Every command refuses an argument it has no place for, a flag it does not have
+and an empty name, before doing anything: `zbc apply <env> a b` is an error
+(`--only a,b` is how to name two), and so are `zbc destroy <env> --only a` and
+`zbc destroy <env> ""`. There is no dry run.
 
 ```bash
 zbc run <env> <instance> [action] [--yes]
