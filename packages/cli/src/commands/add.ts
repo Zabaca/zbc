@@ -289,7 +289,7 @@ async function assertEngineCarries(
       `✗ ${asked} needs a newer engine than packages/infra/src holds. It lacks:`,
       ...missing.map((line) => `    ${line}`),
       'Nothing was added. Bring the engine up first, commit, then add it:',
-      `    zbc update && git add -A && git commit -m 'zbc update' && zbc add ${asked}`,
+      `    bunx @zabaca/zbc@${pkg.version} update && git add -A && git commit -m 'zbc update' && bunx @zabaca/zbc@${pkg.version} add ${asked}`,
     ].join('\n'),
   )
   process.exit(1)

@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { copyTemplateDir, templatesRoot } from './copy-template'
 import { supersededConfig } from './superseded-config'
 import { fingerprint, loadTemplateHistory, type TemplateHistory } from './template-history'
+import { throughLink } from './update-guard'
 
 /**
  * Copy mode's update path. The CLI already carries the templates it scaffolds,
@@ -64,6 +65,10 @@ export interface RefreshResult {
   added: string[]
   /** Engine files with the project's edit that the refreshed version already says. */
   superseded: string[]
+  /** Files with the project's edit that a flag had replaced. */
+  overwritten: string[]
+  /** Paths left as they are because writing them would write through a symbolic link. */
+  linked: string[]
   /**
    * Dependencies a refreshed module declares that packages/infra does not have.
    * Reported rather than installed: `zbc update` must not reach the network on
@@ -145,8 +150,18 @@ async function read(srcDir: string, destDir: string, known: Set<string>): Promis
  * no longer has. Test files are excluded both ways — the published CLI drops
  * them, so their absence upstream is not a rename.
  */
-async function relayDir(srcDir: string, destDir: string, reading: Reading): Promise<string[]> {
-  await copyTemplateDir(srcDir, destDir, { skipIfExists: false, excludeTests: true, quiet: true })
+async function relayDir(
+  srcDir: string,
+  destDir: string,
+  reading: Reading,
+  leave: (destPath: string) => boolean,
+): Promise<string[]> {
+  await copyTemplateDir(srcDir, destDir, {
+    skipIfExists: false,
+    excludeTests: true,
+    quiet: true,
+    leave,
+  })
   for (const rel of reading.renamedAway) await fs.rm(path.join(destDir, rel))
   return reading.renamedAway
 }
@@ -217,7 +232,15 @@ export async function refreshCopiedTemplates(
     editedEngine: [],
     added: [],
     superseded: [],
+    overwritten: [],
+    linked: [],
     missingDependencies: {},
+  }
+  // A link inside a copy points at something else of the project's.
+  const leave = (destPath: string) => {
+    if (!throughLink(projectRoot, destPath)) return false
+    result.linked.push(path.relative(projectRoot, destPath).split(path.sep).join('/'))
+    return true
   }
 
   // Read the engine before writing anything: an edit there stops the whole
@@ -247,7 +270,8 @@ export async function refreshCopiedTemplates(
   }
 
   if (engine) {
-    const removed = await relayDir(engineSrc, engineDest, engine)
+    const removed = await relayDir(engineSrc, engineDest, engine, leave)
+    result.overwritten.push(...engine.edited.map((f) => `packages/infra/src/${f}`))
     result.refreshed.push('packages/infra/src')
     result.removed.push(...removed.map((f) => `packages/infra/src/${f}`))
     result.own.push(...engine.own.map((f) => `packages/infra/src/${f}`))
@@ -287,7 +311,8 @@ export async function refreshCopiedTemplates(
       result.kept.push({ path: rel, files: reading.edited })
       continue
     }
-    const removed = await relayDir(srcDir, destDir, reading)
+    const removed = await relayDir(srcDir, destDir, reading, leave)
+    result.overwritten.push(...reading.edited.map((f) => `${rel}/${f}`))
     result.refreshed.push(rel)
     result.removed.push(...removed.map((f) => `${rel}/${f}`))
     result.own.push(...reading.own.map((f) => `${rel}/${f}`))
@@ -304,7 +329,8 @@ export async function refreshCopiedTemplates(
     const destDir = path.join(modulesDest, name)
     if (!bundled.has(name) || (await exists(destDir))) continue
     const srcDir = path.join(tplInfra, 'modules', name)
-    await copyTemplateDir(srcDir, destDir, { excludeTests: true, quiet: true })
+    if (leave(destDir)) continue
+    await copyTemplateDir(srcDir, destDir, { excludeTests: true, quiet: true, leave })
     result.added.push(`packages/infra/modules/${name}`)
     for (const [dep, version] of Object.entries(await declaredDependencies(srcDir))) {
       if (!installed.has(dep)) result.missingDependencies[dep] = version

@@ -52,10 +52,12 @@ In CI the job has to be able to fetch from the remote (on GitHub Actions,
   `SELECT name FROM d1_migrations` with a row per migration.
 
 **`zbc update` now moves the CLI version your project names, and a CLI older
-than your engine is refused.** Exact `@zabaca/zbc` pins in `package.json` and
-every `bunx @zabaca/zbc` call in `.github/workflows/` are rewritten to the
-version you update to, unpinned workflow calls included, so your next
-unattended deploy runs that version and no newer one. Run
+than your engine is refused.** Exact `@zabaca/zbc` pins in `package.json`, and
+the `bunx`, `bun x`, `npx` and `dlx` calls in `.github/workflows/` and
+`.github/actions/` that name no version, an exact one or `latest`, are rewritten
+to the version you update to (never back to an older one), so your next
+unattended deploy runs that version and no newer one. The CLI named any other
+way is listed for you to change. Run
 `bunx @zabaca/zbc@latest update` to move up: in a pinned project a bare
 `bunx @zabaca/zbc update` runs the pinned CLI and changes nothing.
 
@@ -66,7 +68,8 @@ Also in this release:
 - `zbc update` ends with one report: what it changed, what it kept because you
   edited it, what is left to do by hand, and these notes from your old version
   on. It then loads every environment (`zbc list <env> --check`) and reports
-  what fails. A failure part way leaves the tree as it was.
+  what fails. A failure part way leaves the tree as it was, so it does not start
+  during a git operation or over changed files git was told to ignore.
 - Subtree mode: a subtree whose squash commit a squash-merged pull request
   dropped is linked again; a conflicted file that reads exactly like an older
   published one is taken; a conflict with your own edit is undone, with the

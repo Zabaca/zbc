@@ -73,11 +73,17 @@ To move to a newer version, name it: `bunx @zabaca/zbc@latest update`. A bare
 `bunx @zabaca/zbc update` in a project that pins the CLI runs the pinned one and
 changes nothing.
 
-- **Both modes**: exact `@zabaca/zbc` pins in `package.json` and `bunx
-  @zabaca/zbc` calls in `.github/workflows/` move to the new version. Another
-  version named elsewhere is listed, not rewritten. A CLI older than the engine
-  is refused unless `--core-ref` is given. A test of the project's own that
-  quotes a rewritten workflow call is listed: update what it expects.
+- **Both modes**: exact `@zabaca/zbc` pins in `package.json`, and the `bunx`,
+  `bun x`, `npx` and `dlx` calls in workflows and local actions that name no
+  version, an exact one or `latest`, move forward to the new version. A newer
+  pin, a range, a link, another zbc project's workflow and the CLI named
+  elsewhere are listed, not rewritten. A CLI older than the engine, or a tag
+  older than the last one pulled, is refused unless `--core-ref` is given. A test
+  of the project's own that quotes a rewritten workflow call is listed: update
+  what it expects.
+- **It does not start** on a dirty tree, during a git operation, or over changed
+  files marked assume-unchanged or skip-worktree. After a killed run it prints
+  the command back: show it to the user rather than running a `git reset`.
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
   matching this CLI and rewrites `.zbc-vendor.json`. It relinks a subtree whose
   squash commit a squash-merged pull request dropped, and replaces a conflicted
@@ -173,7 +179,9 @@ also reads every instance's config with its module's schema and exits non-zero
 when one is refused, naming each on stderr: what an apply would stop on, found
 before anything is applied. That includes a setting the module does not declare
 (a typo, or a key a module no longer reads): its schema would drop it, so the
-apply refuses it by name. It reads no secret and no import.
+apply refuses it by name. It reads no secret and no import. It also warns, and
+still exits zero, of `ephemeral: true` written inside `config`: move it onto the
+instance, beside `name`.
 
 ## Secrets
 

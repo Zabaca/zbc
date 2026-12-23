@@ -38,6 +38,17 @@ export class SubtreeConflict extends Error {
   }
 }
 
+export class OlderRef extends Error {
+  constructor(
+    readonly ref: string,
+    readonly last: string,
+  ) {
+    super(
+      `${ref} is older than what this project last pulled (zbc-core ${last.slice(0, 7)}): pulling it would take the engine back.`,
+    )
+  }
+}
+
 /** git's stdout, or null when it fails. */
 function ask(cwd: string, args: string[]): string | null {
   const res = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
@@ -72,6 +83,9 @@ function differingFiles(top: string, commit: string, prefix: string): number {
 const trailers = (body: string) =>
   [...body.matchAll(/^\s*git-subtree-split: ([0-9a-f]{7,64})\s*$/gm)].map((m) => m[1]!)
 
+const squashGrep = (prefix: string) =>
+  `--grep=^git-subtree-dir: ${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/*$`
+
 /**
  * Put back the commit `git subtree pull` looks for, when the history no longer
  * has it: a squash commit holding upstream's tree, merged into HEAD without
@@ -84,8 +98,7 @@ function reconnect(
   url: string,
   stampRef?: string,
 ): { base: string; link: string } | null {
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const grep = `--grep=^git-subtree-dir: ${escaped}/*$`
+  const grep = squashGrep(prefix)
   const latest = ask(top, ['log', '-1', grep, '--format=%H', 'HEAD']) || null
   const body = latest ? (ask(top, ['show', '-s', '--format=%B', latest]) ?? '') : ''
   // A `subtree push --rejoin` commit: git reads those its own way.
@@ -124,6 +137,12 @@ function reconnect(
   if (sound) {
     const current = upstreamCommit(top, url, sound)
     if (!current || differingFiles(top, current, prefix) <= best.differs) return null
+  }
+  // A shallow clone hides the squash commit that is there.
+  if (ask(top, ['rev-parse', '--is-shallow-repository']) === 'true') {
+    throw new Error(
+      `This is a shallow clone, whose history does not show what ${prefix}/ was last pulled from. Run \`git fetch --unshallow\`, then this again.`,
+    )
   }
 
   // git's log, newest first, must meet this commit before the one the squash
@@ -219,19 +238,32 @@ export function mergeInProgress(cwd: string): boolean {
   return ask(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) !== null
 }
 
+/** The upstream commit the newest squash commit in the history holds, when it can be had. */
+function lastPulled(top: string, prefix: string, url: string): string | null {
+  const body = ask(top, ['log', '-1', squashGrep(prefix), '--format=%B', 'HEAD']) ?? ''
+  if (/^git-subtree-mainline:/m.test(body)) return null
+  const split = trailers(body)
+  return split.length === 1 ? upstreamCommit(top, url, split[0]!) : null
+}
+
 /**
  * Pull `ref` into the engine's prefix. The caller has checked the tree is clean
- * and, on a throw, puts HEAD back: a rebuilt link is a commit.
+ * and, on a throw, puts HEAD back: a rebuilt link is a commit. A ref older than
+ * the last one pulled is refused unless `older` says it was asked for by name.
  */
 export function pullEngine(
   projectRoot: string,
-  opts: { url: string; ref: string; stampRef?: string },
+  opts: { url: string; ref: string; stampRef?: string; older?: boolean },
 ): PullResult {
   const top = gitTopLevel(projectRoot) ?? projectRoot
   const prefix = gitPrefix(projectRoot, VENDOR_PREFIX)
   const rebuilt = reconnect(top, prefix, opts.url, opts.stampRef)
   git(top, ['fetch', '--quiet', '--no-tags', opts.url, opts.ref])
   const target = git(top, ['rev-parse', 'FETCH_HEAD^{commit}']).trim()
+  const last = opts.older ? null : lastPulled(top, prefix, opts.url)
+  if (last && last !== target && ask(top, ['merge-base', '--is-ancestor', target, last]) !== null) {
+    throw new OlderRef(opts.ref, last)
+  }
   let replaced: string[] = []
   try {
     subtreePull(projectRoot, { url: opts.url, ref: opts.ref })
@@ -250,6 +282,8 @@ export function pullEngine(
 export interface PrefixAudit {
   /** Files that differ from the version pulled: the project's edits. */
   edited: string[]
+  /** Files that differ from it and read as an earlier release: not edits, but not current. */
+  older: string[]
   /** Files the version pulled does not ship. */
   own: string[]
   /** Files the version pulled ships that the project removed. */
@@ -260,7 +294,7 @@ export interface PrefixAudit {
 export function auditPrefix(projectRoot: string, target: string): PrefixAudit {
   const top = gitTopLevel(projectRoot) ?? projectRoot
   const prefix = gitPrefix(projectRoot, VENDOR_PREFIX)
-  const audit: PrefixAudit = { edited: [], own: [], removed: [] }
+  const audit: PrefixAudit = { edited: [], older: [], own: [], removed: [] }
   const out = git(top, [
     'diff-tree',
     '-r',
@@ -273,7 +307,11 @@ export function auditPrefix(projectRoot: string, target: string): PrefixAudit {
     const [status, file] = line.split('\t') as [string, string]
     if (status === 'A') audit.own.push(file)
     else if (status === 'D') audit.removed.push(file)
-    else audit.edited.push(file)
+    else {
+      const held = ask(top, ['rev-parse', `HEAD:${prefix}/${file}`])
+      const older = held !== null && publishedBlobs(top, target, file).has(held)
+      audit[older ? 'older' : 'edited'].push(file)
+    }
   }
   return audit
 }

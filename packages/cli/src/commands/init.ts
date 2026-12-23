@@ -68,10 +68,13 @@ const PIN = { ZBC_VERSION: pkg.version }
 
 /** An existing manifest takes the pin beside what it declares; one that names the CLI keeps its own. */
 async function pinExisting(manifestPath: string): Promise<void> {
-  const manifest = (await Bun.file(manifestPath).json()) as Record<string, any>
+  const text = await Bun.file(manifestPath).text()
+  const manifest = JSON.parse(text) as Record<string, any>
   if (manifest.dependencies?.['@zabaca/zbc'] || manifest.devDependencies?.['@zabaca/zbc']) return
   manifest.devDependencies = { ...manifest.devDependencies, '@zabaca/zbc': pkg.version }
-  await Bun.write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+  // Indented as it was.
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? '  '
+  await Bun.write(manifestPath, `${JSON.stringify(manifest, null, indent)}\n`)
   console.log(`  pin @zabaca/zbc ${pkg.version} in package.json`)
 }
 

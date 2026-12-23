@@ -19,6 +19,8 @@ interface CopyOptions {
   excludeTests?: boolean
   /** Write without a line per file, for a caller that reports what changed itself. */
   quiet?: boolean
+  /** A file or folder of the destination to leave alone, asked before it is touched. */
+  leave?: (destPath: string) => boolean
 }
 
 function substitute(body: string, vars: Record<string, string>): string {
@@ -110,6 +112,7 @@ export async function copyTemplateDir(
     const srcPath = path.join(sourceDir, entry.name)
     const destName = rename[entry.name] ?? entry.name
     const destPath = path.join(destDir, destName)
+    if (opts.leave?.(destPath)) continue
 
     if (entry.isDirectory()) {
       await copyTemplateDir(srcPath, destPath, opts)

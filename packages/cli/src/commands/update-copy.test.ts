@@ -435,7 +435,7 @@ describe('what zbc update says to read and to check', () => {
     const res = zbc(consumer, ['update'])
 
     expect(res.status).toBe(0)
-    expect(res.out).toContain('zbc list production --check fails now')
+    expect(res.out).toContain('zbc list production --check fails;')
     expect(res.out).toContain('modules/gone')
   })
 })

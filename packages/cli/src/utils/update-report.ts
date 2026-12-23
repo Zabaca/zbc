@@ -6,6 +6,8 @@ export interface UpdateReport {
   to: string
   mode: 'copy' | 'subtree'
   changed: string[]
+  /** Files of the project's own making or changing that were replaced, by name. */
+  replaced: string[]
   /** What the project wrote or edited, so the update left it as it was. */
   kept: string[]
   /** One step each; a line break continues the step. */
@@ -16,17 +18,21 @@ export interface UpdateReport {
 const count = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`
 
 /**
- * The files an update changed, one line per place: an engine or a module
- * folder is named once with its count, everything else by its path.
+ * The files an update changed, one line per place. The subtree's engine and
+ * modules are merged, so a count says enough; copied ones are overwritten, so
+ * each file is named.
  */
 export function summarizeChanged(files: string[]): string[] {
   const engines = new Map<string, number>()
   const modules = new Map<string, { names: Set<string>; files: number }>()
+  const copied = new Map<string, string[]>()
   const rest: string[] = []
   for (const file of files.toSorted()) {
-    const src = /^(vendor\/zbc\/src|packages\/infra\/src)\//.exec(file)
-    const mod = /^(vendor\/zbc\/modules|packages\/infra\/modules)\/([^/]+)\//.exec(file)
-    if (src) engines.set(src[1]!, (engines.get(src[1]!) ?? 0) + 1)
+    const copy = /^(packages\/infra\/(?:src|modules\/[^/]+))\/(.+)$/.exec(file)
+    const src = /^(vendor\/zbc\/src)\//.exec(file)
+    const mod = /^(vendor\/zbc\/modules)\/([^/]+)\//.exec(file)
+    if (copy) copied.set(copy[1]!, [...(copied.get(copy[1]!) ?? []), copy[2]!])
+    else if (src) engines.set(src[1]!, (engines.get(src[1]!) ?? 0) + 1)
     else if (mod) {
       const at = modules.get(mod[1]!) ?? { names: new Set<string>(), files: 0 }
       at.names.add(mod[2]!)
@@ -37,6 +43,7 @@ export function summarizeChanged(files: string[]): string[] {
   return [
     ...[...engines].map(([dir, n]) => `${dir}/ (${count(n)})`),
     ...[...modules].map(([dir, at]) => `${dir}/: ${[...at.names].join(', ')} (${count(at.files)})`),
+    ...[...copied].map(([dir, names]) => `${dir}/: ${names.join(', ')}`),
     ...rest,
   ]
 }
@@ -49,6 +56,11 @@ export function renderReport(report: UpdateReport): string[] {
     out.push('', title, ...lines.map((line) => `  ${line}`))
   }
   section('Changed:', report.changed.length > 0 ? report.changed : ['nothing'])
+  if (report.replaced.length > 0) {
+    section('Replaced, though this project had changed it (`git diff` shows what went):', [
+      ...report.replaced,
+    ])
+  }
   if (report.kept.length > 0) {
     section('Kept, because this project wrote or edited it:', report.kept)
   }

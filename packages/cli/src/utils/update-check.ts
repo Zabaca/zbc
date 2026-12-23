@@ -52,7 +52,7 @@ export async function checkEnvironments(projectRoot: string): Promise<string[]> 
     const head =
       run.status === 0
         ? `zbc list ${env} --check passes with a warning:`
-        : `zbc list ${env} --check fails now; fix it before the next apply:`
+        : `zbc list ${env} --check fails; fix it before the next apply:`
     steps.push([head, ...complaint(`${run.stderr}\n`)].join('\n'))
   }
   return steps
