@@ -1,8 +1,8 @@
-# tailscale — new
+# tailscale: new
 
-**Consumers:** ceo, varnick-app, foundry (frozen at 2026-10-19)  ·  **Deployed in production by:** ceo declares `tailscale-authkey` (environment `mailhost`) and `tailscale-acl` (environment `tailnet`), applied by hand, not shown; varnick-app by its own installer, outside zbc; foundry applied all of it on ryzen-9 as of 2026-10-19
+**Consumers:** ceo, varnick-app, foundry (frozen at 2026-10-19)  ·  **Deployed in production by:** ceo declares `tailscale-authkey` (environment `mailhost`) and `tailscale-acl` (environment `tailnet`), applied by hand; varnick-app by its own installer, outside zbc; foundry applied all of it on ryzen-9 as of 2026-10-19
 
-**Independence:** low. ceo's three modules are foundry's, by their own headers: each says it was copied from foundry's repo, with its tests, when that repo was retired. The lineage is established, not inferred from matching keys. So the interface count is unchanged from the last run; what changed is that the code is readable again and declared in a second repo. varnick-app shares no code with either.
+**Independence:** low. ceo's three modules are foundry's, by their own headers: each says it was copied from foundry's repo, with its tests, when that repo was retired. The lineage is established, not inferred from matching keys. varnick-app shares no code with either, and its installer is product code for its users' own hosts: it shows the rules a serve module needs, not a demand for one. Nothing here closed or changed shape since the last run.
 
 ## What they needed
 
@@ -10,52 +10,52 @@ Three things: an auth key minted in the apply only when a device is missing or o
 
 ## The interface, from 5 implementations in 2 lineages
 
-### Auth keys — ceo, foundry (one lineage)
+### Auth keys: ceo, foundry (one lineage)
 
 Config `tags` (required), `checkHostname` (without it every apply mints), `expirySeconds` (900, at most 3600), `reusable` (false), `preauthorized` (true), `ephemeral` (false; Tailscale's device flag) and `description`; outputs `key`, `minted`, `tags`, `reason`. `key` is `''` when nothing needs enrolling, which is the steady state. A `remote-provision` instance takes it as `volatileEnvFrom`, on stdin. ceo's copy changed one thing: the `description` default names ceo's apply where foundry's named foundry's.
 
-### The policy file — ceo, foundry (one lineage)
+### The policy file: ceo, foundry (one lineage)
 
 Config `policyPath`; outputs `tailnet`, `sshActions`, `changed`. It owns the whole HuJSON document, compares blind to key order and comments, validates server-side before the write, sends `If-Match` with the ETag this apply read, and refuses to drop the last ssh rule. No `destroy`.
 
-Only ceo: the policy sits alone in its own environment, applied by name and never with another, so that no other apply can change who reaches what. foundry's authkey instance imported the policy for ordering; ceo's cannot, across environments, and its comment says the tag already has an owner. That edge is [engine-apply-scope](./engine-apply-scope.md)'s. The same OAuth client is in both environments' `secrets.yaml` ([engine-credential-lifecycle](./engine-credential-lifecycle.md)).
+Only ceo: the policy sits alone in its own environment, applied by name and never with another, so that no other apply can change who reaches what. foundry's authkey instance imported the policy for ordering; ceo's cannot, across environments, and its comment says the tag already has an owner. That edge is [engine-apply-scope](./engine-apply-scope.md)'s. The same OAuth client is in both environments' `secrets.yaml`; no other case carries this.
 
-### Serve routes — foundry (frozen), varnick-app (independent)
+### Serve routes: foundry (frozen), varnick-app (independent)
 
 foundry's `tailscale-serve` converged one `(port, path)` through `host-exec` and read the status back; ceo did not carry it over. varnick-app's peer installer publishes one port to a unix socket with `tailscale serve`, beside a systemd user unit it writes. They agree on four rules: own one route, not the node's serve config; never over Funnel (varnick-app fails closed when it cannot read Funnel as off); read the status back as JSON; match by port. varnick-app also takes its route down, which foundry did by hand, and refuses a port that points anywhere else.
 
-claude-mitm-proxy, counted in the last run, removed its terminal capability and the serve mounts with it. Its one lasting finding: a serve mount on a port another daemon listens on leaves that daemon deaf to the tailnet, so a route needs a listener check.
+claude-mitm-proxy removed its serve mounts with its terminal capability. Its one lasting finding: a serve mount on a port another daemon listens on leaves that daemon deaf to the tailnet, so a route needs a listener check.
 
-### The door — ceo, foundry (one lineage)
+### The door: ceo, foundry (one lineage)
 
 `tailscale-core`, a library: the OAuth exchange, the API root and `oauthFields` (`tailnet`, `clientIdSecret`, `clientSecretSecret`) spread into both schemas. Each apply trades a non-expiring client for a one-hour bearer. Scopes: `auth_keys` and `devices:core:read` for keys, `policy_file` for policy.
 
 ## What it takes upstream
 
-Main has no Tailscale module or library; the word appears under `packages/cli/templates/infra/` and `packages/cli/src/` only in comments (`src/commands/add.ts:28`, `engine/secret-outputs.ts:36`, `vm/index.ts:504`, `src/types.ts:64`) and tests.
+Main has no Tailscale module or library; the word appears under `packages/cli/templates/infra/` and `packages/cli/src/` only in comments (`src/commands/add.ts:31`, `engine/secret-outputs.ts:36`, `vm/index.ts:504`, `src/types.ts:64`) and tests.
 
-- **`tailscale-authkey`**, a new module. Main already ships the receiving half: `provision-core`'s volatile values and its comments naming "the authkey module" (`provision-core/index.ts:18-27,132-147`). Against the consumers' version: declare `secretOutputs: { key: { rotates: 'each-apply' } }`, which neither copy does; rename `ephemeral`, which reads as zbc's flag; drop the consumer-named `description` default. The steady-state `''` is under `MIN_REDACTABLE_LENGTH` (`engine/secret-outputs.ts:40,118-125`), so each mint-free apply would warn "too short to redact": [engine-credential-lifecycle](./engine-credential-lifecycle.md) decides whether an empty declared value is no credential.
-- **`tailscale-acl`**, a new module, resolving `policyPath` against `ctx.projectRoot` (`src/types.ts:101`) where both copies use `process.cwd()`. No module or engine file on main writes conditionally (`git grep -i -E 'if-match|etag|hujson'` is empty); `host-file`, the nearest whole-document converge, compares bytes locally (`host-file/index.ts:31-32`). The ssh guard assumes every box's only door is Tailscale SSH and has no override.
-- **`tailscale-serve`**, a new host module through `host-exec`: the four rules, a listener check, and a `destroy` that turns the route off and re-reads. `host-exec` acts only on the applying machine (`host-exec/index.ts:107-119`); a route on another host is [host-modules](./host-modules.md)'s. A targeted destroy is refused for a retained instance (`engine/destroy.ts:59-65`).
+- **`tailscale-authkey`**, a new module. Main already ships the receiving half: `provision-core`'s volatile values and its comments naming "the authkey module" (`provision-core/index.ts:24-30,118-153`). Against the consumers' version: declare `secretOutputs: { key: { rotates: 'each-apply' } }`, which neither copy does; rename `ephemeral`, which reads as zbc's flag; drop the consumer-named `description` default. The steady-state `''` is under `MIN_REDACTABLE_LENGTH` (`engine/secret-outputs.ts:40,123-132`), so each mint-free apply would warn "too short to redact": [engine-credential-lifecycle](./engine-credential-lifecycle.md) decides whether an empty declared value is no credential.
+- **`tailscale-acl`**, a new module, resolving `policyPath` against `ctx.projectRoot` where both copies use `process.cwd()`. No infra module or engine file on main writes conditionally (`if-match|etag|hujson` matches nothing there); `host-file`, the nearest whole-document converge, compares bytes locally (`host-file/index.ts:31-32`). The ssh guard assumes every box's only door is Tailscale SSH and has no override.
+- **`tailscale-serve`**, a new host module through `host-exec`: the four rules, a listener check, and a `destroy` that turns the route off and re-reads. `host-exec` acts only on the applying machine (`host-exec/index.ts:107-124`); a route on another host is [host-modules](./host-modules.md)'s. A targeted destroy is refused for a retained instance (`engine/destroy.ts:57-67`).
 - **`tailscale-core`** as a `kind: "library"` (ADR-0015), reading its client through `ctx.secret`; both copies index the raw secrets record.
 
 Open: whether the policy's isolation is an environment per instance, as ceo has it, or an engine rule; and routes nobody declares ([engine-undeclared-state](./engine-undeclared-state.md)).
 
 ## Evidence
 
-Main is `a38b837`. Bare `<module>/index.ts` is under `packages/cli/templates/infra/modules/`; `src/types.ts` under `packages/cli/templates/infra/`; `engine/` and `src/commands/` under `packages/cli/src/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
+Main is `d450030`. Bare `<module>/index.ts` is under `packages/cli/templates/infra/modules/`; `src/types.ts` under `packages/cli/templates/infra/`; `engine/` and `src/commands/` under `packages/cli/src/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
 
-**ceo** (`88a55e3`; novel by survey, paths under `packages/infra/`)
+**ceo** (`2ece5ca`; novel by survey, paths under `packages/infra/`)
 
-- Lineage: `modules/tailscale-authkey/index.ts:5`, `modules/tailscale-acl/index.ts:7`, `modules/tailscale-core/index.ts:30`; `zbc.config.ts:20-21`.
+- Lineage: `modules/tailscale-authkey/index.ts:5`, `modules/tailscale-acl/index.ts:7`, `modules/tailscale-core/index.ts:30`; `zbc.config.ts:21-22`.
 - `modules/tailscale-authkey/index.ts:7-32,157-177` (the `description` default at `:162`, `ephemeral` at `:165`, no `secretOutputs`); instance `environments/mailhost/vultr-authkey.ts:10-21` (the policy not imported, the second copy of the client `:10-12`); consumed at `environments/mailhost/vultr-exit-node.ts:30`.
-- `modules/tailscale-acl/index.ts:9-32,151-163,186-198` (`process.cwd()` at `:163`); instance `environments/tailnet/tailscale-acl.ts:15-23`; the environment as a fence, `zbc.config.ts:20-21`.
+- `modules/tailscale-acl/index.ts:9-32,151-163,186-198` (`process.cwd()` at `:163`); instance `environments/tailnet/tailscale-acl.ts:15-23`; the environment as a fence, `zbc.config.ts:21-22`.
 - `modules/tailscale-core/index.ts:3-28,32-36,46,64,80-85`.
 - No `tailscale-serve` under `modules/`.
 
-**varnick-app** (`49249eb`): `scripts/remote/install-peer.sh:76-78` (the node's name from the status), `:81-118` (Funnel, failing closed), `:122-154` (where the port points), `:157-175` (publish), `:182-195` (take down), `:217-285` (the systemd user unit). Product code run on users' hosts; its zbc project declares none of it.
+**varnick-app** (`11cb2f9`): `scripts/remote/install-peer.sh:96-99` (the node's name from the status), `:101-130` (Funnel, failing closed), `:142-175` (where the port points), `:177-200` (publish), `:202-217` (take down), `:235-345` (the systemd user unit), `:347-410` (a oneshot unit on a minute timer). Product code run on users' hosts; its zbc project declares none of it.
 
-**claude-mitm-proxy** (`83a56a7`; not counted): `docs/adr/0026-the-terminal-capability-is-removed.md:3-6`, superseding its ADR-0022. The listener finding is from the last run (`966e36b`, since removed with the installer).
+**claude-mitm-proxy** (`f15754d`; not counted): `docs/adr/0026-the-terminal-capability-is-removed.md:3-6`, superseding its ADR-0022. The listener finding is from the last run (`966e36b`, since removed with the installer).
 
 **foundry** (frozen at 2026-10-19; carried unchanged from that run). Novel, so no `nearestRev`: first written on 2026-08-04 (`abcd9380` authkey, `34a55fb9` acl), 2026-08-06 (`cf4a94ed` serve) and 2026-08-07 (`df9c7553` core).
 
@@ -69,5 +69,4 @@ Main is `a38b837`. Bare `<module>/index.ts` is under `packages/cli/templates/inf
 
 **main**
 
-- Declarers of `secretOutputs`: only `cloudflare-token/index.ts:237` and `gcp-service-account/index.ts:168`.
-- The library kind: `docs/adr/0015-a-library-is-a-registry-kind.md`; `src/commands/add.ts:28` names foundry's `tailscale-core` as a precedent.
+- The library kind: `docs/adr/0015-a-library-is-a-registry-kind.md`; `src/commands/add.ts:31` names foundry's `tailscale-core` as a precedent.

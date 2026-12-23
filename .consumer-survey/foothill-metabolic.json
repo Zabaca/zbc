@@ -3,21 +3,11 @@
   "repo": "Zabaca/foothill-metabolic",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "1637bc0ef5fecd7d1668d2bfc1aa0d84ca24c5c3",
-  "surveyedAt": "2026-11-29T21:00:32.994Z",
+  "ref": "51c74234638968c57069abe736715827b44dee8c",
+  "surveyedAt": "2026-12-23T08:24:46.829Z",
   "environments": {
-    "production": [
-      "gcal",
-      "foothill-email",
-      "turso",
-      "foothill-inbox-raw",
-      "foothill-metabolic-cf"
-    ],
-    "preview": [
-      "gcal",
-      "turso",
-      "foothill-metabolic-cf"
-    ]
+    "production": 5,
+    "preview": 3
   },
   "modules": [
     {
@@ -152,78 +142,72 @@
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false
+    }
+  ],
   "escapeHatches": [
     {
       "file": "scripts/check-orphan-previews.sh",
       "line": 24,
-      "tool": "sops",
-      "snippet": "CFTOKEN=\"$(sops -d \"$PREVIEW_SECRETS\" 2>/dev/null | sed -n 's/^CLOUDFLARE_API_TOKEN: //p' | tr -d \"'\\\" \")\""
+      "tool": "sops"
     },
     {
       "file": "scripts/check-orphan-previews.sh",
       "line": 25,
-      "tool": "sops",
-      "snippet": "TTOKEN=\"$(sops -d \"$PREVIEW_SECRETS\" 2>/dev/null | sed -n 's/^TURSO_API_TOKEN: //p' | tr -d \"'\\\" \")\""
+      "tool": "sops"
     },
     {
       "file": "scripts/check-orphan-previews.sh",
       "line": 37,
-      "tool": "turso",
-      "snippet": "turso_prs=\"$(TURSO_API_TOKEN=\"${TTOKEN}\" turso db list 2>/dev/null \\"
+      "tool": "turso"
     },
     {
       "file": "scripts/check-orphan-previews.sh",
       "line": 73,
-      "tool": "wrangler",
-      "snippet": "echo \"${orphans} orphan(s) found. To clean: \\`bunx wrangler delete --name foothill-metabolic-pr-<N>\\` +\""
+      "tool": "wrangler"
     },
     {
       "file": "scripts/check-orphan-previews.sh",
       "line": 74,
-      "tool": "turso",
-      "snippet": "echo \"\\`turso db destroy foothillmetabolic-pr-<N>\\`.\""
+      "tool": "turso"
     },
     {
       "file": "scripts/with-worktree-db.sh",
       "line": 39,
-      "tool": "turso",
-      "snippet": "if ! command -v turso >/dev/null 2>&1; then"
+      "tool": "turso"
     },
     {
       "file": "scripts/with-worktree-db.sh",
       "line": 40,
-      "tool": "turso",
-      "snippet": "echo \"with-worktree-db: turso CLI not on PATH (expected ~/.turso/turso).\" >&2"
+      "tool": "turso"
     },
     {
       "file": "scripts/with-worktree-db.sh",
       "line": 95,
-      "tool": "turso",
-      "snippet": "turso dev --db-file \"$DB_FILE\" --port \"$DB_PORT\" >/tmp/worktree-db-${DB_PORT}.log 2>&1 &"
+      "tool": "turso"
     },
     {
-      "file": "packages/infra/environments/production/foothill-metabolic-cf.ts",
+      "file": "packages/infra/environments/production/*",
       "line": 2,
-      "tool": "turso",
-      "snippet": "import turso from './turso'"
+      "tool": "turso"
     },
     {
-      "file": "packages/infra/environments/production/foothill-metabolic-cf.ts",
+      "file": "packages/infra/environments/production/*",
       "line": 24,
-      "tool": "wrangler",
-      "snippet": "wranglerEnv: 'production',"
+      "tool": "wrangler"
     },
     {
-      "file": "packages/infra/environments/preview/foothill-metabolic-cf.ts",
+      "file": "packages/infra/environments/preview/*",
       "line": 2,
-      "tool": "turso",
-      "snippet": "import turso from './turso'"
+      "tool": "turso"
     },
     {
       "file": ".github/workflows/e2e.yml",
       "line": 32,
-      "tool": "turso",
-      "snippet": "- name: Install turso CLI"
+      "tool": "turso"
     }
   ]
 }

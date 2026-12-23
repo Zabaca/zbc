@@ -3,24 +3,32 @@
 What zbc's consumers had to build themselves, mined from every repo in
 [`../registry.json`](../registry.json) by the `consumer-mining` skill; derived,
 so regenerate rather than edit, with evidence in `.consumer-survey/`. **Run
-2026-11-29**, zbc main at `a38b837`: 21 consumers registered, 2 added this run
-(radiolo, employee-hr, found by scanning every repository's tree for
-`zbc.config.ts`), 20 surveyed with zbc as the baseline. foundry is retired and
-varnick, the module-authoring repo and not the app registered as varnick-app,
-is gone from its host; both are carried frozen at 2026-10-19. 18 per-consumer reports, each
-adversarially verified: 166 findings checked, 110 amendments, 24 findings added
-by verifiers.
+2026-12-22**, zbc main at `d450030` (0.36.0): 23 consumers and zbc itself as
+the baseline. Two were added (parley, splown, found by scanning every
+repository's tree for `zbc.config.ts`), 21 were read, and foundry and varnick
+(the module repo, not the app registered as varnick-app) are gone and carried
+frozen at 2026-10-19. stiqr was shut down on 2026-12-07 and is history. Every
+consumer read was reported on and each report adversarially verified: of the
+findings kept, 138 were confirmed, 64 amended and 17 added by verifiers.
 
 ## What the survey found
 
-351 consumer modules, the two frozen consumers included: 197 current, 87
-stale, 27 divergent, 40 novel. A module matching any revision of a built-in is
+387 consumer modules, the two frozen consumers included: 172 current, 157
+stale, 17 divergent, 41 novel. A module matching any revision of a built-in is
 our own code (`current` if the newest, `stale` if older) and gets no case,
-which removed 284 (81%). Two vendored copies of the `space` app: 1 current, 1
-stale, neither edited.
+which removed 329 (85%). Edited copies fell from 27 to 17 since 2026-11-29,
+because ceo and railmid dropped forks once main took what they carried. Three
+vendored or copied apps: 1 stale, 2 edited.
 
-22 cases: 19 kept, 3 added (engine-apply-scope, cloudflare-tunnel,
-talos-kubernetes), none retired.
+21 cases: 20 kept, 1 added (space), 2 retired (r2, cloudflare-tunnel).
+
+**The finding of this run: main has closed much of what the last one named, and
+few consumers have it.** Nobody uses `deployCheck`, `cloudflare-stored-token` or
+`secret exec` yet. (Stale modules rose from 87 to 157, mostly in four subtree
+consumers that have not pulled, and about half of that is main's
+punctuation-only change, #245.) The next gain is as much in consumers updating
+as in new modules, and [distribution-drift](./distribution-drift.md) is what
+stands in the way.
 
 ## Cases
 
@@ -28,39 +36,36 @@ talos-kubernetes), none retired.
 
 | Case | Consumers | Headline |
 |---|---|---|
-| [distribution-drift](./distribution-drift.md) | 21, all | Copy-mode `zbc update`, read from main's code and not run, re-lays modules importing a library it does not install; fifteen consumers run an unpinned CLI over what they vendored |
-| [cli-gaps](./cli-gaps.md) | 11, and zbc's own repo | Six still call `sops` to put secrets in a child's environment; `zbc secret get` reads one key; local stand-ins and selective deploys have no surface |
-| [engine-apply-scope](./engine-apply-scope.md) | 10 | Added. Ordering without applying, edges to another repo or environment, and instances a full apply must not take, all kept in comments and runbooks |
-| [engine-credential-lifecycle](./engine-credential-lifecycle.md) | 7 | Six file a shown-once Access service-token pair into `secrets.yaml` by scrape, `--json` or by hand; three built-ins leave their credentials undeclared |
-| [engine-verbs](./engine-verbs.md) | 7 | agent-lab and ceo declare actions, no built-in does; the acts still outside zbc need input per run and a gate that names its target |
-| [engine-undeclared-state](./engine-undeclared-state.md) | 6 | Live resources no instance names; six of twelve built-in destroys log a failed delete and the engine prints success |
+| [distribution-drift](./distribution-drift.md) | 22, all but stiqr | Copy-mode `zbc update` no longer overwrites a consumer's work. Left: twelve set `keyBroker` over an engine whose type lacks it, thirteen run an unpinned CLI, and a squash-merged pull request breaks the subtree |
+| [cli-gaps](./cli-gaps.md) | 20, and zbc's own repo | `zbc apply <env> a b` applies only `a` and says nothing. `secret exec` closed the largest need and nobody has taken it; reading outputs, selective deploys and stale scaffolds stay open |
+| [engine-undeclared-state](./engine-undeclared-state.md) | 13 | A destroy says "destroyed" over failures it only logged. Access applications, tunnel records and dropped secrets are cleaned up by hand |
+| [engine-apply-scope](./engine-apply-scope.md) | 12 | No ordering without applying, no edge to another repo or environment, no way to keep an instance out of a full apply; four say there is no dry run |
+| [engine-credential-lifecycle](./engine-credential-lifecycle.md) | 11 | An action can now store a shown-once credential. Left: storing it in another environment's or repository's file, storing a value already in hand, a deploy token from the run's environment |
+| [engine-verbs](./engine-verbs.md) | 8 | Actions are in use but take no input per run, so wipes and restores stay in scripts; the gate is `--yes` alone |
 
 ### Upgrades
 
-leeandco is in seven of the nine, qom in five.
-
 | Case | Consumers | Headline |
 |---|---|---|
-| [cloudflare](./cloudflare.md) | 13 | Seven independent read-backs that the Worker serves what was shipped; `apply` returns with no fetch |
-| [d1](./d1.md) | 12 | Migrations before the deploy and `retain` closed by #193, taken by no consumer that needed them; left: DDL from a file, a backfill between additive columns |
-| [cloudflare-token](./cloudflare-token.md) | 8 | Three roots that only mint leave `zones` unset, so grants cover every zone; an Access-only token is proven by `/tokens/verify` alone; nothing keeps a credential that outlives the apply |
-| [cloudflare-zone](./cloudflare-zone.md) | 7 | Zone creation closed by #192; open: owning a few records in a zone others also write (ceo), and deleting first at a name another record holds |
-| [cloudflare-access](./cloudflare-access.md) | 6 | `bypass` and `apiToken: { secret }` closed by #193; left: several hosts per application, standalone service tokens, Managed OAuth, retiring an application |
-| [cloudflare-email](./cloudflare-email.md) | 5 | Two lineages forked for an imported credential and a zone by reference or name; ceo onboards sub-domains by script |
-| [r2](./r2.md) | 5 | A bucket no teardown deletes closed by #193 (`retain`); open: an `apiToken` reference and lifecycle rules |
-| [cloudflare-tunnel](./cloudflare-tunnel.md) | 1: ceo | Added. The first fork of this built-in: its token read from `secrets.yaml`, the run token kept out of outputs; main emits `runToken` as a plain output |
-| [turso](./turso.md) | 1: foothill-metabolic | `migrationsDir` prints success without reading drizzle's ledger back, and a skipped migration once took `/admin` down; no command reads an instance's outputs without applying it |
+| [cloudflare](./cloudflare.md) | 16 | Reading the deploy back closed by `deployCheck`. Left: building a known commit, proving a container rollout, build env, an offline check of the package's config, rate-limit ids tracked in comments |
+| [d1](./d1.md) | 13 | railmid runs on `migrationsDir`, web on `retain`. Left: refusing an unmerged migration and proving none is pending. Six forks cannot delete a database; main's module can, unless the instance says `retain` |
+| [cloudflare-token](./cloudflare-token.md) | 11 | Long-lived tokens, `zones` by id and bucket grants closed. Left: readiness of an Access token, same-named permission groups, a probe per instance |
+| [cloudflare-access](./cloudflare-access.md) | 8 | The shown-once service-token secret closed. Left: one application over several hosts, standalone tokens with an expiry, the organisation, Managed OAuth |
+| [cloudflare-zone](./cloudflare-zone.md) | 7 | Nothing closed: a few records in a zone others write, one hostname declared by two owners, taking over a held name, zone lookups that check no account |
+| [cloudflare-email](./cloudflare-email.md) | 6 | `apiToken` and the zone by name or reference closed. Left: mail on a sub-domain beside a live apex, turning routing off, the SPF advice |
+| [space](./space.md) | 2: ceo, leeandco | Added. ceo's copy differs in 389 files on purpose. Two fixes are in open pull requests, nothing carries the rest, and it has used migration and ADR numbers main would hand out next |
+| [turso](./turso.md) | 2: foothill-metabolic, youbuzz | `migrationsDir` prints success without reading drizzle's ledger back; a new-database race main already fixed failed a consumer's preview apply |
 
 ### New modules
 
 | Case | Consumers | Headline |
 |---|---|---|
-| [host-modules](./host-modules.md) | 4: cedarpad, ceo, claude-mitm-proxy, foundry (frozen) | Files, units and binaries on a machine the apply does not run on; carried: owning part of a file, checking the running process took a change |
-| [gcp](./gcp.md) | 3: ceo, employee-hr, foothill-metabolic | A Google resource created as the account the same apply minted, and Google auth that is not a service-account key |
-| [tailscale](./tailscale.md) | 3: ceo, varnick-app, foundry (frozen) | Auth keys minted only when a device needs one, the policy file converged whole, serve routes declared |
-| [cloudflare-redirect](./cloudflare-redirect.md) | 2: qom, railmid | A zone's Single Redirects: two independent modules, split on removing or reporting undeclared rules |
-| [incus](./incus.md) | 2: ceo, foundry (frozen) | The daemon end of `vm`'s remote target, one lineage, and a guest booted from a pinned image that `vm` cannot make |
-| [talos-kubernetes](./talos-kubernetes.md) | 1: ceo | Added. A Kubernetes cluster from instance files: 50 declared instances over two modules, with credentials handed to tools as files |
+| [host-modules](./host-modules.md) | 4: cedarpad, ceo, claude-mitm-proxy, foundry (frozen) | Files and services on another machine, and now launchd |
+| [gcp](./gcp.md) | 3: ceo, employee-hr, foothill-metabolic | A calendar owned by a just-minted service account, and Google auth without a service-account key |
+| [tailscale](./tailscale.md) | 3: ceo, varnick-app, foundry (frozen) | Auth keys, the tailnet policy and serve routes; unchanged this run |
+| [cloudflare-redirect](./cloudflare-redirect.md) | 2: qom, railmid | A zone's Single Redirects: two independent modules, both now applied, split on removing or reporting undeclared rules |
+| [incus](./incus.md) | 2: ceo, foundry (frozen) | The daemon side, and a guest that boots a pinned image |
+| [talos-kubernetes](./talos-kubernetes.md) | 1: ceo | Talos nodes and cluster workloads from instance files, 91 instances |
 
 ### Parked
 
@@ -68,54 +73,58 @@ Recorded for the call against [CLAUDE.md](../../../CLAUDE.md)'s bar.
 
 | Case | Consumers | Headline |
 |---|---|---|
-| [single-consumer-modules](./single-consumer-modules.md) | 4: ceo, crux, leeandco, varnick (frozen) | Cloudflare account membership, a required check on `main`, PostHog dashboards, Neon, OBS, varnick's never-run estate |
+| [single-consumer-modules](./single-consumer-modules.md) | 7 | Account membership, PostHog, Neon, OBS, a rented OVH server and varnick's estate; a required check on `main` now has two consumers; `vercel`, deleted here, still deploys youbuzz's production |
 
 ## Closed since the last run
 
-Each line: what closed → the cases that record it.
+Each line: what closed, then the cases that record it.
 
-- **#192** (`6064379`): `cloudflare-zone` creates an absent zone, `createIfAbsent` → [cloudflare-zone](./cloudflare-zone.md), [single-consumer-modules](./single-consumer-modules.md)
-- **#193** (`cafe267`): d1 `migrationsDir`; `retain` on the instance ([ADR-0019](../../adr/0019-a-retained-instance-is-never-destroyed.md)); cloudflare-access `bypass` and `apiToken: { secret }` → [d1](./d1.md), [r2](./r2.md), [turso](./turso.md), [gcp](./gcp.md), [cloudflare-access](./cloudflare-access.md), [cloudflare-token](./cloudflare-token.md); in part [engine-apply-scope](./engine-apply-scope.md), [cli-gaps](./cli-gaps.md)
-- **#194** (`896cb2e`): `space` as a vendored app, with a history reader and content audit for apps only → in part [distribution-drift](./distribution-drift.md)
-- **#215** (`f686b67`): `zbc init --dir` and a derived subtree prefix → [distribution-drift](./distribution-drift.md)
+- **#235**: copy-mode `zbc update` keeps what the consumer wrote: [distribution-drift](./distribution-drift.md)
+- **#236**, **#238**, **#247**: `apiToken` by import or named secret in five modules, `zones` by id, r2 `lifecycle`, `pruneCustomDomains`, an email zone by name: [cloudflare-token](./cloudflare-token.md), [cloudflare-email](./cloudflare-email.md); retired r2
+- **#237**: `deployCheck`: [cloudflare](./cloudflare.md), in part [engine-apply-scope](./engine-apply-scope.md)
+- **#239** to **#244**, **#249**: an action stores a secret (ADR-0023); `cloudflare-access`, `cloudflare-tunnel` and `cloudflare-stored-token` do: [engine-credential-lifecycle](./engine-credential-lifecycle.md), [cloudflare-access](./cloudflare-access.md); retired cloudflare-tunnel
+- **#250**, **#318**: `zbc list --check`, and an undeclared config key is refused: [distribution-drift](./distribution-drift.md), in part [engine-apply-scope](./engine-apply-scope.md)
+- **#308**: where a consumer's edit goes (ADR-0025): [distribution-drift](./distribution-drift.md), [space](./space.md)
+- **#320**: `zbc secret exec`: [cli-gaps](./cli-gaps.md)
+- **#323**, **#326**, **#328**: routes and bindings reach a config a build tool wrote: [cloudflare](./cloudflare.md)
 
 ## Reading order
 
-[distribution-drift](./distribution-drift.md) first: ten cases link there.
-Then the engine cases, which the module cases defer to, and the Cloudflare
-upgrades together.
+[distribution-drift](./distribution-drift.md) first: a closed gap helps nobody
+who cannot update. Then the other engine cases, which the module cases defer
+to, and the Cloudflare upgrades together.
 
 ## Caveats
 
-- **Frozen consumers** could not be re-read; varnick has never run.
-- **False positives in `divergent`.** ceo's `d1`, `r2`, `cloudflare-api` and
-  `cloudflare-access` score `divergent` on punctuation rewrites in comments
-  and message strings alone.
-- **The escape-hatch scan** read tests and fixtures when the reports were
-  written: 148 of ceo's 218 lines, 14 of qom's 17. The collector leaves them
-  out now, so the survey beside these cases lists 70 and 2.
+- **One author.** Every consumer here is worked by the same people and agents.
+  "Independent" in a case means written without copying, not an outside
+  company's evidence.
+- **Copies counted once as an interface:** splown's infra is ceo's, ceo's
+  tailscale and incus daemon modules are foundry's, qom's `cloudflare-email` is
+  leeandco's.
 - **`stale` does not say who wrote it first**: youbuzz's are the originals.
-- **Some implementations are one lineage**, counted once as an interface:
-  ceo's tailscale and incus daemon modules are foundry's, qom's
-  `cloudflare-email` is leeandco's.
-- **Deployed**, in a case, includes scripts outside zbc.
+- **Applied, declared.** A case says "applied" only where the consumer's record
+  shows it. No consumer was applied or changed by this run, and "read from code"
+  marks what nobody ran.
+- **Withheld from the survey files**, for repos that are not public: the code
+  of escape hatches and the names of instance files.
 
 ## For a human
 
-1. **Live check:** does `bindings` reach the config a build redirect writes?
-   web and crux deploy that way, untried
-   ([cloudflare](./cloudflare.md)).
-2. Where does a consumer's edit to vendored code go: in the prefix (railmid),
-   a second tree (leeandco), in place (ceo)
-   ([distribution-drift](./distribution-drift.md))?
-3. Do other companies keep API tokens at rest, or share one account root
-   across repos ([cloudflare-token](./cloudflare-token.md),
-   [engine-credential-lifecycle](./engine-credential-lifecycle.md))?
-4. Keep ADR-0017's `--yes` gate, or demand a typed value as crux and varnick
-   built ([engine-verbs](./engine-verbs.md))?
-5. Should `imports` stay the only edge? Three consumers left real
-   dependencies undeclared to avoid applying them
+1. **Where does `space` live?** Its development moved into ceo's copy. Bring it
+   back, or declare the split; either way reserve the numbers already used
+   ([space](./space.md)).
+2. Should `apply` refuse a second name, or accept several
+   ([cli-gaps](./cli-gaps.md))?
+3. May a destroy that failed to delete something exit 0
+   ([engine-undeclared-state](./engine-undeclared-state.md))?
+4. Should `imports` stay the only edge
    ([engine-apply-scope](./engine-apply-scope.md))?
-6. May `apply` write a committed file such as `secrets.yaml`, or only an
-   action whose result an operator commits
-   ([engine-credential-lifecycle](./engine-credential-lifecycle.md))?
+5. Keep ADR-0017's `--yes` gate, or demand a typed value naming the target
+   ([engine-verbs](./engine-verbs.md))?
+6. **Live check, still open:** does `bindings` reach the config a build tool
+   wrote? The code now says yes; no deploy has shown it
+   ([cloudflare](./cloudflare.md)).
+
+Answered since the last run: a consumer's edit goes in its own copy (ADR-0025),
+and only an action may write `secrets.yaml` (ADR-0023).

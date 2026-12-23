@@ -1,180 +1,145 @@
-# cloudflare-token — upgrade
+# cloudflare-token: upgrade
 
-**Consumers:** agent-lab, ceo, claude-mitm-proxy, leeandco, lofi, lov, radiolo, railmid  ·  **Declared in production by:** all eight (applied: agent-lab)
+**Consumers:** agent-lab, ceo, claude-mitm-proxy, croft, games, leeandco, lofi, lov, qom, radiolo, railmid  ·  **Deployed in production by:** agent-lab, ceo, leeandco, lofi, lov, qom, railmid (applied); claude-mitm-proxy, croft, games, radiolo declare it
 
 Module paths are under `packages/cli/templates/infra/modules/`; a bare
-`index.ts` is cloudflare-token's. The module has not changed since the last
-run, so nothing here closed.
+`index.ts` is cloudflare-token's.
 
 ## What they needed
 
 A scoped Cloudflare token that works when its reader first uses it, covers only
-the zone or bucket it is for, and lasts as long as its reader holds it. Main
-mints from a per-instance root (index.ts:215), holds the outputs at the imports
-edge until a probe passes (:332-351) and rolls the value on every apply
-(:237-240). Five needs are left.
+the zone or bucket it is for, and lasts as long as its reader holds it.
 
-## The interface, from five implementations
+Main now has two modules for that. `cloudflare-token` mints from a root and
+rolls the value on every apply (index.ts:340). `cloudflare-stored-token` mints
+once by an action, stores the value, and on apply only proves it still works.
+The second closed the largest need of the last run. What is left is mostly
+**proof that a token works** and **narrowing**.
 
-leeandco's fork, agent-lab's `stored-token`, ceo's `r2-keys`, lov's
-`secret-token`, and the built-in as lofi, radiolo, railmid and
-claude-mitm-proxy declare it.
+## The interface, from 4 implementations
 
-### `zones` with a root that only mints (lofi, radiolo, railmid)
+leeandco's fork, agent-lab's `stored-token`, ceo's `r2-keys` and lov's
+`secret-token`. The other consumers run the built-in.
 
-`zones` takes names (index.ts:203-207) and resolves them with the root token
-(:274-286), which then needs Zone Read. All three roots hold only the
-token-minting scope, so all three leave `zones` unset, in near-identical
-comments, and their zone-scoped grants cover every zone of the account
-(:81-89). zbc's own `zabaca-dns-token.ts:18-23` does the same. Nobody built an
-alternative: three sightings of the need, none of an interface.
+### Still needed
 
-### Readiness for an Access token (leeandco, radiolo)
-
-`READ_PROBES` has six rows and none for Access (index.ts:142-149), so an
-Access-only token is proven by `/tokens/verify` (:169-171), which leeandco
-measured going green about 1.5 s before a scope-gated call. radiolo quotes that
-figure: two consumers, one measurement. leeandco's fork lets the instance name
-the path (`readinessProbe`, set on seven of its eight instances) and warns when
-it falls back to verify. Main's table already yields the same path for five of
-those and another scope-gated path for a sixth; only the Access token would
-fall back, and it would do so silently: a first-attempt pass prints nothing
-(`packages/cli/src/engine/readiness.ts:168-175`) and `proves` still claims read
-permissions (index.ts:333). The first call cloudflare-access makes with such a
-token reads the organisation (cloudflare-access/index.ts:1040); refused, with
-no `orgName` declared, it warns and leaves `teamDomain` unchecked (:1113-1127).
-
-### Duplicate permission-group names (leeandco)
-
-"Access: Apps and Policies Read/Write" each exist twice, account- and
-zone-scoped. Main grants every group carrying the name (index.ts:264-272) and
-cannot be asked for one (:261-263). leeandco's fork lets `zones` choose the
-twin and throws where that settles nothing, rejecting "grant both" because it
-widens a token the caller narrowed. Neither fits every instance: qom's Access
-token sets `zones` and needs the account twin, which leeandco's rule would
-withhold; railmid calls granting both "not a problem".
-
-### A credential that outlives the apply (agent-lab, ceo, claude-mitm-proxy)
-
-Two independent modules, for a holder outside the apply:
-
-| | agent-lab `stored-token` | ceo `r2-keys` |
+| Need | By | Today on main |
 |---|---|---|
-| Credential | a token value or derived S3 keys | S3 keys for one bucket, read-write or read-only per key |
-| Minted | by a `mint` action; apply only proves the stored value works | in apply, once |
-| Rolled | by `rotate`, an `irreversible` action | by a `roll` config key naming the token |
-| Written to | its own environment's `secrets.yaml`, named by an `env` key | `secretsFile`, possibly another environment's |
-| Root absent | refuses, with the command to run | warns and converges nothing |
+| Readiness that means something for an Access token | leeandco, qom, radiolo | no Access row in `READ_PROBES` (index.ts:142-149), so it falls back to `/tokens/verify` (:169-171) without saying so |
+| A probe the instance names | leeandco | `ready` belongs to the module (`src/types.ts:289`) |
+| One of two same-named permission groups | leeandco | both are granted (index.ts:271-286) |
+| Bucket grants on a token minted per apply | nobody yet; leeandco grants account-wide | only `cloudflare-stored-token` has `buckets` |
+| One instance holding several bucket keys, read-only or read-write each, revoked on destroy | ceo | one credential per instance, no `destroy` |
+| A home for a deploy token minted outside any instance | cedarpad, crux, leeandco, railmid | `cloudflare-stored-token` fits; nobody uses it |
 
-They agree that apply never rolls, that outputs are names and ids and never the
-credential, that the root may come from `process.env` rather than this repo's
-`secrets.yaml`, that the write is `sops set --value-stdin`, and on the S3
-derivation main also uses (index.ts:103-111). Both grant per bucket, which
-main's policy builder cannot (:66-97).
+**Readiness.** leeandco measured verify going green in 0.1 s while a
+scope-gated call took 0.6 to 1.6 s. It names a probe path (`readinessProbe`) on
+seven of its eight instances and warns when it falls back. qom and radiolo run
+the built-in, quote that figure, and write in the instance that a first apply
+may fail on code 10000 and be run again. Three sightings, one measurement. On
+main a first-attempt pass prints nothing (`src/engine/readiness.ts:168-175`),
+and the module still claims the token "can exercise the read permissions it was
+granted" (index.ts:362). The first reader, cloudflare-access, then reads the
+organisation (cloudflare-access/index.ts:1272) and on a refusal only warns,
+leaving `teamDomain` unchecked (:1352-1358).
 
-claude-mitm-proxy shows the need from the other side: it pushes the built-in's
-`tokenValue` to a Worker as a runtime secret. That works only while the token
-and the Worker apply together; applying the token instance alone rolls the
-value and leaves the Worker holding a dead one. The write to `secrets.yaml` is
-[engine-credential-lifecycle](./engine-credential-lifecycle.md)'s, as is one
-credential shared across repos; S3 keys derived by hand are
-[cli-gaps](./cli-gaps.md)'s.
-
-### A token that is not minted (lov)
-
-`secret-token` returns one `secrets.yaml` value as `tokenValue`, declared
-`rotates: 'never'`, the only such declaration in any consumer. Of its two
-reasons, cloudflare-access's reference-only credential was closed by #193
-(`apiToken: { secret }`); a root that cannot create tokens (9109) is an account
-constraint and stands (index.ts:242).
-
-### Where each Cloudflare module takes its credential
-
-| Source | Modules on main |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` only | `r2` (:48, :90), `cloudflare-email` (:243, :453), `queue` (:218, :289) |
-| `{ from, output }`, else that secret | `cloudflare` (:475), `d1` (:231) |
-| `{ from, output }` only | `cloudflare-zone` (:219-224), `cloudflare-tunnel` (:111) |
-| `{ from, output }` or `{ secret }` | `cloudflare-access` (:105-108, #193) |
-
-ceo's own `cloudflare-tunnel` rewrite and `cloudflare-dns-record` take
-`{ secret }`. Each module's gap is in its own case: [r2](./r2.md),
-[cloudflare-email](./cloudflare-email.md),
-[cloudflare-tunnel](./cloudflare-tunnel.md),
-[cloudflare-zone](./cloudflare-zone.md).
+**Same-named groups.** "Access: Apps and Policies" exists once for the account
+and once for the zone. leeandco's fork lets `zones` choose and throws on a tie.
+qom sets `zones` and needs the account one, which leeandco's rule would
+withhold and main's grant of both serves; railmid calls both "not a problem".
 
 ## What it takes upstream
 
-1. **`zones`.** A zone-id form beside names (index.ts:207) skips the root
-   lookup (:276-283). Open: whether names should instead resolve with a
-   credential other than the root.
-2. **Readiness.**
-   - `READ_PROBES` rows for the Access read groups, at the reads
-     cloudflare-access makes (cloudflare-access/index.ts:1040, :1146, :1196,
-     :1256).
-   - Say when only verify ran. `proves` is one string per module
-     (`packages/cli/templates/infra/src/types.ts:84`), so it must cover both
-     cases or depend on config.
-   - The docs say four hand-rolled loops could not tell a transient refusal
-     from a permanent one (ADR-0013:9, :35; types.ts:48-49; readiness.ts:18-20).
-     leeandco's retries only 10000, 401 and 403, and ceo's only a 404.
-   - Open: an instance-level probe path (`ready` is declared on the module,
-     `src/define-module.ts:22`); a probe for the S3 keys main emits unproven
-     (index.ts:320); a wait usable by a script ([d1](./d1.md) carries the three
-     that re-implement it); failing fast on a code no wait fixes, such as R2's
-     10042, which main retries until the budget ends (readiness.ts:176-181).
-3. **Twins.** A permission entry that names its scope (`permissions` is a list
-   of strings, index.ts:201), with both as the default.
-4. **A credential that outlives the apply**, as a mode here or a module beside
-   it: apply proves and never rolls, minting and rolling are deliberate. No
-   built-in declares `rotates: 'never'`, and `registry.json:12` says never to
-   store a minted value. The engine half: a `secrets.yaml` writer a module can
-   call with the value on stdin (main's is private to the CLI and passes it in
-   argv, `packages/cli/src/commands/secret.ts:51-76`), and the environment's
-   name on the context (types.ts:98-102;
-   [engine-verbs](./engine-verbs.md)). Open: mint in an action or in apply;
-   whether the store may be another environment's file.
-5. **Bucket grants.** A `buckets` key building the bucket resource, and
-   `permissions` allowed empty when it is set (index.ts:201).
+1. **Readiness.** `READ_PROBES` rows for the Access read groups, and a line in
+   the log when only verify ran. Open: an instance-level path; a probe for the
+   S3 keys cloudflare-token emits unproven (index.ts:349);
+   `cloudflare-stored-token` proves a stored token value by verify alone
+   (cloudflare-stored-token/index.ts:177-188), so an Access token there has the
+   same hole; failing at once on a code no wait fixes, such as R2's 10042,
+   which main retries to the deadline (`src/engine/readiness.ts:165-192`).
+2. **Groups.** A permission entry that names its scope, with both as the
+   default. `cloudflare-stored-token` repeats the rule (:113-121).
+3. **`buckets` on cloudflare-token**, building the resource
+   `cloudflare-stored-token` already builds (:48-49), with `permissions`
+   allowed empty beside it (index.ts:201).
+4. **`cloudflare-stored-token`, against the two modules it came from.** It has
+   no `destroy`, so removing an instance leaves the token alive; ceo's revokes
+   by exact name. Storing into another environment's file is
+   [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
+5. **Wording.** Three hints ask for "Edit", where a minted token needs the
+   Read and Write groups by name: `r2/index.ts:33`, `r2/registry.json:8`,
+   `d1/index.ts:45`. zbc's own `zabaca-dns-token` still leaves `zones` unset
+   for a reason #238 removed.
+
+The zone lookup itself, which takes the first match, is
+[cloudflare-zone](./cloudflare-zone.md)'s.
+
+## Closed since the last run
+
+- **`zones` without a root that can read zones:** `{ id }` and
+  `{ from, output }` beside a name, #238. Not taken: lofi, railmid, radiolo and
+  claude-mitm-proxy still leave `zones` unset with that reason in a comment, so
+  their zone grants cover the whole account. (A token its own zone instance
+  imports must use `{ id }`; the reference would be a cycle.)
+- **A credential that outlives the apply, and bucket grants:**
+  `cloudflare-stored-token`, #242, from agent-lab's and ceo's modules. No
+  consumer has an instance yet; ceo, cedarpad, leeandco and railmid have the
+  file.
+- **A `secrets.yaml` write with the value on stdin:** #239.
+- **`apiToken` as `{ from, output }` or `{ secret }`** on `r2`,
+  `cloudflare-email`, `queue`, `d1` and `cloudflare-tunnel`: #236. That answers
+  the old r2 case: a module minting its own bucket's keys no longer needs the
+  environment's one fixed deploy token. A token narrowed to one bucket works
+  with `r2` only if it can also list buckets (r2/index.ts:117-141).
+- **A token that is not minted** (lov's `secret-token`): cloudflare-access took
+  `{ secret }` in #193, and a repo whose root cannot mint can use the key
+  broker, #298.
+- **`rotates: 'never'`** is now declared by a built-in, `cloudflare-tunnel`,
+  #241.
 
 ## Evidence
 
 Instance files are under `packages/infra/environments/production/`, modules
 under `packages/infra/modules/`.
 
-- **agent-lab** (`stored-token`, novel; subtree; applied: five stored keys in
-  daily use): `stored-token/index.ts:13-25` (why), `:35-36` (bucket resource),
-  `:47` (`buckets`), `:88-95` (S3 derivation), `:122-132` (wait), `:138-158`
-  (stdin write), `:160-167` (root from `process.env`), `:195-208` (apply),
-  `:209-247` (`mint`, `rotate`); `agent-lab-data-key.ts:6-20`,
-  `agent-lab-r2-admin.ts:3-16`.
-- **ceo** (`r2-keys`, novel; copy mode; 20 production instances):
-  `r2-keys/index.ts:20-21`, `:28`, `:34-36`, `:55-70`, `:94`, `:112`, `:115`,
-  `:120`, `:218`. `{ secret }`: `cloudflare-tunnel/index.ts:100`,
-  `cloudflare-dns-record/index.ts:86`. Its retry: `gcp/index.ts:120-126`.
-- **claude-mitm-proxy** (built-in, `stale` at 83740ac): `fleet.ts:38`;
-  `vendor/zbc/modules/cloudflare-token/index.ts:16-21` (rolled every apply; no
-  `secretOutputs` at that vintage).
-- **leeandco** (`divergent`, nearestRev 3a5bf85, through foundry's copy; seven
-  production instances and one preview): `cloudflare-token/index.ts:246-253`,
-  `:267` (twins), `:388` (measurements), `:404`, `:425-437` (retry codes),
-  `:439` (`waitUntilUsable`), `:552` (`readinessProbe`), `:562`, `:642-650`
-  (fallback warning); `leeandco-access-token.ts:114`;
+- **agent-lab** (`stored-token`, novel; applied): `stored-token/index.ts:10-33`
+  (why), `:38-59` (config, `buckets` at `:47`), `:138-158` (stdin write),
+  `:209-247` (`mint`, `rotate`); `agent-lab-r2-admin.ts:3-6,13-14`,
+  `agent-lab-data-key.ts:13-18`.
+- **ceo** (`r2-keys`, novel; 19 instances; applied): `r2-keys/index.ts:20-24`
+  (one token per key, access levels), `:26-32` (sops on stdin, no outputs),
+  `:34-46` (never rolls in apply), `:55-74` (the root), `:85-92`, `:408-441`
+  (destroy revokes).
+- **leeandco** (`divergent`, nearestRev 3a5bf85, similarity 0.294; eight
+  instances; applied): `cloudflare-token/index.ts:242-266` (the group rule),
+  `:384-402` (the measurements), `:425-439` (retry codes), `:552`
+  (`readinessProbe`), `:562`, `:642-650` (the fallback warning);
+  `leeandco-access-token.ts:114`;
   `docs/research/cloudflare-credential-forensics.md:103-114` (10042).
-- **lofi** (built-in, `current`): `lofi-deploy-token.ts:13-15`, `:22`.
-- **lov** (`secret-token`, novel): `secret-token/index.ts:4-19`;
-  `lov-access-token.ts:8-11`, read by `lov-access.ts:26` and
-  `lov-access-oauth.ts:24`.
-- **radiolo** (built-in, `current`): `admin-access-token.ts:30-35`, `:43-51`;
-  `dns-token.ts:6-9`; `admin-deploy-token.ts:31-35`.
-- **railmid** (built-in, `stale` at ec24ecb; three token instances):
-  `railmid-redirect-token.ts:21-30`; `railmid-access-token.ts:22-31`.
-- **qom** (not counted; the twin case): `qom-access-token.ts:30-39`.
-- **foundry** (frozen at 2026-10-19, not re-read): the copy leeandco's fork
-  came through; `packages/infra/environments/ryzen-9/access-token.ts:34-45`, an
-  Access-only token on the combined `Organizations, Identity Providers, and
-  Groups Read` group.
-- **main** at a38b837, cloudflare-token unchanged since 40ef706. Also
-  `packages/infra/environments/production/zabaca-dns-token.ts:18-23`. No module
-  under `templates/` declares `rotates: 'never'`, and nothing on main contains
-  `edge.r2.bucket`.
+- **qom** (built-in, five instances; applied): `qom-access-token.ts:30-39`
+  (groups), `:41-48` (readiness).
+- **radiolo** (built-in, four instances; declared):
+  `admin-access-token.ts:30-35`, `admin-deploy-token.ts:31-35`,
+  `dns-token.ts:6-9`.
+- **railmid** (built-in, three instances; applied):
+  `railmid-redirect-token.ts:21-30`, `railmid-access-token.ts:22-31`.
+- **claude-mitm-proxy** (built-in, three instances; declared):
+  `fleet-deploy-token.ts:7-9`.
+- **lofi** (built-in; applied, inferred from its live site):
+  `lofi-deploy-token.ts:13-16,22`. It cites zbc's own instance, so it is not an
+  independent sighting.
+- **croft** (declared): `croft-deploy-token.ts:7-14`. **games** (declared):
+  `games-deploy-token.ts:10-17`. Both leave `zones` unset and give no reason.
+- **lov** (`secret-token`, novel; applied): `secret-token/index.ts:4-19`,
+  `lov-access-token.ts:4-11`.
+- **Built-in with no gap, not counted:** cedarpad and web, one instance each.
+- **foundry** (frozen at 2026-10-19, not re-read): the copy leeandco's fork came
+  through; `packages/infra/environments/ryzen-9/access-token.ts:34-45`, an
+  Access-only token.
+- **main** at d450030: `index.ts:213-221` (`zones`), `:229` (`rootTokenSecret`),
+  `:251-254` (`secretOutputs`), `:290-315` (zone resolution);
+  `cloudflare-stored-token/index.ts:13-39` (what it is), `:51-91` (config),
+  `:190-195` (S3 keys proven by listing the bucket), `:262` (the store),
+  `:282-294` (apply proves), `:296`, `:320-323` (`mint`, `rotate`);
+  `cloudflare-api/index.ts:310-327` (the `apiToken` forms). `src/types.ts` is
+  under `packages/cli/templates/infra/`, `src/engine/` under `packages/cli/`.

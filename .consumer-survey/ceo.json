@@ -1,211 +1,38 @@
 {
   "id": "ceo",
   "repo": "Zabaca/ceo",
-  "mode": "copy",
+  "mode": "subtree",
   "tier": "driver",
-  "ref": "75decac8f02bfd71c1c61a3d842095aabe91df6f",
-  "surveyedAt": "2026-11-29T21:00:29.580Z",
+  "ref": "2ece5ca6fa1882d21f93d7ab643270aaaf3bef36",
+  "surveyedAt": "2026-12-23T08:24:43.270Z",
   "environments": {
-    "workstation": [
-      "obs"
-    ],
-    "ryzen-9": [
-      "ci-vm",
-      "peat-1-vm",
-      "peat-2-talos",
-      "peat-3-talos",
-      "smoke",
-      "credproxy",
-      "ci-talos",
-      "ci-machine-check",
-      "peat-operator",
-      "croft",
-      "arc-app",
-      "lake",
-      "croft-fredrin",
-      "sbx-registry",
-      "peat-3-vm",
-      "w2-machine-check",
-      "metrics-server",
-      "arc",
-      "zabaca-builder",
-      "w2-vm",
-      "w1-talos",
-      "ci-ceo",
-      "cert-manager",
-      "machine-check",
-      "peat-2-vm",
-      "mac-talos",
-      "db-machine-check",
-      "db-vm",
-      "ci-leeandco",
-      "peat-1-machine-check",
-      "storage",
-      "texts",
-      "household",
-      "db-talos",
-      "ci-railmid",
-      "claude-proxy",
-      "w1-vm",
-      "calico-felix",
-      "peat-2-machine-check",
-      "w2-talos",
-      "mac-machine-check",
-      "lake-adapter",
-      "talos",
-      "peat-tls",
-      "monitoring",
-      "telegram",
-      "peat-1-talos",
-      "ci-web",
-      "vm",
-      "peat-3-machine-check",
-      "tailscale-operator",
-      "croft-arts-media",
-      "sbx-builder",
-      "node-port-policy",
-      "intents",
-      "deadman",
-      "calico-pool",
-      "backup",
-      "git",
-      "mac-vm",
-      "pg-gateway",
-      "household-plex",
-      "peat-platform",
-      "zabaca-registry",
-      "w1-machine-check",
-      "lattice-backup",
-      "croft-rightscheckup",
-      "arc-runners"
-    ],
-    "tailnet": [
-      "tailscale-acl"
-    ],
-    "mailhost": [
-      "mail-host",
-      "vultr-authkey",
-      "vultr-deadman",
-      "vultr-exit-node",
-      "vultr-heartbeat-key"
-    ],
-    "ryzen-9-host": [
-      "host-household",
-      "host-hardening",
-      "host-household-forward",
-      "host-readers",
-      "host-firewall",
-      "host-incus"
-    ],
-    "production": [
-      "recon",
-      "mail-dns",
-      "mail-raw",
-      "mail-access",
-      "croft-rightscheckup-writer-key",
-      "mail-tunnel",
-      "croft-data-writer-key",
-      "croft-fredrin",
-      "arts-media-dashboard-data-writer-key",
-      "cedarpad-sandbox-boot-access",
-      "peat-records",
-      "rightscheckup-email",
-      "lantern",
-      "ryzen-9-next-pg-archive",
-      "ryzen-9-next-pg-archive-keys",
-      "tab",
-      "preview-impressions",
-      "croft-fredrin-reader-key",
-      "space",
-      "peat-pageserver-keys",
-      "forms-bucket",
-      "peat-records-keys",
-      "mail-blobs",
-      "preview-bm-towing",
-      "hikaru",
-      "intents-api-access",
-      "preview-sm-complete-auto",
-      "roamside-analytics",
-      "peat-storcon-backup",
-      "croft-lake",
-      "npo",
-      "croft-lake-keys",
-      "croft-data",
-      "studio-server",
-      "mail-email",
-      "space-guest-chat",
-      "mail-backups",
-      "ceo",
-      "space-access",
-      "inbox-delivery",
-      "space-clients-access",
-      "intents-tunnel",
-      "mail-backups-keys",
-      "peat-safekeeper-keys",
-      "infra-interface",
-      "croft-arts-media-writer-key",
-      "intents-access",
-      "mail-blobs-keys",
-      "mail-ingest",
-      "space-agent-access",
-      "campkit",
-      "mail-space-access",
-      "croft-catalog-neon-test",
-      "cedarpad-sandbox-access",
-      "ryzen-9-next-backups-keys",
-      "arts-media-dashboard-data",
-      "croft-fredrin-writer-key",
-      "inbox-raw",
-      "roamside-email",
-      "kclovelynails-next",
-      "croft-data-reader-key",
-      "croft-rightscheckup-reader-key",
-      "household-ledger",
-      "glcpa",
-      "sandbox-domain",
-      "peat-pageserver",
-      "ryzen-9-next-backups",
-      "feedback",
-      "space-guest-signing",
-      "kid-net",
-      "studio-previews",
-      "space-telegram-access",
-      "space-texts-access",
-      "test-seller",
-      "tour-guide",
-      "git-log",
-      "tour-guide-cache",
-      "croft-arts-media",
-      "ducklake-archive",
-      "forms-database",
-      "preview-america-latina",
-      "croft-arts-media-reader-key",
-      "ducklake-archive-keys",
-      "git-log-keys",
-      "preview-riah-salon",
-      "kclovelynails",
-      "arts-media-dashboard",
-      "peat-safekeeper",
-      "sandbox-tunnel",
-      "peat-site",
-      "space-guest-booking",
-      "inbox-google",
-      "git-tunnel",
-      "space-guest-calls",
-      "croft-rightscheckup",
-      "tax",
-      "space-forms-access",
-      "sandbox-access",
-      "peat-storcon-backup-keys",
-      "claude-sandbox"
-    ]
+    "workstation": 2,
+    "ryzen-9": 98,
+    "tailnet": 1,
+    "mailhost": 6,
+    "ryzen-9-host": 10,
+    "production": 108
   },
   "modules": [
+    {
+      "name": "ovh-dedicated-server",
+      "location": "own",
+      "path": "packages/infra/modules/ovh-dedicated-server/index.ts",
+      "lines": 474,
+      "configKeys": [],
+      "outputKeys": [
+        "server",
+        "address",
+        "changed",
+        "calls"
+      ],
+      "verdict": "novel"
+    },
     {
       "name": "talos",
       "location": "own",
       "path": "packages/infra/modules/talos/index.ts",
-      "lines": 849,
+      "lines": 1145,
       "configKeys": [],
       "outputKeys": [
         "cluster",
@@ -218,34 +45,13 @@
       "verdict": "novel"
     },
     {
-      "name": "host-exec",
+      "name": "mac-agent",
       "location": "own",
-      "path": "packages/infra/modules/host-exec/index.ts",
-      "lines": 197,
+      "path": "packages/infra/modules/mac-agent/index.ts",
+      "lines": 334,
       "configKeys": [],
       "outputKeys": [],
-      "upstreamFirstSeen": "2026-08-18",
-      "verdict": "divergent",
-      "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
-      "nearestPath": "packages/cli/templates/infra/modules/host-exec/index.ts",
-      "similarity": 0.974
-    },
-    {
-      "name": "vercel",
-      "location": "own",
-      "path": "packages/infra/modules/vercel/index.ts",
-      "lines": 359,
-      "configKeys": [],
-      "outputKeys": [
-        "projectUrl",
-        "projectId",
-        "deployUrl"
-      ],
-      "upstreamFirstSeen": "2026-04-24",
-      "upstreamDeleted": true,
-      "verdict": "stale",
-      "matchedRev": "d82840f5c111a64e31fa3e82799a9f86df1ab806",
-      "matchedPath": "packages/cli/templates/infra/modules/vercel/index.ts"
+      "verdict": "novel"
     },
     {
       "name": "qemu-vm",
@@ -257,72 +63,10 @@
       "verdict": "novel"
     },
     {
-      "name": "provision-core",
-      "location": "own",
-      "path": "packages/infra/modules/provision-core/index.ts",
-      "lines": 159,
-      "configKeys": [],
-      "outputKeys": [],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "divergent",
-      "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-      "nearestPath": "packages/cli/templates/infra/modules/provision-core/index.ts",
-      "similarity": 0.967
-    },
-    {
-      "name": "d1",
-      "location": "own",
-      "path": "packages/infra/modules/d1/index.ts",
-      "lines": 409,
-      "configKeys": [
-        "accountId",
-        "apiToken",
-        "databaseName",
-        "primaryLocationHint",
-        "statements",
-        "migrationsDir",
-        "additiveColumns"
-      ],
-      "outputKeys": [
-        "databaseName",
-        "databaseId"
-      ],
-      "upstreamFirstSeen": "2026-09-08",
-      "verdict": "divergent",
-      "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
-      "nearestPath": "packages/cli/templates/infra/modules/d1/index.ts",
-      "similarity": 0.886
-    },
-    {
-      "name": "cloudflare-api",
-      "location": "own",
-      "path": "packages/infra/modules/cloudflare-api/index.ts",
-      "lines": 293,
-      "configKeys": [],
-      "outputKeys": [],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "divergent",
-      "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-      "nearestPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts",
-      "similarity": 0.839
-    },
-    {
-      "name": "incus-core",
-      "location": "own",
-      "path": "packages/infra/modules/incus-core/index.ts",
-      "lines": 197,
-      "configKeys": [],
-      "outputKeys": [],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
-      "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
-      "matchedPath": "packages/cli/templates/infra/modules/incus-core/index.ts"
-    },
-    {
       "name": "talos-check",
       "location": "own",
       "path": "packages/infra/modules/talos-check/index.ts",
-      "lines": 125,
+      "lines": 176,
       "configKeys": [],
       "outputKeys": [],
       "verdict": "novel"
@@ -331,7 +75,7 @@
       "name": "cloudflare",
       "location": "own",
       "path": "packages/infra/modules/cloudflare/index.ts",
-      "lines": 785,
+      "lines": 1068,
       "configKeys": [
         "workdir",
         "accountId",
@@ -344,7 +88,9 @@
         "wranglerEnv",
         "wranglerConfig",
         "classHome",
+        "heldWorkerSecrets",
         "workerName",
+        "routes",
         "zoneSettings",
         "zoneName",
         "accessOrganization",
@@ -357,7 +103,7 @@
       "verdict": "divergent",
       "nearestRev": "86441be813817a70dcb22a48d60ad68143d85eb9",
       "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-      "similarity": 0.252
+      "similarity": 0.191
     },
     {
       "name": "tailscale-authkey",
@@ -385,7 +131,7 @@
       "name": "vm-image",
       "location": "own",
       "path": "packages/infra/modules/vm-image/index.ts",
-      "lines": 560,
+      "lines": 589,
       "configKeys": [],
       "outputKeys": [
         "name",
@@ -396,28 +142,6 @@
         "imageImported"
       ],
       "verdict": "novel"
-    },
-    {
-      "name": "turso",
-      "location": "own",
-      "path": "packages/infra/modules/turso/index.ts",
-      "lines": 180,
-      "configKeys": [
-        "orgName",
-        "dbName",
-        "group",
-        "primaryLocation",
-        "ephemeral",
-        "migrationsDir"
-      ],
-      "outputKeys": [
-        "databaseUrl",
-        "authToken"
-      ],
-      "upstreamFirstSeen": "2026-04-24",
-      "verdict": "stale",
-      "matchedRev": "a5a089bf20e6109114fe1b490c9c18e31254e4e8",
-      "matchedPath": "packages/cli/templates/infra/modules/turso/index.ts"
     },
     {
       "name": "cloudflare-tunnel",
@@ -439,56 +163,9 @@
       ],
       "upstreamFirstSeen": "2026-08-19",
       "verdict": "divergent",
-      "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+      "nearestRev": "930e1f99a1eae3ed094510ec81d5f26e529a67e4",
       "nearestPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts",
-      "similarity": 0.249
-    },
-    {
-      "name": "gcp",
-      "location": "own",
-      "path": "packages/infra/modules/gcp/index.ts",
-      "lines": 182,
-      "configKeys": [
-        "projectId",
-        "serviceAccountId",
-        "displayName",
-        "calendarSummary",
-        "calendarTimeZone",
-        "maxKeys"
-      ],
-      "outputKeys": [
-        "saKey",
-        "saEmail",
-        "calendarId"
-      ],
-      "verdict": "novel"
-    },
-    {
-      "name": "cloudflare-email",
-      "location": "own",
-      "path": "packages/infra/modules/cloudflare-email/index.ts",
-      "lines": 513,
-      "configKeys": [
-        "accountId",
-        "zoneId",
-        "domain",
-        "enableSending",
-        "enableRouting",
-        "catchAll",
-        "addresses"
-      ],
-      "outputKeys": [
-        "sendingEnabled",
-        "routingEnabled",
-        "dnsStatus",
-        "addresses",
-        "accountId",
-        "domain"
-      ],
-      "upstreamFirstSeen": "2026-07-15",
-      "verdict": "stale",
-      "matchedRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
-      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
+      "similarity": 0.242
     },
     {
       "name": "private-files",
@@ -503,7 +180,7 @@
       "name": "cloudflare-dns-record",
       "location": "own",
       "path": "packages/infra/modules/cloudflare-dns-record/index.ts",
-      "lines": 123,
+      "lines": 134,
       "configKeys": [
         "zone",
         "apiToken",
@@ -539,52 +216,6 @@
       "verdict": "novel"
     },
     {
-      "name": "vm",
-      "location": "own",
-      "path": "packages/infra/modules/vm/index.ts",
-      "lines": 713,
-      "configKeys": [],
-      "outputKeys": [
-        "name",
-        "type",
-        "sshUser",
-        "target",
-        "ipv4",
-        "created",
-        "changed"
-      ],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "divergent",
-      "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
-      "nearestPath": "packages/cli/templates/infra/modules/vm/index.ts",
-      "similarity": 0.976
-    },
-    {
-      "name": "vm-provision",
-      "location": "own",
-      "path": "packages/infra/modules/vm-provision/index.ts",
-      "lines": 181,
-      "configKeys": [
-        "instance",
-        "packages",
-        "script",
-        "env",
-        "envSecrets",
-        "volatileEnvFrom",
-        "marker",
-        "force"
-      ],
-      "outputKeys": [
-        "instance",
-        "digest",
-        "changed"
-      ],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
-      "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-      "matchedPath": "packages/cli/templates/infra/modules/vm-provision/index.ts"
-    },
-    {
       "name": "gcp-pubsub",
       "location": "own",
       "path": "packages/infra/modules/gcp-pubsub/index.ts",
@@ -611,7 +242,7 @@
       "name": "kube-apply",
       "location": "own",
       "path": "packages/infra/modules/kube-apply/index.ts",
-      "lines": 646,
+      "lines": 682,
       "configKeys": [],
       "outputKeys": [
         "objects",
@@ -629,30 +260,10 @@
       "verdict": "novel"
     },
     {
-      "name": "queue",
-      "location": "own",
-      "path": "packages/infra/modules/queue/index.ts",
-      "lines": 314,
-      "configKeys": [
-        "accountId",
-        "queueName",
-        "subscriptions"
-      ],
-      "outputKeys": [
-        "queueName",
-        "queueId",
-        "subscriptionIds"
-      ],
-      "upstreamFirstSeen": "2026-11-09",
-      "verdict": "current",
-      "matchedRev": "cafe2679521d50fbf66327846937002f643da3a6",
-      "matchedPath": "packages/cli/templates/infra/modules/queue/index.ts"
-    },
-    {
       "name": "r2-keys",
       "location": "own",
       "path": "packages/infra/modules/r2-keys/index.ts",
-      "lines": 494,
+      "lines": 556,
       "configKeys": [],
       "outputKeys": [],
       "verdict": "novel"
@@ -672,68 +283,6 @@
         "dashboardUrls"
       ],
       "verdict": "novel"
-    },
-    {
-      "name": "cloudflare-access",
-      "location": "own",
-      "path": "packages/infra/modules/cloudflare-access/index.ts",
-      "lines": 1448,
-      "configKeys": [],
-      "outputKeys": [
-        "appId",
-        "aud",
-        "teamDomain",
-        "orgName",
-        "identityProviders",
-        "undeclaredIdentityProviders",
-        "appDomain",
-        "emails",
-        "policyId",
-        "policyIds",
-        "serviceTokenIds",
-        "serviceTokenId",
-        "clientId",
-        "clientSecret",
-        "created",
-        "appCreated",
-        "undeclared",
-        "changed"
-      ],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "divergent",
-      "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
-      "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
-      "similarity": 0.946
-    },
-    {
-      "name": "remote-provision",
-      "location": "own",
-      "path": "packages/infra/modules/remote-provision/index.ts",
-      "lines": 180,
-      "configKeys": [
-        "hosts",
-        "user",
-        "connectTimeout",
-        "packages",
-        "script",
-        "env",
-        "envSecrets",
-        "volatileEnvFrom",
-        "marker",
-        "force",
-        "localCheck"
-      ],
-      "outputKeys": [
-        "host",
-        "fallback",
-        "digest",
-        "changed"
-      ],
-      "upstreamFirstSeen": "2026-08-19",
-      "verdict": "divergent",
-      "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-      "nearestPath": "packages/cli/templates/infra/modules/remote-provision/index.ts",
-      "similarity": 0.914
     },
     {
       "name": "tailscale-acl",
@@ -760,471 +309,1571 @@
       "verdict": "novel"
     },
     {
-      "name": "r2",
-      "location": "own",
-      "path": "packages/infra/modules/r2/index.ts",
-      "lines": 107,
+      "name": "host-dir",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/host-dir/index.ts",
+      "lines": 205,
+      "configKeys": [
+        "path",
+        "owner",
+        "mode"
+      ],
+      "outputKeys": [
+        "path",
+        "mode",
+        "owner",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-18",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/host-dir/index.ts"
+    },
+    {
+      "name": "host-exec",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/host-exec/index.ts",
+      "lines": 198,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-18",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/host-exec/index.ts"
+    },
+    {
+      "name": "provision-core",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/provision-core/index.ts",
+      "lines": 159,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/provision-core/index.ts"
+    },
+    {
+      "name": "d1",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/d1/index.ts",
+      "lines": 455,
       "configKeys": [
         "accountId",
+        "apiToken",
+        "databaseName",
+        "primaryLocationHint",
+        "statements",
+        "migrationsDir",
+        "wranglerWorkdir",
+        "additiveColumns"
+      ],
+      "outputKeys": [
+        "databaseName",
+        "databaseId"
+      ],
+      "upstreamFirstSeen": "2026-09-08",
+      "verdict": "current",
+      "matchedRev": "3a4d3c708650e6afc9755210797ad1ebb6e64519",
+      "matchedPath": "packages/cli/templates/infra/modules/d1/index.ts"
+    },
+    {
+      "name": "fly",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/fly/index.ts",
+      "lines": 432,
+      "configKeys": [
+        "workdir",
+        "appName",
+        "org",
+        "build",
+        "flySecrets",
+        "ipv4",
+        "ipv6",
+        "highAvailability",
+        "localBuild",
+        "certs"
+      ],
+      "outputKeys": [
+        "appName",
+        "hostname",
+        "ipv4",
+        "ipv6"
+      ],
+      "upstreamFirstSeen": "2026-08-21",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/fly/index.ts"
+    },
+    {
+      "name": "docker-compose-stack",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/docker-compose-stack/index.ts",
+      "lines": 33,
+      "configKeys": [
+        "dir",
+        "services"
+      ],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-03",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/docker-compose-stack/index.ts"
+    },
+    {
+      "name": "cloudflare-api",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-api/index.ts",
+      "lines": 349,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts"
+    },
+    {
+      "name": "incus-core",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/incus-core/index.ts",
+      "lines": 197,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/incus-core/index.ts"
+    },
+    {
+      "name": "systemd-mask",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/systemd-mask/index.ts",
+      "lines": 150,
+      "configKeys": [
+        "unit",
+        "reason"
+      ],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-18",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/systemd-mask/index.ts"
+    },
+    {
+      "name": "cloudflare",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare/index.ts",
+      "lines": 1089,
+      "configKeys": [
+        "workdir",
+        "accountId",
+        "apiToken",
+        "build",
+        "workerSecrets",
+        "workerVars",
+        "r2Bindings",
+        "bindings",
+        "deployIdVar",
+        "deployCheck",
+        "immediateContainerRollout",
+        "wranglerEnv",
+        "workerName",
+        "routes",
+        "pruneCustomDomains"
+      ],
+      "outputKeys": [
+        "deployUrl",
+        "deployId",
+        "workerName"
+      ],
+      "upstreamFirstSeen": "2026-06-23",
+      "verdict": "stale",
+      "matchedRev": "88933560e9f8b38da6827828332493dde729bd9f",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare/index.ts"
+    },
+    {
+      "name": "turso",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/turso/index.ts",
+      "lines": 214,
+      "configKeys": [
+        "orgName",
+        "dbName",
+        "group",
+        "primaryLocation",
+        "migrationsDir"
+      ],
+      "outputKeys": [
+        "databaseUrl",
+        "authToken"
+      ],
+      "upstreamFirstSeen": "2026-04-24",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/turso/index.ts"
+    },
+    {
+      "name": "cloudflare-tunnel",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-tunnel/index.ts",
+      "lines": 497,
+      "configKeys": [],
+      "outputKeys": [
+        "tunnelId",
+        "runToken",
+        "hostnames",
+        "createdTunnel",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts"
+    },
+    {
+      "name": "host-symlink",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/host-symlink/index.ts",
+      "lines": 121,
+      "configKeys": [
+        "path",
+        "target"
+      ],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-18",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/host-symlink/index.ts"
+    },
+    {
+      "name": "cloudflare-email",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-email/index.ts",
+      "lines": 607,
+      "configKeys": [],
+      "outputKeys": [
+        "sendingEnabled",
+        "routingEnabled",
+        "dnsStatus",
+        "addresses",
+        "accountId",
+        "domain"
+      ],
+      "upstreamFirstSeen": "2026-07-15",
+      "verdict": "current",
+      "matchedRev": "88933560e9f8b38da6827828332493dde729bd9f",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
+    },
+    {
+      "name": "incus-storage-pool",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/incus-storage-pool/index.ts",
+      "lines": 157,
+      "configKeys": [],
+      "outputKeys": [
+        "name",
+        "driver",
+        "created",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/incus-storage-pool/index.ts"
+    },
+    {
+      "name": "gcp-api",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/gcp-api/index.ts",
+      "lines": 200,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-09-08",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/gcp-api/index.ts"
+    },
+    {
+      "name": "cloudflare-token",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-token/index.ts",
+      "lines": 392,
+      "configKeys": [
+        "accountId",
+        "tokenName",
+        "permissions",
+        "zones",
+        "rootTokenSecret"
+      ],
+      "outputKeys": [
+        "tokenId",
+        "tokenValue",
+        "s3AccessKeyId",
+        "s3SecretAccessKey"
+      ],
+      "upstreamFirstSeen": "2026-08-03",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-token/index.ts"
+    },
+    {
+      "name": "vm",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/vm/index.ts",
+      "lines": 709,
+      "configKeys": [],
+      "outputKeys": [
+        "name",
+        "type",
+        "sshUser",
+        "target",
+        "ipv4",
+        "created",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/vm/index.ts"
+    },
+    {
+      "name": "vm-provision",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/vm-provision/index.ts",
+      "lines": 181,
+      "configKeys": [
+        "instance",
+        "packages",
+        "script",
+        "env",
+        "envSecrets",
+        "volatileEnvFrom",
+        "marker",
+        "force"
+      ],
+      "outputKeys": [
+        "instance",
+        "digest",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/vm-provision/index.ts"
+    },
+    {
+      "name": "host-file",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/host-file/index.ts",
+      "lines": 46,
+      "configKeys": [],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-03",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/host-file/index.ts"
+    },
+    {
+      "name": "cloudflare-zone",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-zone/index.ts",
+      "lines": 932,
+      "configKeys": [],
+      "outputKeys": [
+        "zoneId",
+        "zoneName",
+        "zoneCreated",
+        "zoneStatus",
+        "nameServers",
+        "created",
+        "updated",
+        "deleted",
+        "undeclared",
+        "emailProvisioned",
+        "settingsChanged",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "stale",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-zone/index.ts"
+    },
+    {
+      "name": "gcp-service-account",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/gcp-service-account/index.ts",
+      "lines": 316,
+      "configKeys": [
+        "projectId",
+        "serviceAccountId",
+        "displayName",
+        "maxKeys",
+        "credentialSecret"
+      ],
+      "outputKeys": [
+        "saEmail",
+        "saKey",
+        "saKeyId"
+      ],
+      "upstreamFirstSeen": "2026-09-08",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/gcp-service-account/index.ts"
+    },
+    {
+      "name": "queue",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/queue/index.ts",
+      "lines": 324,
+      "configKeys": [
+        "accountId",
+        "apiToken",
+        "queueName",
+        "subscriptions"
+      ],
+      "outputKeys": [
+        "queueName",
+        "queueId",
+        "subscriptionIds"
+      ],
+      "upstreamFirstSeen": "2026-11-09",
+      "verdict": "current",
+      "matchedRev": "930e1f99a1eae3ed094510ec81d5f26e529a67e4",
+      "matchedPath": "packages/cli/templates/infra/modules/queue/index.ts"
+    },
+    {
+      "name": "cloudflare-stored-token",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-stored-token/index.ts",
+      "lines": 349,
+      "configKeys": [],
+      "outputKeys": [
+        "tokenName",
+        "tokenId"
+      ],
+      "upstreamFirstSeen": "2026-11-29",
+      "verdict": "current",
+      "matchedRev": "76b5002e3495d302f30838a7bbc6f592d31e787e",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-stored-token/index.ts"
+    },
+    {
+      "name": "cloudflare-access",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/cloudflare-access/index.ts",
+      "lines": 1712,
+      "configKeys": [],
+      "outputKeys": [
+        "appId",
+        "aud",
+        "teamDomain",
+        "orgName",
+        "identityProviders",
+        "undeclaredIdentityProviders",
+        "appDomain",
+        "emails",
+        "policyId",
+        "policyIds",
+        "serviceTokenIds",
+        "serviceTokenId",
+        "clientId",
+        "created",
+        "appCreated",
+        "undeclared",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "76b5002e3495d302f30838a7bbc6f592d31e787e",
+      "matchedPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts"
+    },
+    {
+      "name": "systemd-unit",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/systemd-unit/index.ts",
+      "lines": 66,
+      "configKeys": [
+        "unit",
+        "content",
+        "scope",
+        "enableNow"
+      ],
+      "outputKeys": [],
+      "upstreamFirstSeen": "2026-08-03",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/systemd-unit/index.ts"
+    },
+    {
+      "name": "remote-provision",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/remote-provision/index.ts",
+      "lines": 185,
+      "configKeys": [
+        "hosts",
+        "user",
+        "connectTimeout",
+        "packages",
+        "script",
+        "env",
+        "envSecrets",
+        "volatileEnvFrom",
+        "marker",
+        "force",
+        "localCheck"
+      ],
+      "outputKeys": [
+        "host",
+        "fallback",
+        "digest",
+        "changed"
+      ],
+      "upstreamFirstSeen": "2026-08-19",
+      "verdict": "current",
+      "matchedRev": "1f8b5c6a5912bafc40e5462d7be8df03ad3f4210",
+      "matchedPath": "packages/cli/templates/infra/modules/remote-provision/index.ts"
+    },
+    {
+      "name": "r2",
+      "location": "vendored",
+      "path": "vendor/zbc/modules/r2/index.ts",
+      "lines": 194,
+      "configKeys": [
+        "accountId",
+        "apiToken",
         "bucketName",
-        "locationHint"
+        "locationHint",
+        "lifecycle"
       ],
       "outputKeys": [
         "bucketName"
       ],
       "upstreamFirstSeen": "2026-07-16",
-      "verdict": "divergent",
-      "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
-      "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-      "similarity": 0.831
+      "verdict": "current",
+      "matchedRev": "88933560e9f8b38da6827828332493dde729bd9f",
+      "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
   "apps": [
     {
       "app": "space",
-      "ref": "main",
-      "commit": "ad0f93916984ceda587006465a7905e00ac8eab0",
-      "verdict": "stale",
-      "files": 1110,
-      "current": 1101,
-      "stale": [
+      "copied": "pulled",
+      "path": "vendor/space",
+      "ref": "v0.4.31",
+      "commit": "fe48e2c5ed0b3ae877be3630c87777f5882ac84f",
+      "source": {
+        "copy": "app:space",
+        "recorded": true,
+        "repository": "https://github.com/Zabaca/zbc-space.git",
+        "ref": "v0.4.31",
+        "commit": "fe48e2c5ed0b3ae877be3630c87777f5882ac84f"
+      },
+      "verdict": "edited",
+      "files": 1513,
+      "current": 1022,
+      "stale": [],
+      "edited": [
+        ".gitignore",
+        "README.md",
+        "docs/install.md",
+        "kit/install-file.ts",
+        "kit/instances.ts",
+        "kit/test/chats.test.ts",
+        "kit/worker-settings.ts",
+        "packages/calendar/CLAUDE.md",
+        "packages/calendar/CONTEXT.md",
+        "packages/calendar/src/booking-store.ts",
+        "packages/calendar/src/bookings.ts",
+        "packages/calendar/src/durable.ts",
+        "packages/calendar/src/schema.ts",
+        "packages/calendar/src/store-access.ts",
+        "packages/calendar/test/agenda-window.test.ts",
+        "packages/calendar/test/bookings.test.ts",
+        "packages/calendar/test/durable.test.ts",
+        "packages/calendar/test/schema.test.ts",
+        "packages/clients/CONTEXT.md",
+        "packages/clients/README.md",
+        "packages/clients/src/durable.ts",
+        "packages/clients/src/space.ts",
+        "packages/clients/src/store-access.ts",
+        "packages/clients/test/faces.test.ts",
+        "packages/forms/CONTEXT.md",
+        "packages/forms/README.md",
+        "packages/forms/src/app.ts",
+        "packages/forms/src/client-names.ts",
+        "packages/forms/src/documents/index.ts",
+        "packages/forms/src/documents/shared.ts",
+        "packages/forms/src/documents/source.ts",
+        "packages/forms/src/events.ts",
+        "packages/forms/src/http.ts",
+        "packages/forms/src/mail.ts",
+        "packages/forms/src/pdf/certificate.ts",
+        "packages/forms/src/public/Signer.tsx",
+        "packages/forms/src/public/api.ts",
+        "packages/forms/src/public/main.tsx",
+        "packages/forms/src/public/service-pages.tsx",
+        "packages/forms/src/routes/documents.ts",
+        "packages/forms/src/routes/envelopes.ts",
+        "packages/forms/src/routes/index.ts",
+        "packages/forms/src/routes/signer.ts",
+        "packages/forms/src/scheduled.ts",
+        "packages/forms/src/signing/completion.ts",
+        "packages/forms/src/signing/index.ts",
+        "packages/forms/src/signing/instructions.ts",
+        "packages/forms/src/signing/lifecycle.ts",
+        "packages/forms/src/signing/mail.ts",
+        "packages/forms/src/signing/purge.ts",
+        "packages/forms/src/signing/rules.ts",
+        "packages/forms/src/signing/signer.ts",
+        "packages/forms/src/signing/support.ts",
+        "packages/forms/src/signing/sweep.ts",
+        "packages/forms/src/signing/views.ts",
+        "packages/forms/src/sources.ts",
+        "packages/forms/src/workspace.ts",
+        "packages/forms/test/app.test.ts",
+        "packages/forms/test/signing-review.test.ts",
+        "packages/forms/test/signing-rules.test.ts",
         "packages/inbox/CLAUDE.md",
         "packages/inbox/CONTEXT.md",
-        "packages/inbox/docs/adr/0005-a-lead-is-a-request-on-a-contact.md",
+        "packages/inbox/docs/adr/0001-the-inbox-is-its-own-worker-over-gmail.md",
+        "packages/inbox/docs/adr/0004-every-mailbox-has-people-and-a-person-sees-only-theirs.md",
+        "packages/inbox/docs/runbooks/inbox-attachments-and-bounces.md",
+        "packages/inbox/docs/runbooks/inbox-jmap-mailbox.md",
+        "packages/inbox/docs/runbooks/inbox-mailbox-people.md",
+        "packages/inbox/docs/runbooks/inbox-texts-bridge.md",
+        "packages/inbox/docs/texts-bridge-wire.md",
         "packages/inbox/scripts/cli.ts",
+        "packages/inbox/scripts/measure-spam-questions.ts",
         "packages/inbox/src/app.ts",
-        "packages/inbox/src/space-leads.ts",
+        "packages/inbox/src/claude-meet.ts",
+        "packages/inbox/src/dev.ts",
+        "packages/inbox/src/durable.ts",
+        "packages/inbox/src/gmail/google.ts",
+        "packages/inbox/src/gmail/mailroom.ts",
+        "packages/inbox/src/gmail/mime.ts",
+        "packages/inbox/src/image.ts",
+        "packages/inbox/src/live.ts",
+        "packages/inbox/src/notify/rule.ts",
+        "packages/inbox/src/owner-words.ts",
+        "packages/inbox/src/owner.ts",
+        "packages/inbox/src/scheduled-sends.ts",
+        "packages/inbox/src/space-part.ts",
+        "packages/inbox/src/space-views.ts",
+        "packages/inbox/src/space.ts",
+        "packages/inbox/src/store-access.ts",
+        "packages/inbox/src/store/kinds.ts",
+        "packages/inbox/src/store/leads.ts",
+        "packages/inbox/src/store/mail.ts",
+        "packages/inbox/src/store/people.ts",
+        "packages/inbox/src/store/scope.ts",
+        "packages/inbox/src/store/sent-log.ts",
+        "packages/inbox/src/store/space.ts",
+        "packages/inbox/src/store/store.ts",
+        "packages/inbox/src/store/summary.ts",
+        "packages/inbox/src/store/texts.ts",
+        "packages/inbox/src/texts/wire.ts",
+        "packages/inbox/src/types.ts",
+        "packages/inbox/src/workspace.ts",
+        "packages/inbox/test-support/fake-google.ts",
+        "packages/inbox/test-support/harness.ts",
+        "packages/inbox/test-support/quiet-world.ts",
+        "packages/inbox/test-support/summary-oracle.ts",
+        "packages/inbox/test-support/summary-world.ts",
+        "packages/inbox/test/alarm-do.test.ts",
+        "packages/inbox/test/another-company.test.ts",
+        "packages/inbox/test/bridge-ask-answers.test.ts",
+        "packages/inbox/test/bridge-ask-cost.test.ts",
+        "packages/inbox/test/bridge-owed.test.ts",
+        "packages/inbox/test/bridge-push-do.test.ts",
+        "packages/inbox/test/calendar-event.test.ts",
+        "packages/inbox/test/claude-door-script.test.ts",
+        "packages/inbox/test/claude-leads.test.ts",
+        "packages/inbox/test/claude-meet.test.ts",
+        "packages/inbox/test/cli.test.ts",
+        "packages/inbox/test/cloudflare-parse.test.ts",
+        "packages/inbox/test/draft-chat.test.ts",
+        "packages/inbox/test/files-and-reports.test.ts",
+        "packages/inbox/test/gmail-accounts.test.ts",
+        "packages/inbox/test/gmail-client.test.ts",
+        "packages/inbox/test/gmail-mime.test.ts",
+        "packages/inbox/test/inbox-reads.test.ts",
+        "packages/inbox/test/jmap-send.test.ts",
+        "packages/inbox/test/knowledge-switch.test.ts",
+        "packages/inbox/test/live.test.ts",
+        "packages/inbox/test/machine-socket.test.ts",
+        "packages/inbox/test/mail-scope.test.ts",
+        "packages/inbox/test/mailbox-counts.test.ts",
+        "packages/inbox/test/mailbox-people.test.ts",
+        "packages/inbox/test/own-addresses.test.ts",
+        "packages/inbox/test/owner-alone-on-every-mailbox.test.ts",
+        "packages/inbox/test/owner-words.test.ts",
+        "packages/inbox/test/prefix-range.test.ts",
+        "packages/inbox/test/push-tells.test.ts",
+        "packages/inbox/test/quiet-floor.test.ts",
+        "packages/inbox/test/restore-told.test.ts",
+        "packages/inbox/test/rows-read.test.ts",
+        "packages/inbox/test/scheduled-send.test.ts",
+        "packages/inbox/test/schema-people.test.ts",
+        "packages/inbox/test/search-index.test.ts",
+        "packages/inbox/test/search-long-word.test.ts",
+        "packages/inbox/test/sent-log.test.ts",
         "packages/inbox/test/space-part.test.ts",
+        "packages/inbox/test/space-reads.test.ts",
+        "packages/inbox/test/space-real-paths.test.ts",
+        "packages/inbox/test/space.test.ts",
+        "packages/inbox/test/spam-check.test.ts",
+        "packages/inbox/test/summary-build.test.ts",
+        "packages/inbox/test/summary-notes.test.ts",
+        "packages/inbox/test/summary-parity.test.ts",
+        "packages/inbox/test/summary.test.ts",
+        "packages/inbox/test/switches.test.ts",
+        "packages/inbox/test/texts-door.test.ts",
+        "packages/inbox/test/texts-media.test.ts",
+        "packages/inbox/test/texts-pictures.test.ts",
+        "packages/inbox/test/texts-send.test.ts",
+        "packages/inbox/test/texts-store.test.ts",
+        "packages/knowledge/CLAUDE.md",
+        "packages/knowledge/CONTEXT.md",
+        "packages/knowledge/README.md",
+        "packages/knowledge/docs/adr/0001-the-knowledge-base-is-an-app-of-its-own-with-no-address.md",
+        "packages/knowledge/src/durable.ts",
+        "packages/knowledge/src/space.ts",
+        "packages/knowledge/src/store-access.ts",
+        "packages/knowledge/test/space.test.ts",
+        "packages/meet/CONTEXT.md",
+        "packages/meet/docs/chat-wire.md",
+        "packages/meet/src/booking-calls.ts",
+        "packages/meet/src/calls.ts",
+        "packages/meet/src/chat-sends.ts",
+        "packages/meet/src/chat-wire.ts",
+        "packages/meet/src/chats.ts",
+        "packages/meet/src/cron.ts",
+        "packages/meet/src/space-meet.ts",
+        "packages/meet/src/space-part.ts",
+        "packages/meet/src/web/Lobby.tsx",
+        "packages/meet/src/web/style.css",
+        "packages/meet/src/web/workspace/ConversationPane.tsx",
+        "packages/meet/src/web/workspace/Workspace.tsx",
+        "packages/meet/src/web/workspace/api.ts",
+        "packages/meet/src/web/workspace/store.ts",
+        "packages/meet/src/wiring.ts",
+        "packages/meet/src/workspace-do.ts",
+        "packages/meet/src/workspace-model.ts",
+        "packages/meet/src/workspace-routes.ts",
+        "packages/meet/src/workspace.ts",
+        "packages/meet/test/booking-calls.test.ts",
+        "packages/meet/test/browser.test.ts",
+        "packages/meet/test/chat-claude.test.ts",
+        "packages/meet/test/chat-sends.test.ts",
+        "packages/meet/test/chat-wire.test.ts",
+        "packages/meet/test/connected-in-meet.test.ts",
+        "packages/meet/test/space-messages.test.ts",
+        "packages/meet/test/threads-client.test.ts",
+        "packages/meet/test/threads-page-dom.test.tsx",
+        "packages/meet/test/workspace.rules.test.ts",
+        "packages/space/CONTEXT.md",
         "packages/space/README.md",
-        "packages/workspace/docs/adr/0002-one-service-token-comes-through-the-space-on-one-path-to-one-app.md"
+        "packages/space/docs/adr/0004-a-conversation-is-one-history-per-person-and-every-send-carries-a-key-made-once.md",
+        "packages/space/docs/adr/0019-one-live-object-per-company-holds-every-open-page-and-every-store-tells-it-after-a-change-is-stored.md",
+        "packages/space/docs/adr/0021-clients-are-a-part-of-the-space-with-a-store-of-their-own-and-sources-push-them-in.md",
+        "packages/space/docs/adr/0025-a-booking-link-is-a-public-page-where-a-visitor-takes-a-free-time-and-the-calendar-makes-the-event-with-the-link-the-owner-made-as-the-word-for-it.md",
+        "packages/space/docs/adr/0026-a-booking-link-can-hold-its-meetings-in-a-call-of-the-spaces-own-meet-open-only-around-its-time-and-made-in-the-owners-name.md",
+        "packages/space/docs/adr/0027-claude-reads-meet-and-the-connected-chats-and-leaves-and-sends-drafts-in-them-only-as-the-owner-and-only-on-the-owners-word.md",
+        "packages/space/e2e/booking.test.ts",
+        "packages/space/e2e/compose.test.ts",
+        "packages/space/e2e/inbox-and-meet.test.ts",
+        "packages/space/e2e/people.test.ts",
+        "packages/space/e2e/picture-viewer.test.ts",
+        "packages/space/src/app.ts",
+        "packages/space/src/channels.ts",
+        "packages/space/src/chat-door.ts",
+        "packages/space/src/chat.ts",
+        "packages/space/src/client/App.tsx",
+        "packages/space/src/client/Channels.tsx",
+        "packages/space/src/client/ChatDrafts.tsx",
+        "packages/space/src/client/ChatMessage.tsx",
+        "packages/space/src/client/ClientsView.tsx",
+        "packages/space/src/client/Conversation.tsx",
+        "packages/space/src/client/Conversations.tsx",
+        "packages/space/src/client/DraftEdit.tsx",
+        "packages/space/src/client/Files.tsx",
+        "packages/space/src/client/HandWork.tsx",
+        "packages/space/src/client/Knowledge.tsx",
+        "packages/space/src/client/NewInboxMessage.tsx",
+        "packages/space/src/client/Settings.tsx",
+        "packages/space/src/client/chat.css",
+        "packages/space/src/client/compose.ts",
+        "packages/space/src/client/connected-chats.ts",
+        "packages/space/src/client/convo.ts",
+        "packages/space/src/client/format.ts",
+        "packages/space/src/client/forms/ClientPage.tsx",
+        "packages/space/src/client/forms/Clients.tsx",
+        "packages/space/src/client/forms/Documents.tsx",
+        "packages/space/src/client/forms/EnvelopePage.tsx",
+        "packages/space/src/client/forms/Forms.tsx",
+        "packages/space/src/client/forms/History.tsx",
+        "packages/space/src/client/forms/Send.tsx",
+        "packages/space/src/client/forms/api.ts",
+        "packages/space/src/client/forms/documents/DocumentPicker.tsx",
+        "packages/space/src/client/forms/documents/Placement.tsx",
+        "packages/space/src/client/forms/documents/api.ts",
+        "packages/space/src/client/forms/sendSources.tsx",
+        "packages/space/src/client/nav.tsx",
+        "packages/space/src/client/owner.ts",
+        "packages/space/src/client/threads.ts",
+        "packages/space/src/connected-chats.ts",
+        "packages/space/src/conversation.ts",
+        "packages/space/src/conversations.ts",
+        "packages/space/src/drafts.ts",
+        "packages/space/src/files.ts",
+        "packages/space/src/fixture-views.ts",
+        "packages/space/src/guards.ts",
+        "packages/space/src/guests.ts",
+        "packages/space/src/history.ts",
+        "packages/space/src/knowledge.ts",
+        "packages/space/src/me.ts",
+        "packages/space/src/parts.ts",
+        "packages/space/src/reach.ts",
+        "packages/space/src/reads-door.ts",
+        "packages/space/src/stand-in-views.ts",
+        "packages/space/src/stand-ins.ts",
+        "packages/space/src/telegram.ts",
+        "packages/space/src/views.ts",
+        "packages/space/src/worker.ts",
+        "packages/space/test/app.test.ts",
+        "packages/space/test/booking-page-dom.test.tsx",
+        "packages/space/test/boundary.test.tsx",
+        "packages/space/test/build-checks.test.ts",
+        "packages/space/test/calendar-card-dom.test.tsx",
+        "packages/space/test/calendar-dom.test.tsx",
+        "packages/space/test/channels-dom.test.tsx",
+        "packages/space/test/chat-dom.test.tsx",
+        "packages/space/test/chat-door.test.ts",
+        "packages/space/test/chat-search-dom.test.tsx",
+        "packages/space/test/chat.test.ts",
+        "packages/space/test/client.test.tsx",
+        "packages/space/test/clients-door.test.ts",
+        "packages/space/test/clients-screens-dom.test.tsx",
+        "packages/space/test/close.test.tsx",
+        "packages/space/test/compose-dom.test.tsx",
+        "packages/space/test/compose-support.tsx",
+        "packages/space/test/connected-chats-dom.test.tsx",
+        "packages/space/test/connected-chats.test.ts",
+        "packages/space/test/connected-dom.test.tsx",
+        "packages/space/test/connected-routes.test.ts",
+        "packages/space/test/connected-rows.test.ts",
+        "packages/space/test/connected-send-dom.test.tsx",
+        "packages/space/test/conversation-view.test.tsx",
+        "packages/space/test/conversation.test.ts",
+        "packages/space/test/email-bubbles.test.tsx",
+        "packages/space/test/files-view.test.tsx",
+        "packages/space/test/files.test.ts",
+        "packages/space/test/forms-clients-dom.test.tsx",
+        "packages/space/test/forms-tab.test.tsx",
+        "packages/space/test/guests.test.ts",
+        "packages/space/test/idle-page.test.tsx",
+        "packages/space/test/in-process.test.ts",
+        "packages/space/test/knowledge-dom.test.tsx",
+        "packages/space/test/knowledge-view.test.tsx",
+        "packages/space/test/last-five-dom.test.tsx",
+        "packages/space/test/live-screens.test.tsx",
+        "packages/space/test/load-older-dom.test.tsx",
+        "packages/space/test/loose-drafts-dom.test.tsx",
+        "packages/space/test/nav-counts.test.ts",
+        "packages/space/test/nav.test.tsx",
+        "packages/space/test/new-email.test.ts",
+        "packages/space/test/new-message-channels.test.tsx",
+        "packages/space/test/new-message-dom.test.tsx",
+        "packages/space/test/people-dom.test.tsx",
+        "packages/space/test/picture-viewer-dom.test.tsx",
+        "packages/space/test/privacy-dom.test.tsx",
+        "packages/space/test/reads-door.test.ts",
+        "packages/space/test/refresh.test.tsx",
+        "packages/space/test/schedule-dom.test.tsx",
+        "packages/space/test/send-from-conversation.test.tsx",
+        "packages/space/test/sent-log-merge.test.ts",
+        "packages/space/test/settings-dom.test.tsx",
+        "packages/space/test/telegram.test.ts",
+        "packages/space/test/texts-pictures-dom.test.tsx",
+        "packages/space/test/texts-screens.test.tsx",
+        "packages/space/test/texts.test.ts",
+        "packages/space/test/threads-dom.test.tsx",
+        "packages/space/test/threads-support.tsx",
+        "packages/space/test/world.ts",
+        "packages/telegram-bridge/CLAUDE.md",
+        "packages/telegram-bridge/scripts/bundle.ts",
+        "packages/telegram-bridge/src/config.ts",
+        "packages/telegram-bridge/src/gramjs.ts",
+        "packages/telegram-bridge/src/main.ts",
+        "packages/telegram-bridge/src/mapping.ts",
+        "packages/telegram-bridge/src/push.ts",
+        "packages/telegram-bridge/src/sign-in.ts",
+        "packages/telegram-bridge/src/space.ts",
+        "packages/telegram-bridge/src/sync-port.ts",
+        "packages/telegram-bridge/src/sync.ts",
+        "packages/telegram-bridge/test/bundle.test.ts",
+        "packages/telegram-bridge/test/config.test.ts",
+        "packages/telegram-bridge/test/fakes.ts",
+        "packages/telegram-bridge/test/gramjs-shape.test.ts",
+        "packages/telegram-bridge/test/mapping.test.ts",
+        "packages/telegram-bridge/test/push-socket.test.ts",
+        "packages/telegram-bridge/test/run.ts",
+        "packages/telegram-bridge/test/space-client.test.ts",
+        "packages/telegram-bridge/test/sync-groups.test.ts",
+        "packages/telegram-bridge/test/sync-media.test.ts",
+        "packages/telegram-bridge/test/sync-pictures.test.ts",
+        "packages/telegram-bridge/test/sync-push.test.ts",
+        "packages/telegram-bridge/test/sync-reads.test.ts",
+        "packages/telegram-bridge/test/sync-remembered-people.test.ts",
+        "packages/telegram-bridge/test/sync-sends.test.ts",
+        "packages/telegram-bridge/test/sync.test.ts",
+        "packages/texts-bridge/CLAUDE.md",
+        "packages/texts-bridge/boundary_test.go",
+        "packages/texts-bridge/bridge.go",
+        "packages/texts-bridge/bridge_media_test.go",
+        "packages/texts-bridge/bridgecmd.go",
+        "packages/texts-bridge/gm.go",
+        "packages/texts-bridge/main.go",
+        "packages/texts-bridge/media.go",
+        "packages/texts-bridge/phone.go",
+        "packages/texts-bridge/volume.go",
+        "packages/workspace/CONTEXT.md",
+        "packages/workspace/docs/adr/0002-one-service-token-comes-through-the-space-on-one-path-to-one-app.md",
+        "packages/workspace/docs/adr/0004-every-feature-is-a-switch-any-install-may-turn-on-and-the-tabs-are-the-installs.md",
+        "packages/workspace/docs/adr/0007-the-install-kit-makes-an-installs-instances-and-worker-settings-from-its-declaration-and-install-file.md",
+        "packages/workspace/src/agent.ts",
+        "packages/workspace/src/chats.ts",
+        "packages/workspace/src/clients.ts",
+        "packages/workspace/src/declaration.ts",
+        "packages/workspace/src/files.ts",
+        "packages/workspace/src/inbox-for-space.ts",
+        "packages/workspace/src/inbox-people.ts",
+        "packages/workspace/src/inbox-views.ts",
+        "packages/workspace/src/index.ts",
+        "packages/workspace/src/install.ts",
+        "packages/workspace/src/knowledge.ts",
+        "packages/workspace/src/live.ts",
+        "packages/workspace/src/meet-for-claude.ts",
+        "packages/workspace/src/meet-for-space.ts",
+        "packages/workspace/src/meet-sent-log.ts",
+        "packages/workspace/src/public-check.ts",
+        "packages/workspace/src/rows.ts",
+        "packages/workspace/test/chats.test.ts",
+        "packages/workspace/test/files.test.ts",
+        "packages/workspace/test/public-check.test.ts",
+        "packages/workspace/test/space-contract.test.ts"
       ],
-      "edited": [],
-      "own": [],
+      "own": [
+        "packages/calendar/docs/where-it-breaks.md",
+        "packages/calendar/test/store-self-heal.test.ts",
+        "packages/clients/test/durable-members.test.ts",
+        "packages/clients/test/store-self-heal.test.ts",
+        "packages/forms/migrations/0007_verify_by_hash.sql",
+        "packages/forms/migrations/0008_webhooks.sql",
+        "packages/forms/migrations/0009_templates.sql",
+        "packages/forms/migrations/0010_email_code.sql",
+        "packages/forms/migrations/0011_delivery_reports.sql",
+        "packages/forms/src/code-limits.ts",
+        "packages/forms/src/documents/template.ts",
+        "packages/forms/src/public/EmailCode.tsx",
+        "packages/forms/src/public/Verify.tsx",
+        "packages/forms/src/public/panel.tsx",
+        "packages/forms/src/routes/claude.ts",
+        "packages/forms/src/routes/verify.ts",
+        "packages/forms/src/routes/webhooks.ts",
+        "packages/forms/src/signing/code.ts",
+        "packages/forms/src/signing/delivery.ts",
+        "packages/forms/src/verify.ts",
+        "packages/forms/src/webhooks.ts",
+        "packages/forms/test/claude-switch.test.ts",
+        "packages/forms/test/delivery-reports.test.ts",
+        "packages/forms/test/email-code.test.ts",
+        "packages/forms/test/owner-settings.test.ts",
+        "packages/forms/test/review-fixes.test.ts",
+        "packages/forms/test/templates.test.ts",
+        "packages/forms/test/verify.test.ts",
+        "packages/forms/test/webhooks.test.ts",
+        "packages/inbox/docs/texts-bridge-internals.md",
+        "packages/inbox/docs/where-it-breaks.md",
+        "packages/inbox/src/files/draft-files.ts",
+        "packages/inbox/src/files/media.ts",
+        "packages/inbox/src/files/wire.ts",
+        "packages/inbox/src/space-status.ts",
+        "packages/inbox/src/store/bridge.ts",
+        "packages/inbox/test-support/retired.ts",
+        "packages/inbox/test/cli-search-output.test.ts",
+        "packages/inbox/test/fixtures/texts-ask-golden.json",
+        "packages/inbox/test/gmail-files.test.ts",
+        "packages/inbox/test/retired-loose-drafts.test.ts",
+        "packages/inbox/test/retired-mailbox.test.ts",
+        "packages/inbox/test/retired-previous.test.ts",
+        "packages/inbox/test/space-status.test.ts",
+        "packages/inbox/test/texts-files-left.test.ts",
+        "packages/inbox/test/texts-group-names.test.ts",
+        "packages/inbox/test/texts-placeholders.test.ts",
+        "packages/knowledge/test/durable-members.test.ts",
+        "packages/knowledge/test/store-self-heal.test.ts",
+        "packages/meet/docs/adr/0014-a-connected-chat-may-carry-more-than-words-the-bridges-position-read-marks-and-rooms-left-out-each-only-for-a-bridge-that-says-it-does.md",
+        "packages/meet/docs/adr/0015-a-connected-chat-may-carry-files-in-and-one-picture-out-through-a-bucket-of-meets-own-each-only-for-a-bridge-that-says-it-does.md",
+        "packages/meet/docs/adr/0016-a-first-message-to-a-person-met-in-a-group-is-one-send-that-names-the-person-counted-against-a-rolling-day-and-offered-once-to-a-bridge-that-says-it-makes-them.md",
+        "packages/meet/docs/adr/0017-reactions-a-fixed-set-on-a-message-anyone-in-the-conversation-may-put-on-or-take-off.md",
+        "packages/meet/src/chat-files.ts",
+        "packages/meet/src/chat-openings.ts",
+        "packages/meet/src/fixed-length.ts",
+        "packages/meet/src/web/when.ts",
+        "packages/meet/test/chat-capabilities.test.ts",
+        "packages/meet/test/chat-files-workerd.test.ts",
+        "packages/meet/test/chat-files.test.ts",
+        "packages/meet/test/chat-openings.test.ts",
+        "packages/meet/test/chat-states.test.ts",
+        "packages/meet/test/chat-store-previous-openings.test.ts",
+        "packages/meet/test/chat-store-previous.test.ts",
+        "packages/meet/test/chat-store-upgrade.test.ts",
+        "packages/meet/test/opens-words.test.ts",
+        "packages/meet/test/reactions-page-dom.test.tsx",
+        "packages/meet/test/reactions.test.ts",
+        "packages/meet/test/store-self-heal.test.ts",
+        "packages/space/docs/adr/0028-people-is-three-reads-merged-by-address-and-the-profile-is-the-inboxs-contact-with-three-fields.md",
+        "packages/space/e2e/connected-files.test.ts",
+        "packages/space/e2e/connected-openings.test.ts",
+        "packages/space/src/client/forms/ClaudeSending.tsx",
+        "packages/space/src/client/forms/Webhook.tsx",
+        "packages/space/src/client/forms/documents/TemplateCard.tsx",
+        "packages/space/test/connected-capabilities-dom.test.tsx",
+        "packages/space/test/connected-files-dom.test.tsx",
+        "packages/space/test/connected-openings-dom.test.tsx",
+        "packages/space/test/dom-wait.ts",
+        "packages/space/test/forms-claude-sending-dom.test.tsx",
+        "packages/space/test/forms-delivery-reports.test.ts",
+        "packages/space/test/forms-email-code-dom.test.tsx",
+        "packages/space/test/forms-template-dom.test.tsx",
+        "packages/space/test/forms-verify-dom.test.tsx",
+        "packages/space/test/forms-webhook-dom.test.tsx",
+        "packages/space/test/status-merge.test.ts",
+        "packages/telegram-bridge/CONTEXT.md",
+        "packages/telegram-bridge/docs/runbook.md",
+        "packages/telegram-bridge/src/dry-run.ts",
+        "packages/telegram-bridge/src/meet-map.ts",
+        "packages/telegram-bridge/src/rules.ts",
+        "packages/telegram-bridge/test/dry-run.test.ts",
+        "packages/telegram-bridge/test/meet-map.test.ts",
+        "packages/texts-bridge/CONTEXT.md",
+        "packages/texts-bridge/bridge_unfinished_test.go",
+        "packages/texts-bridge/bucketstore.go",
+        "packages/texts-bridge/bucketstore_real_test.go",
+        "packages/texts-bridge/bucketstore_test.go",
+        "packages/workspace/docs/adr/0008-every-person-reads-the-knowledge-base-and-the-clients-and-owners-change-them.md",
+        "packages/workspace/src/store-heal.ts",
+        "packages/workspace/test/store-heal.test.ts",
+        "packages/workspace/test/wait.ts"
+      ],
       "removed": [
-        "packages/inbox/test/claude-leads.test.ts"
+        "packages/inbox/docs/runbooks/inbox-telegram-bridge.md",
+        "packages/inbox/src/store/telegram.ts",
+        "packages/inbox/src/telegram/app.ts",
+        "packages/inbox/src/telegram/media.ts",
+        "packages/inbox/src/telegram/wire.ts",
+        "packages/inbox/test-support/telegram.ts",
+        "packages/inbox/test/fixtures/bridge-ask-golden.json",
+        "packages/inbox/test/telegram-access-hash.test.ts",
+        "packages/inbox/test/telegram-do.test.ts",
+        "packages/inbox/test/telegram-door.test.ts",
+        "packages/inbox/test/telegram-groups.test.ts",
+        "packages/inbox/test/telegram-media.test.ts",
+        "packages/inbox/test/telegram-notify.test.ts",
+        "packages/inbox/test/telegram-opening.test.ts",
+        "packages/inbox/test/telegram-picture-drafts.test.ts",
+        "packages/inbox/test/telegram-pictures.test.ts",
+        "packages/inbox/test/telegram-readmarks.test.ts",
+        "packages/inbox/test/telegram-send.test.ts",
+        "packages/inbox/test/telegram-space.test.ts",
+        "packages/inbox/test/telegram-store.test.ts",
+        "packages/space/docs/adr/0009-people-is-three-reads-merged-by-address-and-the-profile-is-the-inboxs-contact-with-three-fields.md",
+        "packages/space/e2e/telegram-pictures.test.ts",
+        "packages/space/e2e/telegram.test.ts",
+        "packages/space/src/client/telegram.ts",
+        "packages/space/test/telegram-picture-drafts-dom.test.tsx",
+        "packages/space/test/telegram-pictures-dom.test.tsx",
+        "packages/space/test/telegram-screens.test.tsx"
       ]
+    },
+    {
+      "app": "key-broker",
+      "copied": "template",
+      "path": "packages/key-broker",
+      "commit": "e8fdd23e1a9354c94388bbab5b12d9e770fa9f90",
+      "cliVersion": "0.33.0",
+      "source": {
+        "copy": "template:key-broker",
+        "recorded": true,
+        "commit": "e8fdd23e1a9354c94388bbab5b12d9e770fa9f90",
+        "cliVersion": "0.33.0"
+      },
+      "verdict": "edited",
+      "files": 7,
+      "current": 3,
+      "stale": [],
+      "edited": [
+        "README.md",
+        "test/broker.test.ts",
+        "test/root-token.test.ts",
+        "wrangler.jsonc"
+      ],
+      "own": [],
+      "removed": []
+    }
+  ],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": true,
+      "repository": "zbc-core",
+      "ref": "zbc-core-v0.33.0",
+      "cliVersion": "0.33.0"
+    },
+    {
+      "copy": "app:space",
+      "recorded": true,
+      "repository": "https://github.com/Zabaca/zbc-space.git",
+      "ref": "v0.4.31",
+      "commit": "fe48e2c5ed0b3ae877be3630c87777f5882ac84f"
+    },
+    {
+      "copy": "template:key-broker",
+      "recorded": true,
+      "commit": "e8fdd23e1a9354c94388bbab5b12d9e770fa9f90",
+      "cliVersion": "0.33.0"
     }
   ],
   "escapeHatches": [
     {
       "file": "scripts/lib/sops.ts",
       "line": 9,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', '-d', '--extract', `[\"${key}\"]`, file])"
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9/scripts/croft-keys-check.ts",
-      "line": 44,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, file])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/r2-list.ts",
-      "line": 66,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, file])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 95,
-      "tool": "incus",
-      "snippet": "return missing.length > 0 ? `--measured needs ${missing.join(' and ')} to exist already as incus guests (their unheld ceilings come off the reading)` : null"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 142,
-      "tool": "incus",
-      "snippet": "/** The platform's machines that exist as incus guests, in any state (a stopped one still has a ceiling and starts with the host). Throws when the list is not a list: nothing is guessed. */"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 145,
-      "tool": "incus",
-      "snippet": "if (!Array.isArray(guests)) throw new Error('incus list did not answer a list')"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 156,
-      "tool": "incus",
-      "snippet": "const incus = Bun.spawnSync(['incus', '--project', 'ceo', 'list', 'ryzen-9:', '--format', 'json'], { env: { ...process.env, INCUS_CONF: process.env.INCUS_CONF ?? `${process.env.HOME}/.config/incus-hom"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 159,
-      "tool": "incus",
-      "snippet": "console.error('could not read the guests (incus or ssh failed)')"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 199,
-      "tool": "incus",
-      "snippet": "const incus = Bun.spawnSync(['incus', '--project', 'ceo', 'list', 'ryzen-9:', '--format', 'json'], { env: { ...process.env, INCUS_CONF: process.env.INCUS_CONF ?? `${process.env.HOME}/.config/incus-hom"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 200,
-      "tool": "incus",
-      "snippet": "if (incus.exitCode !== 0) throw new Error(`incus list failed: ${incus.stderr.toString().slice(0, 200)}`)"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/memory-line.ts",
-      "line": 207,
-      "tool": "incus",
-      "snippet": "if (made.includes(next!)) throw new Error(`${next} already exists as an incus guest`)"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/peat/r2-keys-check.ts",
-      "line": 54,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, file])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/arts-media-compare.ts",
-      "line": 31,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, join(repoRoot, 'packages/infra/environments/ryzen-9/secrets.yaml')])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/image-prune.ts",
-      "line": 130,
-      "tool": "wrangler",
-      "snippet": "const SKIP_DIRS = new Set(['node_modules', '.git', '.claude', 'test', 'tests', 'fixtures', '__snapshots__', 'dist', '.astro', '.next', '.wrangler', '.turbo', 'coverage'])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/image-prune.ts",
-      "line": 653,
-      "tool": "sops",
-      "snippet": "const r = Bun.spawnSync(['sops', '--decrypt', '--extract', `[\"${entry}\"]`, file], { stdout: 'pipe', stderr: 'pipe' })"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/machine.ts",
-      "line": 5,
-      "tool": "incus",
-      "snippet": "/** Home's incus identity and project on ryzen-9 (docs/agents/ryzen-9.md). */"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/machine.ts",
-      "line": 195,
-      "tool": "incus",
-      "snippet": "/** Its own incus image: the stock one's alias is a different file. A new Talos version is a new alias with the pin, as for the stock image. */"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/save-secrets.sh",
-      "line": 30,
-      "tool": "sops",
-      "snippet": "if [ -f \"$OUT\" ]; then sops --decrypt --output-type json \"$OUT\" > \"$cur\"; else echo '{}' > \"$cur\"; fi"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/save-secrets.sh",
-      "line": 38,
-      "tool": "sops",
-      "snippet": "sops --encrypt --input-type json --output-type yaml --filename-override \"$OUT\" \"$cur\" > \"$OUT.new\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/env.sh",
-      "line": 11,
-      "tool": "incus",
-      "snippet": "inc() { incus --project \"$PROJECT\" \"$@\"; }"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/rightscheckup-keys-check.ts",
-      "line": 25,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, file])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/discovery-identity.ts",
-      "line": 102,
-      "tool": "sops",
-      "snippet": "const r = Bun.spawnSync(['sops', ...args], { stdout: 'pipe', stderr: 'pipe' })"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/decrypt.sh",
-      "line": 16,
-      "tool": "sops",
-      "snippet": "if sops --decrypt --extract \"[\\\"${pair%%:*}\\\"]\" \"$ENC\" > \"$tmp\"; then"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/image-build.ts",
-      "line": 384,
-      "tool": "sops",
-      "snippet": "const r = Bun.spawnSync(['sops', '--decrypt', '--extract', `[\"${kubeconfigEntry}\"]`, file], { stdout: 'pipe', stderr: 'pipe' })"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/git/sops.ts",
-      "line": 16,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', '-d', '--extract', `[\"${name}\"]`, file], { stdout: 'pipe', stderr: 'pipe' })"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/git/store-tunnel-token.sh",
-      "line": 15,
-      "tool": "sops",
-      "snippet": "cf_token=$(sops --decrypt --extract '[\"SANDBOX_TUNNEL_TOKEN\"]' \"$PROD\")"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/household-workload.ts",
-      "line": 15,
-      "tool": "incus",
-      "snippet": "/** The pods run only where the drives are shared: the main node (the VM `ryzen-9-next`), which incus shares them into by virtiofs. */"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/vendor/tailscale-operator-v1.104.2.yaml",
-      "line": 1654,
-      "tool": "fly",
-      "snippet": "must forward without rewriting the port. Changing the port on an existing PeerRelay briefly interrupts"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9/scripts/croft-check.ts",
-      "line": 219,
-      "tool": "sops",
-      "snippet": "const p = Bun.spawnSync(['sops', 'decrypt', '--extract', `[\"${name}\"]`, join(repoRoot, 'packages/infra/environments/ryzen-9/secrets.yaml')])"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/scripts/firewall-probe.sh",
-      "line": 42,
-      "tool": "incus",
-      "snippet": "if x \"nc -z -w 3 $HOST $p\" >/dev/null; then bad \"the host's port $p answered a machine on the incus bridge\"; else ok \"the host's port $p is closed to the bridge\"; fi"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/scripts/incus-enrol.sh",
-      "line": 11,
-      "tool": "incus",
-      "snippet": "token=$(ssh root@ryzen-9 \"incus config trust add $NAME --restricted --projects ceo\" | awk 'length > 80' | head -1)"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/scripts/incus-enrol.sh",
-      "line": 12,
-      "tool": "incus",
-      "snippet": "[ -n \"$token\" ] || { echo \"no token came back: is $NAME already pending or enrolled? (incus config trust list-tokens / list)\" >&2; exit 1; }"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/scripts/incus-enrol.sh",
-      "line": 13,
-      "tool": "incus",
-      "snippet": "INCUS_CONF=$HOME/.config/incus-home incus remote add ryzen-9 \"$token\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/scripts/incus-enrol.sh",
-      "line": 15,
-      "tool": "incus",
-      "snippet": "echo \"enrolled $NAME; check with: INCUS_CONF=\\$HOME/.config/incus-home incus --project ceo list ryzen-9:\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/household.provision.sh",
-      "line": 30,
-      "tool": "incus",
-      "snippet": "current=$(incus --project \"$PROJECT\" config device get \"$VM\" \"$name\" source 2>/dev/null) || current=\"\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/household.provision.sh",
-      "line": 34,
-      "tool": "incus",
-      "snippet": "state=$(incus --project \"$PROJECT\" list \"^${VM}\\$\" -c s -f csv)"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/household.provision.sh",
-      "line": 38,
-      "tool": "incus",
-      "snippet": "incus --project \"$PROJECT\" config device add \"$VM\" \"$name\" disk source=\"$path\" path=\"/mnt/$name\" \"$@\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 16,
-      "tool": "incus",
-      "snippet": "have=$(incus config get core.https_address)"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
+      "file": "packages/infra/environments/ryzen-9/*",
       "line": 18,
-      "tool": "incus",
-      "snippet": "incus config set core.https_address \"$want\""
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 21,
-      "tool": "incus",
-      "snippet": "[ \"$(incus config get core.metrics_address)\" = \"127.0.0.1:8444\" ] || incus config set core.metrics_address 127.0.0.1:8444"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 19,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 26,
-      "tool": "incus",
-      "snippet": "if ! incus project show ceo >/dev/null 2>&1; then"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 22,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 27,
-      "tool": "incus",
-      "snippet": "incus project create ceo -c features.profiles=false -c features.networks=false || return 1"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 59,
+      "tool": "incus"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 30,
-      "tool": "incus",
-      "snippet": "[ \"$(incus project get ceo features.profiles)\" = \"false\" ] || incus project set ceo features.profiles=false || return 1"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 14,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 31,
-      "tool": "incus",
-      "snippet": "[ \"$(incus project get ceo features.networks)\" = \"false\" ] || incus project set ceo features.networks=false || return 1"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 48,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 38,
-      "tool": "incus",
-      "snippet": "entry=$(incus config trust list --format json | jq -c '[.[] | select(.name == \"ceo-mac-studio\")] | .[0] // empty')"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 44,
-      "tool": "incus",
-      "snippet": "say \"trust: ceo-mac-studio is not restricted to the project ceo alone: remove it (incus config trust remove <fingerprint>) and enrol again\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 61,
-      "tool": "incus",
-      "snippet": "incus config trust list --format json | jq -e '[.[] | select(.name == \"host-metrics\")] | length > 0' >/dev/null \\"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
+      "file": "packages/infra/environments/ryzen-9/*",
       "line": 62,
-      "tool": "incus",
-      "snippet": "|| incus config trust add-certificate \"$dir/metrics.crt\" --name host-metrics --type=metrics"
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 73,
-      "tool": "incus",
-      "snippet": "for fp in $(incus config trust list --format json | jq -r --arg n \"$name\" '.[] | select(.name == $n) | .fingerprint'); do"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 54,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 74,
-      "tool": "incus",
-      "snippet": "incus config trust remove \"$fp\" && say \"trust $name removed\""
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 131,
+      "tool": "aws"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 77,
-      "tool": "incus",
-      "snippet": "if incus project show zabaca >/dev/null 2>&1; then"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 32,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 78,
-      "tool": "incus",
-      "snippet": "if [ -n \"$(incus --project zabaca list --format csv 2>/dev/null)\" ]; then"
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 17,
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 82,
-      "tool": "incus",
-      "snippet": "for fp in $(incus --project zabaca image list --format json 2>/dev/null | jq -r '.[].fingerprint'); do"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 83,
-      "tool": "incus",
-      "snippet": "incus --project zabaca image delete \"$fp\" && say \"image ${fp:0:12} of project zabaca removed\""
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 85,
-      "tool": "incus",
-      "snippet": "incus project delete zabaca && say \"project zabaca removed\" || rc=1"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 88,
-      "tool": "incus",
-      "snippet": "if incus storage show sessions >/dev/null 2>&1; then"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 89,
-      "tool": "incus",
-      "snippet": "incus storage delete sessions && say \"storage pool sessions removed\" || { say \"storage pool sessions is in use: left alone\"; rc=1; }"
-    },
-    {
-      "file": "packages/infra/environments/ryzen-9-host/files/incus.sh",
-      "line": 102,
-      "tool": "incus",
-      "snippet": "say \"incus provisioned\""
-    },
-    {
-      "file": "packages/infra/environments/production/preview-impressions.ts",
-      "line": 20,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: '.deploy/impressions.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/preview-bm-towing.ts",
-      "line": 20,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: '.deploy/bm-towing.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/preview-sm-complete-auto.ts",
-      "line": 20,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: '.deploy/sm-complete-auto.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/studio-server.ts",
-      "line": 23,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: 'wrangler.server.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/infra-interface.ts",
-      "line": 35,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: 'wrangler.infra.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/preview-america-latina.ts",
-      "line": 20,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: '.deploy/america-latina.jsonc',"
-    },
-    {
-      "file": "packages/infra/environments/production/preview-riah-salon.ts",
-      "line": 20,
-      "tool": "wrangler",
-      "snippet": "wranglerConfig: '.deploy/riah-salon.jsonc',"
-    },
-    {
-      "file": "packages/infra/scripts/store-clients-door-token.sh",
+      "file": "packages/infra/environments/ryzen-9/*",
       "line": 28,
-      "tool": "sops",
-      "snippet": "sops -d --output-type json \"$FILE\" >/dev/null 2>&1 || { echo \"cannot decrypt $FILE with this machine's age key\" >&2; exit 1; }"
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 41,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 118,
+      "tool": "aws"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 128,
+      "tool": "aws"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 70,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 71,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 139,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 664,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 5,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 61,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 20,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 30,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 38,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 11,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 25,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 102,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 60,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 30,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 16,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 381,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 16,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 15,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 18,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 15,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 1654,
+      "tool": "fly"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 22,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9/*",
+      "line": 212,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 42,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 11,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 12,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 13,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 15,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 30,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 34,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 38,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 16,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 18,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 21,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 26,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 27,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 30,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 31,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 38,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 44,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 61,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 62,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 73,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 74,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 77,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 78,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 82,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 83,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 85,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 88,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 89,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/ryzen-9-host/*",
+      "line": 102,
+      "tool": "incus"
+    },
+    {
+      "file": "packages/infra/environments/production/*",
+      "line": 20,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/environments/production/*",
+      "line": 23,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/environments/production/*",
+      "line": 35,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/environments/production/*",
+      "line": 20,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/scripts/store-ovh-zabaca.sh",
+      "line": 27,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/store-ovh-zabaca.sh",
+      "line": 28,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/store-ovh-zabaca-zbc.sh",
+      "line": 10,
+      "tool": "sops"
     },
     {
       "file": "packages/infra/scripts/tailnet-policy-check.ts",
       "line": 19,
-      "tool": "sops",
-      "snippet": "execFileSync('sops', ['-d', '--output-type', 'json', join(environment, 'secrets.yaml')], { stdio: ['ignore', 'pipe', 'ignore'] }).toString(),"
+      "tool": "sops"
     },
     {
-      "file": "packages/infra/scripts/cloudflare-retire.ts",
-      "line": 371,
-      "tool": "sops",
-      "snippet": "const root = (JSON.parse(execFileSync('sops', ['-d', '--output-type', 'json', join(import.meta.dir, '../../../secrets/mac-only.yaml')], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()) as Record<s"
+      "file": "packages/infra/scripts/sops-put.sh",
+      "line": 20,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/sops-put.sh",
+      "line": 22,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/sops-put.sh",
+      "line": 24,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/put-key-broker-root.sh",
+      "line": 42,
+      "tool": "sops"
+    },
+    {
+      "file": "packages/infra/scripts/put-key-broker-root.sh",
+      "line": 47,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/scripts/put-key-broker-root.sh",
+      "line": 48,
+      "tool": "wrangler"
+    },
+    {
+      "file": "packages/infra/scripts/put-key-broker-root.sh",
+      "line": 52,
+      "tool": "wrangler"
     },
     {
       "file": "packages/infra/scripts/ph.ts",
       "line": 30,
-      "tool": "sops",
-      "snippet": "const sops = Bun.spawnSync(['sops', '-d', fileURLToPath(new URL('../environments/production/secrets.yaml', import.meta.url))])"
+      "tool": "sops"
     },
     {
       "file": "packages/infra/scripts/ph.ts",
       "line": 32,
-      "tool": "sops",
-      "snippet": "console.error('sops decrypt failed:', sops.stderr.toString().trim())"
+      "tool": "sops"
+    },
+    {
+      "file": ".github/workflows/test.yml",
+      "line": 106,
+      "tool": "wrangler"
     }
   ]
 }

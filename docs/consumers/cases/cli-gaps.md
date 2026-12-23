@@ -1,257 +1,205 @@
-# cli-gaps — product
+# cli-gaps: product
 
-**Consumers:** agent-lab, cedarpad, ceo, claude-mitm-proxy, crux, foothill-metabolic, games, radiolo, railmid, web, foundry (frozen at 2026-10-19), and zbc's own repo  ·  **Deployed in production by:** none is an instance. Applied: agent-lab's reader, ceo's and foothill-metabolic's workflows. Scripts against production: cedarpad, ceo, claude-mitm-proxy, foothill-metabolic, games, radiolo, foundry. Test-only: the stand-ins.
+**Consumers:** agent-lab, cedarpad, ceo, claude-mitm-proxy, croft, crux, employee-hr, foothill-metabolic, games, leeandco, lofi, lov, parley, qom, radiolo, railmid, splown, web, youbuzz, and zbc's own repo; frozen at 2026-10-19: foundry  ·  **Deployed in production by:** none is an instance. Applied: agent-lab's reader, cedarpad's deploy script, the CI workflows of ceo, foothill-metabolic and youbuzz. The rest are operator scripts, runbooks and test-only stand-ins.
 
-## What they needed
+None of these is a module. The largest need of the last run, secrets in a
+command's environment, is closed. One new defect is silent and cheap to fix.
 
-None is a module. Secrets for operator commands, a local stand-in, selective
-deploys, and to hear of the commands that already exist; one section each.
+## 1. `zbc apply <env> a b` applies only `a`
 
-## 1. Secrets for operator commands
+Two consumers met it. games' README warns its operators that "any instance
+named after the first is ignored". radiolo's rollout runbook runs the command
+with two token instances and expects both to be created; a later step imports
+the skipped one, so no harm followed.
 
-Scripts want decrypted values in a child's environment, usually several at
-once. Six still call `sops` for it: ceo (a wrapper and more than a dozen
-direct sites), cedarpad, claude-mitm-proxy, foothill-metabolic, games and
-radiolo; so did foundry (frozen). Linked: crux's and
-railmid's reads ([engine-verbs](./engine-verbs.md)); the D1 token wrapper
-leeandco, qom and radiolo share ([d1](./d1.md)); employee-hr's wrapper over a
-second sops file
-([engine-credential-lifecycle](./engine-credential-lifecycle.md)).
+`apply` declares one `instance` positional (`commands/apply.ts:21-25`) and
+never looks at the rest. `--only a,b` is the working form, and the same file
+already refuses an empty `--only` and a positional beside it (`:69-80`).
+Tested on main's argument table: the second name is dropped with no message.
+`destroy` and `run` declare their arguments the same way
+(`commands/destroy.ts:12-23`, `run.ts:22-39`; read, not run).
 
-### The interface, from seven implementations
+**Upstream:** refuse the extra name, or accept several. Open: which.
 
-- **Where they agree:** named keys, read at the moment of use.
-- **How many keys:** one (most); four (agent-lab); the whole file through
-  `sops exec-env` (cedarpad, claude-mitm-proxy); every key matching a prefix
-  (claude-mitm-proxy only).
-- **Which file:** an environment's `secrets.yaml` (most); a root-level file
-  of the product's own runtime tokens (claude-mitm-proxy); three
-  `secrets/*.yaml` files CI's key cannot open (ceo; why is
-  [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s).
+## 2. Secrets for scripts: what `secret exec` leaves
 
-`zbc secret get` (`commands/secret.ts:304-354`) covers a single key from an
-environment. Not several: agent-lab, its one adopter, runs four in parallel,
-each decrypting the whole file (`secret.ts:337-338`), and recorded one failing
-at random on three runs. Nor a child's environment: `sops exec-env` takes one
-`/bin/sh -c` string, in which cedarpad's multi-line loop failed for every item
-with no error. An ADR-0017 action receives the secrets
-(`engine/actions.ts:146-155`) but belongs to a module, and these scripts
-belong to an application.
+`zbc secret exec <env> [--only A,B] -- <command>` (#320) decrypts once and
+passes named keys to a child. No consumer has taken it yet: it is new in
+0.36.0. It would replace cedarpad's `sops exec-env` calls, agent-lab's four
+serial reads, leeandco's wrapper, and the exports in crux's and splown's
+runbooks. Left:
 
-### What it takes upstream
+- **A child's environment from a file that is no environment's.** `exec`
+  resolves an environment directory only (`commands/secret.ts:496-506`).
+  claude-mitm-proxy runs three package scripts through `sops exec-env` on its
+  root file. For a single value `zbc secret open <file> --extract` (#303)
+  serves, and would cover ceo's three `secrets/*.yaml` files and employee-hr's
+  app file; neither has taken it.
+- **The vendored `space` still calls `sops`.** Its inbox script shells
+  `sops -d` (`templates/apps/space/packages/inbox/scripts/inbox.ts:38-40`),
+  which cannot open a file only the Key Broker can. leeandco wrote a wrapper
+  that reads two values with `secret get` and starts the vendored script.
+- **An age key kept alive for scripts.** cedarpad, claude-mitm-proxy and
+  railmid set a Key Broker, and scripts beside it still need the machine's age
+  key, because they call `sops`.
+- **The project's recipients.** agent-lab encrypts its own files to the
+  recipients in `.sops.yaml` and parses that file itself; adding the broker's
+  key in another YAML style broke it for a week. No command lists recipients or
+  encrypts an arbitrary file (`commands/secret.ts:924-933`). One consumer.
 
-`zbc secret exec <env> <KEY>[,<KEY>…] -- <command> [args…]` beside `get`
-(`secret.ts:490-495` lists `request`, `get`, `list`, `edit`): decrypt once
-(`engine/secrets.ts:4-33`), apply `resolveSecret`'s missing and blank rules to
-each key (`templates/infra/src/context.ts:28-49`), spawn from argv, pass only
-the named keys, print nothing, return the child's exit code.
+Storing a value is
+[engine-credential-lifecycle](./engine-credential-lifecycle.md)'s; a D1 token
+minted for one command is [d1](./d1.md)'s.
 
-Open:
+## 3. Reading what an apply produced
 
-- named keys only, or also the whole file and a key prefix;
-- files outside `packages/infra/environments/`, which no subcommand reads
-  (`secret.ts:337, 370`; `engine/secrets.ts:5`) and `get` refuses by checking
-  the environment list (`secret.ts:330-335`);
-- agent-lab's parallel failure, undiagnosed, which may be `bunx` and not zbc;
-- a module-minted credential delivered the same way, and an instance's
-  outputs read without applying it: [turso](./turso.md).
+- **Outputs without applying.** They exist only during an apply, and no command
+  reads them (`src/index.ts:20-29`). foothill-metabolic's backfill script takes
+  a database URL and a hand-minted token from the shell; `secret exec` hands
+  over what the secrets file holds, not outputs. The credential itself is
+  [turso](./turso.md)'s.
+- **The deployed URL.** `apply --json` answers it and main's preview template
+  uses it (`templates/workflows/preview.yml:43`). foothill-metabolic and youbuzz
+  still take the URL from the log by regex. youbuzz cannot change: its own CLI
+  has no `--json`. For a Worker on a custom domain the URL stays empty in both
+  forms ([cloudflare](./cloudflare.md)).
 
-## 2. A local stand-in for what an environment provisions
+## 4. A local stand-in for what an environment provisions
 
-Five built one, all for tests or local dev: foothill-metabolic, cedarpad, web,
-games and railmid.
-
-### The interface, from five implementations
+Six built one, all for tests or local work: cedarpad, foothill-metabolic,
+games, railmid, splown and web.
 
 - **Where they agree:** the local database is built from the remote one's
-  schema; nothing reads a credential or touches a provider.
-- **Provider:** `turso dev` over a project file (foothill-metabolic);
-  wrangler's `--local` D1 (the other four).
-- **Schema source:** wrangler's migrations directory (railmid, web, cedarpad);
-  a schema file and seed SQL through `d1 execute --local` (games); the turso
-  instance's `migrationsDir` through a seed script (foothill-metabolic).
-- **The Worker's config:** used as is, with a placeholder `database_id` and
-  local D1 keyed by name (games, railmid); used as is with the id pasted in
-  (web); a generated copy without routes, crons or containers (cedarpad).
-- **Isolation:** per worktree (foothill-metabolic, cedarpad, railmid) or per
-  run (web, games), with hand-written ports, state directories and reaping.
+  schema, and nothing reads a credential or touches a provider.
+- **Where they differ:** `turso dev` over a file (foothill-metabolic) or
+  wrangler's `--local` D1 (the others); wrangler's migrations folder (cedarpad,
+  railmid, splown, web), one schema file (games) or a seed script
+  (foothill-metabolic); state per worktree (cedarpad, foothill-metabolic,
+  railmid) or a fixed or per-run folder; the deployed config as is, or a generated copy
+  (cedarpad).
 
-### What it takes upstream
+Main has no hook on a module and no command
+(`templates/infra/src/types.ts:280-296`, `src/index.ts:20-29`); turso has no
+local option (`turso/index.ts:94-105`) and d1 migrates only `--remote`
+(`d1/index.ts:200`). Open, as before: each already works on the provider's own
+tool, so the gain is one habit, not a missing ability.
 
-A module carries `apply`, `destroy`, `ready`, `actions` and `secretOutputs`
-(`templates/infra/src/types.ts:245-261`), the CLI has no local command (`src/index.ts:19-28`), environments are bare strings
-(`utils/load-config.ts:3-6`), and turso has no local option
-(`turso/index.ts:94-105`).
+## 5. Selective deploys
 
-The change would be a module hook that starts a stand-in and returns outputs
-shaped like the real ones, and a verb such as `zbc dev <env> -- <command>`. For turso:
-`turso dev` plus the migrator `apply` already runs (`turso/index.ts:172-193`).
-For D1: the reverse of the cloudflare module's generated-config patch
-(`cloudflare/index.ts:692-713`), and a local replay of `migrationsDir`, which
-d1 has held since #193 (`d1/index.ts:267`) and hands only to `wrangler d1
-migrations apply --remote` (`d1/index.ts:250, 325-340`).
+Two consumers and zbc choose instances from changed files; youbuzz shows the
+cost of not doing so: a commit that only changed secret recipients migrated and
+redeployed its production.
 
-Open: each already works on the provider's own local tool.
+- **The map:** hand-written path filters (ceo, five jobs; foothill-metabolic,
+  one) or derived from each instance's file, module and `workdir` (zbc).
+- **An unmapped path:** no deploy (both consumers), or everything (zbc's
+  "fail toward ALL").
 
-## 3. Selective deploys
-
-### The interface, from three implementations
-
-ceo's `dorny/paths-filter` jobs (stated cause: 346 runs in 20 days, nearly
-all for unrelated merges), foothill-metabolic's path-filtered workflow
-applying one instance by name, and zbc's own `scripts/affected-instances.ts`.
-
-- **Where they agree:** target with the positional argument or `--only`
-  (`commands/apply.ts:21-30`).
-- **The map:** hand-written globs (ceo, foothill-metabolic), or derived from
-  each instance's file, module directory and `workdir` (zbc).
-- **An unmapped path:** no deploy (ceo: four filtered jobs, with thirty
-  instance files headed "Deploy just this instance"; foothill-metabolic: one
-  of five), or "fail toward ALL" (zbc). Instances CI is meant never to apply
-  are [engine-apply-scope](./engine-apply-scope.md)'s.
-- **Dependents:** only zbc's redeploys an instance's importers.
-
-### What it takes upstream
-
-The script hardcodes zbc's layout (`scripts/affected-instances.ts:45-55,
-162`), and `zbc list --json` carries no config to read a `workdir` from
-(`commands/list.ts:64-72`). Upstream: `zbc affected <env> <file>…`, printing
-names or `ALL` from the consumer's layout. The scaffolded production workflow applies the whole
-environment on every push (`templates/workflows/production.yml:3-5, 28`),
-which zbc's own production has left (`README.md:260`). Open: whether the
+zbc's script hardcodes its own layout (`scripts/affected-instances.ts:45-55,
+160-169`), `zbc list --json` carries no `workdir` (`commands/list.ts:11-22,
+71-79`), and the scaffolded workflow applies the whole environment on every
+push (`templates/workflows/production.yml:3-5, 30`). **Upstream:** a
+`zbc affected <env> <file>...` over the consumer's layout. Open: whether the
 template should deploy on push at all.
 
-## 4. Hearing of `secret get` and `apply --json`
+## 6. Telling an existing repo
 
-`secret get` has one adopter, agent-lab; `apply --json` has none. games,
-radiolo and foothill-metabolic read with `sops` on CLIs that have the
-command. radiolo is told twice, by its scaffolded `CLAUDE.md` and by the zbc
-plugin its settings enable, and wrote three `sops` reads. foothill-metabolic's
-preview workflow, a copy of an older template, still greps the apply log for
-the deployed URL on every pull request.
+`zbc update` writes neither the scaffolded `CLAUDE.md` nor the workflows, and
+does not say they are behind (`commands/update.ts:174-247`; `README.md:438-441`).
 
-### What it takes upstream
+- croft, lofi and lov are still told to add `inbox`, a template since removed.
+- lofi's checked-in deploy workflow predates the Key Broker's `id-token`
+  permission and, read against the CLI, could not deploy its present config. It
+  has never run.
+- Main's own scaffold names `secret get` and not `secret exec`
+  (`templates/CLAUDE.md:27`); only the plugin does
+  (`plugin/skills/zbc/SKILL.md:159-161`).
+- **`bunx`, never `bunx --bun`:** wrangler can exit 0 without deploying. The
+  module catches it, but the rule is in no document a consumer reads. crux,
+  railmid, games and claude-mitm-proxy each wrote it down.
 
-`zbc init` writes `CLAUDE.md` (`templates/CLAUDE.md:24-27`) and the workflows
-once, and `zbc update` writes neither; workflows "need a re-scaffold or manual
-patch" (`README.md:333`). Since #215 the plugin entry
-(`templates/claude/settings.json:16-18`) is written unasked only for a
-greenfield project at the repo top level (`commands/init.ts:254-270`). The
-smallest change is `zbc update` reporting a workflow or settings file behind
-the template, as it reports foreign files in the prefix
-(`commands/update.ts:183-185`). Open: whether reaching existing repos is zbc's
-job, and what telling achieves, given radiolo. Pins are
-[distribution-drift](./distribution-drift.md)'s.
+## Closed since the last run
 
-## Also open
-
-- **`bunx`, never `bunx --bun`.** The cloudflare module fails wrangler's
-  exit-0 no-deploy (`cloudflare/index.ts:61-65, 735-743`), but the plugin
-  (`plugin/skills/zbc/cli.md:3`) and the scaffolded `CLAUDE.md` do not say
-  so; crux, railmid, games and claude-mitm-proxy each restate the rule.
-- **A second deploy path.** crux and railmid keep a bare `wrangler deploy`
-  package script nothing calls; reading back what serves is
-  [cloudflare](./cloudflare.md)'s.
-- **State capture.** ceo's `obs/capture.ts` is still the only tool writing an
-  instance file from live state
-  ([single-consumer-modules](./single-consumer-modules.md)).
-- **What a provider holds:**
-  [engine-undeclared-state](./engine-undeclared-state.md).
-
-## Closed
-
-- Since the last run: none whole; partly by #193, d1 `migrationsDir`.
+- **#320**, `zbc secret exec`. Taken by none.
+- **#303**, `zbc secret open` for any sops file. Taken by none.
+- `zbc secret get`, one adopter last run, now also leeandco, qom, radiolo,
+  railmid (runbook) and splown.
+- agent-lab's random failure of parallel reads: its own finding is a race in
+  `bunx`'s install cache; it reads one at a time since 2026-12-13.
+- A key-prefix filter: its one user, claude-mitm-proxy, deleted it.
 
 ## Evidence
 
-Main paths are under `packages/cli/` (`commands/`, `engine/` and `utils/` in
-`src/`; modules in `templates/infra/modules/`); `README.md` and `scripts/` are
-the repo root's. Consumer paths are relative to each checkout.
+Main is d450030. Main paths are under `packages/cli/` (`commands/` in `src/`;
+modules in `templates/infra/modules/`); `README.md` and `scripts/` are the repo
+root's. Consumer paths are relative to each checkout.
 
-**Secrets for operator commands**
+**Only the first name**
 
-- agent-lab: `tools/data/cli.ts:25-44` (four keys, `Promise.all`,
-  `@zabaca/zbc@0.23.0` inline at `:33`);
-  `experiments/2026-10-17-croft-duckdb2-quack/README.md:163-164` (the random
-  failure). Applied: the path every `bun data` call takes.
-- cedarpad: `packages/canvas/scripts/census-unmigratable.sh:57, 69-74` (the
-  `/bin/sh -c` failure, "Silent, and it reads as a clean census"),
-  `deploy.sh:130`, `deploy-sandbox.sh:117`, `page-census.ts:13, 29`,
-  `base-component-census.ts:17, 34`, `repair-note-font-size.ts:26, 45`;
-  `packages/infra/environments/production/canvas.ts:20-34` (the keys kept for
-  operator scripts).
-- ceo: `scripts/lib/sops.ts:8-12` (the wrapper); `packages/seo/bin/croft:8-9`;
-  `packages/mail/scripts/apply-stalwart-plan.sh:24`,
-  `check-admin-password.sh:18-19`, `store-tunnel-token.sh:15`;
-  `packages/recon/scripts/deploy.sh:56, 85`, `local-runner.ts:49`;
-  `packages/leads/leads.ts:104`. Outside an environment:
-  `packages/seo/scripts/lake-secrets.sh:10` reading `secrets/mac-only.yaml`;
-  creation rules at `.sops.yaml:21, 29, 43`.
-- claude-mitm-proxy: `scripts/install-proxy.sh:108` (root file, key chosen by
-  flag), `:112` (production's file); `scripts/fleet.ts:98-99` (one key),
-  `:104` (whole root file, then a prefix filter), `:167, 395, 558`;
-  `package.json:12-13, 20` (`sops exec-env` over the root file).
-- foothill-metabolic: `scripts/check-orphan-previews.sh:24-25` (preview's
-  file, two keys, decrypted twice); `.claude/commands/foothill-synthesis.md:11`.
-- games: `scripts/roadkill-audio.ts:6-7, 381-382` and
-  `scripts/roundshot-audio.ts:6-7` (the `sops` line is each header's usage
-  comment; the script reads the variable); CLI 0.22.0 at
-  `scripts/release.mjs:33`.
-- radiolo: `packages/admin/scripts/api.ts:21-26`;
-  `packages/infra/scripts/capture-admin-access-token.ts:117`; `CLAUDE.md:28`
-  and `.claude/settings.json:17` (told of `secret get`).
-- foundry (frozen at 2026-10-19):
-  `packages/infra/environments/ryzen-9-live-access-applications.test.ts:184-192`,
-  registered at `machine-asserted.test.ts:83-85`; `LEARNINGS.md:271-296` (a
-  root token printed into a transcript, the source of its never-print rule);
-  CLI pin at `package.json:33`.
+- games `README.md:183-186`; radiolo `docs/runbooks/first-rollout-admin.md:68,
+  71`.
+
+**Secrets for scripts**
+
+- agent-lab: `tools/data/cli.ts:25-48` (four keys in series, the reason at
+  `:30`, the pin at `:37`), `:50-58` (recipients). Applied: every `bun data`
+  call.
+- cedarpad: `packages/canvas/scripts/deploy.sh:130`,
+  `census-unmigratable.sh:57, 69-74` (`sops exec-env` runs one `/bin/sh -c`
+  string), `deploy-sandbox.sh:125`; `packages/infra/environments/production/canvas.ts:20, 36`.
+- ceo: `scripts/lib/sops.ts:8-12` (the wrapper);
+  `packages/data/scripts/lake-secrets.sh:22-30`; `packages/seo/bin/croft:8-9`;
+  `packages/recon/scripts/deploy.sh:56, 85`;
+  `packages/studio/scripts/infra.ts:36`; `packages/sandboxes/src/config.ts:76`.
+- claude-mitm-proxy: `package.json:12-13, 20` (`exec-env`);
+  `scripts/install-proxy.sh:104`; `scripts/fleet.ts:134-146`.
+- crux: `docs/runbooks/rebuild-production-database.md:54`,
+  `scripts/rebuild-production-db.ts:91-99`,
+  `.claude/agents/crux-product.md:134-135`.
+- employee-hr: `apps/leave-guide/sources/bin/secrets.sh:20-28`,
+  `apps/leave-guide/scripts/read-source.ts:209-216`.
+- foothill-metabolic: `scripts/check-orphan-previews.sh:24-25`;
+  `.claude/commands/foothill-synthesis.md:11`.
+- games: `scripts/roadkill-audio.ts:6-7`, `scripts/roundshot-audio.ts:6`.
+- leeandco: `packages/infra/scripts/inbox.ts:7-10, 27-38`.
+- parley: `CLAUDE.md:79-80`. railmid: `packages/infra/scripts/posthog.sh:15-17`.
+- splown: `docs/backups.md:20` (exports one value read with `secret get`).
+- `secret get` adopters: radiolo `packages/admin/scripts/api.ts:26-31`; qom
+  `packages/infra/scripts/with-client-d1-token.ts:69-76`; railmid
+  `docs/runbooks/admin-tokens.md:69-70`.
+
+**Outputs**
+
+- foothill-metabolic:
+  `packages/foothill-metabolic/scripts/backfill-rmr.ts:6-16`;
+  `.github/workflows/preview.yml:57-66`.
+- youbuzz: `.github/workflows/preview.yml:37-41`. Applied (CI, 2026-11-10).
+- crux: `.claude/agents/crux-release.md:84-86`.
 
 **Local stand-ins**
 
-- foothill-metabolic: `scripts/with-worktree-db.sh:9, 19, 45-57, 83-104`;
-  `packages/foothill-metabolic/scripts/seed-dev.ts`;
-  `packages/infra/environments/production/turso.ts:8`;
-  `.github/workflows/e2e.yml:30-35`; `package.json:7-9`.
-- cedarpad: `packages/canvas/scripts/with-worktree-db.sh:6-16, 30`;
-  `packages/canvas/scripts/wrangler-local.ts:1-4, 43-54`;
-  `packages/canvas/server/dev-worker-config.ts:1-4, 55-71`.
-- web: `apps/web/scripts/smoke.ts:1-21, 161`; `apps/web/package.json:13, 22`;
-  `.github/workflows/ci.yml:141-142`; `apps/web/wrangler.jsonc:79, 105-107`.
-- games: `scripts/online/lib.mjs:444-496` (`wranglerDev`, `d1 execute
-  --local` at `:480, 489`);
-  `packages/marketplace/wrangler.jsonc:17, 105`.
-- railmid: `apps/server/package.json:7-10`; `.fredrin/setup.sh:30-32`;
-  `.github/workflows/ci.yml:444`; `apps/server/wrangler.jsonc:104, 114`.
+- cedarpad: `packages/canvas/scripts/with-worktree-db.sh:5-16`,
+  `wrangler-local.ts:1-5`; `packages/canvas/server/dev-worker-config.ts:1-5`.
+- foothill-metabolic: `scripts/with-worktree-db.sh:18-20`;
+  `.github/workflows/e2e.yml:30-35` (red since August, not for the database).
+- games: `scripts/online/lib.mjs:457-489`.
+- railmid: `apps/server/package.json:7-10`; `.fredrin/setup.sh:30-32`.
+- splown: `scripts/dev.ts:13, 24-29`.
+- web: `apps/web/scripts/smoke.ts:1-21`; `.github/workflows/ci.yml:141-142`.
 
-**Selective deploys**
+**Selective deploys and telling a repo**
 
-- ceo: `.github/workflows/production.yml:6-10, 25-26, 72-93, 113, 137, 162,
-  186`; "Deploy just this instance" in thirty files under
-  `packages/infra/environments/production/`, e.g. `campkit.ts:16`. Applied
-  (CI).
-- foothill-metabolic: `.github/workflows/production.yml:8-10, 33`; five
-  instance files under `packages/infra/environments/production/`. Applied
-  (CI).
-- zbc: `scripts/affected-instances.ts:2-12, 45-55, 160-169`;
-  `.github/workflows/production.yml:8`;
-  `.claude/skills/release/SKILL.md:167`.
-
-**Hearing of the commands**
-
-- foothill-metabolic: `.github/workflows/preview.yml:41-48, 57-60`; main's
-  template uses `--json` (`templates/workflows/preview.yml:41`).
-- Plugin enabled at `.claude/settings.json:17` in agent-lab, radiolo, lov and
-  employee-hr; main's skill names `secret get` at
-  `plugin/skills/zbc/SKILL.md:157-158`.
-
-**Also open**
-
-- The `--bun` rule restated: crux `README.md:356`,
-  `.claude/skills/release/SKILL.md:251`; railmid `README.md:2861-2864`;
-  claude-mitm-proxy `AGENTS.md:33`; games `scripts/release.mjs:31-32`,
-  `README.md:187`.
-- Second deploy path: crux `apps/cloud/package.json:8`; railmid
-  `apps/server/package.json:11`. Both unapplied.
-- crux's standing read path: `.claude/agents/crux-product.md:134-135`
-  (owner [engine-verbs](./engine-verbs.md)).
-- ceo: `packages/infra/modules/obs/capture.ts:1-12`.
+- ceo: `.github/workflows/production.yml:28-36` (the trade-off, and 346 runs in
+  twenty days), `:72-92`, `:138, 167, 197, 226, 256`. Applied (CI).
+- foothill-metabolic: `.github/workflows/production.yml:8-10, 33`. Applied (CI).
+- youbuzz: `.github/workflows/production.yml:3-5, 31`. Applied (CI, 2026-11-10).
+- zbc: `scripts/affected-instances.ts:11-17`.
+- The removed template: croft `CLAUDE.md:28`, lofi `CLAUDE.md:18`, lov
+  `CLAUDE.md:38`. lofi's workflow: `.github/workflows/production.yml:13-15,
+  25-28`.
+- `--bun`: crux `README.md:356`; railmid `README.md:2861-2866`; games
+  `scripts/release.mjs:31-32`; claude-mitm-proxy
+  `docs/adr/0008-fleet-control-plane-relays-sealed-tokens.md:47`.
+- A bare `wrangler deploy` script nothing calls: crux
+  `apps/cloud/package.json:8`, railmid `apps/server/package.json:11`.
+- foundry (frozen) also read secrets with `sops` for its scripts.

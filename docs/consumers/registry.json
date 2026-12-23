@@ -1,6 +1,6 @@
 {
-  "$comment": "Every known zbc consumer. Hand-maintained: location + access + tier are facts no script can derive. access is `github` (clone repo), `local:<path>` (git archive off this machine) or `ssh:<host>:<path>` (git archive off another machine); `root` is where zbc.config.ts sits when it is not the repo root. The snapshot fields (mode, environments, instanceCount, ownModules, cliPin, vintage) are point-in-time as of snapshotDate. instanceCount is `.instance(` calls in non-test files under packages/infra/environments, so a factory counts once. ownModules is every directory under packages/infra/modules — copies of our own built-ins included; the survey, not this list, decides which are stale. `apps` lists the vendored apps a consumer pulls into `vendor/<app>` (the survey reads each copy file by file against every revision the app's folder has had: current, stale, edited, or the consumer's own).",
-  "snapshotDate": "2026-10-18",
+  "$comment": "Every known zbc consumer. Hand-maintained: location + access + tier are facts no script can derive. access is `github` (clone repo), `local:<path>` (git archive off this machine) or `ssh:<host>:<path>` (git archive off another machine; a `local` repo is surveyed this way from any other machine, by changing its access for the run); `root` is where zbc.config.ts sits when it is not the repo root. `public` marks a consumer whose repo is public; without it the survey publishes no code of it and hides its instance file names; module, script and app file names are still published. The snapshot fields (mode, environments, instanceCount, ownModules, cliPin, vintage) are point-in-time as of snapshotDate. instanceCount is `.instance(` calls in non-test files under packages/infra/environments, so a factory counts once. ownModules is every directory under packages/infra/modules: copies of our own built-ins included; the survey, not this list, decides which are stale. `apps` lists the vendored apps a consumer pulls into `vendor/<app>` (the survey reads each copy file by file against every revision the app's folder has had: current, stale, edited, or the consumer's own).",
+  "snapshotDate": "2026-12-22",
   "consumers": [
     {
       "id": "foundry",
@@ -20,38 +20,40 @@
       "id": "cedarpad",
       "repo": "Zabaca/cedarpad",
       "access": "github",
+      "public": true,
       "checkouts": ["mac:~/Projects/zabaca/cedarpad", "ryzen-9:~/repos/cedarpad"],
       "mode": "subtree",
-      "vintage": "d4cb29d (squash 2026-08-23), no .zbc-vendor.json",
-      "cliPin": "0.12.0",
-      "environments": ["preview", "production", "workspace"],
-      "instanceCount": 15,
+      "vintage": "0.33.0 / zbc-core-v0.33.0 (2026-12-07)",
+      "environments": ["preview", "production"],
+      "instanceCount": 7,
       "ownModules": [],
       "tier": "driver",
-      "notes": "Still pins @zabaca/zbc 0.12.0 — now 11 minors behind (0.23.1). Clean subtree, no vendor drift. The `workspace` environment is a third env shape nothing else has. Worktrees cedarpad-{cmds,deploy,ping} on mac; the ryzen-9 checkout is stale (last commit 2026-08-24)."
+      "notes": "Public repo. Moved from an unstamped August core to 0.33.0 on 2026-12-07 by removing and re-adding vendor/zbc, because squash merges had dropped the trailers `git subtree pull` needs. Pins @zabaca/zbc to its stamp, with a check that refuses a mismatch. Clean subtree, no vendor drift. The ryzen-9 checkout is stale."
     },
     {
       "id": "ceo",
       "repo": "Zabaca/ceo",
       "access": "github",
       "checkouts": ["mac:~/Library/Application Support/Varnick/Home", "ryzen-9:~/repos/ceo"],
-      "mode": "copy",
+      "mode": "subtree",
       "apps": ["space"],
-      "environments": ["production", "workstation"],
-      "instanceCount": 15,
-      "ownModules": ["cloudflare", "cloudflare-email", "d1", "gcp", "obs", "posthog", "r2", "turso", "vercel"],
+      "vintage": "0.33.0 / zbc-core-v0.33.0 (2026-12-11)",
+      "environments": ["mailhost", "production", "ryzen-9", "ryzen-9-host", "tailnet", "workstation"],
+      "instanceCount": 206,
+      "ownModules": ["cloudflare", "cloudflare-dns-record", "cloudflare-tunnel", "gcp-pubsub", "kube-apply", "mac-agent", "neon", "obs", "ovh-dedicated-server", "posthog", "private-files", "qemu-vm", "r2-keys", "tailscale-acl", "tailscale-authkey", "tailscale-core", "talos", "talos-check", "vm-image"],
       "tier": "driver",
-      "notes": "Largest copy-mode divergence: cloudflare is 734 diff-lines off upstream. The two checkouts have diverged — mac has `obs` and a `workstation` env, ryzen-9 has `lima-engine` and a `local` env and has not moved since 2026-08-15; GitHub matches mac, so treat ryzen-9 as abandoned. Sole author of posthog; gcp also in foothill-metabolic. Its vercel is a verbatim copy of zbc's own, which zbc deleted on 2026-07-10 (feee322)."
+      "notes": "Moved from copy mode to a subtree at 0.33.0 (2026-12-10) and dropped most of its forks; its edited cloudflare and cloudflare-tunnel sit outside the prefix. Since 2026-12-12 it develops the space in its own vendored copy, so that copy reads `edited` by decision. The driver of the host, Talos and Kubernetes modules. Treat the ryzen-9 checkout as abandoned; GitHub is current."
     },
     {
       "id": "leeandco",
       "repo": "Zabaca/leeandco",
       "access": "github",
       "checkouts": ["mac:~/Projects/zabaca/leeandco"],
-      "mode": "copy",
+      "mode": "subtree",
       "apps": ["space"],
-      "environments": ["production"],
-      "instanceCount": 16,
+      "vintage": "0.30.2 / zbc-core-v0.30.2 (2026-11-30)",
+      "environments": ["preview", "production", "space"],
+      "instanceCount": 18,
       "ownModules": ["cloudflare", "cloudflare-access", "cloudflare-access-service-token", "cloudflare-account-member", "cloudflare-api", "cloudflare-email", "cloudflare-token", "cloudflare-zone", "d1", "r2"],
       "tier": "consumer",
       "notes": "Since 2026-11-10 it also holds zbc-core at vendor/zbc, for the space alone: its site keeps its own copy-mode modules, because upstream cloudflare-access has no `additionalDomains`. Densest Cloudflare surface of any consumer, most of it token/zone/access plumbing. Authors two modules nothing upstream has (cloudflare-access-service-token, cloudflare-account-member). Worktree leeandco-seo on mac."
@@ -63,7 +65,7 @@
       "checkouts": ["mac:~/Projects/zabaca/foothill-metabolic"],
       "mode": "copy",
       "environments": ["preview", "production"],
-      "instanceCount": 10,
+      "instanceCount": 8,
       "ownModules": ["cloudflare", "cloudflare-email", "d1", "gcp", "r2", "turso"],
       "tier": "consumer",
       "notes": "Only consumer besides zbc itself running the inbox app template (foothill-inbox, foothill-inbox-raw, foothill-inbox-auth-db). Its cloudflare copy is a 249-line fork of a 574-line upstream — an old ancestor, not a patch. Quiet since 2026-09-05 (1e391b9)."
@@ -74,6 +76,7 @@
       "access": "github",
       "checkouts": ["mac:~/Projects/zabaca/web", "mac:~/Projects/zabaca/zabaca-web"],
       "mode": "copy",
+      "vintage": "0.30.2 (2026-11-30)",
       "environments": ["preview", "production"],
       "instanceCount": 5,
       "ownModules": ["cloudflare", "cloudflare-access", "cloudflare-api", "cloudflare-email", "cloudflare-token", "d1"],
@@ -110,6 +113,7 @@
       "id": "crux",
       "repo": "Zabaca/crux",
       "access": "github",
+      "public": true,
       "checkouts": ["mac:~/Projects/zabaca/crux"],
       "mode": "copy",
       "environments": ["production"],
@@ -135,13 +139,14 @@
       "id": "stiqr",
       "repo": "Zabaca/stiqr",
       "access": "github",
+      "public": true,
       "checkouts": ["mac:~/Projects/zabaca/stiqr"],
       "mode": "copy",
       "environments": ["preview", "production"],
       "instanceCount": 1,
       "ownModules": ["cloudflare"],
       "tier": "consumer",
-      "notes": "Public repo. Thinnest copy-mode consumer: one drifted module, one instance. Cheapest subtree-migration pilot. Dormant: no commit since 2026-07-30."
+      "notes": "Public repo, archived on GitHub. Shut down on 2026-12-07 with `zbc destroy production web`; its tree still declares production, so read it as history and never count it as a current production consumer."
     },
     {
       "id": "qom",
@@ -162,12 +167,12 @@
       "access": "github",
       "checkouts": ["mac:~/Projects/zabaca/railmid"],
       "mode": "subtree",
-      "vintage": "d4cb29d (squash 2026-08-29), no .zbc-vendor.json",
+      "vintage": "0.30.2 / zbc-core-v0.30.2 (2026-11-30)",
       "environments": ["preview", "production"],
       "instanceCount": 10,
-      "ownModules": [],
+      "ownModules": ["cloudflare-redirect"],
       "tier": "consumer",
-      "notes": "Wrote its own cloudflare-redirect module inside vendor/zbc/modules/ — a consumer file in the prefix, the case `zbc update --strict` refuses, and one a `subtree push` would deliver upstream. The survey sees it as a vendored module with no upstream history, i.e. novel. Worktree games-hidden-tab on mac is railmid's, despite the name."
+      "notes": "Runs main's cloudflare, d1, r2 and cloudflare-email since 2026-12-07; the edits it carried in the prefix went upstream (0.29.0). Its cloudflare-redirect module moved out of vendor/zbc/modules/ to packages/infra/modules/."
     },
     {
       "id": "lov",
@@ -177,10 +182,10 @@
       "mode": "copy",
       "vintage": "0.23.1 (2026-10-15)",
       "environments": ["production"],
-      "instanceCount": 4,
-      "ownModules": ["access-managed-oauth", "cloudflare", "cloudflare-access", "cloudflare-api", "secret-token"],
+      "instanceCount": 5,
+      "ownModules": ["access-managed-oauth", "cloudflare", "cloudflare-access", "cloudflare-api", "cloudflare-email", "secret-token"],
       "tier": "consumer",
-      "notes": "Newest consumer and vendored at the current CLI, yet chose copy mode — worth asking why. Authors access-managed-oauth and secret-token; secret-token sits next to agent-lab's stored-token as a possible convergence."
+      "notes": "Chose copy mode after subtree became the standard. Authors access-managed-oauth and secret-token; secret-token sits next to agent-lab's stored-token as a possible convergence."
     },
     {
       "id": "claude-mitm-proxy",
@@ -188,17 +193,18 @@
       "access": "github",
       "checkouts": ["mac:~/Projects/zabaca/claude-mitm-proxy"],
       "mode": "subtree",
-      "vintage": "1f95f0f (squash 2026-09-05), no .zbc-vendor.json",
+      "vintage": "0.32.1 / zbc-core-v0.32.1 (2026-12-07)",
       "environments": ["preview", "production"],
       "instanceCount": 5,
       "ownModules": [],
       "tier": "consumer",
-      "notes": "Clean subtree. Three cloudflare-token instances beside one cloudflare and one cloudflare-access."
+      "notes": "Clean subtree. Its production environment is frozen, waiting to be destroyed: what it held is declared in another repository's cluster now (its ADR-0031)."
     },
     {
       "id": "croft",
       "repo": "Zabaca/croft",
       "access": "github",
+      "public": true,
       "checkouts": ["mac:~/Projects/zabaca/croft"],
       "mode": "subtree",
       "vintage": "0.21.1 / zbc-core-v0.19.0 (2026-09-23)",
@@ -225,6 +231,7 @@
       "id": "varnick-app",
       "repo": "Zabaca/varnick",
       "access": "github",
+      "public": true,
       "root": "deploy",
       "checkouts": ["mac:~/Projects/zabaca/launchy"],
       "mode": "copy",
@@ -237,15 +244,15 @@
     },
     {
       "id": "youbuzz",
-      "repo": null,
-      "access": "local:~/Projects/artsmedia/youbuzz",
+      "repo": "artsmedia-dev/youbuzz",
+      "access": "github",
       "checkouts": ["mac:~/Projects/artsmedia/youbuzz"],
       "mode": "copy",
       "environments": ["preview", "production"],
       "instanceCount": 4,
       "ownModules": ["turso", "vercel"],
       "tier": "consumer",
-      "notes": "The only consumer outside the Zabaca org (artsmedia-dev/youbuzz), and zbc's origin: its CLI and module system (f1a4f99), turso and vercel were written on 2026-04-10/11, two weeks before zbc's first commit (42de911, 2026-04-24). Both match zbc revisions of 2026-04-29, so the survey calls them stale; zbc later deleted vercel (feee322, 2026-07-10); youbuzz's production environment still declares it as of its last readable commit. Its GitHub remote is not readable with our credentials, so it is surveyed off the local clone (last commit 2026-04-28), which may be behind."
+      "notes": "The only consumer outside the Zabaca org (artsmedia-dev/youbuzz), and zbc's origin: its CLI and module system (f1a4f99), turso and vercel were written on 2026-04-10/11, two weeks before zbc's first commit (42de911, 2026-04-24). Both match zbc revisions of 2026-04-29, so the survey calls them stale; zbc later deleted vercel (feee322, 2026-07-10); youbuzz's production environment still declares it as of its last readable commit. Surveyed off GitHub since 2026-12-22, when its remote became readable with our credentials (last commit 2026-11-10); before that, off a local clone of 2026-04-28."
     },
     {
       "id": "radiolo",
@@ -253,12 +260,12 @@
       "access": "github",
       "checkouts": ["mac:~/Projects/zabaca/radiolo"],
       "mode": "subtree",
-      "vintage": "0.24.0 / zbc-core-v0.24.0 (2026-11-01)",
-      "environments": ["production", "preview"],
+      "vintage": "0.30.2 / zbc-core-v0.30.2 (2026-11-30)",
+      "environments": ["preview", "production"],
       "instanceCount": 9,
       "ownModules": [],
       "tier": "consumer",
-      "notes": "Registered 2026-11-29 (snapshot fields are as of that date); found by scanning every Zabaca repo's tree for zbc.config.ts. Private repo, first commit 2026-09-22. Clean subtree at the newest core of any consumer. Production is a site and an admin Worker behind Access, a d1, a zone and four cloudflare-token instances; the preview environment declares nothing. Worktree radiolo-admin-calls on mac."
+      "notes": "Registered 2026-11-29 (snapshot fields are as of that date); found by scanning every Zabaca repo's tree for zbc.config.ts. Private repo, first commit 2026-09-22. Subtree, with one engine file copied in by hand from a later release. Production is a site and an admin Worker behind Access, a d1, a zone and four cloudflare-token instances; the preview environment declares nothing. Worktree radiolo-admin-calls on mac."
     },
     {
       "id": "employee-hr",
@@ -274,9 +281,38 @@
       "notes": "Registered 2026-11-29 (snapshot fields are as of that date); found by the same scan. Private repo, first commit 2026-09-21. Copy mode vendored a month after lov made the same choice at the same CLI version. Two cloudflare instances (a site and its app) and nothing else under packages/infra/environments."
     },
     {
+      "id": "parley",
+      "repo": "Zabaca/parley",
+      "access": "github",
+      "public": true,
+      "checkouts": [],
+      "mode": "copy",
+      "vintage": "0.36.0 (2026-12-22)",
+      "environments": ["production"],
+      "instanceCount": 1,
+      "ownModules": ["cloudflare"],
+      "tier": "consumer",
+      "notes": "Registered 2026-12-22 (snapshot fields are as of that date); found by scanning every Zabaca repo's tree for zbc.config.ts. Public repo; zbc was added to it that same day, at the newest CLI. One cloudflare instance, the relay."
+    },
+    {
+      "id": "splown",
+      "repo": "Zabaca/splown",
+      "access": "github",
+      "public": true,
+      "checkouts": [],
+      "mode": "copy",
+      "vintage": "no .zbc-vendor.json",
+      "environments": ["production"],
+      "instanceCount": 3,
+      "ownModules": ["cloudflare", "cloudflare-api", "cloudflare-email"],
+      "tier": "consumer",
+      "notes": "Registered 2026-12-22 (snapshot fields are as of that date); found by the same scan. Public repo, first commit 2026-12-06. Copy mode with no vintage stamp. A Worker, its backup and its email domain."
+    },
+    {
       "id": "zbc",
       "repo": "Zabaca/zbc",
       "access": "github",
+      "public": true,
       "checkouts": ["mac:~/Projects/zabaca/zbc", "ryzen-9:~/repos/zbc"],
       "mode": "self",
       "environments": ["production", "preview"],

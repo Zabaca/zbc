@@ -3,14 +3,11 @@
   "repo": "Zabaca/croft",
   "mode": "subtree",
   "tier": "consumer",
-  "ref": "893d8c975d464c5633efa44afaafb37be8f18772",
-  "surveyedAt": "2026-11-29T21:00:45.436Z",
+  "ref": "4b71caa0a727d093623eaad85ff27f79d1db8466",
+  "surveyedAt": "2026-12-23T08:25:15.593Z",
   "environments": {
-    "production": [
-      "site",
-      "croft-deploy-token"
-    ],
-    "preview": []
+    "production": 2,
+    "preview": 0
   },
   "modules": [
     {
@@ -30,7 +27,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-dir/index.ts"
     },
@@ -42,7 +39,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-exec/index.ts"
     },
@@ -54,7 +51,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/provision-core/index.ts"
     },
@@ -103,7 +100,7 @@
         "ipv6"
       ],
       "upstreamFirstSeen": "2026-08-21",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/fly/index.ts"
     },
@@ -118,7 +115,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "58d32bc00d7cca46c6e1f7f2f707653c6566a5db",
       "matchedPath": "packages/cli/templates/infra/modules/docker-compose-stack/index.ts"
     },
@@ -130,7 +127,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts"
     },
@@ -142,7 +139,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/incus-core/index.ts"
     },
@@ -157,7 +154,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/systemd-mask/index.ts"
     },
@@ -207,7 +204,7 @@
         "authToken"
       ],
       "upstreamFirstSeen": "2026-04-24",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/turso/index.ts"
     },
@@ -225,7 +222,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts"
     },
@@ -240,7 +237,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-18",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/host-symlink/index.ts"
     },
@@ -267,7 +264,7 @@
         "domain"
       ],
       "upstreamFirstSeen": "2026-07-15",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts"
     },
@@ -284,7 +281,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/incus-storage-pool/index.ts"
     },
@@ -296,7 +293,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-09-08",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "5b8d0114cb05ca312449a977c9ba483fa1ea0840",
       "matchedPath": "packages/cli/templates/infra/modules/gcp-api/index.ts"
     },
@@ -319,7 +316,7 @@
         "s3SecretAccessKey"
       ],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "40ef70650c1260a43fc32336580eb522647f32b8",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-token/index.ts"
     },
@@ -339,7 +336,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/vm/index.ts"
     },
@@ -364,7 +361,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/vm-provision/index.ts"
     },
@@ -376,7 +373,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/host-file/index.ts"
     },
@@ -421,7 +418,7 @@
         "saKeyId"
       ],
       "upstreamFirstSeen": "2026-09-08",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "5b8d0114cb05ca312449a977c9ba483fa1ea0840",
       "matchedPath": "packages/cli/templates/infra/modules/gcp-service-account/index.ts"
     },
@@ -469,7 +466,7 @@
       ],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
       "matchedPath": "packages/cli/templates/infra/modules/systemd-unit/index.ts"
     },
@@ -497,7 +494,7 @@
         "changed"
       ],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/remote-provision/index.ts"
     },
@@ -515,11 +512,20 @@
         "bucketName"
       ],
       "upstreamFirstSeen": "2026-07-16",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
       "matchedPath": "packages/cli/templates/infra/modules/r2/index.ts"
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": true,
+      "repository": "zbc-core",
+      "ref": "zbc-core-v0.19.0",
+      "cliVersion": "0.21.1"
+    }
+  ],
   "escapeHatches": []
 }

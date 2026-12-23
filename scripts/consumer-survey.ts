@@ -411,6 +411,35 @@ interface Consumer {
   tier: string
   /** Where zbc.config.ts sits, when it is not the repo root (varnick keeps it in `deploy/`). */
   root?: string
+  /** The repo is public. Absent means private, and the survey withholds what `publishable` says. */
+  public?: boolean
+}
+
+/**
+ * The survey as this public repo may hold it. An instance is often named for a
+ * client, a prospect or a person, so environments are published as counts; and
+ * for a consumer whose repo is not public, an escape hatch keeps its place and
+ * its tool but neither its code nor the name of any file under an environment.
+ * The checkout has the rest. Applied to a survey carried from an earlier run too.
+ */
+export function publishable(
+  survey: Record<string, unknown>,
+  consumer: { public?: boolean },
+): Record<string, unknown> {
+  const environments = Object.fromEntries(
+    Object.entries((survey.environments as Record<string, string[] | number>) ?? {}).map(
+      ([name, held]) => [name, Array.isArray(held) ? held.length : held],
+    ),
+  )
+  const hatches = (survey.escapeHatches as { file: string; line: number; tool: string }[]) ?? []
+  const escapeHatches = consumer.public
+    ? hatches
+    : hatches.map(({ file, line, tool }) => ({
+        file: file.replace(/(\/environments\/[^/]+\/).+$/, '$1*'),
+        line,
+        tool,
+      }))
+  return { ...survey, environments, escapeHatches }
 }
 
 /** Get a consumer's tree on disk at its default branch: `checkout` is the repo, `dir` the zbc project. */
@@ -1013,6 +1042,7 @@ function main() {
           : `  ${c.id}: unreadable, no earlier survey to keep (${error})`,
       )
     }
+    if (!survey.error) survey = publishable(survey, c)
     fs.writeFileSync(path.join(WORK, `${c.id}.json`), `${JSON.stringify(survey, null, 2)}\n`)
     rollup.push(survey)
   }

@@ -1,6 +1,6 @@
-# incus — new
+# incus: new
 
-**Consumers:** ceo, foundry (frozen at 2026-10-19)  ·  **Deployed in production by:** ceo declares it (`vm-image` 8 instances and `qemu-vm` 1 in environment `ryzen-9`; the daemon setup in `ryzen-9-host`), applied by hand, not shown; foundry applied the daemon side on ryzen-9 as of 2026-10-19
+**Consumers:** ceo, foundry (frozen at 2026-10-19)  ·  **Deployed in production by:** ceo, applied by hand (`vm-image` and `qemu-vm`, one instance each in environment `ryzen-9`, down from nine guests in the last run; the daemon setup in `ryzen-9-host`); foundry applied the daemon side on ryzen-9 as of 2026-10-19
 
 The daemon side is one lineage, established and not inferred: ceo's `host-incus` instance and its script both say they were moved from foundry's `incus-listener`, project and trust instances and the metrics part of its hardening script. The guest side is ceo's alone.
 
@@ -10,7 +10,7 @@ Two halves. The far end of `vm`'s `target: { remote, project }`, which `incus-co
 
 ## The interface, from 6 implementations
 
-### The daemon — foundry (frozen), then ceo, one lineage
+### The daemon: foundry (frozen), then ceo, one lineage
 
 foundry had three modules run on the box:
 
@@ -20,49 +20,52 @@ foundry had three modules run on the box:
 | `incus-project`: `name`, `config` → `name`, `created`, `changed` | converges only declared keys; refuses `default`; no `destroy` |
 | `incus-trust`: `name`, `projects` → `name`, `projects`, `state`, `changed` | every identity restricted; an existing entry checked, never adopted; apply mints no token |
 
-ceo does the same jobs as 102 lines of shell in one `remote-provision` instance, applied over ssh from another machine: the listener on the tailnet address, the metrics endpoint on loopback, one project with two feature keys, a trust entry that is checked and refused when unrestricted or scoped wider, and a metrics certificate made on the box and trusted as `--type=metrics`. It adds what foundry's modules never did: removing identities, a project and a pool nothing uses, each only while it holds nothing. The shell as a carrier is [host-modules](./host-modules.md)'s.
+ceo does the same jobs as 102 lines of shell in one `remote-provision` instance, applied over ssh from another machine: the listener on the tailnet address, the metrics endpoint on loopback, one project with two feature keys, a trust entry that is checked and refused when unrestricted or scoped wider, and a metrics certificate made on the box and trusted as `--type=metrics`. It adds what foundry's modules never did: removing identities, a project and a pool nothing uses, each only while it holds nothing. A second script now attaches host folders to a guest as disk devices. The shell as a carrier is [host-modules](./host-modules.md)'s.
 
 Both keep enrolment outside apply, as an act a person runs. foundry's printed the single-use token once; ceo's pipes it into `incus remote add` and never prints it.
 
-### An image guest — ceo
+### An image guest: ceo
 
-`vm-image` is an incus VM from a qcow2 image at a pinned https URL, checked against a SHA-256 before import. Config `name`, `target`, `image { alias, sha256, url }`, `cpu`, `memory`, `disk`, `address`, `autostart`, `autostartPriority`, `owner`, `incusConfig`, `extraDisks`, `allowDestroy`; outputs `name`, `project`, `address`, `created`, `changed`, `imageImported`. Its header argues a sibling of `vm`, not a mode of it: a mode would make `sshUser` optional and the outputs a union, and `vm-provision` could be pointed at a guest it cannot provision.
+`vm-image` is an incus VM from a qcow2 image at a pinned https URL, checked against a SHA-256 before import. Config `name`, `target`, `image { alias, sha256, url }`, `cpu`, `memory`, `disk`, `address`, `autostart`, `autostartPriority`, `owner`, `incusConfig`, `extraDisks`, `keepStopped`, `allowDestroy`; outputs `name`, `project`, `address`, `created`, `changed`, `imageImported`. Its header argues a sibling of `vm`, not a mode of it: a mode would make `sshUser` optional and the outputs a union, and `vm-provision` could be pointed at a guest it cannot provision.
 
-Three rules: only declared keys are compared, so a machine made by hand is adopted by declaring it as it is; a running machine whose CPU, memory, disk or address differ is refused, with the differences named, and changed only by the `restart` action, declared irreversible; `destroy` refuses without `allowDestroy: true`.
+Three rules: only declared keys are compared, so a machine made by hand is adopted by declaring it as it is; a running machine whose CPU, memory, disk or address differ is refused, with the differences named, and changed only by the `restart` action, declared irreversible; `destroy` refuses without `allowDestroy: true`. New this run, and set by no instance: `keepStopped`, a machine stopped on purpose that an apply must not start.
 
 `qemu-vm` keeps the same contract on a Mac: QEMU on Apple's hypervisor under a launchd user agent, with `hostModel`, a hardware address and a `socket_vmnet` socket in place of the incus keys, and the same `restart` and `allowDestroy`.
 
-To build `vm-image`, ceo added `export` to five names in its `vm` copy: `INCUS_MAX_BUFFER`, `Daemon`, `daemonFor`, `IncusInstance`, `inspect`. No ceo instance uses `vm` itself.
+### The client's identity: ceo, foundry (frozen)
 
-### The client's identity — ceo, foundry (frozen)
-
-incus keys an identity to a config directory. Five ceo instance files set `process.env.INCUS_CONF` before the module loads, which is what its `host-exec` edit exists for ([host-modules](./host-modules.md)).
+incus keys an identity to a config directory. ceo's instance file sets `process.env.INCUS_CONF` before the module runs. That works on main now, undocumented.
 
 ## What it takes upstream
 
-1. **Three daemon modules beside `incus-core`**: project, trust, and a server-config module for the listener, with metrics as a third key and a `--type=metrics` certificate mode. `incus-core/index.ts:17-20` says nothing in zbc converges the daemon, and `git grep -E 'project (create|set|delete)|trust (add|remove|revoke)|add-certificate|https_address|metrics_address'` over `packages/cli/templates/` and `packages/cli/src/` hits only a help transcript (`incus-core/incus-config-set.help.txt:14`) and a comment (`incus-core/index.ts:38`). Open: foundry's ran on the box and ceo's runs over ssh, so the transport is undecided; and whether removing what nothing uses belongs here or to [engine-undeclared-state](./engine-undeclared-state.md).
-2. **Enrolment as an action** on the trust module (`engine/actions.ts:106-116` parses the declared config outside apply). ceo's version shows the token need not be printed; a printed one is [engine-credential-lifecycle](./engine-credential-lifecycle.md)'s.
-3. **An image guest.** `vm` requires `sshUser` (`vm/index.ts:499`) and waits for cloud-init through the guest agent (`:444-470`). Either `vm-image` as a sibling, or the five names exported: they are module-private on main (`vm/index.ts:38,64,92,306,320`).
+1. **Three daemon modules beside `incus-core`**: project, trust, and a server-config module for the listener, with metrics as a third key and a `--type=metrics` certificate mode. `incus-core/index.ts:16-20` says nothing in zbc converges the daemon, and `git grep -E 'project (create|set|delete)|trust (add|remove|revoke)|add-certificate|https_address|metrics_address'` over `packages/cli/templates/` and `packages/cli/src/` hits only a help transcript (`incus-core/incus-config-set.help.txt:14`) and a comment (`incus-core/index.ts:38`). Open: foundry's ran on the box and ceo's runs over ssh, so the transport is undecided; and whether removing what nothing uses belongs here or to [engine-undeclared-state](./engine-undeclared-state.md).
+2. **Enrolment as an action** on the trust module. Since #239 an action can also store the token. ceo's version shows it need not be printed at all.
+3. **An image guest.** `vm` requires `sshUser` (`vm/index.ts:499`) and waits for cloud-init through the guest agent (`:463`), so `vm-image` as a sibling. What it imports from `vm` is exported now.
 4. **A workstation hypervisor**: nothing on main matches `qemu|socket_vmnet`. It needs launchd, which main also lacks ([host-modules](./host-modules.md)).
-5. **Which certificate an apply presents.** No `target` field or documented convention names the config directory; `INCUS_CONF` appears nowhere under `packages/cli/templates/` or `packages/cli/src/`.
-6. **vm-provision: a check declared with the provision** (foundry, frozen). It skips a run whose digest marker matches unless `force` is set, and reads nothing back (`vm-provision/index.ts:92-93,141`). foundry's tests `incus exec` into CI guests to check what a provision declared.
+5. **Which certificate an apply presents.** No `target` field or documented convention names the config directory; `INCUS_CONF` appears nowhere under `packages/cli/templates/infra/` or `packages/cli/src/`.
+6. **vm-provision: a check declared with the provision** (foundry, frozen). It skips a run whose digest marker matches unless `force` is set, and reads nothing back (`vm-provision/index.ts:125-144`). foundry's tests `incus exec` into CI guests to check what a provision declared.
 7. **Docs describing callers zbc does not have**: four `incus-core` exports (`incus-core/index.ts:131,146,181,193`) have no caller outside that directory.
 
 The listener depends on Tailscale, which main has no module for ([tailscale](./tailscale.md)).
 
+## Closed since the last run
+
+- **Five names of `vm` exported** (`Daemon`, `daemonFor`, `inspect` and two more; `vm/index.ts:38,64,92,306,320`): #244. ceo dropped its fork of `vm`.
+- **A variable an instance file sets reaches the local command** (`host-exec/index.ts:117-121`): #244, taken by ceo.
+
 ## Evidence
 
-Main is `a38b837`; bare `<module>/index.ts` is under `packages/cli/templates/infra/modules/`, `engine/` under `packages/cli/src/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
+Main is `d450030`; bare `<module>/index.ts` is under `packages/cli/templates/infra/modules/`. Consumer paths are under `.consumer-survey/repos/<id>/`.
 
-**ceo** (`88a55e3`; paths under `packages/infra/`; nothing here is applied by CI)
+**ceo** (`2ece5ca`; paths under `packages/infra/`; nothing here is applied by CI)
 
 - Lineage: `environments/ryzen-9-host/host-incus.ts:5-8`; `environments/ryzen-9-host/files/incus.sh:1-4`.
-- The daemon as shell: `files/incus.sh:11-22` (listener and metrics address), `:25-32` (project), `:36-47` (trust, check only), `:51-63` (metrics identity), `:70-92` (removals), `:96-101`; instance `host-incus.ts:16-19`.
+- The daemon as shell: `files/incus.sh:11-22` (listener and metrics address), `:25-32` (project), `:36-47` (trust, check only), `:51-63` (metrics identity), `:70-92` (removals), `:96-101`; instance `host-incus.ts`; disk devices, `files/household.provision.sh:26-40`.
 - Enrolment: `environments/ryzen-9-host/scripts/incus-enrol.sh:2-4,11-14`.
-- `vm-image` (novel, 559 lines): `modules/vm-image/index.ts:10-20` (imports from `vm`), `:34-43` (sibling, not mode), `:46-73` (what applying again does), `:92-93,146` (`allowDestroy`), `:99-146` (config), `:510-517` (outputs), `:520-527` (`restart`), `:530-535` (`destroy`). Eight instances: `environments/ryzen-9/{vm,ci-vm,db-vm,w1-vm,w2-vm}.ts` and three more; a remote `target` at `environments/ryzen-9/vm.ts:33-45`.
-- `qemu-vm` (novel, 445 lines): `modules/qemu-vm/index.ts:10-22,24-38,75-105,293-304,407,418-423,430-433`; one instance, `environments/ryzen-9/mac-vm.ts`.
-- `vm` (divergent, exports only): `modules/vm/index.ts:42,68,96,310,324`. No environment has a `vmModule` instance.
-- `INCUS_CONF`: `environments/ryzen-9/{vm,ci-vm,db-vm,w1-vm,w2-vm}.ts`, at `vm.ts:7-10`.
+- `vm-image` (novel, 588 lines): `modules/vm-image/index.ts:10-20` (imports from `vm`), `:34-43` (sibling, not mode), `:45-80` (what applying again does; `keepStopped` at `:59-65`), `:98-101` (destroying), `:127-155` (config), `:539-548` (outputs), `:549-557` (`restart`), `:559-587` (`destroy`). One instance, `environments/ryzen-9/vm.ts:33-48`.
+- `qemu-vm` (novel, 445 lines): `modules/qemu-vm/index.ts:10-22,24-38,74-106,419,421-423,430-433`; one instance, `environments/ryzen-9/mac-vm.ts`.
+- No environment has a `vmModule` instance.
+- `INCUS_CONF`: `environments/ryzen-9/vm.ts:7-10`.
 
 **foundry** (frozen at 2026-10-19; carried unchanged from that run; read then at ef1d3e14)
 
@@ -77,5 +80,5 @@ Main is `a38b837`; bare `<module>/index.ts` is under `packages/cli/templates/inf
 
 **Others**
 
-- cedarpad and agent-lab held identities on this daemon in the last run. Both are gone: cedarpad's `workspace` environment is no longer in its checkout, and ceo's script removes the three identities (`files/incus.sh:66-76`). agent-lab launched one throwaway guest by hand with the vendored `vm` unused; not counted.
+- agent-lab launched one throwaway guest from a script, with the vendored `vm` unused; not counted.
 - ceo's `talos` and `kube-apply` run on these guests ([talos-kubernetes](./talos-kubernetes.md)).

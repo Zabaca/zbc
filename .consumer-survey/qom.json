@@ -3,23 +3,10 @@
   "repo": "Zabaca/qom",
   "mode": "copy",
   "tier": "consumer",
-  "ref": "df32a96ebd64ec93c3528380b54ba7a3008274a1",
-  "surveyedAt": "2026-11-29T21:00:40.195Z",
+  "ref": "1175bef64db4abe82cac9d7b5c8a1f559d942878",
+  "surveyedAt": "2026-12-23T08:25:10.972Z",
   "environments": {
-    "production": [
-      "qom",
-      "qualityom-redirects",
-      "qualityom-email",
-      "qom-access",
-      "qom-access-token",
-      "qualityom-dns-token",
-      "qom-requests-db",
-      "qom-access-apex",
-      "qom-deploy-token",
-      "qualityom-zone",
-      "qualityom-email-token",
-      "qualityom-redirect-token"
-    ]
+    "production": 12
   },
   "modules": [
     {
@@ -50,7 +37,7 @@
       "configKeys": [],
       "outputKeys": [],
       "upstreamFirstSeen": "2026-08-19",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts"
     },
@@ -147,7 +134,7 @@
         "s3SecretAccessKey"
       ],
       "upstreamFirstSeen": "2026-08-03",
-      "verdict": "current",
+      "verdict": "stale",
       "matchedRev": "40ef70650c1260a43fc32336580eb522647f32b8",
       "matchedPath": "packages/cli/templates/infra/modules/cloudflare-token/index.ts"
     },
@@ -207,18 +194,18 @@
     }
   ],
   "apps": [],
+  "sources": [
+    {
+      "copy": "engine",
+      "recorded": false,
+      "cliVersion": "0.16.0"
+    }
+  ],
   "escapeHatches": [
     {
       "file": "packages/infra/package.json",
       "line": 16,
-      "tool": "wrangler",
-      "snippet": "\"wrangler\": \"^4.0.0\""
-    },
-    {
-      "file": "packages/infra/scripts/with-client-d1-token.ts",
-      "line": 69,
-      "tool": "sops",
-      "snippet": "const res = spawnSync('sops', ['-d', '--output-type', 'json', secretsPath], { encoding: 'utf8' })"
+      "tool": "wrangler"
     }
   ]
 }

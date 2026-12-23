@@ -1,35 +1,177 @@
 {
   "cases": [
     {
-      "module": "d1",
+      "module": "cloudflare",
       "kind": "upgrade",
-      "consumers": 7,
+      "consumers": 5,
       "implementations": [
         {
           "consumer": "ceo",
-          "name": "d1",
+          "name": "cloudflare",
           "location": "own",
-          "path": "packages/infra/modules/d1/index.ts",
-          "lines": 409,
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 1068,
           "configKeys": [
+            "workdir",
             "accountId",
-            "apiToken",
-            "databaseName",
-            "primaryLocationHint",
-            "statements",
-            "migrationsDir",
-            "additiveColumns"
+            "build",
+            "workerSecrets",
+            "workerVars",
+            "r2Buckets",
+            "d1Databases",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "wranglerConfig",
+            "classHome",
+            "heldWorkerSecrets",
+            "workerName",
+            "routes",
+            "zoneSettings",
+            "zoneName",
+            "accessOrganization",
+            "access"
           ],
           "outputKeys": [
-            "databaseName",
-            "databaseId"
+            "deployUrl"
           ],
-          "upstreamFirstSeen": "2026-09-08",
+          "upstreamFirstSeen": "2026-06-23",
           "verdict": "divergent",
-          "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
-          "nearestPath": "packages/cli/templates/infra/modules/d1/index.ts",
-          "similarity": 0.886
+          "nearestRev": "86441be813817a70dcb22a48d60ad68143d85eb9",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.191
         },
+        {
+          "consumer": "foothill-metabolic",
+          "name": "cloudflare",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 250,
+          "configKeys": [
+            "workdir",
+            "accountId",
+            "build",
+            "workerSecrets",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "workerName"
+          ],
+          "outputKeys": [
+            "deployUrl"
+          ],
+          "upstreamFirstSeen": "2026-06-23",
+          "verdict": "divergent",
+          "nearestRev": "e83bf83b5c86328409ff17c9feaa5a085fc4759e",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.953
+        },
+        {
+          "consumer": "employee-hr",
+          "name": "cloudflare",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 904,
+          "configKeys": [
+            "workdir",
+            "accountId",
+            "apiToken",
+            "build",
+            "workerSecrets",
+            "workerVars",
+            "r2Bindings",
+            "bindings",
+            "deployIdVar",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "workerName",
+            "routes",
+            "d1Databases",
+            "access",
+            "retireAccessDomains"
+          ],
+          "outputKeys": [
+            "deployUrl",
+            "workerName"
+          ],
+          "upstreamFirstSeen": "2026-06-23",
+          "verdict": "divergent",
+          "nearestRev": "3f30e5fede7b5a6300bbe7dd3656b6276740839b",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.915
+        },
+        {
+          "consumer": "parley",
+          "name": "cloudflare",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 1601,
+          "configKeys": [
+            "workdir",
+            "accountId",
+            "apiToken",
+            "build",
+            "workerSecrets",
+            "workerVars",
+            "r2Bindings",
+            "bindings",
+            "deployIdVar",
+            "deployCheck",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "workerName",
+            "routes",
+            "pruneCustomDomains"
+          ],
+          "outputKeys": [
+            "deployUrl",
+            "deployId",
+            "workerName"
+          ],
+          "upstreamFirstSeen": "2026-06-23",
+          "verdict": "divergent",
+          "nearestRev": "05af44197e62653c1a10dfa67b3be377c22a3086",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.99
+        },
+        {
+          "consumer": "splown",
+          "name": "cloudflare",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare/index.ts",
+          "lines": 785,
+          "configKeys": [
+            "workdir",
+            "accountId",
+            "build",
+            "workerSecrets",
+            "workerVars",
+            "r2Buckets",
+            "d1Databases",
+            "immediateContainerRollout",
+            "wranglerEnv",
+            "wranglerConfig",
+            "classHome",
+            "workerName",
+            "zoneSettings",
+            "zoneName",
+            "accessOrganization",
+            "access"
+          ],
+          "outputKeys": [
+            "deployUrl"
+          ],
+          "upstreamFirstSeen": "2026-06-23",
+          "verdict": "divergent",
+          "nearestRev": "86441be813817a70dcb22a48d60ad68143d85eb9",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
+          "similarity": 0.252
+        }
+      ]
+    },
+    {
+      "module": "d1",
+      "kind": "upgrade",
+      "consumers": 5,
+      "implementations": [
         {
           "consumer": "leeandco",
           "name": "d1",
@@ -133,313 +275,6 @@
           "nearestRev": "30815b1435dcd65d02bee748c69dd1bc013c92d1",
           "nearestPath": "packages/cli/templates/infra/modules/d1/index.ts",
           "similarity": 0.069
-        },
-        {
-          "consumer": "railmid",
-          "name": "d1",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/d1/index.ts",
-          "lines": 164,
-          "configKeys": [
-            "accountId",
-            "databaseName",
-            "locationHint"
-          ],
-          "outputKeys": [
-            "databaseId",
-            "databaseName"
-          ],
-          "upstreamFirstSeen": "2026-09-08",
-          "verdict": "divergent",
-          "nearestRev": "7e3ba650a45aa36c6d9b74d029bf59f152361cb7",
-          "nearestPath": "packages/cli/templates/infra/modules/d1/index.ts",
-          "similarity": 0.139
-        }
-      ]
-    },
-    {
-      "module": "cloudflare",
-      "kind": "upgrade",
-      "consumers": 4,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "cloudflare",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare/index.ts",
-          "lines": 785,
-          "configKeys": [
-            "workdir",
-            "accountId",
-            "build",
-            "workerSecrets",
-            "workerVars",
-            "r2Buckets",
-            "d1Databases",
-            "immediateContainerRollout",
-            "wranglerEnv",
-            "wranglerConfig",
-            "classHome",
-            "workerName",
-            "zoneSettings",
-            "zoneName",
-            "accessOrganization",
-            "access"
-          ],
-          "outputKeys": [
-            "deployUrl"
-          ],
-          "upstreamFirstSeen": "2026-06-23",
-          "verdict": "divergent",
-          "nearestRev": "86441be813817a70dcb22a48d60ad68143d85eb9",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-          "similarity": 0.252
-        },
-        {
-          "consumer": "foothill-metabolic",
-          "name": "cloudflare",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare/index.ts",
-          "lines": 250,
-          "configKeys": [
-            "workdir",
-            "accountId",
-            "build",
-            "workerSecrets",
-            "immediateContainerRollout",
-            "wranglerEnv",
-            "workerName"
-          ],
-          "outputKeys": [
-            "deployUrl"
-          ],
-          "upstreamFirstSeen": "2026-06-23",
-          "verdict": "divergent",
-          "nearestRev": "e83bf83b5c86328409ff17c9feaa5a085fc4759e",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-          "similarity": 0.953
-        },
-        {
-          "consumer": "railmid",
-          "name": "cloudflare",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/cloudflare/index.ts",
-          "lines": 791,
-          "configKeys": [
-            "workdir",
-            "accountId",
-            "apiToken",
-            "build",
-            "workerSecrets",
-            "workerVars",
-            "r2Bindings",
-            "d1Bindings",
-            "pruneCustomDomains",
-            "immediateContainerRollout",
-            "wranglerEnv",
-            "workerName"
-          ],
-          "outputKeys": [
-            "deployUrl",
-            "workerName"
-          ],
-          "upstreamFirstSeen": "2026-06-23",
-          "verdict": "divergent",
-          "nearestRev": "f06480507c37cb07f3868a004b17913c46bf9ed9",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-          "similarity": 0.664
-        },
-        {
-          "consumer": "employee-hr",
-          "name": "cloudflare",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare/index.ts",
-          "lines": 904,
-          "configKeys": [
-            "workdir",
-            "accountId",
-            "apiToken",
-            "build",
-            "workerSecrets",
-            "workerVars",
-            "r2Bindings",
-            "bindings",
-            "deployIdVar",
-            "immediateContainerRollout",
-            "wranglerEnv",
-            "workerName",
-            "routes",
-            "d1Databases",
-            "access",
-            "retireAccessDomains"
-          ],
-          "outputKeys": [
-            "deployUrl",
-            "workerName"
-          ],
-          "upstreamFirstSeen": "2026-06-23",
-          "verdict": "divergent",
-          "nearestRev": "3f30e5fede7b5a6300bbe7dd3656b6276740839b",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare/index.ts",
-          "similarity": 0.915
-        }
-      ]
-    },
-    {
-      "module": "r2",
-      "kind": "upgrade",
-      "consumers": 3,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "r2",
-          "location": "own",
-          "path": "packages/infra/modules/r2/index.ts",
-          "lines": 107,
-          "configKeys": [
-            "accountId",
-            "bucketName",
-            "locationHint"
-          ],
-          "outputKeys": [
-            "bucketName"
-          ],
-          "upstreamFirstSeen": "2026-07-16",
-          "verdict": "divergent",
-          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
-          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-          "similarity": 0.831
-        },
-        {
-          "consumer": "leeandco",
-          "name": "r2",
-          "location": "own",
-          "path": "packages/infra/modules/r2/index.ts",
-          "lines": 236,
-          "configKeys": [
-            "accountId",
-            "bucketName",
-            "locationHint",
-            "apiToken"
-          ],
-          "outputKeys": [
-            "bucketName"
-          ],
-          "upstreamFirstSeen": "2026-07-16",
-          "verdict": "divergent",
-          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
-          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-          "similarity": 0.402
-        },
-        {
-          "consumer": "railmid",
-          "name": "r2",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/r2/index.ts",
-          "lines": 222,
-          "configKeys": [
-            "accountId",
-            "bucketName",
-            "locationHint",
-            "lifecycle",
-            "ephemeral"
-          ],
-          "outputKeys": [
-            "bucketName"
-          ],
-          "upstreamFirstSeen": "2026-07-16",
-          "verdict": "divergent",
-          "nearestRev": "9f1326815be69993c85ba94340fbf2e591c695fa",
-          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
-          "similarity": 0.602
-        }
-      ]
-    },
-    {
-      "module": "cloudflare-email",
-      "kind": "upgrade",
-      "consumers": 3,
-      "implementations": [
-        {
-          "consumer": "leeandco",
-          "name": "cloudflare-email",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare-email/index.ts",
-          "lines": 719,
-          "configKeys": [
-            "accountId",
-            "zoneId",
-            "apiToken",
-            "domain",
-            "enableSending",
-            "enableRouting",
-            "catchAll",
-            "addresses"
-          ],
-          "outputKeys": [
-            "sendingEnabled",
-            "routingEnabled",
-            "dnsStatus",
-            "addresses",
-            "accountId",
-            "domain"
-          ],
-          "upstreamFirstSeen": "2026-07-15",
-          "verdict": "divergent",
-          "nearestRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts",
-          "similarity": 0.653
-        },
-        {
-          "consumer": "qom",
-          "name": "cloudflare-email",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare-email/index.ts",
-          "lines": 719,
-          "configKeys": [
-            "accountId",
-            "zoneId",
-            "apiToken",
-            "domain",
-            "enableSending",
-            "enableRouting",
-            "catchAll",
-            "addresses"
-          ],
-          "outputKeys": [
-            "sendingEnabled",
-            "routingEnabled",
-            "dnsStatus",
-            "addresses",
-            "accountId",
-            "domain"
-          ],
-          "upstreamFirstSeen": "2026-07-15",
-          "verdict": "divergent",
-          "nearestRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts",
-          "similarity": 0.597
-        },
-        {
-          "consumer": "railmid",
-          "name": "cloudflare-email",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/cloudflare-email/index.ts",
-          "lines": 650,
-          "configKeys": [],
-          "outputKeys": [
-            "sendingEnabled",
-            "routingEnabled",
-            "dnsStatus",
-            "addresses",
-            "accountId",
-            "domain"
-          ],
-          "upstreamFirstSeen": "2026-07-15",
-          "verdict": "divergent",
-          "nearestRev": "9224fda0145efb52698995ec1006dd4e69ca163c",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts",
-          "similarity": 0.853
         }
       ]
     },
@@ -563,121 +398,69 @@
       ]
     },
     {
-      "module": "gcp",
-      "kind": "new",
-      "consumers": 2,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "gcp",
-          "location": "own",
-          "path": "packages/infra/modules/gcp/index.ts",
-          "lines": 182,
-          "configKeys": [
-            "projectId",
-            "serviceAccountId",
-            "displayName",
-            "calendarSummary",
-            "calendarTimeZone",
-            "maxKeys"
-          ],
-          "outputKeys": [
-            "saKey",
-            "saEmail",
-            "calendarId"
-          ],
-          "verdict": "novel"
-        },
-        {
-          "consumer": "foothill-metabolic",
-          "name": "gcp",
-          "location": "own",
-          "path": "packages/infra/modules/gcp/index.ts",
-          "lines": 182,
-          "configKeys": [
-            "projectId",
-            "serviceAccountId",
-            "displayName",
-            "calendarSummary",
-            "calendarTimeZone",
-            "maxKeys"
-          ],
-          "outputKeys": [
-            "saKey",
-            "saEmail",
-            "calendarId"
-          ],
-          "verdict": "novel"
-        }
-      ]
-    },
-    {
-      "module": "cloudflare-access",
+      "module": "cloudflare-email",
       "kind": "upgrade",
       "consumers": 2,
       "implementations": [
         {
-          "consumer": "ceo",
-          "name": "cloudflare-access",
+          "consumer": "leeandco",
+          "name": "cloudflare-email",
           "location": "own",
-          "path": "packages/infra/modules/cloudflare-access/index.ts",
-          "lines": 1448,
-          "configKeys": [],
-          "outputKeys": [
-            "appId",
-            "aud",
-            "teamDomain",
-            "orgName",
-            "identityProviders",
-            "undeclaredIdentityProviders",
-            "appDomain",
-            "emails",
-            "policyId",
-            "policyIds",
-            "serviceTokenIds",
-            "serviceTokenId",
-            "clientId",
-            "clientSecret",
-            "created",
-            "appCreated",
-            "undeclared",
-            "changed"
+          "path": "packages/infra/modules/cloudflare-email/index.ts",
+          "lines": 719,
+          "configKeys": [
+            "accountId",
+            "zoneId",
+            "apiToken",
+            "domain",
+            "enableSending",
+            "enableRouting",
+            "catchAll",
+            "addresses"
           ],
-          "upstreamFirstSeen": "2026-08-19",
+          "outputKeys": [
+            "sendingEnabled",
+            "routingEnabled",
+            "dnsStatus",
+            "addresses",
+            "accountId",
+            "domain"
+          ],
+          "upstreamFirstSeen": "2026-07-15",
           "verdict": "divergent",
-          "nearestRev": "cafe2679521d50fbf66327846937002f643da3a6",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
-          "similarity": 0.946
+          "nearestRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts",
+          "similarity": 0.653
         },
         {
-          "consumer": "leeandco",
-          "name": "cloudflare-access",
+          "consumer": "qom",
+          "name": "cloudflare-email",
           "location": "own",
-          "path": "packages/infra/modules/cloudflare-access/index.ts",
-          "lines": 1026,
-          "configKeys": [],
-          "outputKeys": [
-            "appId",
-            "aud",
-            "teamDomain",
-            "orgName",
-            "identityProviders",
-            "undeclaredIdentityProviders",
-            "appDomain",
-            "appDomains",
-            "emails",
-            "policyId",
-            "policyIds",
-            "serviceTokenIds",
-            "appCreated",
-            "undeclared",
-            "changed"
+          "path": "packages/infra/modules/cloudflare-email/index.ts",
+          "lines": 719,
+          "configKeys": [
+            "accountId",
+            "zoneId",
+            "apiToken",
+            "domain",
+            "enableSending",
+            "enableRouting",
+            "catchAll",
+            "addresses"
           ],
-          "upstreamFirstSeen": "2026-08-19",
+          "outputKeys": [
+            "sendingEnabled",
+            "routingEnabled",
+            "dnsStatus",
+            "addresses",
+            "accountId",
+            "domain"
+          ],
+          "upstreamFirstSeen": "2026-07-15",
           "verdict": "divergent",
-          "nearestRev": "76007535ed540c63a8caaccf274bb170c9f6db62",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
-          "similarity": 0.331
+          "nearestRev": "74c795d37e0743b224263d7df19a949a0efb4e8a",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-email/index.ts",
+          "similarity": 0.597
         }
       ]
     },
@@ -904,6 +687,28 @@
       ]
     },
     {
+      "module": "ovh-dedicated-server",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "name": "ovh-dedicated-server",
+          "location": "own",
+          "path": "packages/infra/modules/ovh-dedicated-server/index.ts",
+          "lines": 474,
+          "configKeys": [],
+          "outputKeys": [
+            "server",
+            "address",
+            "changed",
+            "calls"
+          ],
+          "verdict": "novel"
+        }
+      ]
+    },
+    {
       "module": "talos",
       "kind": "new",
       "consumers": 1,
@@ -913,7 +718,7 @@
           "name": "talos",
           "location": "own",
           "path": "packages/infra/modules/talos/index.ts",
-          "lines": 849,
+          "lines": 1145,
           "configKeys": [],
           "outputKeys": [
             "cluster",
@@ -928,23 +733,19 @@
       ]
     },
     {
-      "module": "host-exec",
-      "kind": "upgrade",
+      "module": "mac-agent",
+      "kind": "new",
       "consumers": 1,
       "implementations": [
         {
           "consumer": "ceo",
-          "name": "host-exec",
+          "name": "mac-agent",
           "location": "own",
-          "path": "packages/infra/modules/host-exec/index.ts",
-          "lines": 197,
+          "path": "packages/infra/modules/mac-agent/index.ts",
+          "lines": 334,
           "configKeys": [],
           "outputKeys": [],
-          "upstreamFirstSeen": "2026-08-18",
-          "verdict": "divergent",
-          "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
-          "nearestPath": "packages/cli/templates/infra/modules/host-exec/index.ts",
-          "similarity": 0.974
+          "verdict": "novel"
         }
       ]
     },
@@ -966,48 +767,6 @@
       ]
     },
     {
-      "module": "provision-core",
-      "kind": "upgrade",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "provision-core",
-          "location": "own",
-          "path": "packages/infra/modules/provision-core/index.ts",
-          "lines": 159,
-          "configKeys": [],
-          "outputKeys": [],
-          "upstreamFirstSeen": "2026-08-19",
-          "verdict": "divergent",
-          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-          "nearestPath": "packages/cli/templates/infra/modules/provision-core/index.ts",
-          "similarity": 0.967
-        }
-      ]
-    },
-    {
-      "module": "cloudflare-api",
-      "kind": "upgrade",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "cloudflare-api",
-          "location": "own",
-          "path": "packages/infra/modules/cloudflare-api/index.ts",
-          "lines": 293,
-          "configKeys": [],
-          "outputKeys": [],
-          "upstreamFirstSeen": "2026-08-19",
-          "verdict": "divergent",
-          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-api/index.ts",
-          "similarity": 0.839
-        }
-      ]
-    },
-    {
       "module": "talos-check",
       "kind": "new",
       "consumers": 1,
@@ -1017,7 +776,7 @@
           "name": "talos-check",
           "location": "own",
           "path": "packages/infra/modules/talos-check/index.ts",
-          "lines": 125,
+          "lines": 176,
           "configKeys": [],
           "outputKeys": [],
           "verdict": "novel"
@@ -1034,7 +793,7 @@
           "name": "vm-image",
           "location": "own",
           "path": "packages/infra/modules/vm-image/index.ts",
-          "lines": 560,
+          "lines": 589,
           "configKeys": [],
           "outputKeys": [
             "name",
@@ -1074,9 +833,9 @@
           ],
           "upstreamFirstSeen": "2026-08-19",
           "verdict": "divergent",
-          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
+          "nearestRev": "930e1f99a1eae3ed094510ec81d5f26e529a67e4",
           "nearestPath": "packages/cli/templates/infra/modules/cloudflare-tunnel/index.ts",
-          "similarity": 0.249
+          "similarity": 0.242
         }
       ]
     },
@@ -1107,7 +866,7 @@
           "name": "cloudflare-dns-record",
           "location": "own",
           "path": "packages/infra/modules/cloudflare-dns-record/index.ts",
-          "lines": 123,
+          "lines": 134,
           "configKeys": [
             "zone",
             "apiToken",
@@ -1153,35 +912,6 @@
       ]
     },
     {
-      "module": "vm",
-      "kind": "upgrade",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "vm",
-          "location": "own",
-          "path": "packages/infra/modules/vm/index.ts",
-          "lines": 713,
-          "configKeys": [],
-          "outputKeys": [
-            "name",
-            "type",
-            "sshUser",
-            "target",
-            "ipv4",
-            "created",
-            "changed"
-          ],
-          "upstreamFirstSeen": "2026-08-19",
-          "verdict": "divergent",
-          "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
-          "nearestPath": "packages/cli/templates/infra/modules/vm/index.ts",
-          "similarity": 0.976
-        }
-      ]
-    },
-    {
       "module": "gcp-pubsub",
       "kind": "new",
       "consumers": 1,
@@ -1222,7 +952,7 @@
           "name": "kube-apply",
           "location": "own",
           "path": "packages/infra/modules/kube-apply/index.ts",
-          "lines": 646,
+          "lines": 682,
           "configKeys": [],
           "outputKeys": [
             "objects",
@@ -1259,7 +989,7 @@
           "name": "r2-keys",
           "location": "own",
           "path": "packages/infra/modules/r2-keys/index.ts",
-          "lines": 494,
+          "lines": 556,
           "configKeys": [],
           "outputKeys": [],
           "verdict": "novel"
@@ -1287,44 +1017,6 @@
             "dashboardUrls"
           ],
           "verdict": "novel"
-        }
-      ]
-    },
-    {
-      "module": "remote-provision",
-      "kind": "upgrade",
-      "consumers": 1,
-      "implementations": [
-        {
-          "consumer": "ceo",
-          "name": "remote-provision",
-          "location": "own",
-          "path": "packages/infra/modules/remote-provision/index.ts",
-          "lines": 180,
-          "configKeys": [
-            "hosts",
-            "user",
-            "connectTimeout",
-            "packages",
-            "script",
-            "env",
-            "envSecrets",
-            "volatileEnvFrom",
-            "marker",
-            "force",
-            "localCheck"
-          ],
-          "outputKeys": [
-            "host",
-            "fallback",
-            "digest",
-            "changed"
-          ],
-          "upstreamFirstSeen": "2026-08-19",
-          "verdict": "divergent",
-          "nearestRev": "736f8d472a381ce42b6ee18e3d8fdf371f4703bc",
-          "nearestPath": "packages/cli/templates/infra/modules/remote-provision/index.ts",
-          "similarity": 0.914
         }
       ]
     },
@@ -1440,6 +1132,99 @@
           "nearestRev": "aefae2833a07124a1c6831a4c2c0ee8e4e920b68",
           "nearestPath": "packages/cli/templates/infra/modules/cloudflare-zone/index.ts",
           "similarity": 0.592
+        }
+      ]
+    },
+    {
+      "module": "cloudflare-access",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "leeandco",
+          "name": "cloudflare-access",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-access/index.ts",
+          "lines": 1026,
+          "configKeys": [],
+          "outputKeys": [
+            "appId",
+            "aud",
+            "teamDomain",
+            "orgName",
+            "identityProviders",
+            "undeclaredIdentityProviders",
+            "appDomain",
+            "appDomains",
+            "emails",
+            "policyId",
+            "policyIds",
+            "serviceTokenIds",
+            "appCreated",
+            "undeclared",
+            "changed"
+          ],
+          "upstreamFirstSeen": "2026-08-19",
+          "verdict": "divergent",
+          "nearestRev": "76007535ed540c63a8caaccf274bb170c9f6db62",
+          "nearestPath": "packages/cli/templates/infra/modules/cloudflare-access/index.ts",
+          "similarity": 0.331
+        }
+      ]
+    },
+    {
+      "module": "r2",
+      "kind": "upgrade",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "leeandco",
+          "name": "r2",
+          "location": "own",
+          "path": "packages/infra/modules/r2/index.ts",
+          "lines": 236,
+          "configKeys": [
+            "accountId",
+            "bucketName",
+            "locationHint",
+            "apiToken"
+          ],
+          "outputKeys": [
+            "bucketName"
+          ],
+          "upstreamFirstSeen": "2026-07-16",
+          "verdict": "divergent",
+          "nearestRev": "83740ac179b111ef98708a5a16eed4ccaf85698f",
+          "nearestPath": "packages/cli/templates/infra/modules/r2/index.ts",
+          "similarity": 0.402
+        }
+      ]
+    },
+    {
+      "module": "gcp",
+      "kind": "new",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "foothill-metabolic",
+          "name": "gcp",
+          "location": "own",
+          "path": "packages/infra/modules/gcp/index.ts",
+          "lines": 182,
+          "configKeys": [
+            "projectId",
+            "serviceAccountId",
+            "displayName",
+            "calendarSummary",
+            "calendarTimeZone",
+            "maxKeys"
+          ],
+          "outputKeys": [
+            "saKey",
+            "saEmail",
+            "calendarId"
+          ],
+          "verdict": "novel"
         }
       ]
     },
@@ -1593,8 +1378,8 @@
         {
           "consumer": "railmid",
           "name": "cloudflare-redirect",
-          "location": "vendored",
-          "path": "vendor/zbc/modules/cloudflare-redirect/index.ts",
+          "location": "own",
+          "path": "packages/infra/modules/cloudflare-redirect/index.ts",
           "lines": 170,
           "configKeys": [
             "accountId",
@@ -1650,5 +1435,742 @@
       ]
     }
   ],
-  "appCases": []
+  "appCases": [
+    {
+      "app": "space",
+      "package": "(root)",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            ".gitignore",
+            "README.md"
+          ],
+          "own": []
+        }
+      ]
+    },
+    {
+      "app": "key-broker",
+      "package": "(root)",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "README.md",
+            "test/broker.test.ts",
+            "test/root-token.test.ts",
+            "wrangler.jsonc"
+          ],
+          "own": []
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "calendar",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/calendar/CLAUDE.md",
+            "packages/calendar/CONTEXT.md",
+            "packages/calendar/src/booking-store.ts",
+            "packages/calendar/src/bookings.ts",
+            "packages/calendar/src/durable.ts",
+            "packages/calendar/src/schema.ts",
+            "packages/calendar/src/store-access.ts",
+            "packages/calendar/test/agenda-window.test.ts",
+            "packages/calendar/test/bookings.test.ts",
+            "packages/calendar/test/durable.test.ts",
+            "packages/calendar/test/schema.test.ts"
+          ],
+          "own": [
+            "packages/calendar/docs/where-it-breaks.md",
+            "packages/calendar/test/store-self-heal.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "clients",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/clients/CONTEXT.md",
+            "packages/clients/README.md",
+            "packages/clients/src/durable.ts",
+            "packages/clients/src/space.ts",
+            "packages/clients/src/store-access.ts",
+            "packages/clients/test/faces.test.ts"
+          ],
+          "own": [
+            "packages/clients/test/durable-members.test.ts",
+            "packages/clients/test/store-self-heal.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "docs",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "docs/install.md"
+          ],
+          "own": []
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "forms",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/forms/CONTEXT.md",
+            "packages/forms/README.md",
+            "packages/forms/src/app.ts",
+            "packages/forms/src/client-names.ts",
+            "packages/forms/src/documents/index.ts",
+            "packages/forms/src/documents/shared.ts",
+            "packages/forms/src/documents/source.ts",
+            "packages/forms/src/events.ts",
+            "packages/forms/src/http.ts",
+            "packages/forms/src/mail.ts",
+            "packages/forms/src/pdf/certificate.ts",
+            "packages/forms/src/public/Signer.tsx",
+            "packages/forms/src/public/api.ts",
+            "packages/forms/src/public/main.tsx",
+            "packages/forms/src/public/service-pages.tsx",
+            "packages/forms/src/routes/documents.ts",
+            "packages/forms/src/routes/envelopes.ts",
+            "packages/forms/src/routes/index.ts",
+            "packages/forms/src/routes/signer.ts",
+            "packages/forms/src/scheduled.ts",
+            "packages/forms/src/signing/completion.ts",
+            "packages/forms/src/signing/index.ts",
+            "packages/forms/src/signing/instructions.ts",
+            "packages/forms/src/signing/lifecycle.ts",
+            "packages/forms/src/signing/mail.ts",
+            "packages/forms/src/signing/purge.ts",
+            "packages/forms/src/signing/rules.ts",
+            "packages/forms/src/signing/signer.ts",
+            "packages/forms/src/signing/support.ts",
+            "packages/forms/src/signing/sweep.ts",
+            "packages/forms/src/signing/views.ts",
+            "packages/forms/src/sources.ts",
+            "packages/forms/src/workspace.ts",
+            "packages/forms/test/app.test.ts",
+            "packages/forms/test/signing-review.test.ts",
+            "packages/forms/test/signing-rules.test.ts"
+          ],
+          "own": [
+            "packages/forms/migrations/0007_verify_by_hash.sql",
+            "packages/forms/migrations/0008_webhooks.sql",
+            "packages/forms/migrations/0009_templates.sql",
+            "packages/forms/migrations/0010_email_code.sql",
+            "packages/forms/migrations/0011_delivery_reports.sql",
+            "packages/forms/src/code-limits.ts",
+            "packages/forms/src/documents/template.ts",
+            "packages/forms/src/public/EmailCode.tsx",
+            "packages/forms/src/public/Verify.tsx",
+            "packages/forms/src/public/panel.tsx",
+            "packages/forms/src/routes/claude.ts",
+            "packages/forms/src/routes/verify.ts",
+            "packages/forms/src/routes/webhooks.ts",
+            "packages/forms/src/signing/code.ts",
+            "packages/forms/src/signing/delivery.ts",
+            "packages/forms/src/verify.ts",
+            "packages/forms/src/webhooks.ts",
+            "packages/forms/test/claude-switch.test.ts",
+            "packages/forms/test/delivery-reports.test.ts",
+            "packages/forms/test/email-code.test.ts",
+            "packages/forms/test/owner-settings.test.ts",
+            "packages/forms/test/review-fixes.test.ts",
+            "packages/forms/test/templates.test.ts",
+            "packages/forms/test/verify.test.ts",
+            "packages/forms/test/webhooks.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "inbox",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/inbox/CLAUDE.md",
+            "packages/inbox/CONTEXT.md",
+            "packages/inbox/docs/adr/0001-the-inbox-is-its-own-worker-over-gmail.md",
+            "packages/inbox/docs/adr/0004-every-mailbox-has-people-and-a-person-sees-only-theirs.md",
+            "packages/inbox/docs/runbooks/inbox-attachments-and-bounces.md",
+            "packages/inbox/docs/runbooks/inbox-jmap-mailbox.md",
+            "packages/inbox/docs/runbooks/inbox-mailbox-people.md",
+            "packages/inbox/docs/runbooks/inbox-texts-bridge.md",
+            "packages/inbox/docs/texts-bridge-wire.md",
+            "packages/inbox/scripts/cli.ts",
+            "packages/inbox/scripts/measure-spam-questions.ts",
+            "packages/inbox/src/app.ts",
+            "packages/inbox/src/claude-meet.ts",
+            "packages/inbox/src/dev.ts",
+            "packages/inbox/src/durable.ts",
+            "packages/inbox/src/gmail/google.ts",
+            "packages/inbox/src/gmail/mailroom.ts",
+            "packages/inbox/src/gmail/mime.ts",
+            "packages/inbox/src/image.ts",
+            "packages/inbox/src/live.ts",
+            "packages/inbox/src/notify/rule.ts",
+            "packages/inbox/src/owner-words.ts",
+            "packages/inbox/src/owner.ts",
+            "packages/inbox/src/scheduled-sends.ts",
+            "packages/inbox/src/space-part.ts",
+            "packages/inbox/src/space-views.ts",
+            "packages/inbox/src/space.ts",
+            "packages/inbox/src/store-access.ts",
+            "packages/inbox/src/store/kinds.ts",
+            "packages/inbox/src/store/leads.ts",
+            "packages/inbox/src/store/mail.ts",
+            "packages/inbox/src/store/people.ts",
+            "packages/inbox/src/store/scope.ts",
+            "packages/inbox/src/store/sent-log.ts",
+            "packages/inbox/src/store/space.ts",
+            "packages/inbox/src/store/store.ts",
+            "packages/inbox/src/store/summary.ts",
+            "packages/inbox/src/store/texts.ts",
+            "packages/inbox/src/texts/wire.ts",
+            "packages/inbox/src/types.ts",
+            "packages/inbox/src/workspace.ts",
+            "packages/inbox/test-support/fake-google.ts",
+            "packages/inbox/test-support/harness.ts",
+            "packages/inbox/test-support/quiet-world.ts",
+            "packages/inbox/test-support/summary-oracle.ts",
+            "packages/inbox/test-support/summary-world.ts",
+            "packages/inbox/test/alarm-do.test.ts",
+            "packages/inbox/test/another-company.test.ts",
+            "packages/inbox/test/bridge-ask-answers.test.ts",
+            "packages/inbox/test/bridge-ask-cost.test.ts",
+            "packages/inbox/test/bridge-owed.test.ts",
+            "packages/inbox/test/bridge-push-do.test.ts",
+            "packages/inbox/test/calendar-event.test.ts",
+            "packages/inbox/test/claude-door-script.test.ts",
+            "packages/inbox/test/claude-leads.test.ts",
+            "packages/inbox/test/claude-meet.test.ts",
+            "packages/inbox/test/cli.test.ts",
+            "packages/inbox/test/cloudflare-parse.test.ts",
+            "packages/inbox/test/draft-chat.test.ts",
+            "packages/inbox/test/files-and-reports.test.ts",
+            "packages/inbox/test/gmail-accounts.test.ts",
+            "packages/inbox/test/gmail-client.test.ts",
+            "packages/inbox/test/gmail-mime.test.ts",
+            "packages/inbox/test/inbox-reads.test.ts",
+            "packages/inbox/test/jmap-send.test.ts",
+            "packages/inbox/test/knowledge-switch.test.ts",
+            "packages/inbox/test/live.test.ts",
+            "packages/inbox/test/machine-socket.test.ts",
+            "packages/inbox/test/mail-scope.test.ts",
+            "packages/inbox/test/mailbox-counts.test.ts",
+            "packages/inbox/test/mailbox-people.test.ts",
+            "packages/inbox/test/own-addresses.test.ts",
+            "packages/inbox/test/owner-alone-on-every-mailbox.test.ts",
+            "packages/inbox/test/owner-words.test.ts",
+            "packages/inbox/test/prefix-range.test.ts",
+            "packages/inbox/test/push-tells.test.ts",
+            "packages/inbox/test/quiet-floor.test.ts",
+            "packages/inbox/test/restore-told.test.ts",
+            "packages/inbox/test/rows-read.test.ts",
+            "packages/inbox/test/scheduled-send.test.ts",
+            "packages/inbox/test/schema-people.test.ts",
+            "packages/inbox/test/search-index.test.ts",
+            "packages/inbox/test/search-long-word.test.ts",
+            "packages/inbox/test/sent-log.test.ts",
+            "packages/inbox/test/space-part.test.ts",
+            "packages/inbox/test/space-reads.test.ts",
+            "packages/inbox/test/space-real-paths.test.ts",
+            "packages/inbox/test/space.test.ts",
+            "packages/inbox/test/spam-check.test.ts",
+            "packages/inbox/test/summary-build.test.ts",
+            "packages/inbox/test/summary-notes.test.ts",
+            "packages/inbox/test/summary-parity.test.ts",
+            "packages/inbox/test/summary.test.ts",
+            "packages/inbox/test/switches.test.ts",
+            "packages/inbox/test/texts-door.test.ts",
+            "packages/inbox/test/texts-media.test.ts",
+            "packages/inbox/test/texts-pictures.test.ts",
+            "packages/inbox/test/texts-send.test.ts",
+            "packages/inbox/test/texts-store.test.ts"
+          ],
+          "own": [
+            "packages/inbox/docs/texts-bridge-internals.md",
+            "packages/inbox/docs/where-it-breaks.md",
+            "packages/inbox/src/files/draft-files.ts",
+            "packages/inbox/src/files/media.ts",
+            "packages/inbox/src/files/wire.ts",
+            "packages/inbox/src/space-status.ts",
+            "packages/inbox/src/store/bridge.ts",
+            "packages/inbox/test-support/retired.ts",
+            "packages/inbox/test/cli-search-output.test.ts",
+            "packages/inbox/test/fixtures/texts-ask-golden.json",
+            "packages/inbox/test/gmail-files.test.ts",
+            "packages/inbox/test/retired-loose-drafts.test.ts",
+            "packages/inbox/test/retired-mailbox.test.ts",
+            "packages/inbox/test/retired-previous.test.ts",
+            "packages/inbox/test/space-status.test.ts",
+            "packages/inbox/test/texts-files-left.test.ts",
+            "packages/inbox/test/texts-group-names.test.ts",
+            "packages/inbox/test/texts-placeholders.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "kit",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "kit/install-file.ts",
+            "kit/instances.ts",
+            "kit/test/chats.test.ts",
+            "kit/worker-settings.ts"
+          ],
+          "own": []
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "knowledge",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/knowledge/CLAUDE.md",
+            "packages/knowledge/CONTEXT.md",
+            "packages/knowledge/README.md",
+            "packages/knowledge/docs/adr/0001-the-knowledge-base-is-an-app-of-its-own-with-no-address.md",
+            "packages/knowledge/src/durable.ts",
+            "packages/knowledge/src/space.ts",
+            "packages/knowledge/src/store-access.ts",
+            "packages/knowledge/test/space.test.ts"
+          ],
+          "own": [
+            "packages/knowledge/test/durable-members.test.ts",
+            "packages/knowledge/test/store-self-heal.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "meet",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/meet/CONTEXT.md",
+            "packages/meet/docs/chat-wire.md",
+            "packages/meet/src/booking-calls.ts",
+            "packages/meet/src/calls.ts",
+            "packages/meet/src/chat-sends.ts",
+            "packages/meet/src/chat-wire.ts",
+            "packages/meet/src/chats.ts",
+            "packages/meet/src/cron.ts",
+            "packages/meet/src/space-meet.ts",
+            "packages/meet/src/space-part.ts",
+            "packages/meet/src/web/Lobby.tsx",
+            "packages/meet/src/web/style.css",
+            "packages/meet/src/web/workspace/ConversationPane.tsx",
+            "packages/meet/src/web/workspace/Workspace.tsx",
+            "packages/meet/src/web/workspace/api.ts",
+            "packages/meet/src/web/workspace/store.ts",
+            "packages/meet/src/wiring.ts",
+            "packages/meet/src/workspace-do.ts",
+            "packages/meet/src/workspace-model.ts",
+            "packages/meet/src/workspace-routes.ts",
+            "packages/meet/src/workspace.ts",
+            "packages/meet/test/booking-calls.test.ts",
+            "packages/meet/test/browser.test.ts",
+            "packages/meet/test/chat-claude.test.ts",
+            "packages/meet/test/chat-sends.test.ts",
+            "packages/meet/test/chat-wire.test.ts",
+            "packages/meet/test/connected-in-meet.test.ts",
+            "packages/meet/test/space-messages.test.ts",
+            "packages/meet/test/threads-client.test.ts",
+            "packages/meet/test/threads-page-dom.test.tsx",
+            "packages/meet/test/workspace.rules.test.ts"
+          ],
+          "own": [
+            "packages/meet/docs/adr/0014-a-connected-chat-may-carry-more-than-words-the-bridges-position-read-marks-and-rooms-left-out-each-only-for-a-bridge-that-says-it-does.md",
+            "packages/meet/docs/adr/0015-a-connected-chat-may-carry-files-in-and-one-picture-out-through-a-bucket-of-meets-own-each-only-for-a-bridge-that-says-it-does.md",
+            "packages/meet/docs/adr/0016-a-first-message-to-a-person-met-in-a-group-is-one-send-that-names-the-person-counted-against-a-rolling-day-and-offered-once-to-a-bridge-that-says-it-makes-them.md",
+            "packages/meet/docs/adr/0017-reactions-a-fixed-set-on-a-message-anyone-in-the-conversation-may-put-on-or-take-off.md",
+            "packages/meet/src/chat-files.ts",
+            "packages/meet/src/chat-openings.ts",
+            "packages/meet/src/fixed-length.ts",
+            "packages/meet/src/web/when.ts",
+            "packages/meet/test/chat-capabilities.test.ts",
+            "packages/meet/test/chat-files-workerd.test.ts",
+            "packages/meet/test/chat-files.test.ts",
+            "packages/meet/test/chat-openings.test.ts",
+            "packages/meet/test/chat-states.test.ts",
+            "packages/meet/test/chat-store-previous-openings.test.ts",
+            "packages/meet/test/chat-store-previous.test.ts",
+            "packages/meet/test/chat-store-upgrade.test.ts",
+            "packages/meet/test/opens-words.test.ts",
+            "packages/meet/test/reactions-page-dom.test.tsx",
+            "packages/meet/test/reactions.test.ts",
+            "packages/meet/test/store-self-heal.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "space",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/space/CONTEXT.md",
+            "packages/space/README.md",
+            "packages/space/docs/adr/0004-a-conversation-is-one-history-per-person-and-every-send-carries-a-key-made-once.md",
+            "packages/space/docs/adr/0019-one-live-object-per-company-holds-every-open-page-and-every-store-tells-it-after-a-change-is-stored.md",
+            "packages/space/docs/adr/0021-clients-are-a-part-of-the-space-with-a-store-of-their-own-and-sources-push-them-in.md",
+            "packages/space/docs/adr/0025-a-booking-link-is-a-public-page-where-a-visitor-takes-a-free-time-and-the-calendar-makes-the-event-with-the-link-the-owner-made-as-the-word-for-it.md",
+            "packages/space/docs/adr/0026-a-booking-link-can-hold-its-meetings-in-a-call-of-the-spaces-own-meet-open-only-around-its-time-and-made-in-the-owners-name.md",
+            "packages/space/docs/adr/0027-claude-reads-meet-and-the-connected-chats-and-leaves-and-sends-drafts-in-them-only-as-the-owner-and-only-on-the-owners-word.md",
+            "packages/space/e2e/booking.test.ts",
+            "packages/space/e2e/compose.test.ts",
+            "packages/space/e2e/inbox-and-meet.test.ts",
+            "packages/space/e2e/people.test.ts",
+            "packages/space/e2e/picture-viewer.test.ts",
+            "packages/space/src/app.ts",
+            "packages/space/src/channels.ts",
+            "packages/space/src/chat-door.ts",
+            "packages/space/src/chat.ts",
+            "packages/space/src/client/App.tsx",
+            "packages/space/src/client/Channels.tsx",
+            "packages/space/src/client/ChatDrafts.tsx",
+            "packages/space/src/client/ChatMessage.tsx",
+            "packages/space/src/client/ClientsView.tsx",
+            "packages/space/src/client/Conversation.tsx",
+            "packages/space/src/client/Conversations.tsx",
+            "packages/space/src/client/DraftEdit.tsx",
+            "packages/space/src/client/Files.tsx",
+            "packages/space/src/client/HandWork.tsx",
+            "packages/space/src/client/Knowledge.tsx",
+            "packages/space/src/client/NewInboxMessage.tsx",
+            "packages/space/src/client/Settings.tsx",
+            "packages/space/src/client/chat.css",
+            "packages/space/src/client/compose.ts",
+            "packages/space/src/client/connected-chats.ts",
+            "packages/space/src/client/convo.ts",
+            "packages/space/src/client/format.ts",
+            "packages/space/src/client/forms/ClientPage.tsx",
+            "packages/space/src/client/forms/Clients.tsx",
+            "packages/space/src/client/forms/Documents.tsx",
+            "packages/space/src/client/forms/EnvelopePage.tsx",
+            "packages/space/src/client/forms/Forms.tsx",
+            "packages/space/src/client/forms/History.tsx",
+            "packages/space/src/client/forms/Send.tsx",
+            "packages/space/src/client/forms/api.ts",
+            "packages/space/src/client/forms/documents/DocumentPicker.tsx",
+            "packages/space/src/client/forms/documents/Placement.tsx",
+            "packages/space/src/client/forms/documents/api.ts",
+            "packages/space/src/client/forms/sendSources.tsx",
+            "packages/space/src/client/nav.tsx",
+            "packages/space/src/client/owner.ts",
+            "packages/space/src/client/threads.ts",
+            "packages/space/src/connected-chats.ts",
+            "packages/space/src/conversation.ts",
+            "packages/space/src/conversations.ts",
+            "packages/space/src/drafts.ts",
+            "packages/space/src/files.ts",
+            "packages/space/src/fixture-views.ts",
+            "packages/space/src/guards.ts",
+            "packages/space/src/guests.ts",
+            "packages/space/src/history.ts",
+            "packages/space/src/knowledge.ts",
+            "packages/space/src/me.ts",
+            "packages/space/src/parts.ts",
+            "packages/space/src/reach.ts",
+            "packages/space/src/reads-door.ts",
+            "packages/space/src/stand-in-views.ts",
+            "packages/space/src/stand-ins.ts",
+            "packages/space/src/telegram.ts",
+            "packages/space/src/views.ts",
+            "packages/space/src/worker.ts",
+            "packages/space/test/app.test.ts",
+            "packages/space/test/booking-page-dom.test.tsx",
+            "packages/space/test/boundary.test.tsx",
+            "packages/space/test/build-checks.test.ts",
+            "packages/space/test/calendar-card-dom.test.tsx",
+            "packages/space/test/calendar-dom.test.tsx",
+            "packages/space/test/channels-dom.test.tsx",
+            "packages/space/test/chat-dom.test.tsx",
+            "packages/space/test/chat-door.test.ts",
+            "packages/space/test/chat-search-dom.test.tsx",
+            "packages/space/test/chat.test.ts",
+            "packages/space/test/client.test.tsx",
+            "packages/space/test/clients-door.test.ts",
+            "packages/space/test/clients-screens-dom.test.tsx",
+            "packages/space/test/close.test.tsx",
+            "packages/space/test/compose-dom.test.tsx",
+            "packages/space/test/compose-support.tsx",
+            "packages/space/test/connected-chats-dom.test.tsx",
+            "packages/space/test/connected-chats.test.ts",
+            "packages/space/test/connected-dom.test.tsx",
+            "packages/space/test/connected-routes.test.ts",
+            "packages/space/test/connected-rows.test.ts",
+            "packages/space/test/connected-send-dom.test.tsx",
+            "packages/space/test/conversation-view.test.tsx",
+            "packages/space/test/conversation.test.ts",
+            "packages/space/test/email-bubbles.test.tsx",
+            "packages/space/test/files-view.test.tsx",
+            "packages/space/test/files.test.ts",
+            "packages/space/test/forms-clients-dom.test.tsx",
+            "packages/space/test/forms-tab.test.tsx",
+            "packages/space/test/guests.test.ts",
+            "packages/space/test/idle-page.test.tsx",
+            "packages/space/test/in-process.test.ts",
+            "packages/space/test/knowledge-dom.test.tsx",
+            "packages/space/test/knowledge-view.test.tsx",
+            "packages/space/test/last-five-dom.test.tsx",
+            "packages/space/test/live-screens.test.tsx",
+            "packages/space/test/load-older-dom.test.tsx",
+            "packages/space/test/loose-drafts-dom.test.tsx",
+            "packages/space/test/nav-counts.test.ts",
+            "packages/space/test/nav.test.tsx",
+            "packages/space/test/new-email.test.ts",
+            "packages/space/test/new-message-channels.test.tsx",
+            "packages/space/test/new-message-dom.test.tsx",
+            "packages/space/test/people-dom.test.tsx",
+            "packages/space/test/picture-viewer-dom.test.tsx",
+            "packages/space/test/privacy-dom.test.tsx",
+            "packages/space/test/reads-door.test.ts",
+            "packages/space/test/refresh.test.tsx",
+            "packages/space/test/schedule-dom.test.tsx",
+            "packages/space/test/send-from-conversation.test.tsx",
+            "packages/space/test/sent-log-merge.test.ts",
+            "packages/space/test/settings-dom.test.tsx",
+            "packages/space/test/telegram.test.ts",
+            "packages/space/test/texts-pictures-dom.test.tsx",
+            "packages/space/test/texts-screens.test.tsx",
+            "packages/space/test/texts.test.ts",
+            "packages/space/test/threads-dom.test.tsx",
+            "packages/space/test/threads-support.tsx",
+            "packages/space/test/world.ts"
+          ],
+          "own": [
+            "packages/space/docs/adr/0028-people-is-three-reads-merged-by-address-and-the-profile-is-the-inboxs-contact-with-three-fields.md",
+            "packages/space/e2e/connected-files.test.ts",
+            "packages/space/e2e/connected-openings.test.ts",
+            "packages/space/src/client/forms/ClaudeSending.tsx",
+            "packages/space/src/client/forms/Webhook.tsx",
+            "packages/space/src/client/forms/documents/TemplateCard.tsx",
+            "packages/space/test/connected-capabilities-dom.test.tsx",
+            "packages/space/test/connected-files-dom.test.tsx",
+            "packages/space/test/connected-openings-dom.test.tsx",
+            "packages/space/test/dom-wait.ts",
+            "packages/space/test/forms-claude-sending-dom.test.tsx",
+            "packages/space/test/forms-delivery-reports.test.ts",
+            "packages/space/test/forms-email-code-dom.test.tsx",
+            "packages/space/test/forms-template-dom.test.tsx",
+            "packages/space/test/forms-verify-dom.test.tsx",
+            "packages/space/test/forms-webhook-dom.test.tsx",
+            "packages/space/test/status-merge.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "telegram-bridge",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/telegram-bridge/CLAUDE.md",
+            "packages/telegram-bridge/scripts/bundle.ts",
+            "packages/telegram-bridge/src/config.ts",
+            "packages/telegram-bridge/src/gramjs.ts",
+            "packages/telegram-bridge/src/main.ts",
+            "packages/telegram-bridge/src/mapping.ts",
+            "packages/telegram-bridge/src/push.ts",
+            "packages/telegram-bridge/src/sign-in.ts",
+            "packages/telegram-bridge/src/space.ts",
+            "packages/telegram-bridge/src/sync-port.ts",
+            "packages/telegram-bridge/src/sync.ts",
+            "packages/telegram-bridge/test/bundle.test.ts",
+            "packages/telegram-bridge/test/config.test.ts",
+            "packages/telegram-bridge/test/fakes.ts",
+            "packages/telegram-bridge/test/gramjs-shape.test.ts",
+            "packages/telegram-bridge/test/mapping.test.ts",
+            "packages/telegram-bridge/test/push-socket.test.ts",
+            "packages/telegram-bridge/test/run.ts",
+            "packages/telegram-bridge/test/space-client.test.ts",
+            "packages/telegram-bridge/test/sync-groups.test.ts",
+            "packages/telegram-bridge/test/sync-media.test.ts",
+            "packages/telegram-bridge/test/sync-pictures.test.ts",
+            "packages/telegram-bridge/test/sync-push.test.ts",
+            "packages/telegram-bridge/test/sync-reads.test.ts",
+            "packages/telegram-bridge/test/sync-remembered-people.test.ts",
+            "packages/telegram-bridge/test/sync-sends.test.ts",
+            "packages/telegram-bridge/test/sync.test.ts"
+          ],
+          "own": [
+            "packages/telegram-bridge/CONTEXT.md",
+            "packages/telegram-bridge/docs/runbook.md",
+            "packages/telegram-bridge/src/dry-run.ts",
+            "packages/telegram-bridge/src/meet-map.ts",
+            "packages/telegram-bridge/src/rules.ts",
+            "packages/telegram-bridge/test/dry-run.test.ts",
+            "packages/telegram-bridge/test/meet-map.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "texts-bridge",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/texts-bridge/CLAUDE.md",
+            "packages/texts-bridge/boundary_test.go",
+            "packages/texts-bridge/bridge.go",
+            "packages/texts-bridge/bridge_media_test.go",
+            "packages/texts-bridge/bridgecmd.go",
+            "packages/texts-bridge/gm.go",
+            "packages/texts-bridge/main.go",
+            "packages/texts-bridge/media.go",
+            "packages/texts-bridge/phone.go",
+            "packages/texts-bridge/volume.go"
+          ],
+          "own": [
+            "packages/texts-bridge/CONTEXT.md",
+            "packages/texts-bridge/bridge_unfinished_test.go",
+            "packages/texts-bridge/bucketstore.go",
+            "packages/texts-bridge/bucketstore_real_test.go",
+            "packages/texts-bridge/bucketstore_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "app": "space",
+      "package": "workspace",
+      "consumers": 1,
+      "implementations": [
+        {
+          "consumer": "ceo",
+          "edited": [
+            "packages/workspace/CONTEXT.md",
+            "packages/workspace/docs/adr/0002-one-service-token-comes-through-the-space-on-one-path-to-one-app.md",
+            "packages/workspace/docs/adr/0004-every-feature-is-a-switch-any-install-may-turn-on-and-the-tabs-are-the-installs.md",
+            "packages/workspace/docs/adr/0007-the-install-kit-makes-an-installs-instances-and-worker-settings-from-its-declaration-and-install-file.md",
+            "packages/workspace/src/agent.ts",
+            "packages/workspace/src/chats.ts",
+            "packages/workspace/src/clients.ts",
+            "packages/workspace/src/declaration.ts",
+            "packages/workspace/src/files.ts",
+            "packages/workspace/src/inbox-for-space.ts",
+            "packages/workspace/src/inbox-people.ts",
+            "packages/workspace/src/inbox-views.ts",
+            "packages/workspace/src/index.ts",
+            "packages/workspace/src/install.ts",
+            "packages/workspace/src/knowledge.ts",
+            "packages/workspace/src/live.ts",
+            "packages/workspace/src/meet-for-claude.ts",
+            "packages/workspace/src/meet-for-space.ts",
+            "packages/workspace/src/meet-sent-log.ts",
+            "packages/workspace/src/public-check.ts",
+            "packages/workspace/src/rows.ts",
+            "packages/workspace/test/chats.test.ts",
+            "packages/workspace/test/files.test.ts",
+            "packages/workspace/test/public-check.test.ts",
+            "packages/workspace/test/space-contract.test.ts"
+          ],
+          "own": [
+            "packages/workspace/docs/adr/0008-every-person-reads-the-knowledge-base-and-the-clients-and-owners-change-them.md",
+            "packages/workspace/src/store-heal.ts",
+            "packages/workspace/test/store-heal.test.ts",
+            "packages/workspace/test/wait.ts"
+          ]
+        }
+      ]
+    }
+  ],
+  "copies": {
+    "read": 24,
+    "unrecorded": [
+      {
+        "consumer": "foothill-metabolic",
+        "copy": "engine"
+      },
+      {
+        "consumer": "web",
+        "copy": "engine"
+      },
+      {
+        "consumer": "crux",
+        "copy": "engine"
+      },
+      {
+        "consumer": "stiqr",
+        "copy": "engine"
+      },
+      {
+        "consumer": "qom",
+        "copy": "engine"
+      },
+      {
+        "consumer": "lov",
+        "copy": "engine"
+      },
+      {
+        "consumer": "varnick-app",
+        "copy": "engine"
+      },
+      {
+        "consumer": "youbuzz",
+        "copy": "engine"
+      },
+      {
+        "consumer": "employee-hr",
+        "copy": "engine"
+      },
+      {
+        "consumer": "parley",
+        "copy": "engine"
+      },
+      {
+        "consumer": "splown",
+        "copy": "engine"
+      }
+    ]
+  }
 }

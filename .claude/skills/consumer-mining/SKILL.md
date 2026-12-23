@@ -82,6 +82,14 @@ the rest of this works from. GitHub consumers are cloned shallow; the ones with
 no readable remote are archived at HEAD, over ssh or off this machine, as the
 registry's `access` says.
 
+These files are public and most consumers are not. `publishable` in the
+collector decides what of a consumer they may hold: environments as counts for
+everyone (an instance is often named for a client or a prospect), and, unless
+the registry marks the consumer `public`, escape hatches without their code or
+the name of the instance file they sit in. Read those lines in the checkout. The
+same care is owed by hand in the cases: no person, prospect, address, account
+id, token name or commit text of a private repo.
+
 Escape hatches are a regex over `scripts/`, `packages/infra/` and `.github/`
 (and a `root` consumer's own `scripts/` and `packages/infra/`): provider CLIs
 and `gh api`, plus `sops` calls matched by shape, in `.ts`/`.js`/`.mjs`/`.cjs`
@@ -158,6 +166,10 @@ Fixed report schema per finding, so the synthesis step can merge them:
   An instance file proves *declared*, not applied: most consumers have no
   deploy workflow, so say "declared in production" unless something in the
   checkout shows the apply ran.
+
+From the second run on, start each agent from the difference: the last survey
+against this one, the repo's commits since, and whether what the existing cases
+say of that consumer still holds. Small consumers share an agent.
 
 Then give each report to a second agent whose only job is to break it: re-check
 every "missing on main" in code, every fork against the consumer's dates, every
