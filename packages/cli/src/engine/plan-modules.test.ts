@@ -640,6 +640,17 @@ describe('an Access list that answers empty to a token that may not read it', ()
 
   test('by id, only Cloudflare’s "not found" says there is none', async () => {
     cloudflare.providers = []
+    const instance = cloudflareAccessModule.instance({
+      name: 'admin',
+      config: {
+        accountId: 'acc',
+        apiToken: { secret: 'CLOUDFLARE_API_TOKEN' },
+        name: 'admin',
+        domain: 'admin.example.com',
+        emails: ['someone@example.com'],
+        identityProviders: ['onetimepin'],
+      },
+    })
     const stubbed = globalThis.fetch
     for (const code of [7003, 11021, 12135]) {
       globalThis.fetch = (async (input: any, init?: RequestInit) =>
@@ -647,7 +658,7 @@ describe('an Access list that answers empty to a token that may not read it', ()
           ? answer(null, 404, [{ code }])
           : stubbed(input, init)) as typeof fetch
 
-      const result = await planned([guarded()])
+      const result = await planned([instance])
 
       expect(changes(result, 'admin')).toContain(
         `${code === 12135 ? 'create' : 'unknown'} sign-in method onetimepin`,
