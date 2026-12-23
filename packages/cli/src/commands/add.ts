@@ -30,7 +30,7 @@ interface RegistryFile {
  * `incus-core` and `provision-core` define no module, and said so in prose, in
  * a field meant for the human reading post-install output ("Not a module: it
  * exports no defineModule…"). Two consumers reached the same shape
- * independently — varnick's `client-core`, foundry's `tailscale-core`, the
+ * independently (varnick's `client-core`, another's `tailscale-core`), the
  * latter naming `provision-core` as the precedent it copied. Naming the kind
  * is what lets `zbc add` stop offering a library an instance file, and what
  * gives a later engine change something to branch on other than parsing the
