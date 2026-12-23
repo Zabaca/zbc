@@ -76,6 +76,7 @@ Run `apply` again and nothing changes except the code deploy. Each later step is
 │   │       │   └── src/                    # defineModule helpers + shared types
 │   │       ├── workflows/                  # CI workflows (preview.yml, production.yml)
 │   │       ├── root/                       # package.json, tsconfig.json scaffolds
+│   │       ├── bunfig.toml                 # hoisted install, for a new subtree project
 │   │       ├── sops.yaml
 │   │       └── zbc.config.ts
 │   └── infra/                              # live consumer of the templates above

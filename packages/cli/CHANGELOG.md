@@ -7,6 +7,18 @@ has to read before upgrading.
 
 ## Unreleased
 
+**A fresh `zbc init` loads again.** Since Bun 1.3, a new project's install is
+"isolated": a package reaches only what it declares. So `zbc.config.ts` could
+not find `@<project>/infra` (copy mode, every published version), and a module
+under `vendor/zbc` could not find `zod` (subtree mode, since 0.10.2). `zbc init`
+now imports the engine by path, and a new subtree project gets a `bunfig.toml`
+asking for a hoisted install. npm and Bun 1.2 were not affected.
+
+`zbc update` changes neither: a project that loads keeps working. One that does
+not, in copy mode, changes the import in `zbc.config.ts` to
+`./packages/infra/src/index`; in subtree mode, add `linker = "hoisted"` under
+`[install]` in `bunfig.toml` and run `bun install`.
+
 **`zbc plan <env>` shows what an apply would do, and applies nothing**
 ([ADR-0029](https://github.com/Zabaca/zbc/blob/main/docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)).
 Exit `0` nothing, `2` an apply would do something (differences are named apart

@@ -1,4 +1,4 @@
-import { defineConfig } from '@{{PROJECT_NAME}}/infra'
+import { defineConfig } from './packages/infra/src/index'
 
 export default defineConfig({
   project: '{{PROJECT_NAME}}',

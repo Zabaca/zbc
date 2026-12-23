@@ -34,6 +34,10 @@ on:
     paths:
       - 'packages/cli/templates/infra/**'
       - 'packages/cli/src/**'
+      # What `zbc init` writes, which `init-loads.test.ts` installs and loads.
+      - 'packages/cli/templates/zbc.config.ts'
+      - 'packages/cli/templates/bunfig.toml'
+      - 'packages/cli/templates/root/**'
       # The typecheck below compiles the templates through `packages/infra`,
       # whose `modules/` and `src/` are symlinks into them — so its tsconfig,
       # its manifest and the root tsconfig it extends are all inputs to this
@@ -51,6 +55,10 @@ on:
     paths:
       - 'packages/cli/templates/infra/**'
       - 'packages/cli/src/**'
+      # What `zbc init` writes, which `init-loads.test.ts` installs and loads.
+      - 'packages/cli/templates/zbc.config.ts'
+      - 'packages/cli/templates/bunfig.toml'
+      - 'packages/cli/templates/root/**'
       - 'packages/infra/**'
       - 'tsconfig.json'
       - 'scripts/**'
