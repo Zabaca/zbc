@@ -78,7 +78,32 @@ describe('the environment', () => {
     const [only] = (await plan([scratch])).instances
 
     expect(only!.steps.map((step) => step.action)).toEqual(['delete', 'create'])
-    expect(only!.status).toBe('change')
+    expect(only!.status).toBe('every-apply')
+    expect(only!.steps.every((step) => step.every)).toBe(true)
+  })
+
+  test('an ephemeral instance with a config apply refuses is not planned as made', async () => {
+    const scratch = fakeInstance('scratch', {
+      ephemeral: true,
+      withDestroy: true,
+      plan: async () => ({ steps: [] }),
+    })
+    ;(scratch._definition as { configSchema: unknown }).configSchema = z.object({
+      region: z.string(),
+    })
+
+    const [only] = (await plan([scratch])).instances
+
+    expect(only!.status).toBe('unknown')
+    expect(only!.reason).toContain('region')
+  })
+
+  test('a difference outranks what every apply does', async () => {
+    const rolls = fakeInstance('rolls', answering([{ ...CREATE, every: true }]))
+    const makes = fakeInstance('makes', answering([CREATE]))
+
+    expect((await plan([rolls])).result).toBe('every-apply')
+    expect((await plan([rolls, makes])).result).toBe('change')
   })
 })
 

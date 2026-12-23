@@ -33,6 +33,9 @@ interface Cloudflare {
   catchAll: any
   apps: any[]
   policies: any[]
+  /** The Worker's secret names, and the account's custom domains. */
+  secrets: string[]
+  domains: Array<{ id: string; hostname: string; service: string }>
   /** Every request that was not a read, as `METHOD /path`. */
   writes: string[]
   /** Paths a read of which fails. */
@@ -139,8 +142,10 @@ function route(method: string, url: URL, body: any): Response {
   if (at === `${workers}/services/api/environments/production/routes`) {
     return answer([{ pattern: 'old.example.com/*' }])
   }
-  if (at === `${workers}/scripts/api/secrets`) return answer([{ name: 'LEFT_BEHIND' }])
-  if (at === `${workers}/domains`) return answer([])
+  if (at === `${workers}/scripts/api/secrets`) {
+    return answer(state.secrets.map((name) => ({ name })))
+  }
+  if (at === `${workers}/domains`) return answer(state.domains)
   throw new Error(`unstubbed: ${method} ${at}`)
 }
 
@@ -167,6 +172,8 @@ beforeEach(() => {
     catchAll: { actions: [{ type: 'drop' }], enabled: false, name: '' },
     apps: [],
     policies: [],
+    secrets: ['LEFT_BEHIND'],
+    domains: [],
     writes: [],
     broken: [],
   }
@@ -371,6 +378,91 @@ describe('planning every covered module', () => {
         undefined,
       ])
     }
+  })
+})
+
+describe('what a plan must not read as unchanged', () => {
+  const worker = (config: Record<string, unknown> = {}) =>
+    cloudflareModule.instance({
+      name: 'api',
+      config: { workdir: 'app', accountId: 'acc', ...config },
+    })
+  const write = (file: string, content: unknown) => {
+    const to = path.join(projectRoot, 'app', file)
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.writeFileSync(to, JSON.stringify(content))
+  }
+  const ownDomain = { routes: [{ pattern: 'old.example.com', custom_domain: true }] }
+
+  test('the config a build wrote is the one read, as apply reads it', async () => {
+    cloudflare.domains = [{ id: 'd1', hostname: 'old.example.com', service: 'api' }]
+    // The source still declares the domain; what was built, and deploys, does not.
+    write('wrangler.jsonc', { name: 'api', ...ownDomain })
+    write('dist/wrangler.json', { name: 'api' })
+    write('.wrangler/deploy/config.json', { configPath: '../../dist/wrangler.json' })
+
+    const result = await planned([worker({ pruneCustomDomains: true })])
+
+    expect(changes(result, 'api')).toContain('delete custom domain old.example.com')
+  })
+
+  test('with `build`, routes and domains are not told', async () => {
+    write('wrangler.jsonc', { name: 'api', ...ownDomain })
+
+    const result = await planned([
+      worker({ build: { command: 'true' }, pruneCustomDomains: true, routes: ['a.example.com/*'] }),
+    ])
+
+    expect(result.result).toBe('unknown')
+    expect(changes(result, 'api')).toContain('unknown routes and custom domains')
+    expect(changes(result, 'api').join()).not.toContain('a.example.com')
+  })
+
+  test('a redeploy and a secret sent again are what every apply does, and say what is not compared', async () => {
+    cloudflare.secrets = ['API_KEY']
+
+    const result = await planned([worker({ workerSecrets: ['API_KEY'] })])
+
+    expect(result.result).toBe('every-apply')
+    const redeploy = stepsOf(result, 'api').find((step) => step.what === 'Worker api')
+    const secret = stepsOf(result, 'api').find((step) => step.what === 'secret API_KEY')
+    expect(redeploy).toMatchObject({ action: 'redeploy', every: true })
+    expect(redeploy!.why).toContain('vars, crons and Durable Object migrations are not compared')
+    expect(secret).toMatchObject({ action: 'change', what: 'secret API_KEY', every: true })
+  })
+
+  const applied = async (instance: ModuleInstance, imports: Record<string, unknown> = {}) => {
+    console.log = () => {}
+    await instance._definition.apply(
+      instance._definition.configSchema.parse(instance.config),
+      createTestContext({ secrets: SECRETS, imports, projectRoot }),
+    )
+  }
+
+  test('a routing rule that kept its name and lost its address is rewritten', async () => {
+    const { token, zone, email } = environment()
+    await applied(email, { zone: { zoneId: ZONE } })
+    cloudflare.rules[0].matchers = [{ type: 'literal', field: 'to', value: 'other@example.com' }]
+
+    const result = await planned([token, zone, email])
+
+    const rule = stepsOf(result, 'email').find((step) => step.what === 'rule for hi@example.com')
+    expect(rule).toMatchObject({ action: 'change' })
+    expect(rule!.from).toContain('other@example.com')
+    expect(rule!.to).toContain('to hi@example.com')
+  })
+
+  test('what was set on an Access application and is not declared may be reset', async () => {
+    const { access } = environment()
+    await applied(access)
+    cloudflare.apps[0].allowed_idps = ['idp-1']
+
+    const result = await planned([access])
+
+    expect(result.result).toBe('unknown')
+    expect(changes(result, 'admin')).toEqual([
+      'unknown application "admin" on admin.example.com: allowed_idps',
+    ])
   })
 })
 

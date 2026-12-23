@@ -12,6 +12,8 @@ interface D1 {
   /** The names in `d1_migrations`, or undefined while the table is not there. */
   ledger?: string[]
   denied?: boolean
+  /** A statement that fails inside an envelope that says it succeeded. */
+  broken?: string
   sent: string[]
 }
 
@@ -33,6 +35,9 @@ beforeEach(() => {
         { success: false, errors: [{ code: 7403, message: 'not authorized' }] },
         { status: 403 },
       )
+    }
+    if (d1.broken) {
+      return Response.json({ success: true, result: [{ success: false, error: d1.broken }] })
     }
     if (!d1.ledger) {
       const message = 'no such table: d1_migrations: SQLITE_ERROR'
@@ -127,6 +132,43 @@ describe('a d1 plan', () => {
 
     expect(plan.status).toBe('unknown')
     expect(lines(plan)).toEqual(['keep database app', 'unknown migrations'])
+  })
+
+  test('a statement that failed inside a successful answer is not an empty ledger', async () => {
+    d1.broken = 'D1 is overloaded'
+
+    const plan = await planDatabase()
+
+    expect(plan.status).toBe('unknown')
+    expect(lines(plan)).toEqual(['keep database app', 'unknown migrations'])
+  })
+
+  test('a wrangler named and not installed is refused, as apply refuses it', async () => {
+    d1.ledger = ['0001_a.sql', '0002_b.sql']
+
+    const plan = await planDatabase({ wranglerWorkdir: 'packages/api' })
+
+    expect(plan.status).toBe('unknown')
+    expect(plan.reason).toContain('has no wrangler installed')
+  })
+
+  test('requireMerged without a folder is refused, as apply refuses it', async () => {
+    const plan = await planDatabase({ migrationsDir: undefined, requireMerged: true })
+
+    expect(plan.status).toBe('unknown')
+    expect(plan.reason).toContain('requireMerged guards the files of migrationsDir')
+  })
+
+  test('with requireMerged, whether what is pending is merged is not told', async () => {
+    const plan = await planDatabase({ requireMerged: true })
+
+    expect(plan.status).toBe('unknown')
+    expect(lines(plan)).toEqual([
+      'keep database app',
+      'create migration 0002_b.sql',
+      'unknown whether they are merged',
+      'keep 1 migration(s)',
+    ])
   })
 
   test('statements replayed on a database that is there are not compared', async () => {

@@ -116,6 +116,43 @@ describe('under a hold', () => {
     unchanged()
   })
 
+  test('nothing is sent or opened by the other ways out', async () => {
+    const http = require('node:http') as typeof import('node:http')
+    const net = require('node:net') as typeof import('node:net')
+    const undici = require('undici')
+    const url = 'http://127.0.0.1:9/'
+    const attempts: Array<() => unknown> = [
+      () => undici.fetch(url, { method: 'DELETE' }),
+      () => undici.request(url, { method: 'DELETE' }),
+      () => new undici.Client(url),
+      () => http.get(url, { method: 'POST' }),
+      () => new http.ClientRequest({ host: '127.0.0.1', port: 9, method: 'POST' }),
+      () => new net.Socket().connect(9, '127.0.0.1'),
+      () => require('node:http2').connect(url),
+      () => require('node:dgram').createSocket('udp4'),
+      () => new (require('node:worker_threads').Worker)('1', { eval: true }),
+      () => new (childProcess as any).ChildProcess().spawn({ file: 'true', args: ['true'] }),
+      () => new (fs as any).WriteStream(path.join(dir, 'new')),
+      () => Bun.build({ entrypoints: [path.join(dir, 'there')], outdir: path.join(dir, 'out') }),
+      () => new (require('bun:sqlite').Database)(path.join(dir, 'db')),
+      () => new (Bun as any).SQL('postgres://u@127.0.0.1:9/d'),
+      () => (Bun as any).sql`select 1`,
+      () => (Bun as any).s3.write('a', 'b'),
+      () => (Bun as any).redis.set('a', 'b'),
+      () => Bun.secrets.set({ service: 'zbc-test', name: 'a', value: 'b' }),
+      () => (Bun as any).mmap(path.join(dir, 'there')),
+      () => Bun.stdout.writer(),
+      () => fs.writeSync(1, 'x'),
+    ]
+    for (const attempt of attempts) expect(attempt).toThrow(REFUSED)
+    unchanged()
+  })
+
+  test('nothing ends the run', () => {
+    expect(() => process.exit(0)).toThrow(REFUSED)
+    expect(() => process.abort()).toThrow(REFUSED)
+  })
+
   test('a refusal the caller swallowed is still recorded', async () => {
     const { refused, result, error } = await collectingRefusals(async () => {
       try {

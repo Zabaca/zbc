@@ -25,7 +25,8 @@ import {
 import { declaredSecrets } from './secret-outputs'
 import { loadRunSecrets } from './secrets'
 
-export type PlanStatus = 'change' | 'none' | 'unknown'
+/** `every-apply`: nothing differs, and an apply still does what it always does. */
+export type PlanStatus = 'change' | 'every-apply' | 'none' | 'unknown'
 
 export interface InstancePlan {
   name: string
@@ -39,6 +40,8 @@ export interface InstancePlan {
 
 export interface EnvironmentPlan {
   result: PlanStatus
+  /** Why the plan as a whole can't be trusted: something refused as files loaded. */
+  reason?: string
   /** In the order an apply would run them. */
   instances: InstancePlan[]
 }
@@ -50,6 +53,8 @@ export interface PlanInstancesOptions {
   envLabel?: string
   /** Leave the hold and the redaction on: the process does nothing after this. */
   keepHeld?: boolean
+  /** Why no instance can be told, whatever its own plan answers. */
+  reason?: string
 }
 
 const UNKNOWN_OUTPUT = Symbol.for('zbc.plan.unknownOutput')
@@ -174,9 +179,16 @@ function knownOutputs(instance: ModuleInstance, outputs: unknown): Record<string
   )
 }
 
-const stepsStatus = (steps: PlanStep[]): PlanStatus => {
-  if (steps.some((step) => step.action === 'unknown')) return 'unknown'
-  return steps.some((step) => step.action !== 'keep') ? 'change' : 'none'
+/** The first of these that any instance or step is, is what the whole is. */
+const WORST: PlanStatus[] = ['unknown', 'change', 'every-apply', 'none']
+
+const worst = (statuses: PlanStatus[]): PlanStatus =>
+  WORST.find((status) => statuses.includes(status)) ?? 'none'
+
+const stepStatus = (step: PlanStep): PlanStatus => {
+  if (step.action === 'unknown') return 'unknown'
+  if (step.action === 'keep') return 'none'
+  return step.every ? 'every-apply' : 'change'
 }
 
 /** A module's steps, checked: it is a module's code that made them. */
@@ -196,17 +208,9 @@ async function planInstance(
   opts: { secrets: Record<string, string>; projectRoot: string },
   known: Map<string, Record<string, unknown>>,
 ): Promise<{ steps: PlanStep[]; reason?: string }> {
-  if (isEphemeral(instance)) {
-    // What it emits is made anew by the apply, so no importer can be told it.
-    return {
-      steps: [
-        { action: 'delete', what: instance.name, why: 'ephemeral: an apply destroys it first' },
-        { action: 'create', what: instance.name, why: 'ephemeral: and makes it again' },
-      ],
-    }
-  }
+  const ephemeral = isEphemeral(instance)
   const plan = instance._definition.plan
-  if (!plan) {
+  if (!plan && !ephemeral) {
     return {
       steps: [],
       reason: `module "${instance.moduleName}" has no plan, so an apply would run it`,
@@ -215,6 +219,14 @@ async function planInstance(
   const { refused, result, error } = await collectingRefusals(async () => {
     const [failure] = await checkConfigs([instance])
     if (failure) throw new Error(`an apply refuses its config: ${failure.issues.join('; ')}`)
+    if (ephemeral || !plan) {
+      // What it emits is made anew by the apply, so no importer can be told it.
+      const steps: PlanStep[] = [
+        { action: 'delete', what: instance.name, why: 'ephemeral: an apply destroys it first' },
+        { action: 'create', what: instance.name, why: 'ephemeral: and makes it again' },
+      ]
+      return { steps: steps.map((step) => ({ ...step, every: true })), outputs: undefined }
+    }
     const config = parseInstanceConfig(instance)
     const ctx = planContext(instance, opts.secrets, opts.projectRoot, known)
     const answer = await plan(config, ctx)
@@ -250,6 +262,7 @@ export async function planInstances(
 
   const release = holdReadOnly()
   let restore: (() => void) | undefined
+  let done = false
   try {
     restore = captureOutput(redact)
     for (const instance of sorted) {
@@ -262,31 +275,58 @@ export async function planInstances(
         (step) =>
           Object.fromEntries(
             Object.entries(step)
-              .filter(([, value]) => value !== undefined)
-              .map(([key, value]) => [key, redact(String(value))]),
+              .filter(([key, value]) => value !== undefined && (key !== 'every' || value === true))
+              .map(([key, value]) => [key, key === 'every' ? true : redact(String(value))]),
           ) as unknown as PlanStep,
       )
+      const why = opts.reason ?? reason
       planned.push({
         name: instance.name,
         module: instance.moduleName,
-        status: reason === undefined ? stepsStatus(cleaned) : 'unknown',
-        ...(reason === undefined ? {} : { reason: redact(reason) }),
+        status: why === undefined ? worst(cleaned.map(stepStatus)) : 'unknown',
+        ...(why === undefined ? {} : { reason: redact(why) }),
         steps: cleaned,
       })
     }
+    done = true
   } finally {
-    if (!opts.keepHeld) {
+    // Kept only past a plan that was made: a failure has to be able to say so.
+    if (!done || !opts.keepHeld) {
       restore?.()
       release()
     }
   }
 
-  const any = (status: PlanStatus) => planned.some((each) => each.status === status)
   return {
-    result: any('unknown') ? 'unknown' : any('change') ? 'change' : 'none',
+    result: opts.reason ? 'unknown' : worst(planned.map((each) => each.status)),
+    ...(opts.reason ? { reason: redact(opts.reason) } : {}),
     instances: planned,
   }
 }
+
+/**
+ * Run the project's own code as it loads: held to reading, what it prints sent
+ * to stderr redacted, and what was refused handed back. A name a command makes
+ * is otherwise the name the plan reads by and not the one an apply would use.
+ */
+export async function loadHeld<T>(
+  secrets: Record<string, string>,
+  body: () => Promise<T>,
+): Promise<{ refused: string[]; result?: T; error?: unknown }> {
+  const release = holdReadOnly()
+  let restore: (() => void) | undefined
+  try {
+    restore = captureOutput(redactor(secrets, process.env))
+    return await collectingRefusals(body)
+  } finally {
+    restore?.()
+    release()
+  }
+}
+
+const loadRefusal = (refused: string[]): string =>
+  `loading the project's files tried to write (${refused.join(', ')}), which was refused, ` +
+  'so a name or a value an apply would use may differ'
 
 /**
  * The I/O half: decrypt the environment's secrets, then discover and plan with
@@ -295,23 +335,25 @@ export async function planInstances(
 export async function planEnvironment(
   projectRoot: string,
   envDir: string,
-  opts: { target?: string | string[]; keepHeld?: boolean } = {},
+  opts: { target?: string | string[]; keepHeld?: boolean; refusedAtLoad?: string[] } = {},
 ): Promise<EnvironmentPlan> {
   // Before the hold: opening a file may sign in to the key broker.
   const secrets = await loadRunSecrets(envDir)
   // With the root held there, every read made with it signs in again.
   if (Object.values(secrets).includes(ROOT_HELD_BY_BROKER)) await keepSignIn(envDir)
-  const release = holdReadOnly()
-  try {
-    const instances = await discoverInstances(envDir)
-    return await planInstances(instances, {
-      secrets,
-      projectRoot,
-      target: opts.target,
-      envLabel: envDir,
-      keepHeld: opts.keepHeld,
-    })
-  } finally {
-    if (!opts.keepHeld) release()
+  const loaded = await loadHeld(secrets, () => discoverInstances(envDir))
+  const refused = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
+  const reason = refused.length > 0 ? loadRefusal(refused) : undefined
+  if (!loaded.result) {
+    if (!reason) throw loaded.error
+    return { result: 'unknown', reason, instances: [] }
   }
+  return planInstances(loaded.result, {
+    secrets,
+    projectRoot,
+    target: opts.target,
+    envLabel: envDir,
+    keepHeld: opts.keepHeld,
+    reason,
+  })
 }

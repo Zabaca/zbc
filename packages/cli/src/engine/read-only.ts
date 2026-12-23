@@ -1,5 +1,5 @@
-// What `zbc plan` holds while a module's code runs (ADR-0029): `fetch` reads and
-// nothing else, no process starts, no file is written.
+// What `zbc plan` holds while the project's code runs (ADR-0029): requests read
+// and nothing else, no process starts, no file is written, nothing ends the run.
 //
 // The wrappers go onto the builtins once and pass everything through until a
 // hold is taken. They have to be there BEFORE anything imports the builtin:
@@ -8,8 +8,9 @@
 // of the rest of the CLI, and this file imports neither `fs` nor
 // `child_process` itself.
 //
-// This guards against a module's mistake, not against code written to get
-// round it (`bun:ffi`, `bun:sqlite` and a re-bound native are not wrapped).
+// This guards against a module's mistake, not against code written to get round
+// it. Known to stay open: `Bun.fetch` and `Bun.WebView` (read-only properties of
+// Bun), native code (`bun:ffi`, a native addon), and a re-bound native.
 
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
@@ -92,6 +93,32 @@ function wrap(
   holder[name] = guarded(holder[name], label, reads)
 }
 
+/** A client with no use in a plan: calling it, making it, or calling a method of it. */
+function sealed(holder: any, name: string, label: string): void {
+  const original = holder?.[name]
+  if (original === null || (typeof original !== 'function' && typeof original !== 'object')) return
+  holder[name] = new Proxy(original, {
+    apply(target, thisArg, args) {
+      if (held > 0) refuse(label)
+      return Reflect.apply(target as AnyFunction, thisArg, args)
+    },
+    construct(target, args, newTarget) {
+      if (held > 0) refuse(label)
+      return Reflect.construct(target as AnyFunction, args, newTarget)
+    },
+    get(target, property) {
+      const value = Reflect.get(target, property)
+      // Only named methods: `instanceof` looks one up by symbol.
+      return typeof property === 'string' && typeof value === 'function'
+        ? guarded(value.bind(target), label)
+        : value
+    },
+  })
+}
+
+/** A write to stdout or stderr by its number goes round the redaction. */
+const notToTerminal = ([fd]: unknown[]) => fd !== 1 && fd !== 2
+
 /** `open` for reading: no flag, a callback in its place, or a read-only one. */
 function opensToRead(args: unknown[]): boolean {
   const flags = args[1]
@@ -113,7 +140,14 @@ const FILE_WRITES = [
   'chown',
   'copyFile',
   'cp',
+  'fchmod',
+  'fchown',
+  'ftruncate',
+  'futimes',
+  'lchmod',
+  'lchown',
   'link',
+  'lutimes',
   'mkdir',
   'mkdtemp',
   'rename',
@@ -146,6 +180,9 @@ export function installReadOnly(): void {
   ]) {
     wrap(childProcess, name, `starting a process (child_process.${name})`)
   }
+  wrap(childProcess.ChildProcess?.prototype, 'spawn', 'starting a process (ChildProcess.spawn)')
+  wrap(require('node:cluster'), 'fork', 'starting a process (cluster.fork)')
+  wrap(require('node:worker_threads'), 'Worker', 'starting a worker')
 
   const fs = require('node:fs')
   const promises = require('node:fs/promises')
@@ -155,7 +192,10 @@ export function installReadOnly(): void {
     wrap(promises, name, `writing a file (fs/promises.${name})`)
     if (fs.promises !== promises) wrap(fs.promises, name, `writing a file (fs.promises.${name})`)
   }
-  wrap(fs, 'createWriteStream', 'writing a file (fs.createWriteStream)')
+  for (const name of ['createWriteStream', 'WriteStream', 'FileWriteStream'])
+    wrap(fs, name, `writing a file (fs.${name})`)
+  for (const name of ['write', 'writeSync', 'writev', 'writevSync'])
+    wrap(fs, name, `writing to the terminal (fs.${name})`, notToTerminal)
   wrap(fs, 'open', 'opening a file to write (fs.open)', opensToRead)
   wrap(fs, 'openSync', 'opening a file to write (fs.openSync)', opensToRead)
   wrap(promises, 'open', 'opening a file to write (fs/promises.open)', opensToRead)
@@ -165,16 +205,70 @@ export function installReadOnly(): void {
     wrap(socket, 'connect', `opening a socket (${name}.connect)`)
     wrap(socket, 'createConnection', `opening a socket (${name}.createConnection)`)
   }
+  // `new net.Socket().connect()` goes through neither of those.
+  wrap(require('node:net').Socket?.prototype, 'connect', 'opening a socket (Socket.connect)')
   for (const name of ['http', 'https']) {
-    wrap(require(`node:${name}`), 'request', `sending a request that writes`, requestsToRead)
+    const http = require(`node:${name}`)
+    for (const call of ['request', 'get'])
+      wrap(http, call, 'sending a request that writes', requestsToRead)
   }
+  wrap(require('node:http'), 'ClientRequest', 'sending a request that writes', requestsToRead)
+  wrap(require('node:http2'), 'connect', 'opening a connection (http2.connect)')
+  const dgram = require('node:dgram')
+  wrap(dgram, 'createSocket', 'opening a socket (dgram.createSocket)')
+  wrap(dgram, 'Socket', 'opening a socket (dgram.Socket)')
+
+  // Bun's own `undici`, which an installed one does not replace.
+  const undici = require('undici')
+  wrap(undici, 'fetch', 'sending a request that writes (undici.fetch)', ([input, init]) =>
+    READING.has(methodOf(input, init as RequestInit | undefined)),
+  )
+  wrap(undici, 'request', 'sending a request that writes (undici.request)', requestsToRead)
+  for (const name of ['stream', 'pipeline', 'connect', 'upgrade', 'getGlobalDispatcher'])
+    wrap(undici, name, `sending a request (undici.${name})`)
+  for (const name of ['Client', 'Pool', 'BalancedPool', 'Agent', 'ProxyAgent', 'WebSocket'])
+    wrap(undici, name, `opening a connection (undici.${name})`)
+
+  const sqlite = require('bun:sqlite')
+  for (const name of ['Database', 'default'])
+    sealed(sqlite, name, 'opening a database (bun:sqlite)')
 
   const bun = Bun as any
-  for (const name of ['spawn', 'spawnSync', '$'])
+  for (const name of ['spawn', 'spawnSync', '$', 'openInEditor', 'Terminal'])
     wrap(bun, name, `starting a process (Bun.${name})`)
+  wrap(bun.cron, 'remove', 'changing the crontab (Bun.cron.remove)')
+  wrap(bun, 'cron', 'changing the crontab (Bun.cron)')
   wrap(bun, 'write', 'writing a file (Bun.write)')
-  wrap(bun, 'connect', 'opening a socket (Bun.connect)')
-  wrap(bun, 'listen', 'opening a socket (Bun.listen)')
+  wrap(bun, 'mmap', 'mapping a file for writing (Bun.mmap)')
+  wrap(bun, 'build', 'writing a build (Bun.build)')
+  wrap(bun.Archive, 'write', 'writing a file (Bun.Archive.write)')
+  wrap(bun, 'Archive', 'writing an archive (Bun.Archive)')
+  for (const name of ['connect', 'listen', 'serve', 'udpSocket'])
+    wrap(bun, name, `opening a socket (Bun.${name})`)
+  for (const name of ['SQL', 'sql', 'postgres'])
+    sealed(bun, name, `opening a database (Bun.${name})`)
+  for (const name of ['S3Client', 's3']) sealed(bun, name, `calling an object store (Bun.${name})`)
+  for (const name of ['RedisClient', 'redis']) sealed(bun, name, `calling Redis (Bun.${name})`)
+  // Its methods can't be replaced, so the object is.
+  const secrets = bun.secrets
+  if (secrets) {
+    bun.secrets = {
+      get: secrets.get.bind(secrets),
+      set: guarded(secrets.set.bind(secrets), 'writing to the keychain (Bun.secrets.set)'),
+      delete: guarded(secrets.delete.bind(secrets), 'writing to the keychain (Bun.secrets.delete)'),
+    }
+  }
+  // Writers on these go round the redaction and into `--json`.
+  for (const stream of [bun.stdout, bun.stderr]) {
+    for (const name of ['write', 'writer']) {
+      const original = stream[name].bind(stream)
+      Object.defineProperty(stream, name, {
+        value: guarded(original, `writing to the terminal (Bun.stdout.${name})`),
+        configurable: true,
+        writable: true,
+      })
+    }
+  }
   const file = bun.file
   bun.file = new Proxy(file, {
     apply(target, thisArg, args) {
@@ -196,6 +290,9 @@ export function installReadOnly(): void {
   wrap(globals, 'WebSocket', 'opening a socket (WebSocket)')
   wrap(globals, 'Worker', 'starting a worker')
   wrap(process, 'kill', 'signalling a process')
+  // A module that ends the run would end it with no plan, and exit 0.
+  for (const name of ['exit', 'reallyExit', 'abort', 'execve'])
+    wrap(process, name, `ending the run (process.${name})`)
 }
 
 function methodOf(input: unknown, init: RequestInit | undefined): string {

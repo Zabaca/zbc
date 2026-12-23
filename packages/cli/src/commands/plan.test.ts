@@ -59,8 +59,8 @@ describe('zbc plan', () => {
     expect(result.exitCode).toBe(3)
     // The two import neither the other, so their order is discovery's.
     const [head, ...blocks] = result.stdout.trimEnd().split('\n\n')
-    expect(head).toBe('Plan for production: what an apply would do now. Nothing was written.')
-    expect(blocks.pop()).toBe("1 would change, 0 would not, 1 can't tell.")
+    expect(head).toBe('Plan for production: what an apply would do now. Nothing was applied.')
+    expect(blocks.shift()).toBe("Would change (1): a-module:a\nCan't tell (1): b-module:b")
     expect(blocks.toSorted()).toEqual([
       'a-module:a: would change\n  + create    thing',
       "b-module:b: can't tell\n" +
@@ -91,6 +91,13 @@ describe('zbc plan', () => {
           steps: [{ action: 'change', what: 'ttl', from: '60', to: '120' }],
         },
       ],
+      summary: {
+        change: ['a-module:a'],
+        everyApply: [],
+        unknown: [],
+        unknownThatChange: [],
+        none: [],
+      },
     })
     expect(result.stderr).toContain('working')
   })
@@ -136,7 +143,33 @@ describe('zbc plan', () => {
     }
   })
 
-  test('an instance file that writes as it loads stops the plan', async () => {
+  test('what an instance file cannot do as it loads is held against the whole plan', async () => {
+    const root = makeProject({
+      instances: {
+        // The name an apply would use comes from a command; the plan runs none.
+        'a.ts': `
+          import { execSync } from 'node:child_process'
+          import { fakeModule } from '${FIXTURES}'
+          let suffix = 'dev'
+          try { suffix = execSync('echo real').toString().trim() } catch {}
+          export default fakeModule('a-module', {
+            apply: async () => {},
+            plan: async () => ({ steps: [{ action: 'keep', what: 'thing' }] }),
+          }).instance({ name: 'app-' + suffix, config: {} })
+        `,
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+
+    expect(result.exitCode).toBe(3)
+    const plan = JSON.parse(result.stdout)
+    expect(plan.result).toBe('unknown')
+    expect(plan.reason).toContain('child_process.execSync')
+    expect(plan.instances.map((each: { status: string }) => each.status)).toEqual(['unknown'])
+  })
+
+  test('a load that fails on a refused write is "could not tell"', async () => {
     const root = makeProject({
       instances: {
         'a.ts': instance(
@@ -151,9 +184,122 @@ describe('zbc plan', () => {
 
     const result = await runCli(root, ['plan', 'production'])
 
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('zbc plan writes nothing')
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('writing a file (fs.writeFileSync)')
     expect(snapshot(root)).toEqual(before)
+  })
+
+  test('zbc.config.ts is held as it loads too', async () => {
+    const root = makeProject({ instances: { 'a.ts': instance('a', KEEPS) } })
+    fs.writeFileSync(
+      path.join(root, 'zbc.config.ts'),
+      `import { writeFileSync } from 'node:fs'
+       try { writeFileSync(import.meta.dir + '/loaded', 'x') } catch {}
+       export default { project: 'testproj', environments: ['production'] }`,
+    )
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(fs.existsSync(path.join(root, 'loaded'))).toBe(false)
+  })
+
+  test('what is printed as files load is redacted and off stdout', async () => {
+    const root = makeProject({
+      secrets: 'API_KEY: plain-secret-value-1\n',
+      instances: {
+        'a.ts': instance('a', KEEPS, `console.log('loading with', process.env.SOME_API_TOKEN)`),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'], {
+      SOME_API_TOKEN: 'token-value-from-the-env',
+    })
+
+    expect(JSON.parse(result.stdout).result).toBe('none')
+    expect(result.stdout + result.stderr).not.toContain('token-value-from-the-env')
+    expect(result.stderr).toContain('loading with [redacted]')
+  })
+
+  test('a plan that never answers is not "nothing would change"', async () => {
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', 'await new Promise(() => {})') },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('stopped before the plan was made')
+  })
+
+  test('a module cannot end the run', async () => {
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', `process.exit(0)`), 'b.ts': instance('b', KEEPS) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('ending the run (process.exit)')
+    expect(result.stdout).toContain('b-module:b')
+  })
+
+  test('the other ways out are held for named imports too', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance(
+          'a',
+          `
+          const url = 'http://127.0.0.1:9/'
+          const attempts = [
+            () => undiciFetch(url, { method: 'DELETE' }),
+            () => get(url, { method: 'POST' }),
+            () => new ClientRequest({ host: '127.0.0.1', port: 9, method: 'POST' }),
+            () => new Socket().connect(9, '127.0.0.1'),
+            () => new WriteStream(ctx.projectRoot + '/streamed'),
+            () => build({ entrypoints: [ctx.projectRoot + '/package.json'], outdir: ctx.projectRoot + '/out' }),
+          ]
+          for (const attempt of attempts) {
+            try { await attempt() } catch {}
+          }
+          return { steps: [] }
+          `,
+          `import { build } from 'bun'
+           import { WriteStream } from 'node:fs'
+           import { ClientRequest, get } from 'node:http'
+           import { Socket } from 'node:net'
+           import { fetch as undiciFetch } from 'undici'`,
+        ),
+      },
+    })
+    const before = snapshot(root)
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(snapshot(root)).toEqual(before)
+    expect(result.exitCode).toBe(3)
+    for (const what of [
+      'undici.fetch',
+      'sending a request that writes',
+      'Socket.connect',
+      'fs.WriteStream',
+      'Bun.build',
+    ]) {
+      expect(result.stdout).toContain(what)
+    }
+  })
+
+  test('the plan reaches a file stdout is redirected to', async () => {
+    const root = makeProject({ instances: { 'a.ts': instance('a', KEEPS) } })
+    const out = path.join(root, 'plan.json')
+
+    const proc = Bun.spawn(
+      ['bun', path.join(import.meta.dir, '../index.ts'), 'plan', 'production', '--json'],
+      { cwd: root, stdout: Bun.file(out), stderr: 'ignore' },
+    )
+
+    expect(await proc.exited).toBe(0)
+    expect(JSON.parse(fs.readFileSync(out, 'utf8')).result).toBe('none')
   })
 
   test('a secret is in neither stream', async () => {
@@ -173,6 +319,23 @@ describe('zbc plan', () => {
       expect(result.stdout + result.stderr).not.toContain('plain-secret-value-1')
       expect(result.stdout).toContain('[redacted]')
     }
+  })
+
+  test('what every apply does is told apart from a difference', async () => {
+    const every = `return { steps: [{ action: 'redeploy', what: 'Worker w', every: true }] }`
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', every), 'b.ts': instance('b', KEEPS) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+    expect(result.exitCode).toBe(2)
+    expect(result.stdout).toContain('Only what every apply does (1): a-module:a')
+    expect(result.stdout).not.toContain('Would change')
+    expect(result.stdout).toContain('> redeploy  Worker w [every apply]')
+
+    const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
+    expect(json.result).toBe('every-apply')
+    expect(json.instances.find((each: any) => each.name === 'a').steps[0].every).toBe(true)
   })
 
   test('takes one instance or --only, as apply does', async () => {
