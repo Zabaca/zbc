@@ -76,7 +76,8 @@ changes nothing.
 - **Both modes**: exact `@zabaca/zbc` pins in `package.json` and `bunx
   @zabaca/zbc` calls in `.github/workflows/` move to the new version. Another
   version named elsewhere is listed, not rewritten. A CLI older than the engine
-  is refused unless `--core-ref` is given.
+  is refused unless `--core-ref` is given. A test of the project's own that
+  quotes a rewritten workflow call is listed: update what it expects.
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
   matching this CLI and rewrites `.zbc-vendor.json`. It relinks a subtree whose
   squash commit a squash-merged pull request dropped, and replaces a conflicted

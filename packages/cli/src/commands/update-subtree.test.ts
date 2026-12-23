@@ -283,6 +283,11 @@ describe('the CLI pin', () => {
       'jobs:\n  a:\n    steps:\n      # bunx @zabaca/zbc apply\n      - run: bunx @zabaca/zbc apply production\n      - run: bunx @zabaca/zbc@0.0.1 list production\n',
     )
     write(consumer, 'scripts/release.mjs', "run('bunx @zabaca/zbc@0.0.2 apply')\n")
+    write(
+      consumer,
+      'infra.test.ts',
+      "// bunx @zabaca/zbc apply production\nexpect(help).toContain('bunx @zabaca/zbc apply staging')\nexpect(workflow).toContain('bunx @zabaca/zbc apply production')\n",
+    )
     commit(consumer, 'pins')
 
     const res = update(consumer, core)
@@ -295,6 +300,10 @@ describe('the CLI pin', () => {
       `jobs:\n  a:\n    steps:\n      # bunx @zabaca/zbc apply\n      - run: bunx @zabaca/zbc@${pkg.version} apply production\n      - run: bunx @zabaca/zbc@${pkg.version} list production\n`,
     )
     expect(res.out).toContain("scripts/release.mjs:1  run('bunx @zabaca/zbc@0.0.2 apply')")
+    // The project's own test compares the workflow with the call as it was.
+    expect(res.out).toContain('infra.test.ts:3  expect(workflow)')
+    expect(res.out).not.toContain('infra.test.ts:1')
+    expect(res.out).not.toContain('infra.test.ts:2')
     expect(res.out).toContain('bun install')
   })
 

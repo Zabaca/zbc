@@ -357,6 +357,14 @@ export const updateCommand = defineCommand({
       const files = changedSince(projectRoot, start).filter((file) => !pinned.has(file))
       report.changed.push(...summarizeChanged(files), ...added)
       report.changed.push(...pins.moved)
+      if (pins.quoted.length > 0) {
+        report.byHand.push(
+          [
+            'A test quotes a workflow call that now names another version. Expect it to fail until it says the new one:',
+            ...pins.quoted,
+          ].join('\n'),
+        )
+      }
       if (pins.elsewhere.length > 0) {
         report.byHand.push(
           ['Another CLI version is named where zbc does not rewrite:', ...pins.elsewhere].join(
