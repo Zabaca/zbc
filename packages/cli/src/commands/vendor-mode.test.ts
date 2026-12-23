@@ -194,7 +194,7 @@ describe('zbc update', () => {
     expect(res.out).toContain('vendor/zbc/VENDORING.md')
     expect(res.out).toMatch(/subtree push/i)
 
-    sh(consumer, 'git add -A && git commit -qm stamp')
+    sh(consumer, 'git add -A && git commit -q --allow-empty -m stamp')
     const strict = zbc(consumer, ['update', '--core-url', core, '--core-ref', 'main', '--strict'])
     expect(strict.status).not.toBe(0)
   })

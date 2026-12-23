@@ -1,3 +1,4 @@
+import { legacyConfigEphemeral } from '../../templates/infra/src/define-module'
 import type { ModuleInstance } from '../../templates/infra/src/types'
 import { unknownSettings } from './config'
 
@@ -44,4 +45,15 @@ export async function checkConfigs(instances: ModuleInstance[]): Promise<ConfigF
     })
   }
   return failures
+}
+
+/**
+ * Instances whose config still spells `ephemeral` the old way. The apply honours
+ * it for the modules that once declared it, but their types no longer do, so a
+ * typecheck refuses the file.
+ */
+export function legacyEphemeral(instances: ModuleInstance[]): string[] {
+  return instances
+    .filter((instance) => legacyConfigEphemeral(instance.moduleName, instance.config))
+    .map((instance) => instance.name)
 }

@@ -21,6 +21,10 @@ CLI commands may automate as much as they like (vendor modules, copy templates, 
 A module whose `index.ts` fully owns a resource's definition — the config it receives is the complete spec, with no external topology file. `turso` is a provisioning module.
 _Avoid_: thick module
 
+**CLI Pin**:
+The exact `@zabaca/zbc` version a project names in `package.json` and its workflow calls. It is the version the project's unattended runs use, and it moves with the engine, by `zbc update` ([ADR-0030](./docs/adr/0030-an-update-finishes-or-changes-nothing-and-moves-the-cli-pin.md)).
+_Avoid_: locked version
+
 **Secret Request**:
 A blocking ask, initiated from the CLI (typically by an agent), for a human to supply one or more secret values for a target environment's encrypted secrets file. The requester never sees the values — only whether they arrived.
 _Avoid_: secret prompt, secret ask

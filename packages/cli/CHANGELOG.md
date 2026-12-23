@@ -17,7 +17,8 @@ then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
 `cloudflare-stored-token`, `r2` and `d1` have a plan. What an apply does is
 unchanged. To read behind a minted token, a plan takes `CLOUDFLARE_PLAN_TOKEN`;
 the permission names listed for it come from Cloudflare's documentation and have
-not been tried against an account.
+not been tried against an account. A module `zbc update` keeps because you
+edited it has its old code, so it reads "can't tell" until you take the new one.
 
 Opening the secrets may start `cloudflared` (a Key Broker sign-in) or the
 command in `SOPS_AGE_KEY_CMD`; after that a plan starts no process except the
@@ -75,6 +76,45 @@ In CI the job has to be able to fetch from the remote (on GitHub Actions,
   with `--env=`, so migrations go to the database the instance names.
 - **A test that stubs the D1 API** for such an instance must now answer
   `SELECT name FROM d1_migrations` with a row per migration.
+
+**`zbc update` now moves the CLI version your project names, and a CLI older
+than your engine is refused.** Exact `@zabaca/zbc` pins in `package.json`, and
+the `bunx`, `bun x`, `npx` and `dlx` calls in `.github/workflows/` and
+`.github/actions/` that name no version, an exact one or `latest`, are rewritten
+to the version you update to (never back to an older one), so your next
+unattended deploy runs that version and no newer one. The CLI named any other
+way is listed for you to change. Run
+`bunx @zabaca/zbc@latest update` to move up: in a pinned project a bare
+`bunx @zabaca/zbc update` runs the pinned CLI and changes nothing.
+
+Also in this release:
+
+- A new project from `zbc init` names the version it was made with, in
+  `package.json` and in the scaffolded workflows.
+- `zbc update` ends with one report: what it changed, what it kept because you
+  edited it, what is left to do by hand (`zbc plan <env>` among it, to look
+  before the next apply), and these notes from your old version on. It then
+  loads every environment (`zbc list <env> --check`) and reports what fails. A failure part way leaves the tree as it was, so it does not start
+  during a git operation or over changed files git was told to ignore.
+- Subtree mode: a subtree whose squash commit a squash-merged pull request
+  dropped is linked again; a conflicted file that reads exactly like an older
+  published one is taken; a conflict with your own edit is undone, with the
+  command to merge it yourself; a second, copied engine beside the subtree is
+  refreshed too.
+- Copy mode: a library a refreshed module imports is added rather than named,
+  and an engine `config.ts` edited only to type a key the new one declares no
+  longer stops the update.
+- **Copy mode: a comment you added or rewrote is now your edit.** A file is
+  replaced only when it is one zbc published, or a formatter's rewriting of one;
+  comments and string contents count. Before, a comment was ignored, and some
+  real code was hidden from the comparison with it, so an edit could be replaced
+  unsaid. So an update may now keep a module, or stop for the engine, that an
+  earlier one replaced.
+- Where a repository holds more than one zbc project, a pin moves only where the
+  folder the call runs in is certain; the rest are listed.
+- `zbc add` in copy mode refuses, before writing, a module your copied engine is
+  too old to load.
+- `zbc list <env> --check` warns of `ephemeral: true` written inside `config`.
 
 ## 0.37.0
 
@@ -219,6 +259,20 @@ Also in this release, nothing to change for them:
   revocation survives deleting a repository, compares are capped per tenant,
   and the browse endpoint gains `op=archive` (a commit as a tar.gz) and
   `op=mergeable`. An existing copy changes only when its project takes it.
+
+## 0.33.0
+
+**`keyBroker.rootToken` in `zbc.config.ts`** (nothing to change unless you want
+it): the name of a secret whose holder is the Key Broker, so no `secrets.yaml`
+carries the account's root token. A project whose vendored engine predates this
+version refuses the key in a typecheck until `zbc update`.
+
+## 0.31.0
+
+**`keyBroker` in `zbc.config.ts`** (nothing to change unless you want it): a
+project that deploys the `key-broker` app has its `secrets.yaml` files opened
+by the broker, and keeps no age key on the machine. A project whose vendored
+engine predates this version refuses the key in a typecheck until `zbc update`.
 
 ## 0.30.2
 

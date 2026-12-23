@@ -242,4 +242,21 @@ describe('zbc list', () => {
     expect(checked.exitCode).toBe(0)
     expect(checked.stderr).toContain('every config in preview')
   })
+
+  test('--check warns of `ephemeral` written inside config, which a typecheck refuses', async () => {
+    const root = makeProject({
+      env: 'preview',
+      instances: {
+        'main-db.ts': `
+          import { fakeModule } from '${FIXTURES}'
+          export default fakeModule('turso', {
+            withDestroy: true,
+            apply: async () => ({ databaseUrl: 'libsql://db' }),
+          }).instance({ name: 'main-db', config: { ephemeral: true } })
+        `,
+      },
+    })
+    const checked = await runCli(root, ['list', 'preview', '--check'])
+    expect(checked.stderr).toContain('⚠ main-db: `ephemeral: true` inside config')
+  })
 })

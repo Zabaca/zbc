@@ -14,6 +14,7 @@ The one-time scaffold: `zbc.config.ts`, `.sops.yaml`, `packages/infra/` with
 `environments/production` and `environments/preview`, a `CLAUDE.md` with a
 `docs/agents/domain.md` (the glossary and decision-record habit), and, with
 `--ci github`, `preview.yml` and `production.yml`. Every file is skip-if-exists.
+The running CLI's version is pinned in `package.json` and in every workflow call.
 `--subtree` (the standard) first runs `git subtree add --squash` of
 Zabaca/zbc-core at `vendor/zbc`, pinned to the tag `zbc-core-v<cli version>`, so
 the tree must be clean. It also writes `.zbc-vendor.json`. The project folder
@@ -63,29 +64,57 @@ zbc update [--strict] [--core-url <url>] [--core-ref <ref>]
 zbc update [--overwrite-engine-edits] [--overwrite-edits] [--overwrite-module <name>[,<name>]]   # copy mode
 ```
 
+Brings the project up to the running CLI's version. It needs a clean tree, ends
+with one report (changed, kept, to do by hand, behaviour changes to read), loads
+every environment with `zbc list <env> --check`, and on a failure leaves the tree
+as it was. Read the report to the user and do its by-hand steps in order; the
+last look before an apply is `zbc plan <env>`, which applies nothing.
+
+To move to a newer version, name it: `bunx @zabaca/zbc@latest update`. A bare
+`bunx @zabaca/zbc update` in a project that pins the CLI runs the pinned one and
+changes nothing.
+
+- **Both modes**: exact `@zabaca/zbc` pins in `package.json`, and the `bunx`,
+  `bun x`, `npx` and `dlx` calls in workflows and local actions that name no
+  version, an exact one or `latest`, move forward to the new version. A newer
+  pin, a range, a link and the CLI named elsewhere are listed, not rewritten,
+  as is a deploy that floats. With more than one zbc project in the repository,
+  a call moves only when its folder is certain (a literal `working-directory`,
+  `cd` or `--cwd`). A CLI older than the engine, or a tag
+  older than the last one pulled, is refused unless `--core-ref` is given. A test
+  of the project's own that quotes a rewritten workflow call is listed: update
+  what it expects.
+- **It does not start** on a dirty tree, during a git operation, or over changed
+  files marked assume-unchanged or skip-worktree. After a killed run it prints
+  the command back, on the branch the run started on: show it to the user rather
+  than running a `git reset` or a `git merge --abort`.
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
-  matching this CLI, rewrites `.zbc-vendor.json`, and names any file under
-  `vendor/zbc/` that zbc-core does not ship. `--strict` turns that into an
-  error.
-- **Copy mode**: needs a clean tree. Re-copies `packages/infra/src/` and the
-  built-in modules the project already has, and deletes files of zbc's that
-  are no longer shipped. It replaces only what some version of zbc shipped
-  (formatting and comments aside):
+  matching this CLI and rewrites `.zbc-vendor.json`. It relinks a subtree whose
+  squash commit a squash-merged pull request dropped, and replaces a conflicted
+  file that is byte for byte an older published one. A conflict with the
+  project's own edit is undone, with the `git subtree pull` command that leaves
+  it to resolve by hand. `--strict` fails on a file under `vendor/zbc/` that
+  zbc-core does not ship. A copied engine at `packages/infra/src` beside the
+  subtree is refreshed as in copy mode.
+- **Copy mode**: re-copies `packages/infra/src/` and the built-in modules the
+  project already has, adds a library one of them now imports, and deletes files
+  of zbc's that are no longer shipped. It replaces only a file some version of
+  zbc shipped, or a formatter's rewriting of one; comments and string contents
+  count:
   - A module under a built-in's name that the project wrote or edited is kept
-    whole and printed as `keep`. It stays at its vintage, so check that it
-    still loads against the refreshed engine.
+    whole and printed as `keep`. It stays at its vintage.
   - An edited file in `packages/infra/src/` stops the update with nothing
     changed. Move the edit out of that folder, or pass
-    `--overwrite-engine-edits` to take zbc's engine.
+    `--overwrite-engine-edits` to take zbc's engine. A `config.ts` that only
+    types a key the new one declares is replaced without it.
   - `--overwrite-edits` replaces edited engine files and kept modules alike.
   - `--overwrite-module r2,d1` replaces only the kept modules named, and leaves the engine and the other kept modules alone.
   - A file of the project's own beside zbc's is never deleted; it is printed
     as `yours, left in place`.
-  - It names, and does not install, npm dependencies and sibling libraries
-    (`zbc add <name>`) a refreshed module needs.
+  - It names, and does not install, npm dependencies a refreshed module needs.
 
-To move to a specific version, run that version of the CLI:
-`bunx @zabaca/zbc@0.22.0 update`.
+`zbc add` in copy mode refuses a module the copied engine is too old to load,
+before writing anything; run `zbc update` first.
 
 ## Converge
 
@@ -252,7 +281,9 @@ also reads every instance's config with its module's schema and exits non-zero
 when one is refused, naming each on stderr: what an apply would stop on, found
 before anything is applied. That includes a setting the module does not declare
 (a typo, or a key a module no longer reads): its schema would drop it, so the
-apply refuses it by name. It reads no secret and no import.
+apply refuses it by name. It reads no secret and no import. It also warns, and
+still exits zero, of `ephemeral: true` written inside `config`: move it onto the
+instance, beside `name`.
 
 ## Secrets
 

@@ -55,11 +55,12 @@
     },
     "packages/cli": {
       "name": "@zabaca/zbc",
-      "version": "0.30.2",
+      "version": "0.36.0",
       "bin": {
         "zbc": "./bin/zbc.js",
       },
       "dependencies": {
+        "@babel/parser": "7.29.2",
         "citty": "^0.1.6",
         "sops-age": "^4.0.2",
         "yaml": "^2.8.3",

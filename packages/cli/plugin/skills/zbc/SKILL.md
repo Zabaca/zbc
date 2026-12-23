@@ -11,8 +11,9 @@ secrets and converges each one. A fresh clone plus `zbc apply` must reproduce
 the world, so every change you make lands as a file in the repo, and the world
 changes only through `zbc apply`.
 
-Call the CLI as `bunx @zabaca/zbc <command>` (or `zbc` where the project pins
-it). Every command and flag: [cli.md](cli.md).
+Call the CLI as `bunx @zabaca/zbc <command>`: in a project that pins it in
+`package.json`, that runs the pinned version. Every command and flag:
+[cli.md](cli.md).
 
 ## Orient first
 
@@ -179,10 +180,10 @@ difference, in the changed file's header comment. `zbc update` merges over it.
   commit gets half-split.
 - Put the project's own files outside the prefix. Modules go in
   `packages/infra/modules/`, notes go anywhere but `vendor/zbc/`.
-- To upgrade, start from a clean git tree and run `bunx @zabaca/zbc@<version> update`.
-  It pulls the zbc-core tag matching that CLI version. Review the squash commit.
-  It names any file under the prefix that zbc-core doesn't ship (`--strict`
-  makes those fatal).
+- To upgrade, start from a clean git tree and run `bunx @zabaca/zbc@latest update`
+  (or `@<version>`). It pulls the matching zbc-core tag, moves the CLI pin, and
+  ends with what to do by hand and what behaviour changed. Do those steps before
+  the next apply.
 - A fix meant for every zbc project goes upstream first, as a pull request
   against `Zabaca/zbc` (`packages/cli/templates/infra/`), never against the
   generated `Zabaca/zbc-core` or `Zabaca/zbc-space`. Ask the user before

@@ -3,6 +3,7 @@ import { execSync, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { reformatted, removeRepos } from './update-fixtures'
 
 /**
  * `zbc update` in a copy-mode project: the CLI already carries the templates,
@@ -16,6 +17,7 @@ const TEMPLATES = path.resolve(import.meta.dir, '../../templates/infra')
 const roots: string[] = []
 afterEach(() => {
   for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true })
+  removeRepos()
 })
 
 function sh(cwd: string, cmd: string): string {
@@ -34,18 +36,12 @@ function zbc(cwd: string, args: string[]): { status: number; out: string } {
 }
 
 /**
- * Our file as a consumer's formatter leaves it: double quotes and semicolons on
- * every line, and not one edit. It stands in for a stale copy, since an older
- * revision's text is not something a test can ask a shallow checkout for.
+ * Our file as a consumer's formatter leaves it: not one edit, and not our bytes.
+ * It stands in for a stale copy, since an older revision's text is not something
+ * a test can ask a shallow checkout for.
  */
-function reformatted(templateFile: string): string {
-  return fs
-    .readFileSync(path.join(TEMPLATES, templateFile), 'utf8')
-    .replace(/'/g, '"')
-    .split('\n')
-    .map((line) => (line.trim() === '' ? line : `    ${line};`))
-    .join('\n')
-}
+const unlikeOurs = (templateFile: string) =>
+  reformatted(fs.readFileSync(path.join(TEMPLATES, templateFile), 'utf8'))
 
 function addModule(consumer: string, name: string, files: Record<string, string>): string {
   const dir = path.join(consumer, 'packages/infra/modules', name)
@@ -68,10 +64,10 @@ describe('zbc update in copy mode', () => {
   test('refreshes the copied engine and the built-in modules already present', () => {
     const consumer = initCopy()
     const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
-    fs.writeFileSync(enginePath, reformatted('src/define-module.ts'))
+    fs.writeFileSync(enginePath, unlikeOurs('src/define-module.ts'))
     const tursoPath = path.join(consumer, 'packages/infra/modules/turso/index.ts')
     fs.mkdirSync(path.dirname(tursoPath), { recursive: true })
-    fs.writeFileSync(tursoPath, reformatted('modules/turso/index.ts'))
+    fs.writeFileSync(tursoPath, unlikeOurs('modules/turso/index.ts'))
     // A consumer-owned module the CLI knows nothing about.
     const minePath = path.join(consumer, 'packages/infra/modules/mine/index.ts')
     fs.mkdirSync(path.dirname(minePath), { recursive: true })
@@ -197,7 +193,7 @@ describe('zbc update leaves what the consumer wrote', () => {
       'index.ts': `${fs.readFileSync(path.join(TEMPLATES, 'modules/r2/index.ts'), 'utf8')}\nexport const lifecycle = 1\n`,
     })
     const stale = addModule(consumer, 'turso', {
-      'index.ts': reformatted('modules/turso/index.ts'),
+      'index.ts': unlikeOurs('modules/turso/index.ts'),
     })
     sh(consumer, 'git add -A && git commit -qm scaffold')
 
@@ -255,7 +251,7 @@ describe('zbc update leaves what the consumer wrote', () => {
     const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
     fs.writeFileSync(enginePath, 'export const myEngine = 1\n')
     const stale = addModule(consumer, 'turso', {
-      'index.ts': reformatted('modules/turso/index.ts'),
+      'index.ts': unlikeOurs('modules/turso/index.ts'),
     })
     sh(consumer, 'git add -A && git commit -qm scaffold')
 
@@ -290,24 +286,73 @@ describe('zbc update leaves what the consumer wrote', () => {
     expect(res.out).toMatch(/keep packages\/infra\/modules\/r2/)
   })
 
-  test('a copy whose comments were reworded and whose lines were rewrapped is still ours', () => {
+  test('a copy a formatter rewrote is still ours, and a reworded comment in it is not', () => {
     const consumer = initCopy()
-    const enginePath = path.join(consumer, 'packages/infra/src/define-module.ts')
+    const file = 'packages/infra/src/define-module.ts'
     const ours = fs.readFileSync(path.join(TEMPLATES, 'src/define-module.ts'), 'utf8')
-    // Each block comment reworded, and every code line that lists things broken after each comma.
-    const theirs = ours
-      .replace(/\/\*\*[\s\S]*?\*\//g, '/** theirs */')
-      .split('\n')
-      .map((line) =>
-        line.includes('//') || line.includes('*') ? line : line.replace(/, /g, ',\n  '),
-      )
-      .join('\n')
-    expect(theirs).not.toBe(ours)
-    fs.writeFileSync(enginePath, `// reworded by the consumer\n${theirs}`)
+    const theirs = unlikeOurs('src/define-module.ts').replace('/**', '/** Ours differs.')
+    fs.writeFileSync(path.join(consumer, file), theirs)
     sh(consumer, 'git add -A && git commit -qm scaffold')
 
+    const stopped = zbc(consumer, ['update'])
+
+    expect(stopped.status).not.toBe(0)
+    expect(stopped.out).toContain(file)
+    expect(fs.readFileSync(path.join(consumer, file), 'utf8')).toBe(theirs)
+
+    fs.writeFileSync(path.join(consumer, file), unlikeOurs('src/define-module.ts'))
+    sh(consumer, 'git add -A && git commit -qm formatted')
     expect(zbc(consumer, ['update']).status).toBe(0)
-    expect(fs.readFileSync(enginePath, 'utf8')).toBe(ours)
+    expect(fs.readFileSync(path.join(consumer, file), 'utf8')).toBe(ours)
+  })
+
+  // A pattern for comments takes a `/*` inside this module's strings for the
+  // start of one, and hid a hundred lines of its code from the comparison.
+  const shrink = (vm: string) => {
+    const at = 'if (key.startsWith(CREATE_ONLY_PREFIX)) continue'
+    expect(vm).toContain(at)
+    return vm.replace(at, `${at}\n    if (key === 'limits.memory') continue // never shrink`)
+  }
+  const VM = 'packages/infra/modules/vm'
+  const vm = () => ({
+    'index.ts': fs.readFileSync(path.join(TEMPLATES, 'modules/vm/index.ts'), 'utf8'),
+  })
+  const kept = (consumer: string, content: string) => {
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(res.out).toMatch(/keep packages\/infra\/modules\/vm \(index\.ts/)
+    expect(fs.readFileSync(path.join(consumer, VM, 'index.ts'), 'utf8')).toBe(content)
+  }
+
+  test('an edit made in the commit that added a module is kept', () => {
+    const consumer = initCopy()
+    const mine = shrink(vm()['index.ts'])
+    addModule(consumer, 'vm', { 'index.ts': mine })
+    sh(consumer, 'git add -A && git commit -qm "add vm, ours"')
+
+    kept(consumer, mine)
+  })
+
+  test('an edit made while merging is kept', () => {
+    const consumer = initCopy()
+    addModule(consumer, 'vm', vm())
+    sh(consumer, 'git add -A && git commit -qm "add vm"')
+    sh(consumer, 'git checkout -qb side && git commit -q --allow-empty -m side')
+    sh(consumer, 'git checkout -q main && git merge -q --no-ff --no-commit side')
+    const mine = shrink(vm()['index.ts'])
+    fs.writeFileSync(path.join(consumer, VM, 'index.ts'), mine)
+    sh(consumer, 'git add -A && git commit -qm merge')
+
+    kept(consumer, mine)
+  })
+
+  test('a comment saying why a module differs is kept', () => {
+    const consumer = initCopy()
+    const mine = `// Why we differ: ours is pinned.\n${vm()['index.ts']}`
+    addModule(consumer, 'vm', { 'index.ts': mine })
+    sh(consumer, 'git add -A && git commit -qm "add vm"')
+
+    kept(consumer, mine)
   })
 
   test("a file of the consumer's own beside ours is never deleted, with or without the flag", () => {
@@ -315,7 +360,7 @@ describe('zbc update leaves what the consumer wrote', () => {
     const inSrc = path.join(consumer, 'packages/infra/src/space-production.ts')
     fs.writeFileSync(inSrc, 'export const mine = 1\n')
     const mod = addModule(consumer, 'turso', {
-      'index.ts': reformatted('modules/turso/index.ts'),
+      'index.ts': unlikeOurs('modules/turso/index.ts'),
       'helper.ts': 'export const helper = 1\n',
     })
     sh(consumer, 'git add -A && git commit -qm scaffold')
@@ -332,13 +377,119 @@ describe('zbc update leaves what the consumer wrote', () => {
     expect(fs.existsSync(path.join(mod, 'helper.ts'))).toBe(true)
   })
 
-  test('a refreshed module that imports a library the project lacks says which', () => {
+  test('a refreshed module that imports a library the project lacks gets it, and its own imports', () => {
     const consumer = initCopy()
-    addModule(consumer, 'd1', { 'index.ts': reformatted('modules/d1/index.ts') })
+    addModule(consumer, 'd1', { 'index.ts': unlikeOurs('modules/d1/index.ts') })
     sh(consumer, 'git add -A && git commit -qm scaffold')
 
     const res = zbc(consumer, ['update'])
     expect(res.status).toBe(0)
-    expect(res.out).toContain('zbc add cloudflare-api')
+    for (const file of ['index.ts', 'registry.json']) {
+      expect(
+        fs.readFileSync(path.join(consumer, 'packages/infra/modules/cloudflare-api', file), 'utf8'),
+      ).toBe(fs.readFileSync(path.join(TEMPLATES, 'modules/cloudflare-api', file), 'utf8'))
+    }
+    expect(res.out).toContain('packages/infra/modules/cloudflare-api/ is new')
+  })
+})
+
+/** An engine `config.ts` with these members in its type and this body. */
+const config = (members: string, body = 'return config') =>
+  `interface ZbcConfig {\n  project: string\n  environments: string[]\n${members}}\n\nexport function defineConfig(config: ZbcConfig): ZbcConfig {\n  ${body}\n}\n`
+
+describe('zbc update on an engine the project typed a key into', () => {
+  const CONFIG = 'packages/infra/src/config.ts'
+
+  function withConfig(content: string): string {
+    const consumer = initCopy()
+    fs.writeFileSync(path.join(consumer, CONFIG), content)
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+    return consumer
+  }
+
+  test('replaces it when the new type already declares every key typed', () => {
+    const consumer = withConfig(config('  keyBroker?: { url: string; rootToken?: string }\n'))
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'src/config.ts'), 'utf8'),
+    )
+    expect(res.out).toContain(`replaced ${CONFIG}`)
+  })
+
+  test('says the comments that went with the keys', () => {
+    const consumer = withConfig(
+      config('  // Ours: the account is shared.\n  keyBroker?: { url: string }\n'),
+    )
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(res.out).toContain('"Ours: the account is shared."')
+  })
+
+  for (const [name, content] of [
+    ['a key ours does not have', config('  region: string\n')],
+    ['another type for a key of ours', config('  keyBroker?: { url: number }\n')],
+    ['code of its own', config('', "return { ...config, project: 'x' }")],
+  ] as const) {
+    test(`stops for ${name}`, () => {
+      const consumer = withConfig(content)
+      const res = zbc(consumer, ['update'])
+      expect(res.status).not.toBe(0)
+      expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(content)
+    })
+  }
+})
+
+describe('zbc add against a copied engine that is behind', () => {
+  test('refuses before writing anything, naming what the engine lacks and the command', () => {
+    const consumer = initCopy()
+    const context = path.join(consumer, 'packages/infra/src/context.ts')
+    fs.writeFileSync(context, 'export function resolveSecret() {}\n')
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['add', 'cloudflare-access', '--no-prompt'])
+
+    expect(res.status).not.toBe(0)
+    expect(res.out).toContain('assertCanStore from src/context.ts (needed by cloudflare-access)')
+    expect(res.out).toContain('zbc update')
+    expect(sh(consumer, 'git status --porcelain')).toBe('')
+  })
+})
+
+describe('what zbc update says to read and to check', () => {
+  test('lists the behaviour changes after the version the project was on', () => {
+    const consumer = initCopy()
+    fs.writeFileSync(
+      path.join(consumer, '.zbc-vendor.json'),
+      JSON.stringify({ mode: 'copy', cliVersion: '0.29.0', vendoredAt: '' }),
+    )
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+
+    expect(res.out).toContain('behaviour changes since 0.29.0')
+    expect(res.out).toMatch(/^ {2}0\.30\.0$/m)
+    expect(res.out).not.toMatch(/^ {2}0\.29\.0$/m)
+    expect(res.out).toContain('now fails the apply.')
+  })
+
+  test('names an instance the refreshed code cannot load', () => {
+    const consumer = initCopy()
+    fs.writeFileSync(
+      path.join(consumer, 'zbc.config.ts'),
+      "export default { project: 'testproj', environments: ['production'] }\n",
+    )
+    fs.writeFileSync(
+      path.join(consumer, 'packages/infra/environments/production/broken.ts'),
+      "import '../../modules/gone'\n",
+    )
+    fs.mkdirSync(path.join(consumer, 'node_modules'))
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+
+    expect(res.status).toBe(0)
+    expect(res.out).toContain('zbc list production --check fails;')
+    expect(res.out).toContain('modules/gone')
   })
 })

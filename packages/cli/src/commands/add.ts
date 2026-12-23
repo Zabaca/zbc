@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
+import { missingEngineNames } from '../utils/engine-carries'
 import { refuseExtraArguments } from '../utils/extra-arguments'
 import { loadConfig } from '../utils/load-config'
 import {
@@ -252,6 +253,48 @@ function printPostInstall(registry: RegistryManifest): void {
   }
 }
 
+/**
+ * Refuse, before anything is written, an add whose files the project's copied
+ * engine is too old to load. `names` and what they import, less what is there.
+ */
+async function assertEngineCarries(
+  asked: string,
+  names: string[],
+  projectRoot: string,
+  infraDir: string,
+): Promise<void> {
+  const modules: Record<string, string> = {}
+  const queue = [...names]
+  for (const name of queue) {
+    const source = await resolveModuleSource(projectRoot, name)
+    const destDir = path.join(infraDir, 'modules', name)
+    if (modules[name] || source.vendored) continue
+    if (await Bun.file(path.join(destDir, 'registry.json')).exists()) continue
+    modules[name] = source.dir
+    const registry = (await Bun.file(
+      path.join(source.dir, 'registry.json'),
+    ).json()) as RegistryManifest
+    queue.push(...(registry.modules ?? []).filter((dep) => !queue.includes(dep)))
+  }
+  const [first] = Object.values(modules)
+  if (!first) return
+  const missing = missingEngineNames({
+    projectSrc: path.join(infraDir, 'src'),
+    templateSrc: path.resolve(first, '../../src'),
+    modules,
+  })
+  if (missing.length === 0) return
+  console.error(
+    [
+      `✗ ${asked} needs a newer engine than packages/infra/src holds. It lacks:`,
+      ...missing.map((line) => `    ${line}`),
+      'Nothing was added. Bring the engine up first, commit, then add it:',
+      `    bunx @zabaca/zbc@${pkg.version} update && git add -A && git commit -m 'zbc update' && bunx @zabaca/zbc@${pkg.version} add ${asked}`,
+    ].join('\n'),
+  )
+  process.exit(1)
+}
+
 /** Make a module usable: vendor-mode modules already live in vendor/zbc (only
  *  their dependencies install); copy mode vendors into packages/infra/modules/
  *  as before. Skips if already copied. */
@@ -371,6 +414,7 @@ async function installApp(
     return
   }
 
+  await assertEngineCarries(registry.name, registry.modules ?? [], projectRoot, infraDir)
   console.log(`zbc add: ${registry.name} (app)`)
 
   // 1. Auto-vendor the infra modules this app depends on. One seen-set across
@@ -565,6 +609,7 @@ export const addCommand = defineCommand({
       return
     }
 
+    await assertEngineCarries(name, [name], projectRoot, infraDir)
     const installed = await installModule(name, projectRoot, infraDir)
     if (installed) {
       printPostInstall(installed)

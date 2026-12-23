@@ -37,7 +37,8 @@ export function git(cwd: string, args: string[]): string {
  * so the failure is ours, names the problem, and happens before any mutation.
  */
 export function ensureCleanGitTree(cwd: string): void {
-  const status = git(cwd, ['status', '--porcelain'])
+  // Asked for outright: a repository set to hide untracked files must not hide them here.
+  const status = git(cwd, ['status', '--porcelain', '--untracked-files=normal'])
   if (status.trim() !== '') {
     throw new Error(
       `git tree has uncommitted changes — commit or stash first:\n${status.trimEnd()}`,
