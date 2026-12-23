@@ -4,7 +4,7 @@ import { discoverInstances } from './discover'
 import { withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { isRetained, resolveOrder } from './resolve'
-import { createSecretOutputRegistry, redactError } from './secret-outputs'
+import { createSecretOutputRegistry } from './secret-outputs'
 import { loadRunSecrets } from './secrets'
 import { parseInstanceConfig } from './config'
 
@@ -15,7 +15,41 @@ export interface DestroyInstancesOptions extends InstanceRunOptions {
   envLabel?: string
 }
 
-/** The graph half of `zbc destroy`: pure over in-memory instances. */
+/** An instance a destroy run was to delete and did not. */
+export interface StillStanding {
+  name: string
+  moduleName: string
+  /** What its destroy threw, or why it was not tried. Credentials redacted. */
+  reason: string
+}
+
+/**
+ * Thrown once every instance that could be tried has been, so a run resolves
+ * only when nothing it was to delete is left (ADR-0028).
+ */
+export class DestroyIncomplete extends Error {
+  constructor(readonly standing: StillStanding[]) {
+    super(
+      [
+        `zbc destroy did not finish: ${standing.length} instance(s) still stand.`,
+        ...standing.map(
+          ({ name, moduleName, reason }) =>
+            `  ${moduleName}:${name}: ${reason.trim().replaceAll('\n', '\n    ')}`,
+        ),
+        'Fix what failed and run it again.',
+      ].join('\n'),
+    )
+    this.name = 'DestroyIncomplete'
+  }
+}
+
+/**
+ * The graph half of `zbc destroy`: pure over in-memory instances.
+ *
+ * A destroy that throws does not end the run. What that instance imports,
+ * directly or through others, is left standing with it, since it still needs
+ * them; everything else is tried. `DestroyIncomplete` names both at the end.
+ */
 export async function destroyInstances(
   instances: ModuleInstance[],
   opts: DestroyInstancesOptions,
@@ -53,6 +87,24 @@ export async function destroyInstances(
     gate: opts.gate ?? createReadinessGate({ redact: (text) => registry.redactText(text) }),
   }
 
+  const byName = new Map(instances.map((i) => [i.name, i]))
+  const standing: StillStanding[] = []
+  /** Instances something still standing needs, each by the name of its importer. */
+  const needed = new Map<string, string>()
+  /** Instances this run applied on demand, each by the destroy that asked. */
+  const applied = new Map<string, string>()
+  // Reverse order puts every importer ahead of what it imports, so by the time
+  // an instance is reached everything that could need it has been tried. An
+  // instance with no destroy, or a retained one, passes the hold on: it stands,
+  // and still needs what it imports.
+  const holdImportsOf = (instance: ModuleInstance): void => {
+    for (const dep of instance.imports) {
+      if (needed.has(dep.name)) continue
+      needed.set(dep.name, instance.name)
+      holdImportsOf(byName.get(dep.name) ?? dep)
+    }
+  }
+
   for (const instance of reversed) {
     // Before the destroy lookup, because a retained instance has none: the
     // operator is owed the reason, and a request to destroy THIS instance by
@@ -64,28 +116,45 @@ export async function destroyInstances(
             `in a reviewed change first, or delete the resource in the provider by hand.`,
         )
       }
-      console.log(`⊘ ${instance.moduleName}:${instance.name} is retained, left standing`)
+      console.log(`⊘ ${instance.moduleName}:${instance.name} is retained, not destroyed`)
       continue
     }
 
     const { destroy } = instance._definition
+    // What this run brought up for a destroy that then failed is named below,
+    // whether or not it could be taken down: it may well be a live credential.
+    const asker = needed.has(instance.name) ? applied.get(instance.name) : undefined
+    const broughtUp = asker && `this run applied it for ${asker}'s destroy, so it is live`
     if (!destroy) {
-      console.log(`⊘ ${instance.moduleName}:${instance.name} has no destroy — skipping`)
+      console.log(`⊘ ${instance.moduleName}:${instance.name} has no destroy, skipping`)
+      if (broughtUp) {
+        const reason = `${broughtUp}; it has no destroy`
+        standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      }
       continue
     }
 
-    const validatedConfig = parseInstanceConfig(instance)
-
-    console.log(`\n→ ${instance.moduleName}:${instance.name}`)
+    const importer = needed.get(instance.name)
+    if (importer !== undefined) {
+      const reason = [`not tried, because ${importer} still stands and imports it`, broughtUp]
+        .filter(Boolean)
+        .join('; ')
+      console.log(`\n⊘ ${instance.moduleName}:${instance.name} left standing: ${reason}`)
+      standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      continue
+    }
 
     // On-demand apply is a FULL-environment privilege. In that run whatever it
-    // applies is guaranteed to be torn down later in the same pass: an import
-    // sorts before its importer, so it sorts after it in reverse. A targeted
-    // destroy has no such pass — it would provision shared infra and walk away.
-    // Every failure that leaves this call — the module's own, and an on-demand
-    // apply's — can be carrying a credential this run just minted. They leave
-    // through one place so each is scrubbed.
+    // applies comes later in the same pass (an import sorts before its
+    // importer, so it sorts after it in reverse) and is torn down there, unless
+    // the destroy that needed it failed, and then it is named as standing. A
+    // targeted destroy has no such pass: it would provision shared infra and
+    // walk away.
     try {
+      const validatedConfig = parseInstanceConfig(instance)
+
+      console.log(`\n→ ${instance.moduleName}:${instance.name}`)
+
       await withOnDemandImports(
         instance,
         runOpts,
@@ -100,18 +169,38 @@ export async function destroyInstances(
           // A retained import is applied like any other (its apply adopts the
           // live resource), but this run will not tear it down, so the line
           // must not say it will.
-          afterApply: (name) =>
-            retained.has(name)
-              ? `✓ ${name} applied, because ${instance.name}'s destroy reads it; it is retained, so this run leaves it standing`
-              : `✓ ${name} applied — this destroy created it; the run tears it down below`,
+          afterApply: (name) => {
+            applied.set(name, instance.name)
+            if (retained.has(name)) {
+              return `✓ ${name} applied, because ${instance.name}'s destroy reads it; it is retained, so this run leaves it standing`
+            }
+            const fate = byName.get(name)?._definition.destroy
+              ? 'destroyed below unless something left standing imports it'
+              : 'it has no destroy, so it stays'
+            return `✓ ${name} applied, because ${instance.name}'s destroy needs it; ${fate}`
+          },
         },
         (ctx) => destroy(validatedConfig, ctx),
       )
     } catch (err) {
-      throw redactError(registry, err)
+      // Every failure that leaves this call (the module's own, and an
+      // on-demand apply's) can be carrying a credential this run just minted.
+      // The reason is all that is kept of it, scrubbed.
+      const reason = registry.redactText(err instanceof Error ? err.message : String(err))
+      console.log(`✗ ${instance.moduleName}:${instance.name} was NOT destroyed`)
+      standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      holdImportsOf(instance)
+      continue
     }
 
     console.log(`✓ ${instance.moduleName}:${instance.name} destroyed`)
+  }
+
+  // Scrubbed again: a credential minted after a reason was recorded may be in it.
+  if (standing.length > 0) {
+    throw new DestroyIncomplete(
+      standing.map((entry) => ({ ...entry, reason: registry.redactText(entry.reason) })),
+    )
   }
 }
 

@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { refreshCopiedTemplates } from '../utils/copy-refresh'
 import { describeForeignFiles, foreignVendorFiles } from '../utils/vendor-audit'
 import { STAMP_FILE } from '../utils/vendor-stamp'
@@ -70,6 +71,14 @@ export const updateCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      1,
+      (ignored) =>
+        `zbc update takes at most one app: ${ignored} would be ignored. Nothing was updated.\n` +
+        'Update one per command: zbc update <app>, and zbc update with no app for the engine.',
+    )
+
     const projectRoot = await findProjectRoot()
 
     // A vendored app is updated by name, and only it: the engine's vintage is a

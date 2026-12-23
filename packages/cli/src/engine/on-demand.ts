@@ -66,7 +66,8 @@ interface OnDemandCommon {
 
 /**
  * May this run apply an import that is not applied yet? A full-environment
- * destroy may (whatever it applies is torn down later in the same pass); a
+ * destroy may (whatever it applies comes later in the same pass, and is torn
+ * down there unless the destroy that needed it failed, when the run names it); a
  * targeted destroy may not — it would provision shared infra and walk away, so
  * it owes the operator a message saying what to run instead.
  *

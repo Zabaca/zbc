@@ -4,6 +4,7 @@ import { listActions, type ListedAction } from '../engine/actions'
 import { checkConfigs } from '../engine/check'
 import { discoverInstances } from '../engine/discover'
 import { isEphemeral, isRetained, resolveOrder } from '../engine/resolve'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 
@@ -54,6 +55,14 @@ export const listCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(
+      args,
+      1,
+      (ignored) =>
+        `zbc list takes an environment and nothing else: ${ignored} would be ignored. Nothing was listed.\n` +
+        `zbc list ${args.env} lists every instance.`,
+    )
+
     const projectRoot = await findProjectRoot()
     const config = await loadConfig(projectRoot)
 

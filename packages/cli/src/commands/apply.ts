@@ -3,6 +3,7 @@ import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 import { applyEnvironment } from '../engine/apply'
+import { refuseExtraArguments } from '../utils/extra-arguments'
 import { isVendorMode } from '../utils/subtree'
 import { engineIsLinked, readStamp, vendorVintage } from '../utils/vendor-stamp'
 import pkg from '../../package.json' with { type: 'json' }
@@ -36,6 +37,15 @@ export const applyCommand = defineCommand({
     },
   },
   async run({ args }) {
+    refuseExtraArguments(args, 2, (ignored, extra) => {
+      const named = [...(args.only?.split(',') ?? []), args.instance, ...extra]
+      const list = [...new Set(named.map((name) => name?.trim()).filter(Boolean))].join(',')
+      return (
+        `zbc apply takes one instance: ${ignored} would be ignored. Nothing was applied.\n` +
+        `To apply several, name them as one list: zbc apply ${args.env} --only ${list}`
+      )
+    })
+
     const projectRoot = await findProjectRoot()
 
     // Say what engine this project is on before anything runs. Three consumers

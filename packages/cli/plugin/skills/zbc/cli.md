@@ -111,9 +111,18 @@ With no instance, tears down every instance whose module defines `destroy`, in
 reverse dependency order. Instances without `destroy`, and instances set
 `retain: true`, are skipped and say so; naming a retained instance is refused. If
 a destroy needs an import's outputs, the engine applies that import on demand
-and tears it down later in the same run. With an instance, tears down only that
+and tears it down later in the same run, unless the destroy that needed it
+failed: then it stays, and the run names it as live. With an instance, tears down only that
 instance, never its imports, and refuses if its destroy would need an import
 that hasn't been applied.
+
+A destroy that fails does not end the run. The instance and everything it
+imports, directly or through others, are left standing, the rest are destroyed,
+and the command ends by naming what still stands and exits non-zero. A resource
+that is already gone is a success. Fix what failed and run it again.
+
+Every command refuses an argument it has no place for, before doing anything:
+`zbc apply <env> a b` is an error, and `--only a,b` is how to name two.
 
 ```bash
 zbc run <env> <instance> [action] [--yes]
