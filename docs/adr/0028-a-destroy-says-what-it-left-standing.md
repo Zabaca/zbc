@@ -14,6 +14,8 @@ They swallowed for a reason: the engine stopped at the first `destroy` that thre
 
 **The engine carries on, past what is safe to carry on past.** When an instance's destroy fails, everything it imports, directly or through others, is left standing and not tried: it still stands, and it still needs them. That includes what sits behind an instance with no `destroy`, or a retained one. Every other instance is tried. At the end `zbc destroy` names each instance that still stands with its reason, prints no `Done.` and exits non-zero. Running it again is the way to finish: it applies on demand what the failed destroy needs, as before.
 
+One failure no second run gets past: a destroy that reads an output its run cannot have (by name, or behind a credential that rotates `'never'`). Outputs are not kept between runs, so the instance is deleted in the provider by hand, and the message says that instead of advising another run.
+
 That includes what the run itself brought up. An import applied on demand for a destroy that then failed is not taken down, because the next run needs it, and it is often a credential minted minutes earlier. The final list says the run applied it and that it is live, also for one with no `destroy` of its own.
 
 Only `imports` holds anything. An order between two instances that no import declares was never protected: reverse dependency order does not promise one.

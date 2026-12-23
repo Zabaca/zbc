@@ -357,6 +357,131 @@ describe('no suggested command covers more than what was typed', () => {
   })
 })
 
+/** A small seeded generator, so a failing line is the same line next time. */
+function seeded(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** The words of an offered line, placeholders filled in and quotes taken off. */
+const wordsIn = (line: string): string[] =>
+  (line.replace(/(, which destroys everything in it)?\.$/, '').match(/'[^']*'|\S+/g) ?? []).map(
+    (word) =>
+      word
+        .replace('<instance>', 'zz')
+        .replace('<env>', 'production')
+        .replace('<value>', 'out.json')
+        .replace(/^'(.*)'$/, '$1'),
+  )
+
+/** Whether the line could mean fewer than all: a second name, or a flag that narrows. */
+function narrows(argv: string[]): boolean {
+  const end = argv.indexOf('--')
+  const flags = end === -1 ? argv : argv.slice(0, end)
+  if (flags.some((word) => word === '--instance' || word.startsWith('--only'))) return true
+  const names = [
+    // A word after `--json` is its path, not a name.
+    ...flags.filter((word, i) => !word.startsWith('-') && flags[i - 1] !== '--json'),
+    ...(end === -1 ? [] : argv.slice(end + 1)),
+  ]
+  return names.length > 1
+}
+
+// Blanks, a second `--`, words that begin with a dash: the offered line is read
+// back as the command would read it, and what it would act on is compared with
+// what was typed.
+describe('what an offered line would select', () => {
+  const WORDS = [
+    'production',
+    'a',
+    'b',
+    '',
+    '  ',
+    '--',
+    '-x',
+    '--only',
+    '--only=',
+    '--instance',
+    '--env',
+    '--env=',
+    '--json',
+    '--json=',
+    '--dry-run',
+    '--yes',
+  ]
+
+  /** What the command would act on: instances, 'all', or nothing when it refuses the line. */
+  function selects(command: string, words: string[]): string[] | 'all' | 'nothing' {
+    if (argumentFault(main, [command, ...words])) return 'nothing'
+    const args = commands().find(([names]) => names[0] === command)![1]
+    const parsed = parseArgs<any>(words, args)
+    if (parsed._.length > 2) return 'nothing'
+    const instance = parsed._[1] as string | undefined
+    const only = String(parsed.only ?? '')
+      .split(',')
+      .filter((name) => name.trim())
+    if (instance !== undefined) return only.length > 0 ? 'nothing' : [instance]
+    if (only.length > 0) return only
+    return parsed.only === undefined ? 'all' : 'nothing'
+  }
+
+  test('never everything, where the line named something', () => {
+    const random = seeded(334)
+    const pick = () => WORDS[Math.floor(random() * WORDS.length)]!
+    const wider: string[] = []
+    let offers = 0
+    for (let i = 0; i < 20_000; i++) {
+      const command = random() < 0.5 ? 'apply' : 'destroy'
+      const argv = Array.from({ length: 1 + Math.floor(random() * 6) }, pick)
+      const fault = argumentFault(main, [command, ...argv])
+      for (const [, verb, rest] of (fault ?? '').matchAll(
+        /zbc (apply|destroy) (?!has |was |takes )(.*)/g,
+      )) {
+        offers++
+        const words = wordsIn(rest!)
+        const found = selects(verb!, words)
+        if (found === 'all' && narrows(argv)) {
+          wider.push(`${command} ${JSON.stringify(argv)} offers ${verb} ${rest}`)
+        }
+      }
+    }
+
+    expect(wider.slice(0, 10)).toEqual([])
+    expect(offers).toBeGreaterThan(1000)
+  })
+
+  test.each([
+    [['apply', 'production', '--json=', ''], 'zbc apply production <instance> --json <value>'],
+    [['destroy', 'production', '--only', 'a', '--', '--'], 'zbc destroy production <instance>'],
+    [['destroy', 'production', '--only=--'], 'zbc destroy production <instance>'],
+    [['add', '--env=', 'r2'], 'zbc add r2 --env <env>'],
+    [['secret', 'list', '--env=', 'preview'], 'zbc secret list --env preview'],
+  ])('%p offers %s', (argv, form) => {
+    const fault = argumentFault(main, argv)
+
+    expect(fault).toContain(form)
+    expect(fault).not.toMatch(/zbc destroy production --(\s|$)/m)
+  })
+
+  // The commands' own refusal of a word too many writes lines too.
+  test.each([
+    [['destroy', 'production', '--', '--only', 'a', '--']],
+    [['apply', 'production', '--', '--only', 'a', '--']],
+  ])('%p offers no word that starts with a dash as a name', async (argv) => {
+    const root = project()
+    const { stderr, exitCode } = await runCli(root, argv)
+
+    expect(exitCode).toBe(1)
+    expect(stderr).toContain('<instance>')
+    expect(stderr).not.toMatch(/zbc destroy production -|--only (\S*,)?-/)
+    expect(traces(root)).toEqual([])
+  })
+})
+
 describe('what was legitimate still is', () => {
   test.each([
     [

@@ -38,8 +38,10 @@ now refused.
 `zbc init --no-sops` is honoured; it was silently ignored.
 
 **No message offers more than was asked.** The commands these refusals suggest
-keep every name you gave. A targeted destroy that needs an import applied now
-tells you to apply that instance, not to destroy the whole environment.
+keep every name you gave. A destroy that cannot have an import's outputs, one
+by name or one behind a credential that rotates `'never'`, now says the instance
+is deleted in the provider by hand. It used to advise steps that could not work,
+since outputs are not kept between runs.
 
 **`zbc destroy` no longer reports `destroyed` over what is still there.**
 `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and

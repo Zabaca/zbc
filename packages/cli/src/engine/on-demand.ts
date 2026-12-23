@@ -52,6 +52,12 @@ export class ImportNotYetApplied extends Error {
   }
 }
 
+/**
+ * A body needs an import's outputs and this run cannot have them. Outputs last
+ * only for the run that made them, so another run would find the same.
+ */
+export class OutputsOutOfReach extends Error {}
+
 interface OnDemandCommon {
   /** How the asker reads in log lines: `web's destroy`, `domain's action "purchase"`. */
   asker: string
@@ -69,7 +75,7 @@ interface OnDemandCommon {
  * destroy may (whatever it applies comes later in the same pass, and is torn
  * down there unless the destroy that needed it failed, when the run names it); a
  * targeted destroy may not — it would provision shared infra and walk away, so
- * it owes the operator a message saying what to run instead.
+ * it owes the operator a message saying why the instance cannot be had by name.
  *
  * A union rather than a boolean plus an optional function: "required when
  * `onDemand` is false" was a sentence in a doc comment, and the cost of getting
@@ -167,7 +173,7 @@ function onDemandContext(
     // the typo it is instead of provisioning an instance and THEN failing.
     if (!ref.from || !ref.output) return
     if (!declared.has(ref.from) || ref.from in importOutputs) return
-    if (!mode.onDemand) throw new Error(mode.refuse({ from: ref.from }, field))
+    if (!mode.onDemand) throw new OutputsOutOfReach(mode.refuse({ from: ref.from }, field))
     signalled.add(ref.from)
     throw new ImportNotYetApplied(ref.from)
   }
@@ -243,12 +249,12 @@ async function ensureApplied(
   // something else needed the instance that mints it.
   const held = heldCredentials(instance)
   if (held.length > 0) {
-    throw new Error(
-      `${neededBy} needs "${instance.name}" applied first, but module ` +
+    throw new OutputsOutOfReach(
+      `${neededBy} needs "${instance.name}" applied, but module ` +
         `"${instance.moduleName}" emits ${held.map((key) => `"${key}"`).join(', ')} as a ` +
-        `credential that rotates: 'never' — applying it here would rotate a value held ` +
-        `outside this run. Apply "${instance.name}" deliberately, or run this with the ` +
-        `outputs it needs already present.`,
+        `credential that rotates: 'never', so it is not applied on demand: that would rotate ` +
+        `a value held outside this run. Outputs are not kept between runs, so an earlier ` +
+        `apply of "${instance.name}" does not stand in for this one.`,
     )
   }
   console.log(`→ applying ${instance.name} (needed by ${neededBy})`)

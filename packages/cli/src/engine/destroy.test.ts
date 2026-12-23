@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { defineModule } from '../../templates/infra/src/define-module'
+import { applyInstances } from './apply'
 import { destroyInstances } from './destroy'
 import { fakeInstance } from './fixtures'
 
@@ -164,16 +165,13 @@ describe('a destroy that reads an import', () => {
     expect(applied).toBe(false)
   })
 
-  test('a TARGETED destroy refuses to apply the import, and says what to run instead', async () => {
-    // The target filter exists because "a thing's dependencies are usually
-    // shared infra you don't want destroyed alongside it". Applying that same
-    // shared infra — minting a credential, rolling a token — and then walking
-    // away is the same mistake with the sign flipped, and nothing in a targeted
-    // run would ever tear down what it created.
-    let applied = false
+  test('a TARGETED destroy that needs an import says it cannot be done, and proposes nothing that fails', async () => {
+    // It must not apply a resource nothing later in the run would tear down, and
+    // outputs are not kept, so no earlier apply stands in for it either.
+    let applies = 0
     const token = fakeInstance('deploy-token', {
       apply: async () => {
-        applied = true
+        applies++
         return { tokenValue: 'minted' }
       },
       withDestroy: true,
@@ -185,13 +183,63 @@ describe('a destroy that reads an import', () => {
       },
     })
 
-    const { error } = await run([token, web], { target: 'web' })
+    const first = await run([token, web], { target: 'web' })
+    expect(applies).toBe(0)
 
-    expect(error?.message).toContain('targeted destroy will not create')
-    // What it offers is copied: nothing wider than the one instance that was asked for.
-    expect(error?.message).toContain('`zbc apply <env> deploy-token`')
-    expect(error?.message).not.toContain('`zbc destroy')
-    expect(applied).toBe(false)
+    // What a reader could take from it, done: apply the import, then repeat.
+    await applyInstances([token], opts)
+    const second = await run([token, web], { target: 'web' })
+    expect(second.error?.message).toBe(first.error!.message)
+
+    const said = first.error!.message
+    expect(said).toContain('"web" cannot be destroyed by name')
+    expect(said).toContain('outputs are not kept between runs')
+    expect(said).toContain('Delete it in the provider by hand')
+    expect(said).toContain('every instance there that can be destroyed')
+    // So none of it proposes that, nor a run of anything.
+    expect(said).not.toMatch(/`zbc|zbc apply|first|again/)
+  })
+
+  test('an import whose credential never rotates offers no whole environment destroy', async () => {
+    const held = fakeInstance('service-token', {
+      withDestroy: true,
+      secretOutputs: { clientSecret: { rotates: 'never' } },
+      apply: async () => ({ clientSecret: 'held' }),
+    })
+    const web = fakeInstance('web', {
+      imports: [held],
+      destroy: async (_config, ctx) => {
+        ctx.output({ from: 'service-token', output: 'clientSecret' }, 'apiToken')
+      },
+    })
+
+    for (const over of [{ target: 'web' }, {}]) {
+      const { error } = await run([held, web], over)
+
+      expect(error?.message).toContain('Delete it in the provider by hand')
+      expect(error?.message).not.toMatch(/whole environment|deliberately|run it again/)
+      expect(error?.message).not.toMatch(/zbc apply|`zbc/)
+    }
+  })
+
+  test('with something a second run can fix beside it, only that is to be run again', async () => {
+    const held = fakeInstance('service-token', {
+      secretOutputs: { clientSecret: { rotates: 'never' } },
+      apply: async () => ({ clientSecret: 'held' }),
+    })
+    const web = fakeInstance('web', {
+      imports: [held],
+      destroy: async (_config, ctx) => {
+        ctx.output({ from: 'service-token', output: 'clientSecret' }, 'apiToken')
+      },
+    })
+    const files = fakeInstance('files', { destroy: refuses('HTTP 500') })
+
+    const { error } = await run([held, web, files])
+
+    expect(error?.message).toContain(
+      'Fix what failed and run it again; that does not change what is to be deleted by hand.',
+    )
   })
 
   test('a half-written ref is reported as the typo it is, before anything is applied', async () => {

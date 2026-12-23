@@ -1,4 +1,5 @@
 import type { ArgsDef, CommandDef } from 'citty'
+import { offeredName } from './extra-arguments'
 
 /**
  * A flag no command declares, and a value or name that is empty: both refused
@@ -155,8 +156,7 @@ export function readArguments(argv: string[], args: ArgsDef): ReadArguments {
     // `--flag=` is an empty value, whatever the parser then takes for it.
     if (equals === -1 && taken) value = argv[i]!
     // A boolean's word went back to the positionals above.
-    const swallowed =
-      equals !== -1 && taken && !isBoolean(spelled) && argv[i]!.trim() ? argv[i]! : undefined
+    const swallowed = equals !== -1 && taken && !isBoolean(spelled) ? argv[i]! : undefined
 
     flags.push({ written: word.slice(0, dashes + spelled.length), declared, value, swallowed })
   }
@@ -167,13 +167,24 @@ export function readArguments(argv: string[], args: ArgsDef): ReadArguments {
 const isBlank = (value: string | undefined): boolean =>
   (value ?? '').split(',').every((entry) => entry.trim() === '')
 
-/** A word as a shell takes it back. */
+/** A word as a shell takes it back; a placeholder is left to be read as one. */
 const quoted = (word: string): string =>
-  /^[\w@%+=:,./<>-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
+  word.split(',').every((part) => /^(<[a-z]+>|[\w@%+=:./-]+)$/.test(part))
+    ? word
+    : `'${word.replaceAll("'", `'\\''`)}'`
 
 /** What a blank value of this flag is called, or undefined when it names nothing. */
 const namedBy = (command: string, flag: string): string | undefined =>
   command === 'secret exec' && flag === 'only' ? 'key' : NAMING_FLAGS[flag]
+
+/**
+ * Whether the word a blank `--flag=` took stays the flag's: a list of names
+ * does, and so does `--env` where no positional could have been meant.
+ */
+const keepsWord = (args: ArgsDef, flag: string): boolean =>
+  flag === 'only' ||
+  flag === 'overwrite-module' ||
+  (flag === 'env' && Object.values(args).every((def) => def.type !== 'positional'))
 
 /** A flag the command has, written back with what it was given. */
 function writtenFlag(command: string, args: ArgsDef, flag: ReadFlag): string {
@@ -185,22 +196,26 @@ function writtenFlag(command: string, args: ArgsDef, flag: ReadFlag): string {
       : flag.written
   }
   const named = namedBy(command, name)
-  const value = isBlank(flag.value)
-    ? ((named && flag.swallowed && quoted(flag.swallowed)) ?? `<${named ?? 'value'}>`)
-    : quoted(flag.value!)
+  const took = keepsWord(args, name) ? flag.swallowed : undefined
+  const value = !isBlank(flag.value)
+    ? quoted(flag.value!)
+    : took === undefined
+      ? `<${named ?? 'value'}>`
+      : quoted(offeredName(took, named))
   return value.startsWith('-') ? `--${name}=${value}` : `--${name} ${value}`
 }
 
 /**
  * The positionals, with each word a blank flag took that was not its own to
- * name: the word of `--json= a` was meant as a positional.
+ * name: the word of `--json= a` was meant as a positional, and so was a blank
+ * one, which stands for a name that came out empty.
  */
-function wordsOf(command: string, args: ArgsDef, { flags, positionals }: ReadArguments): string[] {
+function wordsOf(args: ArgsDef, { flags, positionals }: ReadArguments): string[] {
   const taken = flags.filter(
     (flag) =>
       flag.declared !== undefined &&
       args[flag.declared]!.type === 'string' &&
-      !namedBy(command, flag.declared) &&
+      !keepsWord(args, flag.declared) &&
       flag.swallowed !== undefined,
   )
   return [...positionals, ...taken.map((flag) => flag.swallowed!)]
@@ -218,7 +233,7 @@ function asMeant(command: string, args: ArgsDef, flags: ReadFlag[], words: strin
     const given = words[i]
     // Past the last slot it is the last one again: `secret request` takes several.
     const slot = (slots[i] ?? slots.at(-1))?.[0] ?? 'argument'
-    filled.push(given?.trim() ? quoted(given) : `<${slot === 'keys' ? 'key' : slot}>`)
+    filled.push(quoted(offeredName(given, slot === 'keys' ? 'key' : slot)))
   }
   return [
     'zbc',
@@ -236,7 +251,8 @@ const MEANT_AS_NAMES = new Set(['env', 'only', 'instance'])
 const bareName = (flag: ReadFlag): string => flag.written.replace(/^-+/, '')
 
 /** What a flag was given, or took. */
-const saidBy = (flag: ReadFlag): string | undefined => flag.value?.trim() || flag.swallowed
+const saidBy = (flag: ReadFlag): string | undefined =>
+  flag.value?.trim() || flag.swallowed?.trim() || undefined
 
 /**
  * The line that said the environment or an instance with a flag the command
@@ -250,11 +266,11 @@ function renamed(command: string, args: ArgsDef, read: ReadArguments, asked: Rea
       .split(',')
       .map((name) => name.trim())
       .filter(Boolean)
-    return names.length > 0 ? names : ['<instance>']
+    return names.length > 0 ? names.map((name) => offeredName(name)) : ['<instance>']
   }
   const envFlag = read.flags.find((flag) => !flag.declared && bareName(flag) === 'env')
-  const words = wordsOf(command, args, read)
-  const env = envFlag ? (saidBy(envFlag) ?? '<env>') : words[0]?.trim() || '<env>'
+  const words = wordsOf(args, read)
+  const env = offeredName(envFlag ? saidBy(envFlag) : words[0]?.trim(), 'env')
   const rest = envFlag ? words : words.slice(1)
   const kept = read.flags.filter((flag) => flag.declared)
   const lead = 'The environment is the first argument:'
@@ -264,7 +280,7 @@ function renamed(command: string, args: ArgsDef, read: ReadArguments, asked: Rea
   }
 
   const names = [
-    ...rest.map((word) => word.trim() || '<instance>'),
+    ...rest.map((word) => offeredName(word.trim())),
     ...read.flags.filter((flag) => flag !== envFlag && flag.declared === 'only').flatMap(namesIn),
     ...read.flags.filter((flag) => flag !== envFlag && !flag.declared).flatMap(namesIn),
   ]
@@ -311,7 +327,7 @@ function formThatWorks(
     return renamed(command, args, read, flag)
   }
   if (name === 'dry-run' && (command === 'apply' || command === 'destroy')) {
-    const env = read.positionals[0]?.trim() || '<env>'
+    const env = offeredName(read.positionals[0]?.trim(), 'env')
     return `There is no dry run. zbc list ${env} shows what an environment declares.`
   }
   if (name === 'version') return 'zbc --version prints the version.'
@@ -361,7 +377,7 @@ function commandFault(command: string, args: ArgsDef, argv: string[]): string | 
     ].join('\n')
   }
 
-  const form = asMeant(command, args, flags, wordsOf(command, args, read))
+  const form = asMeant(command, args, flags, wordsOf(args, read))
   const empty = (what: string) =>
     `zbc ${command} was given an empty ${what}, probably from an unset variable. ${nothing}\n` +
     `The form that works: ${form}`

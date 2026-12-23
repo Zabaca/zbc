@@ -3,7 +3,7 @@ import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
 import { loadConfig } from '../utils/load-config'
 import { applyEnvironment } from '../engine/apply'
-import { refuseExtraArguments } from '../utils/extra-arguments'
+import { offeredName, refuseExtraArguments } from '../utils/extra-arguments'
 import { isVendorMode } from '../utils/subtree'
 import { engineIsLinked, readStamp, vendorVintage } from '../utils/vendor-stamp'
 import pkg from '../../package.json' with { type: 'json' }
@@ -39,10 +39,11 @@ export const applyCommand = defineCommand({
   async run({ args }) {
     refuseExtraArguments(args, 2, (ignored, extra) => {
       const named = [...(args.only?.split(',') ?? []), args.instance, ...extra]
-      const list = [...new Set(named.map((name) => name?.trim()).filter(Boolean))].join(',')
+      const given = named.map((name) => name?.trim()).filter((name) => name !== undefined)
+      const list = [...new Set(given.filter(Boolean).map((name) => offeredName(name)))].join(',')
       return (
         `zbc apply takes one instance: ${ignored} would be ignored. Nothing was applied.\n` +
-        `To apply several, name them as one list: zbc apply ${args.env} --only ${list}`
+        `To apply several, name them as one list: zbc apply ${offeredName(args.env, 'env')} --only ${list}`
       )
     })
 

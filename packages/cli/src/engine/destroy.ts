@@ -1,10 +1,10 @@
 import type { ModuleInstance } from '../../templates/infra/src/types'
 import type { InstanceRunOptions } from './apply'
 import { discoverInstances } from './discover'
-import { withOnDemandImports } from './on-demand'
+import { OutputsOutOfReach, withOnDemandImports } from './on-demand'
 import { createReadinessGate } from './readiness'
 import { isRetained, resolveOrder } from './resolve'
-import { createSecretOutputRegistry } from './secret-outputs'
+import { createSecretOutputRegistry, heldCredentials } from './secret-outputs'
 import { loadRunSecrets } from './secrets'
 import { parseInstanceConfig } from './config'
 
@@ -21,6 +21,8 @@ export interface StillStanding {
   moduleName: string
   /** What its destroy threw, or why it was not tried. Credentials redacted. */
   reason: string
+  /** Running it again cannot remove this one: it is deleted in the provider. */
+  byHand?: boolean
 }
 
 /**
@@ -29,6 +31,15 @@ export interface StillStanding {
  */
 export class DestroyIncomplete extends Error {
   constructor(readonly standing: StillStanding[]) {
+    const byHand = standing.filter((entry) => entry.byHand).length
+    const again =
+      byHand === 0
+        ? ['Fix what failed and run it again.']
+        : byHand < standing.length
+          ? [
+              'Fix what failed and run it again; that does not change what is to be deleted by hand.',
+            ]
+          : []
     super(
       [
         `zbc destroy did not finish: ${standing.length} instance(s) still stand.`,
@@ -36,7 +47,7 @@ export class DestroyIncomplete extends Error {
           ({ name, moduleName, reason }) =>
             `  ${moduleName}:${name}: ${reason.trim().replaceAll('\n', '\n    ')}`,
         ),
-        'Fix what failed and run it again.',
+        ...again,
       ].join('\n'),
     )
     this.name = 'DestroyIncomplete'
@@ -91,6 +102,8 @@ export async function destroyInstances(
   const standing: StillStanding[] = []
   /** Instances something still standing needs, each by the name of its importer. */
   const needed = new Map<string, string>()
+  /** Destroys that running again cannot get further with. */
+  const byHand = new Set<string>()
   /** Instances this run applied on demand, each by the destroy that asked. */
   const applied = new Map<string, string>()
   // Reverse order puts every importer ahead of what it imports, so by the time
@@ -129,7 +142,12 @@ export async function destroyInstances(
       console.log(`⊘ ${instance.moduleName}:${instance.name} has no destroy, skipping`)
       if (broughtUp) {
         const reason = `${broughtUp}; it has no destroy`
-        standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+        standing.push({
+          name: instance.name,
+          moduleName: instance.moduleName,
+          reason,
+          byHand: byHand.has(needed.get(instance.name)!),
+        })
       }
       continue
     }
@@ -140,7 +158,12 @@ export async function destroyInstances(
         .filter(Boolean)
         .join('; ')
       console.log(`\n⊘ ${instance.moduleName}:${instance.name} left standing: ${reason}`)
-      standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      standing.push({
+        name: instance.name,
+        moduleName: instance.moduleName,
+        reason,
+        byHand: byHand.has(importer),
+      })
       continue
     }
 
@@ -163,8 +186,18 @@ export async function destroyInstances(
           onDemand: !opts.target,
           asker: `${instance.name}'s destroy`,
           refuse: (ref, field) =>
-            `${field} references instance "${ref.from}", whose outputs a targeted destroy will not create. ` +
-            `Apply "${ref.from}" first (\`zbc apply <env> ${ref.from}\`), then run this again.`,
+            [
+              `"${instance.name}" cannot be destroyed by name: its destroy reads an output of ` +
+                `"${ref.from}" (${field}), and outputs are not kept between runs.`,
+              'Delete it in the provider by hand.',
+              // Said only where a whole environment destroy would in fact apply it.
+              ...(holdsCredential(byName.get(ref.from)!)
+                ? []
+                : [
+                    `Only a destroy of the whole environment applies "${ref.from}" on demand, and ` +
+                      `that destroys every instance there that can be destroyed, not only "${instance.name}".`,
+                  ]),
+            ].join(' '),
           // A retained import is applied like any other (its apply adopts the
           // live resource), but this run will not tear it down, so the line
           // must not say it will.
@@ -185,9 +218,18 @@ export async function destroyInstances(
       // Every failure that leaves this call (the module's own, and an
       // on-demand apply's) can be carrying a credential this run just minted.
       // The reason is all that is kept of it, scrubbed.
-      const reason = registry.redactText(err instanceof Error ? err.message : String(err))
+      const outOfReach = err instanceof OutputsOutOfReach
+      let reason = registry.redactText(err instanceof Error ? err.message : String(err))
+      // A targeted refusal says so itself.
+      if (outOfReach && !opts.target) reason += ' Delete it in the provider by hand.'
+      if (outOfReach) byHand.add(instance.name)
       console.log(`✗ ${instance.moduleName}:${instance.name} was NOT destroyed`)
-      standing.push({ name: instance.name, moduleName: instance.moduleName, reason })
+      standing.push({
+        name: instance.name,
+        moduleName: instance.moduleName,
+        reason,
+        byHand: outOfReach,
+      })
       holdImportsOf(instance)
       continue
     }
@@ -202,6 +244,10 @@ export async function destroyInstances(
     )
   }
 }
+
+/** Whether applying this on demand would rotate a value held outside the run. */
+const holdsCredential = (instance: ModuleInstance): boolean =>
+  heldCredentials(instance).length > 0 || instance.imports.some(holdsCredential)
 
 /** The I/O half: discover the environment's instances, decrypt its secrets, destroy. */
 export async function destroyEnvironment(

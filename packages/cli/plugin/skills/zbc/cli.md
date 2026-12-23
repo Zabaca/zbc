@@ -113,8 +113,11 @@ reverse dependency order. Instances without `destroy`, and instances set
 a destroy needs an import's outputs, the engine applies that import on demand
 and tears it down later in the same run, unless the destroy that needed it
 failed: then it stays, and the run names it as live. With an instance, tears down only that
-instance, never its imports, and refuses if its destroy would need an import
-that hasn't been applied.
+instance, never its imports. An instance whose destroy reads an output of an
+import cannot be destroyed by name: outputs are not kept between runs, so
+applying the import first changes nothing. Delete it in the provider by hand.
+(Only a destroy of the whole environment applies such an import on demand, and
+it destroys everything else there that can be destroyed.)
 
 A destroy that fails does not end the run. The instance and everything it
 imports, directly or through others, are left standing, the rest are destroyed,
