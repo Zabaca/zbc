@@ -8,15 +8,15 @@ A module may declare `ready: { proves, probe, timeoutMs?, intervalMs? }` beside 
 
 Every provider in the consumer survey (`bun scripts/consumer-survey.ts`, #117) returns success from a create call before the created thing works. Four consumers hit it across three providers, and all four hand-rolled a retry loop inside a module:
 
-- **ceo + foothill, `gcp`** — a just-created service account 404s its own keys endpoint; a just-minted key is briefly rejected by the token grant.
-- **leeandco, `cloudflare-token`** — a fresh token carrying `D1 Read`/`D1 Write` was refused by D1 with error `10000`, and accepted about five seconds later (2026-08-14).
-- **foundry, `tailscale-authkey`** — device state lags, and reading a field that did not exist yet made every device look offline, minting a key on every apply.
+- **two consumers, `gcp`**: a just-created service account 404s its own keys endpoint; a just-minted key is briefly rejected by the token grant.
+- **one consumer, `cloudflare-token`**: a fresh token carrying `D1 Read`/`D1 Write` was refused by D1 with error `10000`, and accepted about five seconds later (2026-08-14).
+- **a third, `tailscale-authkey`**: device state lags, and reading a field that did not exist yet made every device look offline, minting a key on every apply.
 
 They each wrote a loop because there was nowhere reusable to put one. But a retry helper is not the missing piece — everyone could write that, and did. What was missing is a place for the engine to know that an output is not yet worth handing to anybody.
 
 ## Why the module owns the probe
 
-The obvious shape is a generic liveness check the engine performs. leeandco's measurement rules it out. Across three trials on 2026-08-15, `/tokens/verify` returned 200 at 112/111/202 ms while the scope-gated call was still being refused at 1621/610/808 ms. A token that authenticates perfectly and cannot act is the exact failure being fixed, so a probe that only proves authentication proves the wrong thing.
+The obvious shape is a generic liveness check the engine performs. One consumer's measurement rules it out. Across three trials on 2026-08-15, `/tokens/verify` returned 200 at 112/111/202 ms while the scope-gated call was still being refused at 1621/610/808 ms. A token that authenticates perfectly and cannot act is the exact failure being fixed, so a probe that only proves authentication proves the wrong thing.
 
 Readiness has to be probed against **the capability the caller will actually use**, and only the module knows what that is. So `proves` is a sentence the module writes, `probe` is a call the module makes, and the engine owns only the two things that are genuinely the same everywhere: when the proof is demanded, and what happens while it is refused.
 

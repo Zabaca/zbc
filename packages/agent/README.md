@@ -338,7 +338,7 @@ Read `0002` before widening anything.
 A second tier — the agent in a container on another machine rather than a
 clone on your laptop — exists in two designs. The Cloudflare shape (ADR 0003/
 0004) is designed and measured but not built. A reference implementation runs
-on foundry's ryzen-9 (**agent-host**): sessions are incus containers, sleep is
+on one consumer's box (**agent-host**): sessions are incus containers, sleep is
 `incus stop`, and the snapshot/restore machinery ADR 0004 needed does not
 exist there — the disk never goes anywhere. Measured against the ADR numbers:
 create+first-turn 8.9s (28.0s cold there), wake+resume 3.1s including the
@@ -349,7 +349,7 @@ model's answer (3.1s restore + 12.1s turn there).
 ```ts
 import { runRemote, continueRemote, collectRemote, destroyRemote } from '@zabaca/agent/remote'
 
-const config = { host: 'http://100.67.134.53:8794', token: process.env.AGENT_HOST_TOKEN! }
+const config = { host: 'http://192.0.2.10:8794', token: process.env.AGENT_HOST_TOKEN! }
 const run = await runRemote('coding', 'Fix the failing test', config, {
   repo: 'https://github.com/Zabaca/zbc.git',
   claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN!,

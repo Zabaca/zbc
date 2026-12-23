@@ -15,7 +15,7 @@ import { r2Module } from '../../modules/r2'
 // storage this deployment was never meant to touch.
 //
 // Deliberately NOT `zbc-walgit-wal`: that bucket belongs to the credentialed
-// Fly deployment behind git.zabaca.com, whose repositories were pushed under a
+// retired Fly deployment, whose repositories were pushed under a
 // promise of no expiry at all.
 export default r2Module.instance({
   name: 'walgit-public-wal',

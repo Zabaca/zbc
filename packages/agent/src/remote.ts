@@ -2,7 +2,7 @@
 // a clone on this machine.
 //
 // An agent-host is a box running sessions as containers (the reference
-// implementation lives on foundry's ryzen-9; see the "Running somewhere else"
+// implementation lives on one consumer's box; see the "Running somewhere else"
 // section of the README). The container is the boundary there, so
 // sandbox-runtime does not apply — and sleep is `incus stop`, so there is no
 // snapshot pipeline and nothing to restore: ADR 0004's measured 1.3s/3.1s
@@ -29,7 +29,7 @@ import { join } from 'node:path'
 
 /** Where the agent-host is and how to be allowed in. */
 export type RemoteConfig = {
-  /** e.g. http://100.67.134.53:8794 — reachable over the operator's tailnet. */
+  /** e.g. http://192.0.2.10:8794, reachable over the operator's tailnet. */
   host: string
   /** The host's bearer (AGENT_HOST_TOKEN on the host side). */
   token: string

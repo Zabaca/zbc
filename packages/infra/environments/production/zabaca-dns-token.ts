@@ -18,7 +18,7 @@ import { cloudflareTokenModule } from '../../modules/cloudflare-token'
 // `zones` is deliberately NOT set, which grants both groups across every zone
 // in the account rather than zabaca.com alone. Narrowing it would be better,
 // but resolving a zone NAME to an id happens with the ROOT token, and
-// root-ryzen-cf holds only "Account API Tokens Write" — so a `zones` entry here
+// the root token holds only "Account API Tokens Write", so a `zones` entry here
 // fails the apply at zone lookup rather than tightening anything. Revisit if
 // the root token ever gains "Zone Read".
 export default cloudflareTokenModule.instance({

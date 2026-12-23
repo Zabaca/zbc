@@ -290,7 +290,10 @@ export function findEscapeHatches(
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..')
 const TEMPLATE_MODULES = 'packages/cli/templates/infra/modules'
+// Ignored whole by git: the survey quotes consumers' code and names them, and this repository is public.
 const WORK = path.join(REPO_ROOT, '.consumer-survey')
+const COMMITTED = 'docs/consumers/registry.json'
+const PRIVATE = path.join(WORK, 'registry.local.json')
 
 function run(cmd: string, args: string[], cwd?: string): string {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
@@ -307,8 +310,8 @@ function tryRun(cmd: string, args: string[], cwd?: string): string | null {
  * Everywhere a built-in's source has lived. Modules sat in packages/infra/ and
  * packages/cli/modules/ before settling under templates/ (d82840f), and some
  * were deleted outright (vercel in feee322, nats-server). A consumer's copy of
- * either is still our code: indexing only what main ships today reported ceo's
- * byte-identical `vercel` as a consumer idea.
+ * either is still our code: indexing only what main ships today reported one
+ * consumer's byte-identical `vercel` as a consumer idea.
  */
 const MODULE_HOMES = [TEMPLATE_MODULES, 'packages/cli/modules', 'packages/infra/modules']
 const MODULE_FILE = new RegExp(`^(?:${MODULE_HOMES.join('|')})/([^/]+)/index\\.ts$`)
@@ -403,43 +406,32 @@ export function workflowLines(repoRoot = REPO_ROOT): Set<string> {
   return lines
 }
 
-interface Consumer {
+export interface Consumer {
   id: string
   repo: string | null
   access: string
   mode: string
   tier: string
-  /** Where zbc.config.ts sits, when it is not the repo root (varnick keeps it in `deploy/`). */
+  /** Where zbc.config.ts sits, when it is not the repo root (one keeps it in `deploy/`). */
   root?: string
-  /** The repo is public. Absent means private, and the survey withholds what `publishable` says. */
-  public?: boolean
 }
 
 /**
- * The survey as this public repo may hold it. An instance is often named for a
- * client, a prospect or a person, so environments are published as counts; and
- * for a consumer whose repo is not public, an escape hatch keeps its place and
- * its tool but neither its code nor the name of any file under an environment.
- * The checkout has the rest. Applied to a survey carried from an earlier run too.
+ * Every consumer to survey: the committed registry's, then the private file's.
+ * This repository is public, so a consumer in a private repository or a local
+ * folder is registered only in the private file. The two share one set of ids.
  */
-export function publishable(
-  survey: Record<string, unknown>,
-  consumer: { public?: boolean },
-): Record<string, unknown> {
-  const environments = Object.fromEntries(
-    Object.entries((survey.environments as Record<string, string[] | number>) ?? {}).map(
-      ([name, held]) => [name, Array.isArray(held) ? held.length : held],
-    ),
-  )
-  const hatches = (survey.escapeHatches as { file: string; line: number; tool: string }[]) ?? []
-  const escapeHatches = consumer.public
-    ? hatches
-    : hatches.map(({ file, line, tool }) => ({
-        file: file.replace(/(\/environments\/[^/]+\/).+$/, '$1*'),
-        line,
-        tool,
-      }))
-  return { ...survey, environments, escapeHatches }
+export function allConsumers(committed: Consumer[], unlisted: Consumer[]): Consumer[] {
+  const seen = new Set(committed.map((c) => c.id))
+  for (const c of unlisted) {
+    if (seen.has(c.id)) {
+      throw new Error(
+        `${c.id} is registered twice: ${COMMITTED} and the private registry share one set of ids`,
+      )
+    }
+    seen.add(c.id)
+  }
+  return [...committed, ...unlisted]
 }
 
 /** Get a consumer's tree on disk at its default branch: `checkout` is the repo, `dir` the zbc project. */
@@ -502,7 +494,7 @@ function fetchCheckout(c: Consumer): { dir: string; ref: string } {
     return { dir, ref: run('git', ['rev-parse', 'HEAD'], dir).trim() }
   }
 
-  // local:<path> — a repo on this machine with no remote we can clone. agent-lab's
+  // local:<path>: a repo on this machine with no remote we can clone. One consumer's
   // agentgit.co credential helper lives in its checkout's own git config, so a fresh
   // clone cannot authenticate.
   if (c.access.startsWith('local:')) {
@@ -541,8 +533,8 @@ export function lastGoodSurvey(id: string, dir = WORK): Record<string, unknown> 
 /**
  * A test or a fixture is not a thing done outside zbc: it quotes the commands
  * the real scripts run, and a fixture holds whatever the consumer's product
- * holds. Scanned, they were 148 of ceo's 218 hatch lines, and they put lines of
- * a private repo's mail and prompts into a file this repo publishes.
+ * holds. Scanned, they were 148 of one consumer's 218 hatch lines, lines of
+ * its mail and prompts among them.
  */
 export function isTestOrFixture(file: string): boolean {
   return /(^|\/)(tests?|__tests__|fixtures?|__fixtures__|__snapshots__)\/|\.(test|spec)\.[cm]?[tj]sx?$/.test(
@@ -586,7 +578,7 @@ export interface ModuleFinding {
    *
    * A `divergent` verdict silently assumes the consumer forked our module. That
    * is false when ours is the younger one: `cloudflare-access` entered the
-   * templates on 2026-08-19 by promoting foundry's, and leeandco's copy already
+   * templates on 2026-08-19 by promoting one consumer's, and another's copy already
    * existed — so its `nearestRev` is not a fork point and diffing against it
    * compares two independent implementations as though one derived from the
    * other. Surfacing the date is what lets a reviewer catch that.
@@ -989,13 +981,23 @@ function surveyEnvironments(dir: string): Record<string, string[]> {
 }
 
 function main() {
-  const registry = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, 'docs/consumers/registry.json'), 'utf8'),
-  )
+  const registry = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, COMMITTED), 'utf8'))
+  const unlisted: Consumer[] = fs.existsSync(PRIVATE)
+    ? JSON.parse(fs.readFileSync(PRIVATE, 'utf8')).consumers
+    : []
   const only = process.argv.slice(2).filter((a) => !a.startsWith('-'))
-  const consumers: Consumer[] = registry.consumers.filter(
-    (c: Consumer) => c.tier !== 'self' && (only.length === 0 || only.includes(c.id)),
+  const consumers = allConsumers(registry.consumers, unlisted).filter(
+    (c) => c.tier !== 'self' && (only.length === 0 || only.includes(c.id)),
   )
+  if (consumers.length === 0) {
+    const privately = fs.existsSync(PRIVATE) ? `lists ${unlisted.length}` : 'does not exist'
+    console.error(
+      only.length > 0
+        ? `no registered consumer is named ${only.join(' or ')}`
+        : `no consumer to survey: ${COMMITTED} lists ${registry.consumers.length} and ${path.relative(REPO_ROOT, PRIVATE)} ${privately}`,
+    )
+    process.exit(1)
+  }
 
   fs.mkdirSync(WORK, { recursive: true })
   console.error('indexing template history…')
@@ -1042,7 +1044,6 @@ function main() {
           : `  ${c.id}: unreadable, no earlier survey to keep (${error})`,
       )
     }
-    if (!survey.error) survey = publishable(survey, c)
     fs.writeFileSync(path.join(WORK, `${c.id}.json`), `${JSON.stringify(survey, null, 2)}\n`)
     rollup.push(survey)
   }

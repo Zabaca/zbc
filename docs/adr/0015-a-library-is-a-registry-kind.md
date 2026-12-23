@@ -10,7 +10,7 @@ zbc's unit of distribution is a module directory, so code shared *between* modul
 
 > Not a module: it exports no defineModule and declares no instance.
 
-Two consumers reached the same shape independently and unprompted. varnick's `client-core` holds the Cloudflare fetch envelope and a credential resolver, imported by all three of its real modules; its header records that three copies of the resolver existed first. foundry's `tailscale-core` holds an OAuth exchange and a zod schema fragment spread into two modules' config schemas, and its header names our own `provision-core` as the precedent it copied. The pattern was already upstream. It just was not a *thing*.
+Two consumers reached the same shape independently and unprompted. One's `client-core` holds the Cloudflare fetch envelope and a credential resolver, imported by all three of its real modules; its header records that three copies of the resolver existed first. Another's `tailscale-core` holds an OAuth exchange and a zod schema fragment spread into two modules' config schemas, and its header names our own `provision-core` as the precedent it copied. The pattern was already upstream. It just was not a *thing*.
 
 The second half was worse because it was mechanical. `host-exec`'s manifest ended:
 

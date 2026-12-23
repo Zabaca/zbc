@@ -1,19 +1,12 @@
-# The repository is public: no file under packages/cli names a private project,
-# its people or its hosts (packages/cli/src/private-names.test.ts). A workflow of
-# its own because `core-tests`, which runs that suite too, is not started by a
-# change to the plugin, the changelog or an app template.
+# The repository is public: no tracked file names a private project, its people
+# or its hosts (packages/cli/src/private-names.test.ts). A workflow of its own
+# with no paths filter, since any file can hold a name.
 name: private-names
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'packages/cli/**'
-      - '.github/workflows/private-names.yml'
   pull_request:
-    paths:
-      - 'packages/cli/**'
-      - '.github/workflows/private-names.yml'
   workflow_dispatch:
 
 jobs:

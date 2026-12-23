@@ -27,7 +27,7 @@ async function boot() {
 test('boots on workers and lists them', async () => {
   const { lastFrame } = await boot()
   expect(lastFrame()).toContain('Workers(all)[3]')
-  expect(lastFrame()).toContain('agent-canvas')
+  expect(lastFrame()).toContain('acme-board')
 })
 
 test('every kind renders its own columns and rows', async () => {
@@ -44,9 +44,9 @@ test('every kind renders its own columns and rows', async () => {
 test('filter narrows rows, and the title keeps showing the scope', async () => {
   const { lastFrame, stdin } = await boot()
   stdin.write('/')
-  stdin.write('tour')
+  stdin.write('town')
   await settle()
-  expect(lastFrame()).toContain('tour-guide')
+  expect(lastFrame()).toContain('town-map')
   expect(lastFrame()).not.toContain('zbc-inbox')
   // Parens hold the project scope, k9s-style. The filter lives in the prompt.
   expect(lastFrame()).toContain('Workers(all)[1]')
@@ -55,7 +55,7 @@ test('filter narrows rows, and the title keeps showing the scope', async () => {
 test('escape clears the filter', async () => {
   const { lastFrame, stdin } = await boot()
   stdin.write('/')
-  stdin.write('tour')
+  stdin.write('town')
   await settle()
   stdin.write(ESC)
   await settle()
@@ -65,16 +65,16 @@ test('escape clears the filter', async () => {
 
 test('cursor moves and stops at the ends', async () => {
   const { lastFrame, stdin } = await boot()
-  expect(lastFrame()).toContain('> agent-canvas')
+  expect(lastFrame()).toContain('> acme-board')
   stdin.write('j')
   await settle()
   expect(lastFrame()).toContain('> zbc-inbox')
   for (let i = 0; i < 5; i++) stdin.write('j')
   await settle()
-  expect(lastFrame()).toContain('> tour-guide')
+  expect(lastFrame()).toContain('> town-map')
   for (let i = 0; i < 9; i++) stdin.write('k')
   await settle()
-  expect(lastFrame()).toContain('> agent-canvas')
+  expect(lastFrame()).toContain('> acme-board')
 })
 
 test('an empty kind says so rather than rendering a bare header', async () => {
@@ -168,14 +168,14 @@ test(':proj autocompletes the project name, and tab accepts it', async () => {
   stdin.write(':')
   stdin.write('proj to')
   await settle()
-  // The fixture's only project starting with `to` is `tour-guide`.
-  expect(candidates(lastFrame()!)).toEqual(['tour-guide'])
+  // The fixture's only project starting with `to` is `town-map`.
+  expect(candidates(lastFrame()!)).toEqual(['town-map'])
   stdin.write(TAB)
   await settle()
   stdin.write(ENTER)
   await settle()
   // Scoped to the full name, not the two characters that were typed.
-  expect(lastFrame()).toContain('Workers(tour-guide)[1]')
+  expect(lastFrame()).toContain('Workers(town-map)[1]')
 })
 
 test(':proj offers no suggestion for a name matching no project', async () => {
@@ -220,8 +220,8 @@ test('enter describes the selected row, escape returns to the table', async () =
   const { lastFrame, stdin } = await boot()
   stdin.write(ENTER)
   await settle()
-  expect(lastFrame()).toContain('Workers: agent-canvas')
-  expect(lastFrame()).toContain('cf:service=agent-canvas')
+  expect(lastFrame()).toContain('Workers: acme-board')
+  expect(lastFrame()).toContain('cf:service=acme-board')
   stdin.write(ESC)
   await settle()
   expect(lastFrame()).toContain('Workers(all)[3]')
@@ -284,7 +284,7 @@ test('l tails a worker and streams lines into the pane', async () => {
   await settle()
   stdin.write('l')
   await settle()
-  expect(lastFrame()).toContain('tail agent-canvas')
+  expect(lastFrame()).toContain('tail acme-board')
   emitters[0]!('GET / - Ok @ 12:00:00')
   await settle()
   expect(lastFrame()).toContain('GET / - Ok @ 12:00:00')
@@ -323,18 +323,18 @@ test('the All view attributes every resource to a project', async () => {
   const rows = await demoLoad(KINDS.find((k) => k.key === 'all')!)
   const byName = new Map(rows.map((r) => [`${r._kind}:${r.NAME}`, r.PROJECT]))
   // Tag wins where Cloudflare set one.
-  expect(byName.get('workers:agent-canvas')).toBe('agent-canvas')
+  expect(byName.get('workers:acme-board')).toBe('acme-board')
   // Bucket named after the Worker it serves.
-  expect(byName.get('r2:tour-guide-cache')).toBe('tour-guide')
+  expect(byName.get('r2:town-map-cache')).toBe('town-map')
   // A DO namespace belongs to its script, not to a name guess.
-  expect(byName.get('do:agent-canvas_Sandbox')).toBe('agent-canvas')
+  expect(byName.get('do:acme-board_Sandbox')).toBe('acme-board')
   // Container prefixed by its Worker.
-  expect(byName.get('containers:agent-canvas-sandbox')).toBe('agent-canvas')
+  expect(byName.get('containers:acme-board-sandbox')).toBe('acme-board')
 })
 
 test('the Projects view rolls up counts per product, biggest first', async () => {
   const rows = await demoLoad(KINDS.find((k) => k.key === 'projects')!)
-  const canvas = rows.find((r) => r.PROJECT === 'agent-canvas')!
+  const canvas = rows.find((r) => r.PROJECT === 'acme-board')!
   expect(canvas.WORKERS).toBe('1')
   expect(canvas.CONTAINERS).toBe('1')
   expect(canvas.DO).toBe('1')
@@ -372,32 +372,32 @@ test('column widths shrink the widest column, never the rightmost', () => {
 test(':proj scopes every view, and the scope survives switching kinds', async () => {
   const { lastFrame, stdin } = await boot()
   stdin.write(':')
-  stdin.write('proj agent-canvas')
+  stdin.write('proj acme-board')
   await settle()
   stdin.write(ENTER)
   await settle()
-  expect(lastFrame()).toContain('Workers(agent-canvas)[1]')
-  expect(lastFrame()).toContain('agent-canvas')
-  expect(lastFrame()).not.toContain('tour-guide')
+  expect(lastFrame()).toContain('Workers(acme-board)[1]')
+  expect(lastFrame()).toContain('acme-board')
+  expect(lastFrame()).not.toContain('town-map')
   // The whole point of a scope: it persists as you browse, unlike a filter.
   stdin.write(String(KINDS.findIndex((k) => k.key === 'r2') + 1))
   await settle()
-  expect(lastFrame()).toContain('R2(agent-canvas)[1]')
-  expect(lastFrame()).not.toContain('tour-guide-cache')
+  expect(lastFrame()).toContain('R2(acme-board)[1]')
+  expect(lastFrame()).not.toContain('town-map-cache')
 })
 
 test('0 clears the project scope', async () => {
   const { lastFrame, stdin } = await boot()
   stdin.write(':')
-  stdin.write('proj agent-canvas')
+  stdin.write('proj acme-board')
   await settle()
   stdin.write(ENTER)
   await settle()
-  expect(lastFrame()).toContain('Workers(agent-canvas)[1]')
+  expect(lastFrame()).toContain('Workers(acme-board)[1]')
   stdin.write('0')
   await settle()
   expect(lastFrame()).toContain('Workers(all)[3]')
-  expect(lastFrame()).toContain('tour-guide')
+  expect(lastFrame()).toContain('town-map')
 })
 
 test('enter on a Projects row scopes to it and drills into All', async () => {
@@ -407,21 +407,21 @@ test('enter on a Projects row scopes to it and drills into All', async () => {
   expect(lastFrame()).toContain('Projects(all)')
   stdin.write(ENTER)
   await settle()
-  expect(lastFrame()).toContain('All(agent-canvas)[4]')
+  expect(lastFrame()).toContain('All(acme-board)[4]')
 })
 
 test('scope applies to a product whose rows carry no project of their own', async () => {
   const { lastFrame, stdin } = await boot()
   stdin.write(':')
-  stdin.write('proj tour-guide')
+  stdin.write('proj town-map')
   await settle()
   stdin.write(ENTER)
   await settle()
   // The bucket is attributed by name prefix against the Worker anchors, not by a tag.
   stdin.write(String(KINDS.findIndex((k) => k.key === 'r2') + 1))
   await settle()
-  expect(lastFrame()).toContain('R2(tour-guide)[1]')
-  expect(lastFrame()).toContain('tour-guide-cache')
+  expect(lastFrame()).toContain('R2(town-map)[1]')
+  expect(lastFrame()).toContain('town-map-cache')
 })
 
 test('completion prefers key prefixes, and :q is not a kind', () => {

@@ -25,7 +25,7 @@ Two changes, both additive:
 found four workarounds tracing back to that; two of them are this ADR, and the
 other two are settled elsewhere — see **What this does not decide**.
 
-**There was no verb for a one-shot irreversible act.** varnick's `client-domain`
+**There was no verb for a one-shot irreversible act.** One consumer's `client-domain`
 *detects* a domain registration and structurally cannot perform one: its `apply`
 does one GET and hard-halts, printing a command for a human to run. The purchase
 lives in a `purchase.ts` that `index.ts` imports from nowhere — a wall enforced
@@ -42,7 +42,7 @@ about danger: an action is not idempotent and not convergent, so it does not
 answer the question `apply` exists to answer ("is the world as declared?").
 
 **Outputs were strings.** `resolveOutput` returned `string` and threw unless
-`typeof value === 'string'`. varnick's `client-account` emits
+`typeof value === 'string'`. The same consumer's `client-account` emits
 `nameServers: string[]`, annotated "Ticket 05 consumes this" — a value that
 could not cross an imports edge at all, so the consuming instance re-derived it
 from the provider. Worse, the failure message was `which doesn't emit it`, which
@@ -134,13 +134,13 @@ And `ctx.output` on a present non-string now reads
 ## What this does not decide
 
 **`destroy` still means "tear down this instance", not "prune the set".**
-varnick's `client-preview` converges an unbounded set from one instance — N
+That consumer's `client-preview` converges an unbounded set from one instance: N
 Workers named by content digest, routes repointed, anything the declaration no
 longer wants removed — so pruning had to go inside `apply` and the module
 defines no `destroy` at all. A pruning verb is a different shape from all three
 verbs here: it needs the engine to know which provider objects an instance
 *owns*, which is ownership metadata no module reports today, and getting it
-wrong deletes a client's production Worker. varnick made deletion safe by hand
+wrong deletes a client's production Worker. That consumer made deletion safe by hand
 with branded `asOwnedScript`/`asOwnedRoute` types precisely because nothing
 generic could. That is worth doing and is worth its own investigation; adding a
 fourth verb here without the ownership half would ship the danger and none of

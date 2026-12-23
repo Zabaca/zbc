@@ -381,7 +381,7 @@ export function App({ account, load, instances, tail, shell, initialKind }: AppP
                 (i === cursor ? '> ' : '  ') + line(kind.columns.map((c) => row[c] ?? '-')),
               )
               // Name alone collides across products in the All view: a Worker and
-              // an R2 bucket can both be called `agent-canvas`.
+              // an R2 bucket can both be called `acme-board`.
               const id = `${row._kind ?? kind.key}:${row.NAME ?? i}`
               return i === cursor ? (
                 <Text key={id} backgroundColor="cyan" color="black" bold>

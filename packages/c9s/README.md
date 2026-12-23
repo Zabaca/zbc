@@ -45,7 +45,7 @@ Seven product tables (Workers, Containers, Durable Objects, D1, R2, KV, Queues)
 plus three derived ones:
 
 - **`:all`**: every resource in the account on one screen, each attributed to a
-  project. Filter it (`/foothill`) to see everything one project owns across all
+  project. Filter it (`/acme`) to see everything one project owns across all
   products at once, which the Cloudflare dashboard cannot do: it makes you visit
   six product pages and join them in your head.
 - **`:projects`**: the rollup, one line per project with counts per product.
@@ -102,10 +102,10 @@ and anything that is not compute or storage are not counted.
 
 ## Project scope
 
-Cloudflare has no namespace, so c9s adds one. `:proj foothill-inbox` sets a scope
+Cloudflare has no namespace, so c9s adds one. `:proj acme-inbox` sets a scope
 that **persists as you switch resource kinds**, the way a k9s namespace does: press
 `5` and you see only that project's R2 buckets. The scope shows in the info panel
-and in the table title (`R2(foothill-inbox)[1]`). `0` clears it, as does
+and in the table title (`R2(acme-inbox)[1]`). `0` clears it, as does
 `:proj all`.
 
 Enter on a row in the `:projects` rollup scopes to that project and drills into

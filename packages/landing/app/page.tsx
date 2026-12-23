@@ -255,8 +255,8 @@ export default function Page() {
                   </p>
                   <p className="m-0 text-sm leading-prose">
                     Cloudflare has no namespace, so c9s infers one. It attributes every bucket,
-                    database and container to the Worker it belongs to, and{' '}
-                    <code>:proj foothill</code> scopes each view to that project as you browse.
+                    database and container to the Worker it belongs to, and <code>:proj acme</code>{' '}
+                    scopes each view to that project as you browse.
                   </p>
                   <p className="m-0 text-sm leading-prose">
                     <code>↵</code> describes a resource, <code>l</code> tails its logs and{' '}
@@ -379,9 +379,9 @@ function Code({ children }: { children: string }) {
  */
 function C9sTerminal() {
   const rows = [
-    ['agent-canvas', '8', '2', '2', '3', '0', '1'],
+    ['acme-board', '8', '2', '2', '3', '0', '1'],
     ['acme-space', '4', '1', '0', '1', '1', '1'],
-    ['tour-guide', '3', '1', '0', '1', '0', '1'],
+    ['town-map', '3', '1', '0', '1', '0', '1'],
     ['zbc-landing', '3', '1', '0', '1', '0', '1'],
     ['zbc-nats', '3', '1', '1', '1', '0', '0'],
   ]

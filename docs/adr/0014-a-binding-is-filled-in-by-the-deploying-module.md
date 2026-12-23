@@ -25,7 +25,7 @@ wrangler has no CLI flag for it. So an output could not reach it.
 The consumer survey (`bun scripts/consumer-survey.ts`, #117) found the same
 shape four times: four consumers wrote a `d1` module, and **not one closed the
 gap it was written for** — every one still hardcodes `database_id` in its
-`wrangler.jsonc`, one with a comment explaining why. ceo went further and
+`wrangler.jsonc`, one with a comment explaining why. One consumer went further and
 provisions R2 two ways inside a single production environment — once through
 the `r2` module, once through a `r2Buckets` key on their own copy of
 `cloudflare` — because a `wrangler.jsonc` binding pointing at a bucket that
@@ -47,7 +47,7 @@ edge.** Two consequences follow, and both are the point:
   alternative — a key per resource type on `cloudflare` (`d1Bindings`,
   `kvBindings`, `queueBindings`, …) — is the thing that is already going wrong:
   per-type keys are how `cloudflare` started absorbing modules that ought to
-  compose, and it is why ceo inlined zone and Access config into their copy of
+  compose, and it is why that consumer inlined zone and Access config into their copy of
   it. With a general key, shipping `d1` (ZBC-HNDZXY) adds a module and no
   `cloudflare` surface at all.
 - **The binding must already be DECLARED in the package's own wrangler config.**
@@ -80,7 +80,7 @@ in what anyone can express. (Whether the engine needs more verbs at all is
 ZBC-6NYBC9's question, not this one, and this ticket deliberately does not
 prejudge it.)
 
-**Provisioning the resource inside `cloudflare`, as ceo did.** It removes the
+**Provisioning the resource inside `cloudflare`, as one consumer did.** It removes the
 gap by removing the second module, and it is precisely the absorption this ADR
 is trying to stop.
 
