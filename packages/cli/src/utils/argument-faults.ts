@@ -254,6 +254,15 @@ const bareName = (flag: ReadFlag): string => flag.written.replace(/^-+/, '')
 const saidBy = (flag: ReadFlag): string | undefined =>
   flag.value?.trim() || flag.swallowed?.trim() || undefined
 
+/** The instances a flag was given, a placeholder where it was given none. */
+function namesIn(flag: ReadFlag): string[] {
+  const names = (saidBy(flag) ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
+  return names.length > 0 ? names.map((name) => offeredName(name)) : ['<instance>']
+}
+
 /**
  * The line that said the environment or an instance with a flag the command
  * lacks, rewritten with each name where it belongs. Never narrower in words
@@ -261,13 +270,6 @@ const saidBy = (flag: ReadFlag): string | undefined =>
  * would act on the whole environment.
  */
 function renamed(command: string, args: ArgsDef, read: ReadArguments, asked: ReadFlag): string {
-  const namesIn = (flag: ReadFlag): string[] => {
-    const names = (saidBy(flag) ?? '')
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean)
-    return names.length > 0 ? names.map((name) => offeredName(name)) : ['<instance>']
-  }
   const envFlag = read.flags.find((flag) => !flag.declared && bareName(flag) === 'env')
   const words = wordsOf(args, read)
   const env = offeredName(envFlag ? saidBy(envFlag) : words[0]?.trim(), 'env')
@@ -346,6 +348,36 @@ function formThatWorks(
     : `Its flags: ${declared.join(', ')}.`
 }
 
+/**
+ * The flags that may be given again, each adding to the last. Any other that
+ * takes a value reaches its command as a list it cannot read when given twice.
+ */
+const REPEATABLE = new Set(['secret exec --only', 'update --overwrite-module'])
+
+/** A flag that takes one value, given more than once. */
+function repeatedFault(command: string, args: ArgsDef, read: ReadArguments): string | undefined {
+  const names = read.flags
+    .map((flag) => flag.declared!)
+    .filter((name) => args[name]!.type === 'string' && !REPEATABLE.has(`${command} --${name}`))
+  const twice = names.filter((name, i) => names.indexOf(name) !== i)
+  if (twice.length === 0) return undefined
+
+  // Only `apply --only` has a form to offer, its lists as one. Which of two other
+  // values was meant cannot be told, so beside such a pair nothing is offered.
+  const other = twice.find((name) => !(command === 'apply' && name === 'only'))
+  const said = `zbc ${command} takes --${other ?? 'only'} once. ${NOTHING_DONE[command] ?? 'Nothing was done.'}`
+  if (other) return said
+
+  const [env, ...words] = wordsOf(args, read)
+  const list = new Set([
+    ...read.flags.filter((flag) => flag.declared === 'only').flatMap(namesIn),
+    ...words.map((word) => offeredName(word.trim())),
+  ])
+  const others = read.flags.filter((flag) => flag.declared !== 'only')
+  const head = asMeant(command, args, others, [offeredName(env?.trim(), 'env')])
+  return `${said}\nWrite it as one list: ${head} --only ${quoted([...list].join(','))}`
+}
+
 /** The first thing wrong with a command's own words, or undefined. */
 function commandFault(command: string, args: ArgsDef, argv: string[]): string | undefined {
   const nothing = NOTHING_DONE[command] ?? 'Nothing was done.'
@@ -376,6 +408,9 @@ function commandFault(command: string, args: ArgsDef, argv: string[]): string | 
       ),
     ].join('\n')
   }
+
+  const repeated = repeatedFault(command, args, read)
+  if (repeated) return repeated
 
   const form = asMeant(command, args, flags, wordsOf(args, read))
   const empty = (what: string) =>

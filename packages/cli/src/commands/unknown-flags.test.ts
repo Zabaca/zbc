@@ -271,6 +271,62 @@ const offered = (fault: string): string[] =>
 
 // A suggestion gets copied. One that drops a word of the line it answers can do
 // more than that line asked for.
+const once = (command: string, flag: string, nothing: string) =>
+  `zbc ${command} takes ${flag} once. ${nothing}\n`
+
+describe('a flag that takes one value, given twice, is refused', () => {
+  const asOneList = (list: string) =>
+    `${once('apply', '--only', 'Nothing was applied.')}Write it as one list: zbc apply ${list}\n`
+
+  test.each([
+    [
+      ['apply', 'production', '--only', 'a', '--only', 'b', 'c', 'd'],
+      asOneList('production --only a,b,c,d'),
+    ],
+    [['apply', 'production', '--only', 'a', '--only=b'], asOneList('production --only a,b')],
+    [['apply', '--only', 'a', 'production', '--only', 'a'], asOneList('production --only a')],
+    [['apply', '--only', 'a', '--only', 'b'], asOneList('<env> --only a,b')],
+    [
+      ['apply', 'production', '--only=', 'a', '--only', ''],
+      asOneList('production --only a,<instance>'),
+    ],
+    [
+      ['apply', 'production', '--only', 'a', '--json', 'out', '--only', 'b'],
+      asOneList('production --json out --only a,b'),
+    ],
+    [
+      ['apply', 'production', '--json', 'x', '--json', 'y'],
+      once('apply', '--json', 'Nothing was applied.'),
+    ],
+    [
+      ['apply', 'production', '--only', 'a', '--only', 'b', '--json=x', '--json=y'],
+      once('apply', '--json', 'Nothing was applied.'),
+    ],
+    [['add', 'r2', '--env', 'a', '--env=b'], once('add', '--env', 'Nothing was added.')],
+    [
+      ['init', 'name', '--core-url', 'a', '--coreUrl', 'b'],
+      once('init', '--core-url', 'Nothing was scaffolded.'),
+    ],
+  ])('%p', async (argv, said) => {
+    const root = project()
+    const before = fs.readdirSync(root).toSorted()
+    const result = await runCli(root, argv)
+
+    expect(result.stderr).toBe(said)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(fs.readdirSync(root).toSorted()).toEqual(before)
+  })
+
+  // Both add each to the last, so there is nothing to refuse.
+  test.each([
+    [['secret', 'exec', 'production', '--only', 'A', '--only', 'B']],
+    [['update', '--overwrite-module', 'a', '--overwrite-module', 'b']],
+  ])('%p is let through', (argv) => {
+    expect(argumentFault(main, argv)).toBeUndefined()
+  })
+})
+
 describe('no suggested command covers more than what was typed', () => {
   /** Every way a line can name the instance `a`, right or wrong. */
   const NAMING = [
@@ -458,6 +514,7 @@ describe('what an offered line would select', () => {
     [['apply', 'production', '--json=', ''], 'zbc apply production <instance> --json <value>'],
     [['destroy', 'production', '--only', 'a', '--', '--'], 'zbc destroy production <instance>'],
     [['destroy', 'production', '--only=--'], 'zbc destroy production <instance>'],
+    [['destroy', 'production', '--only', ' --'], 'zbc destroy production <instance>'],
     [['add', '--env=', 'r2'], 'zbc add r2 --env <env>'],
     [['secret', 'list', '--env=', 'preview'], 'zbc secret list --env preview'],
   ])('%p offers %s', (argv, form) => {
@@ -471,6 +528,8 @@ describe('what an offered line would select', () => {
   test.each([
     [['destroy', 'production', '--', '--only', 'a', '--']],
     [['apply', 'production', '--', '--only', 'a', '--']],
+    [['destroy', 'production', ' --', 'b']],
+    [['apply', 'production', ' --', 'b']],
   ])('%p offers no word that starts with a dash as a name', async (argv) => {
     const root = project()
     const { stderr, exitCode } = await runCli(root, argv)

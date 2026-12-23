@@ -194,7 +194,7 @@ describe('a destroy that reads an import', () => {
     const said = first.error!.message
     expect(said).toContain('"web" cannot be destroyed by name')
     expect(said).toContain('outputs are not kept between runs')
-    expect(said).toContain('Delete it in the provider by hand')
+    expect(said).toContain('Delete it in the provider by hand, and remove its instance file.')
     expect(said).toContain('every instance there that can be destroyed')
     // So none of it proposes that, nor a run of anything.
     expect(said).not.toMatch(/`zbc|zbc apply|first|again/)
@@ -216,10 +216,56 @@ describe('a destroy that reads an import', () => {
     for (const over of [{ target: 'web' }, {}]) {
       const { error } = await run([held, web], over)
 
-      expect(error?.message).toContain('Delete it in the provider by hand')
+      expect(error?.message).toContain(
+        'Delete it in the provider by hand, and remove its instance file.',
+      )
       expect(error?.message).not.toMatch(/whole environment|deliberately|run it again/)
       expect(error?.message).not.toMatch(/zbc apply|`zbc/)
     }
+
+    // The whole environment run is the one that says why it will not apply it.
+    const { error } = await run([held, web])
+    expect(error?.message).toContain('that could rotate a value held outside this run')
+  })
+
+  test('an import that is not among the instances being destroyed refuses the same', async () => {
+    const outside = fakeInstance('deploy-token', {
+      apply: async () => ({ tokenValue: 'minted' }),
+    })
+    const web = fakeInstance('web', {
+      imports: [outside],
+      destroy: async (_config, ctx) => {
+        ctx.output({ from: 'deploy-token', output: 'tokenValue' }, 'apiToken')
+      },
+    })
+
+    const { error } = await run([web], { target: 'web' })
+
+    expect(error?.message).toContain('"web" cannot be destroyed by name')
+    expect(error?.message).toContain('Delete it in the provider by hand')
+    expect(error?.message).toContain('Only a destroy of the whole environment applies')
+  })
+
+  test('nor is a whole environment destroy offered when that import holds a credential', async () => {
+    const held = fakeInstance('service-token', {
+      secretOutputs: { clientSecret: { rotates: 'never' } },
+      apply: async () => ({ clientSecret: 'held' }),
+    })
+    const outside = fakeInstance('deploy-token', {
+      imports: [held],
+      apply: async () => ({ tokenValue: 'minted' }),
+    })
+    const web = fakeInstance('web', {
+      imports: [outside],
+      destroy: async (_config, ctx) => {
+        ctx.output({ from: 'deploy-token', output: 'tokenValue' }, 'apiToken')
+      },
+    })
+
+    const { error } = await run([web], { target: 'web' })
+
+    expect(error?.message).toContain('"web" cannot be destroyed by name')
+    expect(error?.message).not.toContain('whole environment')
   })
 
   test('with something a second run can fix beside it, only that is to be run again', async () => {

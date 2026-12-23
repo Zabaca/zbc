@@ -189,9 +189,10 @@ export async function destroyInstances(
             [
               `"${instance.name}" cannot be destroyed by name: its destroy reads an output of ` +
                 `"${ref.from}" (${field}), and outputs are not kept between runs.`,
-              'Delete it in the provider by hand.',
-              // Said only where a whole environment destroy would in fact apply it.
-              ...(holdsCredential(byName.get(ref.from)!)
+              BY_HAND,
+              // Said only where a whole environment destroy would in fact apply
+              // it: the declared import, which need not be among `instances`.
+              ...(holdsCredential(instance.imports.find((dep) => dep.name === ref.from)!)
                 ? []
                 : [
                     `Only a destroy of the whole environment applies "${ref.from}" on demand, and ` +
@@ -221,7 +222,7 @@ export async function destroyInstances(
       const outOfReach = err instanceof OutputsOutOfReach
       let reason = registry.redactText(err instanceof Error ? err.message : String(err))
       // A targeted refusal says so itself.
-      if (outOfReach && !opts.target) reason += ' Delete it in the provider by hand.'
+      if (outOfReach && !opts.target) reason += ` ${BY_HAND}`
       if (outOfReach) byHand.add(instance.name)
       console.log(`✗ ${instance.moduleName}:${instance.name} was NOT destroyed`)
       standing.push({
@@ -245,7 +246,13 @@ export async function destroyInstances(
   }
 }
 
-/** Whether applying this on demand would rotate a value held outside the run. */
+/**
+ * The way out for an instance no run can destroy. Its file goes too: a later
+ * destroy of the environment would be refused over it, its resource gone or not.
+ */
+const BY_HAND = 'Delete it in the provider by hand, and remove its instance file.'
+
+/** Whether applying this on demand could rotate a value held outside the run. */
 const holdsCredential = (instance: ModuleInstance): boolean =>
   heldCredentials(instance).length > 0 || instance.imports.some(holdsCredential)
 

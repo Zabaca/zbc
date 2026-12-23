@@ -252,7 +252,7 @@ async function ensureApplied(
     throw new OutputsOutOfReach(
       `${neededBy} needs "${instance.name}" applied, but module ` +
         `"${instance.moduleName}" emits ${held.map((key) => `"${key}"`).join(', ')} as a ` +
-        `credential that rotates: 'never', so it is not applied on demand: that would rotate ` +
+        `credential that rotates: 'never', so it is not applied on demand: that could rotate ` +
         `a value held outside this run. Outputs are not kept between runs, so an earlier ` +
         `apply of "${instance.name}" does not stand in for this one.`,
     )
