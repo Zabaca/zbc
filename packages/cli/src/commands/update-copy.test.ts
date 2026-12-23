@@ -332,13 +332,110 @@ describe('zbc update leaves what the consumer wrote', () => {
     expect(fs.existsSync(path.join(mod, 'helper.ts'))).toBe(true)
   })
 
-  test('a refreshed module that imports a library the project lacks says which', () => {
+  test('a refreshed module that imports a library the project lacks gets it, and its own imports', () => {
     const consumer = initCopy()
     addModule(consumer, 'd1', { 'index.ts': reformatted('modules/d1/index.ts') })
     sh(consumer, 'git add -A && git commit -qm scaffold')
 
     const res = zbc(consumer, ['update'])
     expect(res.status).toBe(0)
-    expect(res.out).toContain('zbc add cloudflare-api')
+    for (const file of ['index.ts', 'registry.json']) {
+      expect(
+        fs.readFileSync(path.join(consumer, 'packages/infra/modules/cloudflare-api', file), 'utf8'),
+      ).toBe(fs.readFileSync(path.join(TEMPLATES, 'modules/cloudflare-api', file), 'utf8'))
+    }
+    expect(res.out).toContain('packages/infra/modules/cloudflare-api/ is new')
+  })
+})
+
+/** An engine `config.ts` with these members in its type and this body. */
+const config = (members: string, body = 'return config') =>
+  `interface ZbcConfig {\n  project: string\n  environments: string[]\n${members}}\n\nexport function defineConfig(config: ZbcConfig): ZbcConfig {\n  ${body}\n}\n`
+
+describe('zbc update on an engine the project typed a key into', () => {
+  const CONFIG = 'packages/infra/src/config.ts'
+
+  function withConfig(content: string): string {
+    const consumer = initCopy()
+    fs.writeFileSync(path.join(consumer, CONFIG), content)
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+    return consumer
+  }
+
+  test('replaces it when the new type already declares every key typed', () => {
+    const consumer = withConfig(config('  keyBroker?: { url: string; rootToken?: string }\n'))
+    const res = zbc(consumer, ['update'])
+    expect(res.status).toBe(0)
+    expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(
+      fs.readFileSync(path.join(TEMPLATES, 'src/config.ts'), 'utf8'),
+    )
+    expect(res.out).toContain(`replaced ${CONFIG}`)
+  })
+
+  for (const [name, content] of [
+    ['a key ours does not have', config('  region: string\n')],
+    ['another type for a key of ours', config('  keyBroker?: { url: number }\n')],
+    ['code of its own', config('', "return { ...config, project: 'x' }")],
+  ] as const) {
+    test(`stops for ${name}`, () => {
+      const consumer = withConfig(content)
+      const res = zbc(consumer, ['update'])
+      expect(res.status).not.toBe(0)
+      expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(content)
+    })
+  }
+})
+
+describe('zbc add against a copied engine that is behind', () => {
+  test('refuses before writing anything, naming what the engine lacks and the command', () => {
+    const consumer = initCopy()
+    const context = path.join(consumer, 'packages/infra/src/context.ts')
+    fs.writeFileSync(context, 'export function resolveSecret() {}\n')
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['add', 'cloudflare-access', '--no-prompt'])
+
+    expect(res.status).not.toBe(0)
+    expect(res.out).toContain('assertCanStore from src/context.ts (needed by cloudflare-access)')
+    expect(res.out).toContain('zbc update')
+    expect(sh(consumer, 'git status --porcelain')).toBe('')
+  })
+})
+
+describe('what zbc update says to read and to check', () => {
+  test('lists the behaviour changes after the version the project was on', () => {
+    const consumer = initCopy()
+    fs.writeFileSync(
+      path.join(consumer, '.zbc-vendor.json'),
+      JSON.stringify({ mode: 'copy', cliVersion: '0.29.0', vendoredAt: '' }),
+    )
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+
+    expect(res.out).toContain('behaviour changes since 0.29.0')
+    expect(res.out).toMatch(/^ {2}0\.30\.0$/m)
+    expect(res.out).not.toMatch(/^ {2}0\.29\.0$/m)
+    expect(res.out).toContain('now fails the apply.')
+  })
+
+  test('names an instance the refreshed code cannot load', () => {
+    const consumer = initCopy()
+    fs.writeFileSync(
+      path.join(consumer, 'zbc.config.ts'),
+      "export default { project: 'testproj', environments: ['production'] }\n",
+    )
+    fs.writeFileSync(
+      path.join(consumer, 'packages/infra/environments/production/broken.ts'),
+      "import '../../modules/gone'\n",
+    )
+    fs.mkdirSync(path.join(consumer, 'node_modules'))
+    sh(consumer, 'git add -A && git commit -qm scaffold')
+
+    const res = zbc(consumer, ['update'])
+
+    expect(res.status).toBe(0)
+    expect(res.out).toContain('zbc list production --check fails now')
+    expect(res.out).toContain('modules/gone')
   })
 })

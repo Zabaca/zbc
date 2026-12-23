@@ -21,7 +21,7 @@ covers the module itself.
 - **The project's engine must have the feature you plan to use.** Read the
   vendored `src/types.ts` (`vendor/zbc/src/` or `packages/infra/src/`). If
   `ready`, `secretOutputs`, `actions` or `outputValue` is missing, run
-  `zbc update` first.
+  `bunx @zabaca/zbc@latest update` first.
 
 ## Steps
 

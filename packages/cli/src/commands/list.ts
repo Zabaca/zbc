@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { listActions, type ListedAction } from '../engine/actions'
-import { checkConfigs } from '../engine/check'
+import { checkConfigs, legacyEphemeral } from '../engine/check'
 import { discoverInstances } from '../engine/discover'
 import { isEphemeral, isRetained, resolveOrder } from '../engine/resolve'
 import { refuseExtraArguments } from '../utils/extra-arguments'
@@ -92,6 +92,11 @@ export const listCommand = defineCommand({
     const failures = args.check ? await checkConfigs(sorted) : []
     const reportFailures = (): void => {
       if (!args.check) return
+      for (const name of legacyEphemeral(sorted)) {
+        console.error(
+          `⚠ ${name}: \`ephemeral: true\` inside config is the old spelling, and a typecheck refuses it. Move it onto the instance, beside \`name\`.`,
+        )
+      }
       if (failures.length === 0) {
         console.error(`✓ every config in ${args.env} is one its module accepts`)
         return

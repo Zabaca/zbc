@@ -40,7 +40,7 @@ jobs:
           # which turned every failed preview apply into a red job with no
           # comment explaining it.
           set +e
-          bunx @zabaca/zbc apply preview --json apply-result.json
+          bunx @zabaca/zbc@{{ZBC_VERSION}} apply preview --json apply-result.json
           STATUS=$?
           set -e
 
@@ -87,4 +87,4 @@ jobs:
       - name: Destroy preview
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
-        run: bunx @zabaca/zbc destroy preview
+        run: bunx @zabaca/zbc@{{ZBC_VERSION}} destroy preview

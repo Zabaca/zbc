@@ -256,7 +256,7 @@ function parseVersion(v: string): number[] {
 }
 
 /** -1 / 0 / 1 on dotted numeric versions; non-numeric parts compare as 0. */
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
   const [av, bv] = [parseVersion(a), parseVersion(b)]
   for (let i = 0; i < Math.max(av.length, bv.length); i++) {
     const diff = (av[i] ?? 0) - (bv[i] ?? 0)

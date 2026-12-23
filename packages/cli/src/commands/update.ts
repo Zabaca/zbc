@@ -3,27 +3,109 @@ import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import { findProjectRoot } from '../utils/find-project-root'
 import { refuseExtraArguments } from '../utils/extra-arguments'
-import { refreshCopiedTemplates } from '../utils/copy-refresh'
-import { describeForeignFiles, foreignVendorFiles } from '../utils/vendor-audit'
-import { STAMP_FILE } from '../utils/vendor-stamp'
-import { engineIsLinked, readStamp, writeStamp } from '../utils/vendor-stamp'
+import { readChanges } from '../utils/changes'
+import { refreshCopiedTemplates, type RefreshResult } from '../utils/copy-refresh'
+import { auditPrefix, mergeInProgress, pullEngine, SubtreeConflict } from '../utils/engine-pull'
+import { movePins } from '../utils/pins'
+import { checkEnvironments } from '../utils/update-check'
+import { renderReport, summarizeChanged, type UpdateReport } from '../utils/update-report'
+import {
+  assertStampReadable,
+  compareVersions,
+  engineIsLinked,
+  readStamp,
+  STAMP_FILE,
+  writeStamp,
+} from '../utils/vendor-stamp'
 import {
   coreRefForVersion,
   DEFAULT_CORE_URL,
   ensureCleanGitTree,
+  git,
   gitPrefix,
   gitTopLevel,
   isVendorMode,
-  subtreePull,
   VENDOR_PREFIX,
 } from '../utils/subtree'
 import { describeAppAudit, updateVendoredApp, VENDORED_APPS } from '../utils/vendored-app'
 import pkg from '../../package.json' with { type: 'json' }
 
+/** Say why, that the tree is as it was, and the command to run next. */
+function fail(cause: string, next?: string): never {
+  console.error(`✗ ${cause}`)
+  if (next) console.error(`    ${next}`)
+  console.error('Nothing was changed.')
+  process.exit(1)
+}
+
+/** `-C <top> ` for a project in a subfolder, where git subtree refuses to run; else nothing. */
+function gitFromTop(projectRoot: string, prefix: string): string {
+  const top = gitTopLevel(projectRoot)
+  return top === null || prefix === VENDOR_PREFIX
+    ? ''
+    : `-C ${JSON.stringify(path.relative(process.cwd(), top) || '.')} `
+}
+
+/** Put the tree back as `start` had it, clean: what a half-done update wrote goes. */
+function restore(projectRoot: string, start: string): void {
+  if (mergeInProgress(projectRoot)) git(projectRoot, ['merge', '--abort'])
+  git(projectRoot, ['reset', '--quiet', '--hard', start])
+  git(projectRoot, ['clean', '--quiet', '-fd', '--', '.'])
+}
+
+/** Project-relative files that differ from `start`, committed, staged or new. */
+function changedSince(projectRoot: string, start: string): string[] {
+  const list = (args: string[]) => git(projectRoot, args).split('\0').filter(Boolean)
+  return [
+    ...new Set([
+      ...list(['diff', '--name-only', '--no-renames', '--relative', '-z', start]),
+      ...list(['ls-files', '--others', '--exclude-standard', '-z']),
+    ]),
+  ]
+}
+
+const dependencyFilesChanged = (changed: string[]) =>
+  changed.some((line) => /(^|\/)package\.json($|:)/.test(line))
+
+async function hasCopiedEngine(projectRoot: string): Promise<boolean> {
+  return (
+    !(await engineIsLinked(projectRoot)) &&
+    fs.existsSync(path.join(projectRoot, 'packages/infra/src/define-module.ts'))
+  )
+}
+
+/** The copy refresh's findings, as the report says them. */
+function addCopyResult(report: UpdateReport, copy: RefreshResult): void {
+  for (const file of copy.superseded) {
+    console.log(`  replaced ${file}: the keys added to it by hand are in this version's type`)
+  }
+  report.changed.push(...copy.added.map((dir) => `${dir}/ is new: a refreshed module imports it`))
+  for (const kept of copy.kept) {
+    const verb = kept.files.length === 1 ? 'matches' : 'match'
+    report.kept.push(
+      `keep ${kept.path} (${kept.files.join(', ')} ${verb} no version zbc shipped), at its old version`,
+    )
+  }
+  for (const file of copy.own) report.kept.push(`yours, left in place: ${file}`)
+  if (copy.kept.length > 0) {
+    report.kept.push(
+      "To take zbc's: `zbc update --overwrite-module <name>[,<name>]`, or `--overwrite-edits` for all",
+    )
+  }
+  const missing = Object.entries(copy.missingDependencies)
+  if (missing.length > 0) {
+    report.byHand.push(
+      `Install what the refreshed modules need:\ncd packages/infra && bun add ${missing
+        .map(([name, version]) => `'${name}@${version}'`)
+        .join(' ')}`,
+    )
+  }
+}
+
 export const updateCommand = defineCommand({
   meta: {
     name: 'update',
-    description: `Bring the vendored zbc engine + built-in modules up to this CLI's version`,
+    description: `Bring the vendored zbc engine, built-in modules and CLI pin up to this CLI's version`,
   },
   args: {
     app: {
@@ -108,7 +190,7 @@ export const updateCommand = defineCommand({
       return
     }
 
-    // Copy mode used to be a dead end here — the only way to receive an engine
+    // Copy mode used to be a dead end here: the only way to receive an engine
     // fix was a hand diff, which is how consumers ended up reimplementing what
     // we ship. The CLI carries the templates, so it can re-lay them in place.
     const stamp = await readStamp(projectRoot)
@@ -119,30 +201,25 @@ export const updateCommand = defineCommand({
     const recordedPrefix = stamp?.mode === 'subtree' ? (stamp.prefix ?? VENDOR_PREFIX) : prefix
     if (recordedPrefix !== prefix) {
       console.warn(
-        `⚠ ${STAMP_FILE} records the subtree at ${recordedPrefix}/, but this project's is ${prefix}/ (the folder moved?) — using ${prefix}/.`,
+        `⚠ ${STAMP_FILE} records the subtree at ${recordedPrefix}/, but this project's is ${prefix}/ (the folder moved?). Using ${prefix}/.`,
       )
       console.warn(
         `  git's subtree history names ${recordedPrefix}/, so a pull at ${prefix}/ may be refused as never added; re-vendor at ${prefix}/ if it is.`,
       )
     }
 
-    if (!(await isVendorMode(projectRoot))) {
+    const vendored = await isVendorMode(projectRoot)
+    if (!vendored) {
       // A stamp saying `subtree` with no engine under the prefix is the varnick
       // failure itself: the vendoring did not land. Refreshing copied templates
       // would repair nothing (subtree init copies no engine) and would erase the
-      // record that this is a subtree project — so say what is wrong instead.
+      // record that this is a subtree project, so say what is wrong instead.
       if (stamp?.mode === 'subtree') {
         console.error(
-          `✗ ${STAMP_FILE} says this project vendors zbc as a subtree, but ${prefix}/src is missing — the subtree never landed, or was removed.`,
+          `✗ ${STAMP_FILE} says this project vendors zbc as a subtree, but ${prefix}/src is missing: the subtree never landed, or was removed.`,
         )
-        // git subtree runs only at the top level; say how to get there from here.
-        const top = gitTopLevel(projectRoot)
-        const fromTop =
-          top === null || prefix === VENDOR_PREFIX
-            ? ''
-            : `-C ${JSON.stringify(path.relative(process.cwd(), top) || '.')} `
         console.error(
-          `  Re-vendor it: git ${fromTop}subtree add --prefix=${prefix} ${DEFAULT_CORE_URL} ${stamp.coreRef ?? coreRefForVersion(pkg.version)} --squash`,
+          `  Re-vendor it: git ${gitFromTop(projectRoot, prefix)}subtree add --prefix=${prefix} ${DEFAULT_CORE_URL} ${stamp.coreRef ?? coreRefForVersion(pkg.version)} --squash`,
         )
         process.exit(1)
       }
@@ -151,108 +228,180 @@ export const updateCommand = defineCommand({
       // is nothing vendored to refresh, and nothing to stamp.
       if (await engineIsLinked(projectRoot)) {
         console.log(
-          'zbc update: packages/infra/src is a symlink into the templates — this project develops zbc itself, nothing to refresh.',
+          'zbc update: packages/infra/src is a symlink into the templates: this project develops zbc itself, nothing to refresh.',
         )
         return
       }
-      console.log(`zbc update: copy mode — refreshing bundled templates from zbc v${pkg.version}`)
-      // The refresh overwrites and deletes; without this an uncommitted engine
-      // edit is gone with no way back. The subtree path gets this from git.
-      try {
-        ensureCleanGitTree(projectRoot)
-      } catch (err) {
-        console.error(`✗ ${(err as Error).message}`)
+    }
+
+    // An older CLI would take the engine backwards, and the pins with it. A ref
+    // named outright is the way to ask for that.
+    if (stamp && !args['core-ref'] && compareVersions(stamp.cliVersion, pkg.version) > 0) {
+      fail(
+        `This zbc is v${pkg.version}, older than the engine here (v${stamp.cliVersion}): updating would move it backwards.`,
+        'bunx @zabaca/zbc@latest update',
+      )
+    }
+
+    const named = String(args['overwrite-module'] ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+    for (const name of named) {
+      if (!vendored && !fs.existsSync(path.join(projectRoot, 'packages/infra/modules', name))) {
+        console.error(
+          `✗ --overwrite-module ${name}: packages/infra/modules/${name} does not exist.`,
+        )
         process.exit(1)
       }
-      const named = String(args['overwrite-module'] ?? '')
-        .split(',')
-        .map((name) => name.trim())
-        .filter(Boolean)
-      for (const name of named) {
-        if (!fs.existsSync(path.join(projectRoot, 'packages/infra/modules', name))) {
+    }
+    const refresh = {
+      overwriteEngine: args['overwrite-engine-edits'] || args['overwrite-edits'],
+      overwriteModules: args['overwrite-edits'] || (named.length > 0 ? named : false),
+    }
+
+    // Everything below writes, and some of it commits; a clean tree is what
+    // lets a failure put all of it back, and what keeps an uncommitted edit
+    // from being overwritten with no way back.
+    let start: string
+    try {
+      ensureCleanGitTree(projectRoot)
+      await assertStampReadable(projectRoot)
+      start = git(projectRoot, ['rev-parse', 'HEAD']).trim()
+    } catch (err) {
+      fail((err as Error).message)
+    }
+
+    const report: UpdateReport = {
+      from: stamp?.cliVersion ?? null,
+      to: pkg.version,
+      mode: vendored ? 'subtree' : 'copy',
+      changed: [],
+      kept: [],
+      byHand: [],
+      changes: [],
+    }
+    let ownInPrefix = 0
+
+    try {
+      if (vendored) {
+        const url = args['core-url'] ?? DEFAULT_CORE_URL
+        const ref = args['core-ref'] ?? coreRefForVersion(pkg.version)
+        console.log(`zbc update: ${url} @ ${ref} → ${prefix}`)
+        const pull = pullEngine(projectRoot, { url, ref, stampRef: stamp?.coreRef })
+        if (pull.reconnected) {
+          console.log(
+            `  ${prefix}/'s squash commit was lost (a squash-merged pull request does that); linked to ${pull.reconnected.slice(0, 7)} again`,
+          )
+        }
+        for (const file of pull.replaced) {
+          console.log(`  replaced ${file}: it read exactly like a version zbc published`)
+        }
+        const audit = auditPrefix(projectRoot, pull.target)
+        ownInPrefix = audit.own.length
+        report.kept.push(
+          ...audit.edited.map((f) => `${prefix}/${f}: your edit, merged with the new version`),
+          ...audit.removed.map((f) => `${prefix}/${f}: removed here, left removed`),
+          ...audit.own.map((f) => `${prefix}/${f}: yours`),
+        )
+        if (audit.own.length > 0) {
+          report.byHand.push(
+            `Move your own files out of ${prefix}/: it is upstream's, and \`git subtree push\` would carry them there.`,
+          )
+        }
+        // A project may hold a second, copied engine beside the subtree; a pull
+        // never reaches it.
+        if (await hasCopiedEngine(projectRoot)) {
+          const copy = await refreshCopiedTemplates(projectRoot, refresh)
+          if (copy.editedEngine.length > 0) {
+            report.kept.push(
+              `packages/infra (a copied engine beside ${prefix}/): not refreshed, its engine has your edits in ${copy.editedEngine.join(', ')}`,
+            )
+            report.byHand.push(
+              'To refresh the copied engine and its modules too: zbc update --overwrite-engine-edits',
+            )
+          } else addCopyResult(report, copy)
+        }
+        await writeStamp(projectRoot, {
+          mode: 'subtree',
+          cliVersion: pkg.version,
+          coreRef: ref,
+          prefix,
+        })
+      } else {
+        console.log(`zbc update: copy mode, refreshing bundled templates from zbc v${pkg.version}`)
+        const copy = await refreshCopiedTemplates(projectRoot, refresh)
+        if (copy.editedEngine.length > 0) {
+          console.error("✗ The engine in packages/infra/src has edits of this project's own:")
+          for (const file of copy.editedEngine) console.error(`    ${file}`)
           console.error(
-            `✗ --overwrite-module ${name}: packages/infra/modules/${name} does not exist.`,
+            '  No version of zbc shipped these files as they read here, and the engine cannot be\n' +
+              '  refreshed in part. Nothing was changed. Move the edits out of packages/infra/src,\n' +
+              "  or run `zbc update --overwrite-engine-edits` to replace them with this CLI's files.",
           )
           process.exit(1)
         }
+        for (const skip of copy.skipped) console.log(`  skip ${skip.path} (${skip.reason})`)
+        for (const gone of copy.removed) console.log(`  remove ${gone} (no longer shipped)`)
+        addCopyResult(report, copy)
+        if (copy.refreshed.length === 0) {
+          console.log('  nothing to refresh (no copied engine or built-in modules found)')
+        }
+        await writeStamp(projectRoot, { mode: 'copy', cliVersion: pkg.version })
       }
-      const result = await refreshCopiedTemplates(projectRoot, {
-        overwriteEngine: args['overwrite-engine-edits'] || args['overwrite-edits'],
-        overwriteModules: args['overwrite-edits'] || (named.length > 0 ? named : false),
-      })
-      if (result.editedEngine.length > 0) {
-        console.error("✗ The engine in packages/infra/src has edits of this project's own:")
-        for (const file of result.editedEngine) console.error(`    ${file}`)
-        console.error(
-          '  No version of zbc shipped these files as they read here, and the engine cannot be\n' +
-            '  refreshed in part. Nothing was changed. Move the edits out of packages/infra/src,\n' +
-            "  or run `zbc update --overwrite-engine-edits` to replace them with this CLI's files.",
-        )
-        process.exit(1)
-      }
-      for (const skip of result.skipped) console.log(`  skip ${skip.path} (${skip.reason})`)
-      for (const gone of result.removed) console.log(`  remove ${gone} (no longer shipped)`)
-      for (const kept of result.kept) {
-        console.log(
-          `  keep ${kept.path} (${kept.files.join(', ')} ${kept.files.length === 1 ? 'matches' : 'match'} no version zbc shipped)`,
-        )
-      }
-      for (const file of result.own) console.log(`  yours, left in place: ${file}`)
-      if (result.kept.length > 0) {
-        console.log('')
-        console.log(
-          "  Kept modules are this project's own or edited copies. They stay at their vintage,\n" +
-            '  so check they still load against the refreshed engine.\n' +
-            '  `zbc update --overwrite-module <name>[,<name>]` replaces the ones named with the\n' +
-            '  built-ins, and `--overwrite-edits` all of them.',
-        )
-      }
-      if (result.refreshed.length === 0) {
-        console.log('  nothing to refresh (no copied engine or built-in modules found)')
-      }
-      const missing = Object.entries(result.missingDependencies)
-      if (missing.length > 0) {
-        console.log('')
-        console.log('  Refreshed modules declare dependencies this project does not have:')
-        console.log(
-          `    cd packages/infra && bun add ${missing.map(([n, v]) => `${n}@${v}`).join(' ')}`,
-        )
-      }
-      if (result.missingModules.length > 0) {
-        console.log('')
-        console.log('  Refreshed modules import libraries this project does not have:')
-        for (const name of result.missingModules) console.log(`    zbc add ${name}`)
-      }
-      await writeStamp(projectRoot, { mode: 'copy', cliVersion: pkg.version })
-      console.log(
-        `✓ refreshed ${result.refreshed.length} path(s) — review the diff before committing.`,
-      )
-      console.log(
-        `  Copy mode still receives nothing automatically: \`zbc init --subtree\` vendors ${VENDOR_PREFIX}/ with upstream history so updates flow.`,
-      )
-      return
-    }
 
-    const url = args['core-url'] ?? DEFAULT_CORE_URL
-    const ref = args['core-ref'] ?? coreRefForVersion(pkg.version)
-    console.log(`zbc update: ${url} @ ${ref} → ${prefix}`)
-    try {
-      subtreePull(projectRoot, { url, ref })
+      const pins = await movePins(projectRoot, pkg.version)
+      const added = report.changed.splice(0)
+      // A file the pins rewrote is said once, by what was done to it.
+      const pinned = new Set(pins.moved.map((line) => line.split(':')[0]))
+      const files = changedSince(projectRoot, start).filter((file) => !pinned.has(file))
+      report.changed.push(...summarizeChanged(files), ...added)
+      report.changed.push(...pins.moved)
+      if (pins.elsewhere.length > 0) {
+        report.byHand.push(
+          ['Another CLI version is named where zbc does not rewrite:', ...pins.elsewhere].join(
+            '\n',
+          ),
+        )
+      }
     } catch (err) {
-      console.error(`✗ ${(err as Error).message}`)
-      process.exit(1)
+      restore(projectRoot, start)
+      if (err instanceof SubtreeConflict) {
+        const url = args['core-url'] ?? DEFAULT_CORE_URL
+        const ref = args['core-ref'] ?? coreRefForVersion(pkg.version)
+        // git subtree runs only at the top level; say how to get there from here.
+        const at = gitFromTop(projectRoot, prefix)
+        const link = err.link ? `git ${at}merge --ff-only ${err.link} && ` : ''
+        fail(
+          [
+            `${prefix}/ has edits of this project's own that conflict with ${ref}:`,
+            ...err.files.map((file) => `    ${file}`),
+            '  Merge them yourself (resolve, `git commit`, then run `zbc update` again):',
+          ].join('\n'),
+          `${link}git ${at}subtree pull --prefix=${prefix} ${url} ${ref} --squash`,
+        )
+      }
+      fail((err as Error).message)
     }
-    await writeStamp(projectRoot, {
-      mode: 'subtree',
-      cliVersion: pkg.version,
-      coreRef: ref,
-      prefix,
-    })
-    console.log(`✓ ${prefix} updated — review the squash merge commit and push`)
 
-    // The push direction nobody watches: files written inside the prefix.
-    const foreign = await foreignVendorFiles(projectRoot)
-    for (const line of describeForeignFiles(foreign, prefix)) console.warn(line)
-    if (args.strict && foreign.length > 0) process.exit(1)
+    if (dependencyFilesChanged(report.changed)) {
+      report.byHand.push('bun install, and commit the lockfile with the rest.')
+    }
+    report.byHand.push(...(await checkEnvironments(projectRoot)))
+    if (
+      report.changed.length > 0 &&
+      fs.existsSync(path.join(projectRoot, 'packages/infra/tsconfig.json'))
+    ) {
+      report.byHand.push('Typecheck before the next apply: cd packages/infra && bunx tsc --noEmit')
+    }
+    if (git(projectRoot, ['status', '--porcelain']).trim() !== '') {
+      report.byHand.push(
+        `Review \`git diff\`, then: git add -A && git commit -m "zbc update ${pkg.version}"` +
+          (vendored ? ` (${prefix}/ itself is already committed)` : ''),
+      )
+    }
+    report.changes = readChanges(report.from)
+    for (const line of renderReport(report)) console.log(line)
+    if (args.strict && ownInPrefix > 0) process.exit(1)
   },
 })

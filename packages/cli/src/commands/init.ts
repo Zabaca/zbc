@@ -42,11 +42,14 @@ async function layWorkflows(tplRoot: string, repoTop: string, subdir: string): P
   const wfSrc = path.join(tplRoot, 'workflows')
   const wfDest = path.join(repoTop, '.github/workflows')
   if (subdir === '') {
-    await copyTemplateDir(wfSrc, wfDest)
+    await copyTemplateDir(wfSrc, wfDest, { vars: PIN })
     return
   }
   for (const name of await fs.readdir(wfSrc)) {
-    const body = await Bun.file(path.join(wfSrc, name)).text()
+    const body = (await Bun.file(path.join(wfSrc, name)).text()).replaceAll(
+      '{{ZBC_VERSION}}',
+      pkg.version,
+    )
     // JSON-quoted: a double-quoted YAML scalar, whatever the folder is called.
     const defaults = `defaults:\n  run:\n    working-directory: ${JSON.stringify(subdir)}\n\njobs:`
     const dest = path.join(wfDest, name)
@@ -58,6 +61,18 @@ async function layWorkflows(tplRoot: string, repoTop: string, subdir: string): P
     }
     await writeIfMissing(dest, body.replace(/^jobs:/m, defaults))
   }
+}
+
+/** The CLI version a scaffold names, so a release reaches no unattended run by itself. */
+const PIN = { ZBC_VERSION: pkg.version }
+
+/** An existing manifest takes the pin beside what it declares; one that names the CLI keeps its own. */
+async function pinExisting(manifestPath: string): Promise<void> {
+  const manifest = (await Bun.file(manifestPath).json()) as Record<string, any>
+  if (manifest.dependencies?.['@zabaca/zbc'] || manifest.devDependencies?.['@zabaca/zbc']) return
+  manifest.devDependencies = { ...manifest.devDependencies, '@zabaca/zbc': pkg.version }
+  await Bun.write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+  console.log(`  pin @zabaca/zbc ${pkg.version} in package.json`)
 }
 
 export const initCommand = defineCommand({
@@ -186,7 +201,7 @@ export const initCommand = defineCommand({
       }
     }
 
-    const vars = { PROJECT_NAME: projectName }
+    const vars = { PROJECT_NAME: projectName, ...PIN }
 
     // 1. Greenfield-only root files
     if (mode.kind === 'greenfield') {
@@ -201,6 +216,8 @@ export const initCommand = defineCommand({
         { vars },
       )
       await copyTemplateFile(path.join(tplRoot, 'gitignore'), path.join(cwd, '.gitignore'))
+    } else {
+      await pinExisting(path.join(cwd, 'package.json'))
     }
 
     // 2. zbc.config.ts (both modes). Subtree mode rewrites the engine import:

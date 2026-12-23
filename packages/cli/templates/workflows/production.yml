@@ -27,4 +27,4 @@ jobs:
       - name: Apply production
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
-        run: bunx @zabaca/zbc apply production
+        run: bunx @zabaca/zbc@{{ZBC_VERSION}} apply production

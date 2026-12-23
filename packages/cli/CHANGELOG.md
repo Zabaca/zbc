@@ -51,6 +51,34 @@ In CI the job has to be able to fetch from the remote (on GitHub Actions,
 - **A test that stubs the D1 API** for such an instance must now answer
   `SELECT name FROM d1_migrations` with a row per migration.
 
+**`zbc update` now moves the CLI version your project names, and a CLI older
+than your engine is refused.** Exact `@zabaca/zbc` pins in `package.json` and
+every `bunx @zabaca/zbc` call in `.github/workflows/` are rewritten to the
+version you update to, unpinned workflow calls included, so your next
+unattended deploy runs that version and no newer one. Run
+`bunx @zabaca/zbc@latest update` to move up: in a pinned project a bare
+`bunx @zabaca/zbc update` runs the pinned CLI and changes nothing.
+
+Also in this release:
+
+- A new project from `zbc init` names the version it was made with, in
+  `package.json` and in the scaffolded workflows.
+- `zbc update` ends with one report: what it changed, what it kept because you
+  edited it, what is left to do by hand, and these notes from your old version
+  on. It then loads every environment (`zbc list <env> --check`) and reports
+  what fails. A failure part way leaves the tree as it was.
+- Subtree mode: a subtree whose squash commit a squash-merged pull request
+  dropped is linked again; a conflicted file that reads exactly like an older
+  published one is taken; a conflict with your own edit is undone, with the
+  command to merge it yourself; a second, copied engine beside the subtree is
+  refreshed too.
+- Copy mode: a library a refreshed module imports is added rather than named,
+  and an engine `config.ts` edited only to type a key the new one declares no
+  longer stops the update.
+- `zbc add` in copy mode refuses, before writing, a module your copied engine is
+  too old to load.
+- `zbc list <env> --check` warns of `ephemeral: true` written inside `config`.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without
@@ -194,6 +222,20 @@ Also in this release, nothing to change for them:
   revocation survives deleting a repository, compares are capped per tenant,
   and the browse endpoint gains `op=archive` (a commit as a tar.gz) and
   `op=mergeable`. An existing copy changes only when its project takes it.
+
+## 0.33.0
+
+**`keyBroker.rootToken` in `zbc.config.ts`** (nothing to change unless you want
+it): the name of a secret whose holder is the Key Broker, so no `secrets.yaml`
+carries the account's root token. A project whose vendored engine predates this
+version refuses the key in a typecheck until `zbc update`.
+
+## 0.31.0
+
+**`keyBroker` in `zbc.config.ts`** (nothing to change unless you want it): a
+project that deploys the `key-broker` app has its `secrets.yaml` files opened
+by the broker, and keeps no age key on the machine. A project whose vendored
+engine predates this version refuses the key in a typecheck until `zbc update`.
 
 ## 0.30.2
 

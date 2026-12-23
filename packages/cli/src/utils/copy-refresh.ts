@@ -2,6 +2,7 @@ import type { Dirent } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { copyTemplateDir, templatesRoot } from './copy-template'
+import { supersededConfig } from './superseded-config'
 import { fingerprint, loadTemplateHistory, type TemplateHistory } from './template-history'
 
 /**
@@ -17,6 +18,8 @@ import { fingerprint, loadTemplateHistory, type TemplateHistory } from './templa
  * So every file is asked whether any version of ours ever read like it
  * (`template-history.ts`), and only a file that did is replaced or removed.
  *
+ * - A module of ours that a refreshed one imports and the project lacks is
+ *   added: without it the refreshed module does not load.
  * - A module with a file at one of our paths that matches no version of ours
  *   is the consumer's: it is kept whole and named. Half a refresh would leave
  *   their `index.ts` beside our new `registry.json`.
@@ -57,8 +60,10 @@ export interface RefreshResult {
    * written at all: the caller stops and says how to proceed.
    */
   editedEngine: string[]
-  /** Sibling modules a refreshed module imports that the project does not have. */
-  missingModules: string[]
+  /** Libraries added because a refreshed module imports them and the project had none. */
+  added: string[]
+  /** Engine files with the project's edit that the refreshed version already says. */
+  superseded: string[]
   /**
    * Dependencies a refreshed module declares that packages/infra does not have.
    * Reported rather than installed: `zbc update` must not reach the network on
@@ -141,7 +146,7 @@ async function read(srcDir: string, destDir: string, known: Set<string>): Promis
  * them, so their absence upstream is not a rename.
  */
 async function relayDir(srcDir: string, destDir: string, reading: Reading): Promise<string[]> {
-  await copyTemplateDir(srcDir, destDir, { skipIfExists: false, excludeTests: true })
+  await copyTemplateDir(srcDir, destDir, { skipIfExists: false, excludeTests: true, quiet: true })
   for (const rel of reading.renamedAway) await fs.rm(path.join(destDir, rel))
   return reading.renamedAway
 }
@@ -210,7 +215,8 @@ export async function refreshCopiedTemplates(
     kept: [],
     own: [],
     editedEngine: [],
-    missingModules: [],
+    added: [],
+    superseded: [],
     missingDependencies: {},
   }
 
@@ -225,6 +231,15 @@ export async function refreshCopiedTemplates(
     result.skipped.push({ path: 'packages/infra/src', reason: 'symlink' })
   } else if (await exists(engineDest)) {
     engine = await read(engineSrc, engineDest, new Set(history.src))
+    if (engine.edited.includes('config.ts')) {
+      const [theirs, ours] = await Promise.all(
+        [engineDest, engineSrc].map((dir) => fs.readFile(path.join(dir, 'config.ts'), 'utf8')),
+      )
+      if (supersededConfig(theirs!, ours!)) {
+        engine.edited = engine.edited.filter((file) => file !== 'config.ts')
+        result.superseded.push('packages/infra/src/config.ts')
+      }
+    }
     if (engine.edited.length > 0 && !options.overwriteEngine) {
       result.editedEngine = engine.edited.map((f) => `packages/infra/src/${f}`)
       return result
@@ -283,9 +298,18 @@ export async function refreshCopiedTemplates(
   }
 
   // A refreshed module may import a library that did not exist when the project
-  // copied it. `update` adds nothing the project did not ask for, so it says so.
-  for (const name of [...wanted].toSorted()) {
-    if (!(await exists(path.join(modulesDest, name)))) result.missingModules.push(name)
+  // copied it, and will not load without it. It is part of what was asked for,
+  // so it is added, with whatever it imports in turn (a Set grows while walked).
+  for (const name of wanted) {
+    const destDir = path.join(modulesDest, name)
+    if (!bundled.has(name) || (await exists(destDir))) continue
+    const srcDir = path.join(tplInfra, 'modules', name)
+    await copyTemplateDir(srcDir, destDir, { excludeTests: true, quiet: true })
+    result.added.push(`packages/infra/modules/${name}`)
+    for (const [dep, version] of Object.entries(await declaredDependencies(srcDir))) {
+      if (!installed.has(dep)) result.missingDependencies[dep] = version
+    }
+    for (const next of await declaredModules(srcDir)) wanted.add(next)
   }
 
   return result
