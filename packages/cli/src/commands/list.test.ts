@@ -7,7 +7,7 @@ import { cleanupProjects, makeProject, runCli } from './fixtures'
  * `zbc list` — what an environment declares, as data.
  *
  * The engine has always known the answer (it discovers and topologically sorts
- * the instances on every apply) and has never had a way to say it. foothill's
+ * the instances on every apply) and has never had a way to say it. One consumer's
  * orphan reconciler needs exactly this set to compare live provider state
  * against, and had to enumerate providers to guess it.
  */
