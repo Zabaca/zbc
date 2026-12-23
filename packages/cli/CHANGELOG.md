@@ -44,7 +44,7 @@ In CI the job has to be able to fetch from the remote (on GitHub Actions,
     migration re-dated after it ran is matched by its file's hash, and counts as
     run; a `.sql` file the journal does not name is warned about. One matched by
     date alone (edited since it ran, or dated like a row of other SQL) counts as
-    run and is warned about: "its SQL is not what ran on this database". Line
+    run and is warned about: "its SQL does not match what the ledger recorded". Line
     endings are not a difference.
 - **`d1`: `CLOUDFLARE_ENV` no longer reaches the migrator.** wrangler is run
   with `--env=`, so migrations go to the database the instance names.

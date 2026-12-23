@@ -231,8 +231,8 @@ async function proveApplied(
 
   for (const entry of changed) {
     console.warn(
-      `  ⚠ ${opts.label}: ${entry.tag}: its SQL is not what ran on this database. The ledger holds ` +
-        `other SQL under its date (${entry.when}), so it counts as run and nothing in the file runs ` +
+      `  ⚠ ${opts.label}: ${entry.tag}: its SQL does not match what the ledger recorded. The ledger has ` +
+        `another hash under its date (${entry.when}), so it counts as run and nothing in the file runs ` +
         'here. If any of it still has to, put that in a new migration.',
     )
   }

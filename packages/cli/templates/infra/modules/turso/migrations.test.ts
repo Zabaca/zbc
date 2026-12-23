@@ -218,7 +218,7 @@ describe.skipIf(!installed)('the ledger read back', () => {
   const changed = async () =>
     (await said(async () => expect(await apply()).toBeUndefined()))
       .split('\n')
-      .filter((line) => line.includes('its SQL is not what ran on this database'))
+      .filter((line) => line.includes('its SQL does not match what the ledger recorded'))
       .map((line) => /: (\S+): its SQL/.exec(line)![1])
 
   test('a file edited after it ran counts as run, and is said', async () => {
