@@ -37,6 +37,10 @@ now refused.
 
 `zbc init --no-sops` is honoured; it was silently ignored.
 
+**No message offers more than was asked.** The commands these refusals suggest
+keep every name you gave. A targeted destroy that needs an import applied now
+tells you to apply that instance, not to destroy the whole environment.
+
 **`zbc destroy` no longer reports `destroyed` over what is still there.**
 `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and
 `incus-storage-pool` throw when a delete fails; a resource already gone is still

@@ -164,8 +164,7 @@ export async function destroyInstances(
           asker: `${instance.name}'s destroy`,
           refuse: (ref, field) =>
             `${field} references instance "${ref.from}", whose outputs a targeted destroy will not create. ` +
-            `Run \`zbc destroy <env>\` for the whole environment, which applies "${ref.from}" only to tear ` +
-            `it down again, or apply "${ref.from}" yourself first.`,
+            `Apply "${ref.from}" first (\`zbc apply <env> ${ref.from}\`), then run this again.`,
           // A retained import is applied like any other (its apply adopts the
           // live resource), but this run will not tear it down, so the line
           // must not say it will.

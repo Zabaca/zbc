@@ -172,17 +172,17 @@ describe('a flag given an empty value is refused', () => {
     [
       ['apply', 'production', '--json=', 'a'],
       'zbc apply was given an empty value for --json, probably from an unset variable. Nothing was applied.\n' +
-        'The form that works: zbc apply production --json <value>\n',
+        'The form that works: zbc apply production a --json <value>\n',
     ],
     [
       ['init', '--dir=', 'hello'],
       'zbc init was given an empty value for --dir, probably from an unset variable. Nothing was scaffolded.\n' +
-        'The form that works: zbc init --dir <value>\n',
+        'The form that works: zbc init hello --dir <value>\n',
     ],
     [
       ['update', '--ref=', 'space'],
       'zbc update was given an empty value for --ref, probably from an unset variable. Nothing was updated.\n' +
-        'The form that works: zbc update --ref <value>\n',
+        'The form that works: zbc update space --ref <value>\n',
     ],
   ])('%p', async (argv, said) => {
     const root = project()
@@ -260,6 +260,100 @@ describe('a flag given an empty value is refused', () => {
     expect(await child.exited).toBe(1)
     expect(stderr).toContain('--only was given but named no instances.')
     expect(traces(root)).toEqual([])
+  })
+})
+
+/** What follows the environment in every `zbc apply|destroy` a message offers. */
+const offered = (fault: string): string[] =>
+  [...fault.matchAll(/zbc (?:apply|destroy) (?!has |was |takes )[^\s,]+([^\n]*)/g)].map(
+    (match) => match[1]!,
+  )
+
+// A suggestion gets copied. One that drops a word of the line it answers can do
+// more than that line asked for.
+describe('no suggested command covers more than what was typed', () => {
+  /** Every way a line can name the instance `a`, right or wrong. */
+  const NAMING = [
+    ['a'],
+    ['--only', 'a'],
+    ['--only=a'],
+    ['--only=', 'a'],
+    ['--instance', 'a'],
+    ['--json=', 'a'],
+    ['--force', 'a'],
+  ]
+  const ENV = [['production'], ['--env', 'production'], ['--env=', 'production'], ['']]
+  const SPOILERS = [[], [''], ['--json='], ['--only', ''], ['--dry-run'], ['--yes']]
+
+  const lines = ['apply', 'destroy'].flatMap((command) =>
+    ENV.flatMap((env) =>
+      NAMING.flatMap((naming) =>
+        SPOILERS.flatMap((spoiler) => [
+          [command, ...env, ...naming, ...spoiler],
+          [command, ...env, ...spoiler, ...naming],
+          // A bare word ahead of the environment would be the environment.
+          ...(naming[0] === 'a' ? [] : [[command, ...naming, ...env, ...spoiler]]),
+        ]),
+      ),
+    ),
+  )
+
+  test('it names the instance, or leaves a place for one', () => {
+    const bare = lines
+      .map((argv) => [argv, argumentFault(main, argv)] as const)
+      .filter(([, fault]) =>
+        offered(fault ?? '').some((rest) => !/(^|[ ,])(a|<instance>)(?=$|[ ,.])/.test(rest)),
+      )
+
+    expect(bare).toEqual([])
+    // The lines above do reach suggestions, so an empty list means something.
+    expect(lines.filter((argv) => offered(argumentFault(main, argv) ?? '').length)).not.toEqual([])
+  })
+
+  test.each([
+    [['apply', 'production', '--json=', 'a'], 'zbc apply production a --json <value>'],
+    [
+      ['apply', 'production', '--only', 'a', '--json='],
+      'zbc apply production --only a --json <value>',
+    ],
+    [['apply', '', '--only', 'a'], 'zbc apply <env> --only a'],
+    [['apply', 'production', '--only=', 'a'], 'zbc apply production --only a'],
+    [['apply', '--env', 'production', 'a'], 'zbc apply production a'],
+    [['apply', '--env', 'production', '--only', 'a,b'], 'zbc apply production --only a,b'],
+    [['apply', '--env', 'production', '--only', ''], 'zbc apply production <instance>'],
+    [['destroy', '--env', 'production', 'a'], 'zbc destroy production a'],
+    [['destroy', 'production', 'b', '--only', 'a'], 'zbc destroy production a'],
+    [['destroy', 'production', '--only=', 'a'], 'zbc destroy production a'],
+    [['run', 'production', 'a', '', '--yes=false'], 'zbc run production a <action> --yes=false'],
+    [
+      ['secret', 'request', 'A', '--reason', 'two words', ''],
+      "request A <key> --reason 'two words'",
+    ],
+    [
+      ['secret', 'exec', '--env', 'production', '--only', 'A'],
+      'exec production --only A -- <command>',
+    ],
+  ])('%p offers %s', (argv, form) => {
+    expect(argumentFault(main, argv)).toContain(form)
+  })
+
+  test.each([[['destroy', '--env', 'production']], [['destroy', '--env=', 'production']]])(
+    '%p says that what it offers destroys everything',
+    (argv) => {
+      expect(argumentFault(main, argv)?.split('\n')[1]).toBe(
+        'The environment is the first argument: zbc destroy production, which destroys everything in it.',
+      )
+    },
+  )
+
+  test.each([
+    [['destroy', 'production', '--only', 'a', '--dry-run']],
+    [['destroy', '--env', 'production', '--dry-run']],
+  ])('%p, a request for a dry run, offers no destroy', (argv) => {
+    const fault = argumentFault(main, argv)
+
+    expect(fault).toContain('There is no dry run')
+    expect(offered(fault!)).toEqual([])
   })
 })
 

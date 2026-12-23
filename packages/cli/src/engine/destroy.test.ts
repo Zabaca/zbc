@@ -185,9 +185,12 @@ describe('a destroy that reads an import', () => {
       },
     })
 
-    await expect(destroyInstances([token, web], { ...opts, target: 'web' })).rejects.toThrow(
-      /targeted destroy will not create/,
-    )
+    const { error } = await run([token, web], { target: 'web' })
+
+    expect(error?.message).toContain('targeted destroy will not create')
+    // What it offers is copied: nothing wider than the one instance that was asked for.
+    expect(error?.message).toContain('`zbc apply <env> deploy-token`')
+    expect(error?.message).not.toContain('`zbc destroy')
     expect(applied).toBe(false)
   })
 
