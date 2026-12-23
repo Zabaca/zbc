@@ -10,6 +10,7 @@ import {
   head,
   makeCore,
   makeRepo,
+  reformatted,
   moduleAt,
   read,
   release,
@@ -174,7 +175,7 @@ describe('a copied engine beside the subtree', () => {
     const engine = 'packages/infra/src/define-module.ts'
     // Our own file as a formatter left it: stale in text, not edited.
     const ours = fs.readFileSync(path.join(TEMPLATES, 'src/define-module.ts'), 'utf8')
-    write(consumer, engine, ours.replace(/'/g, '"'))
+    write(consumer, engine, reformatted(ours))
     commit(consumer, 'a second engine')
 
     const res = update(consumer, core)

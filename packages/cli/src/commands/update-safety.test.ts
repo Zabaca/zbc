@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { markStarted } from '../utils/update-guard'
 import pkg from '../../package.json' with { type: 'json' }
 import {
+  reformatted,
   clean,
   CLI,
   commit,
@@ -17,7 +19,6 @@ import {
   removeRepos,
   sh,
   squashEverything,
-  TEMPLATES,
   tmpdir,
   update,
   VENDORED,
@@ -304,13 +305,11 @@ describe('what a pin never does', () => {
 })
 
 describe('everything of the project’s that is replaced is named', () => {
-  const note = (file: string) =>
-    `// why we do this\n${fs.readFileSync(path.join(TEMPLATES, file), 'utf8')}`
-
-  test('a comment it rewrote, which reads to the refresh like our own file', () => {
+  test('a file it reformatted, which reads to the refresh like our own', () => {
     const consumer = copyProject()
-    write(consumer, 'packages/infra/src/types.ts', note('src/types.ts'))
-    commit(consumer, 'a note')
+    const file = 'packages/infra/src/types.ts'
+    write(consumer, file, reformatted(read(consumer, file)))
+    commit(consumer, 'our formatter')
 
     const res = zbc(consumer, ['update'])
 
@@ -337,5 +336,176 @@ describe('everything of the project’s that is replaced is named', () => {
     expect(zbc(consumer, ['update']).status).toBe(0)
 
     expect(clean(consumer)).toBe('')
+  })
+})
+
+describe('the way back after a run stopped in a conflict', () => {
+  const stashed = (cwd: string, file: string) => sh(cwd, `git show 'stash@{0}:${file}'`)
+
+  /** As a killed update leaves it: its note written, its pull conflicted. */
+  function stopped(): { core: string; consumer: string; start: string } {
+    const core = makeCore()
+    const consumer = consumerOf(core)
+    write(consumer, 'notes.txt', 'base\n')
+    write(consumer, 'local.env', 'KEY=\n')
+    write(consumer, VENDORED, moduleAt('mine'))
+    commit(consumer, 'ours')
+    release(core, moduleAt('two'))
+    const start = head(consumer)
+    markStarted(consumer, start)
+    spawnSync('git', ['subtree', 'pull', '--prefix=vendor/zbc', core, 'main', '--squash'], {
+      cwd: consumer,
+    })
+    expect(mergeHead(consumer)).toBe(true)
+    return { core, consumer, start }
+  }
+
+  test('keeps what was staged since, and waits for edits git was told not to see', () => {
+    const { core, consumer, start } = stopped()
+    write(consumer, 'notes.txt', 'staged\n')
+    write(consumer, 'new.txt', 'new and staged\n')
+    sh(consumer, 'git add notes.txt new.txt')
+    write(consumer, 'loose.txt', 'untracked\n')
+    sh(consumer, 'git update-index --assume-unchanged local.env')
+    write(consumer, 'local.env', 'KEY=secret\n')
+
+    const hidden = update(consumer, core)
+
+    expect(hidden.out).toContain('local.env')
+    expect(hidden.out).not.toContain('reset --keep')
+
+    sh(consumer, 'git update-index --no-assume-unchanged local.env')
+    const res = update(consumer, core)
+    const command = /^ {4}(git .*reset --keep .*)$/m.exec(res.out)![1]!
+    expect(command).not.toContain('merge --abort')
+    sh(consumer, command)
+
+    expect(head(consumer)).toBe(start)
+    expect(clean(consumer)).toBe('')
+    expect(mergeHead(consumer)).toBe(false)
+    expect(stashed(consumer, 'notes.txt')).toBe('staged\n')
+    expect(stashed(consumer, 'new.txt')).toBe('new and staged\n')
+    expect(stashed(consumer, 'local.env')).toBe('KEY=secret\n')
+    expect(sh(consumer, "git show 'stash@{0}^3:loose.txt'")).toBe('untracked\n')
+  })
+
+  test('is not offered on another branch', () => {
+    const core = makeCore()
+    const consumer = consumerOf(core)
+    markStarted(consumer, head(consumer))
+    sh(consumer, 'git checkout -qb feature')
+    write(consumer, 'work.txt', 'one\n')
+    commit(consumer, 'work')
+    write(consumer, 'work.txt', 'two\n')
+
+    const res = update(consumer, core)
+
+    expect(res.status).not.toBe(0)
+    expect(res.out).toContain('on main')
+    expect(res.out).not.toContain('reset --keep')
+    expect(read(consumer, 'work.txt')).toBe('two\n')
+  })
+})
+
+describe('a ref named to take the engine back', () => {
+  test('says which way the engine went', () => {
+    const core = makeCore()
+    const consumer = consumerOf(core)
+    sh(core, 'git branch before')
+    release(core, moduleAt('two'))
+    expect(update(consumer, core).status).toBe(0)
+    commit(consumer, 'updated')
+
+    const res = zbc(consumer, ['update', '--core-url', core, '--core-ref', 'before'])
+
+    expect(res.status).toBe(0)
+    expect(read(consumer, VENDORED)).toBe(moduleAt('one'))
+    expect(res.out).toContain('The engine went BACK: main → before')
+  })
+})
+
+describe('pins where the repository holds two projects', () => {
+  const call = 'bunx @zabaca/zbc apply production'
+  const moved = `bunx @zabaca/zbc@${pkg.version} apply production`
+
+  /** A project at the top and one at deploy/a, sharing one workflow. */
+  function twoProjects(steps: string[]): string {
+    const repo = copyProject()
+    expect(zbc(repo, ['init', 'a', '--dir', 'deploy/a']).status).toBe(0)
+    write(repo, WORKFLOW, ['jobs:', '  deploy:', '    steps:', ...steps, ''].join('\n'))
+    commit(repo, 'two projects')
+    return repo
+  }
+
+  const steps = [
+    `      - run: ${call}`,
+    `      - run: ${call}`,
+    '        working-directory: deploy/a',
+    `      - run: cd deploy/a && ${call}`,
+    `      - run: ${call}`,
+    '        working-directory: ${{ matrix.dir }}',
+    `      - run: cd "$DIR" && ${call}`,
+    `      - run: pushd deploy/a && ${call}`,
+    `      - run: cd $GITHUB_WORKSPACE/deploy/a && ${call}`,
+    '      - run: |',
+    '          cd deploy/a',
+    `          ${call}`,
+  ]
+  const movedLines = (repo: string) =>
+    read(repo, WORKFLOW)
+      .split('\n')
+      .flatMap((line, i) => (line.includes(moved) ? [i + 1] : []))
+
+  test('updating the top one moves only the call certain to run at the top', () => {
+    const repo = twoProjects(steps)
+
+    const res = zbc(repo, ['update'])
+
+    expect(res.status).toBe(0)
+    expect(movedLines(repo)).toEqual([4])
+    for (const line of [8, 10, 11, 12, 15]) {
+      expect(res.out).toMatch(new RegExp(`production\\.yml:${line} .*another zbc project`))
+    }
+  })
+
+  test('updating the other moves only the calls certain to run in its folder', () => {
+    const repo = twoProjects(steps)
+
+    const res = zbc(path.join(repo, 'deploy/a'), ['update'])
+
+    expect(res.status).toBe(0)
+    expect(movedLines(repo)).toEqual([5, 7])
+    expect(res.out).toMatch(/production\.yml:4 .*another zbc project/)
+  })
+})
+
+describe('a deploy that floats', () => {
+  test('is named wherever it is written, when nothing pins the CLI', () => {
+    const consumer = copyProject()
+    const manifest = JSON.parse(read(consumer, 'package.json'))
+    delete manifest.devDependencies['@zabaca/zbc']
+    manifest.scripts = { deploy: 'bunx @zabaca/zbc apply production' }
+    write(consumer, 'package.json', `${JSON.stringify(manifest, null, 2)}\n`)
+    write(
+      consumer,
+      WORKFLOW,
+      [
+        'steps:',
+        '  - run: bunx @zabaca/zbc@${{ vars.ZBC }} apply production',
+        '  - run: bunx @zabaca/zbc@canary apply production',
+        '',
+      ].join('\n'),
+    )
+    write(consumer, 'scripts/deploy.sh', 'bunx @zabaca/zbc apply production\n')
+    write(consumer, '.circleci/config.yml', 'run: npx @zabaca/zbc apply production\n')
+    commit(consumer, 'floating')
+
+    const res = zbc(consumer, ['update'])
+
+    expect(res.out).toMatch(/production\.yml:2 .*decided when it runs/)
+    expect(res.out).toMatch(/production\.yml:3 .*not an exact version/)
+    expect(res.out).toMatch(/package\.json:\d+ .*pins none/)
+    expect(res.out).toMatch(/scripts\/deploy\.sh:1 .*pins none/)
+    expect(res.out).toMatch(/\.circleci\/config\.yml:1 .*pins none/)
   })
 })

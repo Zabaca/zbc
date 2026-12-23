@@ -76,8 +76,12 @@ export function hiddenEdits(cwd: string): string[] {
 
 const note = (cwd: string) => gitPath(cwd, 'zbc-update-started')
 
+/** The branch checked out, as a full ref; empty on a detached HEAD. */
+export const branchOf = (cwd: string): string =>
+  spawnSync('git', ['symbolic-ref', '--quiet', 'HEAD'], { cwd, encoding: 'utf8' }).stdout.trim()
+
 export function markStarted(cwd: string, start: string): void {
-  fs.writeFileSync(note(cwd), `${start}\n`)
+  fs.writeFileSync(note(cwd), `${start}\n${branchOf(cwd)}\n`)
 }
 
 export function markFinished(cwd: string): void {
@@ -85,22 +89,43 @@ export function markFinished(cwd: string): void {
 }
 
 /** Where a run that never finished began, or null. */
-export function unfinishedRun(cwd: string): string | null {
+export function unfinishedRun(cwd: string): { start: string; branch: string } | null {
   try {
-    return fs.readFileSync(note(cwd), 'utf8').trim() || null
+    const [start = '', branch = ''] = fs.readFileSync(note(cwd), 'utf8').split('\n')
+    return start ? { start, branch } : null
   } catch {
     return null
   }
 }
 
+/** Whether HEAD is still on the branch a run started on, ahead of or at where it began. */
+export function stillOnItsBranch(cwd: string, run: { start: string; branch: string }): boolean {
+  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', run.start, 'HEAD'], { cwd })
+  return branchOf(cwd) === run.branch && ancestor.status === 0
+}
+
+const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+
 /**
- * The command back to `start` that loses nothing: what is in the tree goes to a
- * stash, and `--keep` leaves what git was told not to see.
+ * The command that sets what is in the tree aside in a stash and takes the
+ * branch back to `start`. Commits made since leave the branch; the reflog keeps
+ * them. It may be offered only when `hiddenEdits` is empty, since a stash resets
+ * those files, and only on the branch the run started on.
+ *
+ * It never runs `git merge --abort`, which drops what was staged during the
+ * merge. A stash refuses unmerged files, so those are added as they read, and
+ * `merge --quit` forgets a merge without touching the tree.
  */
 export function wayBack(cwd: string, start: string): string {
+  const unmerged = git(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])
+    .split('\0')
+    .filter(Boolean)
   return [
-    ...(fs.existsSync(gitPath(cwd, 'MERGE_HEAD')) ? ['git merge --abort'] : []),
+    ...(unmerged.length > 0
+      ? [`git add -A -- ${unmerged.map((file) => quoted(`:/${file}`)).join(' ')}`]
+      : []),
     'git stash push --include-untracked',
+    ...(fs.existsSync(gitPath(cwd, 'MERGE_HEAD')) ? ['git merge --quit'] : []),
     `git reset --keep ${start.slice(0, 12)}`,
   ].join(' && ')
 }

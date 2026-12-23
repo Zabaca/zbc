@@ -77,14 +77,17 @@ changes nothing.
 - **Both modes**: exact `@zabaca/zbc` pins in `package.json`, and the `bunx`,
   `bun x`, `npx` and `dlx` calls in workflows and local actions that name no
   version, an exact one or `latest`, move forward to the new version. A newer
-  pin, a range, a link, another zbc project's workflow and the CLI named
-  elsewhere are listed, not rewritten. A CLI older than the engine, or a tag
+  pin, a range, a link and the CLI named elsewhere are listed, not rewritten,
+  as is a deploy that floats. With more than one zbc project in the repository,
+  a call moves only when its folder is certain (a literal `working-directory`,
+  `cd` or `--cwd`). A CLI older than the engine, or a tag
   older than the last one pulled, is refused unless `--core-ref` is given. A test
   of the project's own that quotes a rewritten workflow call is listed: update
   what it expects.
 - **It does not start** on a dirty tree, during a git operation, or over changed
   files marked assume-unchanged or skip-worktree. After a killed run it prints
-  the command back: show it to the user rather than running a `git reset`.
+  the command back, on the branch the run started on: show it to the user rather
+  than running a `git reset` or a `git merge --abort`.
 - **Subtree mode**: runs `git subtree pull --squash` to the zbc-core tag
   matching this CLI and rewrites `.zbc-vendor.json`. It relinks a subtree whose
   squash commit a squash-merged pull request dropped, and replaces a conflicted
@@ -95,8 +98,9 @@ changes nothing.
   subtree is refreshed as in copy mode.
 - **Copy mode**: re-copies `packages/infra/src/` and the built-in modules the
   project already has, adds a library one of them now imports, and deletes files
-  of zbc's that are no longer shipped. It replaces only what some version of zbc
-  shipped (formatting and comments aside):
+  of zbc's that are no longer shipped. It replaces only a file some version of
+  zbc shipped, or a formatter's rewriting of one; comments and string contents
+  count:
   - A module under a built-in's name that the project wrote or edited is kept
     whole and printed as `keep`. It stays at its vintage.
   - An edited file in `packages/infra/src/` stops the update with nothing

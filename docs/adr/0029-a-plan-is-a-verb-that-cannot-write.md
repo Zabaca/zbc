@@ -61,7 +61,7 @@ The plan says which stand-in it read with. A token other than the apply's can se
 - **Newer CLI, older module or vendored engine:** no `plan` reaches the engine, so the instance is `unknown`.
 - **Older CLI, newer module:** `zbc plan` does not exist there. `apply` is unchanged.
 - **A newer module beside an older `cloudflare-api`** (`zbc update` keeps a module the project edited): the modules reach the plan helpers through the namespace, so they still load, `apply` is unchanged and the plan is `unknown`.
-- **The `cloudflare` module gained no sibling.** `zbc update` adds no missing module, so one new import would have stopped every Worker apply in a copied project that lacks it. It repeats the few lines that choose the token.
+- **The `cloudflare` module gained no sibling.** A module copied in by itself has no sibling it did not have before (`zbc update` adds the libraries refreshed modules import, but only when it is run and only for modules it replaces), so one new import could stop every Worker apply in a copied project that lacks it. It repeats the few lines that choose the token.
 
 ## What was rejected
 

@@ -3,7 +3,14 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { copyTemplateDir, templatesRoot } from './copy-template'
 import { supersededConfig } from './superseded-config'
-import { fingerprint, loadTemplateHistory, type TemplateHistory } from './template-history'
+import {
+  loadTemplateHistory,
+  noPrints,
+  printsOf,
+  published,
+  type Prints,
+  type TemplateHistory,
+} from './template-history'
 import { throughLink } from './update-guard'
 
 /**
@@ -63,8 +70,11 @@ export interface RefreshResult {
   editedEngine: string[]
   /** Libraries added because a refreshed module imports them and the project had none. */
   added: string[]
-  /** Engine files with the project's edit that the refreshed version already says. */
-  superseded: string[]
+  /**
+   * Engine files with the project's edit that the refreshed version already
+   * says, and the comments of the project's that went with the edit.
+   */
+  superseded: { path: string; comments: string[] }[]
   /** Files with the project's edit that a flag had replaced. */
   overwritten: string[]
   /** Paths left as they are because writing them would write through a symbolic link. */
@@ -127,17 +137,20 @@ interface Reading {
 }
 
 /** Sort what is in `destDir` against what `srcDir` ships and what we have ever shipped. */
-async function read(srcDir: string, destDir: string, known: Set<string>): Promise<Reading> {
+async function read(srcDir: string, destDir: string, known: Prints): Promise<Reading> {
   const upstream = new Set((await walk(srcDir)).filter((f) => !f.endsWith('.test.ts')))
   const reading: Reading = { edited: [], renamedAway: [], own: [] }
   for (const rel of await walk(destDir)) {
     if (rel.endsWith('.test.ts')) continue
     const content = await fs.readFile(path.join(destDir, rel), 'utf8')
-    let ours = known.has(fingerprint(content))
+    let ours = published(content, rel, known)
     if (upstream.has(rel)) {
       // Whatever the list says, a file equal to the one about to replace it is ours.
-      ours ||=
-        fingerprint(await fs.readFile(path.join(srcDir, rel), 'utf8')) === fingerprint(content)
+      ours ||= published(
+        content,
+        rel,
+        printsOf(await fs.readFile(path.join(srcDir, rel), 'utf8'), rel),
+      )
       if (!ours) reading.edited.push(rel)
     } else if (ours) reading.renamedAway.push(rel)
     else reading.own.push(rel)
@@ -253,14 +266,18 @@ export async function refreshCopiedTemplates(
     // writing through it would edit the source of truth from a consumer command.
     result.skipped.push({ path: 'packages/infra/src', reason: 'symlink' })
   } else if (await exists(engineDest)) {
-    engine = await read(engineSrc, engineDest, new Set(history.src))
+    engine = await read(engineSrc, engineDest, history.src)
     if (engine.edited.includes('config.ts')) {
       const [theirs, ours] = await Promise.all(
         [engineDest, engineSrc].map((dir) => fs.readFile(path.join(dir, 'config.ts'), 'utf8')),
       )
-      if (supersededConfig(theirs!, ours!)) {
+      const superseded = supersededConfig(theirs!, ours!)
+      if (superseded) {
         engine.edited = engine.edited.filter((file) => file !== 'config.ts')
-        result.superseded.push('packages/infra/src/config.ts')
+        result.superseded.push({
+          path: 'packages/infra/src/config.ts',
+          comments: superseded.comments,
+        })
       }
     }
     if (engine.edited.length > 0 && !options.overwriteEngine) {
@@ -303,7 +320,7 @@ export async function refreshCopiedTemplates(
     }
     const srcDir = path.join(tplInfra, 'modules', entry.name)
     const destDir = path.join(modulesDest, entry.name)
-    const reading = await read(srcDir, destDir, new Set(history.modules[entry.name] ?? []))
+    const reading = await read(srcDir, destDir, history.modules[entry.name] ?? noPrints())
     const overwrite = Array.isArray(options.overwriteModules)
       ? options.overwriteModules.includes(entry.name)
       : options.overwriteModules === true
