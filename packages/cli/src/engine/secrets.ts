@@ -7,6 +7,7 @@ import {
   DEFAULT_BROKER_URL,
   decryptSopsDocument,
   localKeyNamed,
+  namedLocalKeys,
   ROOT_HELD_BY_BROKER,
   routeRootCallsToBroker,
   unwrapDataKey,
@@ -54,6 +55,35 @@ export async function loadSecrets(envDir: string): Promise<Record<string, string
   return parsed as Record<string, string>
 }
 
+/** The secret a project's broker holds in place of its secrets files. */
+async function brokerHeldName(envDir: string): Promise<string | undefined> {
+  const name = (await brokerFor(envDir))?.rootToken
+  if (name === undefined) return undefined
+  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error('keyBroker.rootToken in zbc.config.ts is the name of a secret')
+  }
+  return name
+}
+
+/**
+ * `secrets`, where reading `name` says the broker holds it and `why` it is not
+ * here, instead of passing for a key someone left out of the file. Not
+ * enumerable: what lists the secrets sees the file's only. A value the file
+ * does carry is left as it is.
+ */
+function heldByBroker(
+  secrets: Record<string, string>,
+  name: string,
+  why: string,
+): Record<string, string> {
+  if (Object.hasOwn(secrets, name)) return secrets
+  return Object.defineProperty({ ...secrets }, name, {
+    get(): never {
+      throw new Error(`Secret "${name}" is held by the Key Broker (keyBroker.rootToken), ${why}`)
+    },
+  })
+}
+
 /**
  * The secrets a run of modules sees: the file's, and the root token when the
  * project's broker holds it (`keyBroker.rootToken` names the secret). The file
@@ -69,17 +99,29 @@ export async function loadRunSecrets(
   env: Record<string, string | undefined> = process.env,
 ): Promise<Record<string, string>> {
   const secrets = await loadSecrets(envDir)
-  const name = (await brokerFor(envDir))?.rootToken
+  const name = await brokerHeldName(envDir)
   if (name === undefined) return secrets
-  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error('keyBroker.rootToken in zbc.config.ts is the name of a secret')
-  }
   const given = env[name]?.trim()
   if (given) return { ...secrets, [name]: given }
   const broker = await activeBroker(envDir, env)
-  if (!broker) return secrets
+  if (!broker) {
+    const set = namedLocalKeys(env)
+    const [are, them] = set.length > 1 ? ['are', 'them'] : ['is', 'it']
+    return heldByBroker(
+      secrets,
+      name,
+      `which was not asked because ${set.join(' and ')} ${are} set. Unset ${them} and run again.`,
+    )
+  }
   routeRootCallsToBroker(broker, env)
   return { ...secrets, [name]: ROOT_HELD_BY_BROKER }
+}
+
+/** The secrets `secret get` and `secret exec` read: the file's. The broker hands its own to no one. */
+export async function loadReadableSecrets(envDir: string): Promise<Record<string, string>> {
+  const secrets = await loadSecrets(envDir)
+  const name = await brokerHeldName(envDir)
+  return name === undefined ? secrets : heldByBroker(secrets, name, 'which never hands it out.')
 }
 
 /**

@@ -29,7 +29,12 @@ export const DEFAULT_BROKER_URL = 'https://keys.zabaca.com'
  * `keys.txt` does not count: that file is what the broker replaces.
  */
 export function localKeyNamed(env: Env = process.env): boolean {
-  return ['SOPS_AGE_KEY', 'SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_CMD'].some(
+  return namedLocalKeys(env).length > 0
+}
+
+/** The settings of the environment that name an age key. */
+export function namedLocalKeys(env: Env = process.env): string[] {
+  return ['SOPS_AGE_KEY', 'SOPS_AGE_KEY_FILE', 'SOPS_AGE_KEY_CMD'].filter(
     (name) => (env[name] ?? '').trim() !== '',
   )
 }

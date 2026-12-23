@@ -286,7 +286,10 @@ export async function planInstances(
   assertRotationSafe(sorted)
 
   const redact = redactor(opts.secrets, process.env)
-  const secrets = Object.freeze({ ...opts.secrets })
+  // By descriptor, not by spread: a key the broker holds is not enumerable.
+  const secrets: Record<string, string> = Object.freeze(
+    Object.defineProperties({}, Object.getOwnPropertyDescriptors(opts.secrets)),
+  )
   const known = new Map<string, Record<string, unknown>>()
   const planned: InstancePlan[] = []
 

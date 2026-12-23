@@ -19,6 +19,7 @@ import { discoverInstances } from '../engine/discover'
 import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
 import {
   encryptToFile,
+  loadReadableSecrets,
   loadSecrets,
   openSopsFile,
   parseDocumentPath,
@@ -326,7 +327,7 @@ const getCommand = defineCommand({
     }
 
     const envDir = path.join(projectRoot, 'packages/infra/environments', args.env)
-    const secrets = await loadSecrets(envDir)
+    const secrets = await loadReadableSecrets(envDir)
 
     let value: string
     try {
@@ -512,7 +513,7 @@ const execCommand = defineCommand({
     }
 
     const envDir = path.join(projectRoot, 'packages/infra/environments', args.env)
-    const secrets = await loadSecrets(envDir)
+    const secrets = await loadReadableSecrets(envDir)
     let vars: Record<string, string>
     try {
       const built = execEnvironment(secrets, only)

@@ -5,6 +5,14 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**A root token the Key Broker holds no longer reads as missing from
+`secrets.yaml`.** With an age key named (`SOPS_AGE_KEY`, `SOPS_AGE_KEY_FILE` or
+`SOPS_AGE_KEY_CMD`) the broker is not asked, and `plan`, `apply`, `destroy` and
+`run` now say that, and which setting to unset. `secret get` and `secret exec`
+say the broker never hands it out. A key that is only missing reads as before.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without
