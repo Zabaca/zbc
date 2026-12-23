@@ -5,70 +5,84 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
-## Unreleased
+## 0.37.0
 
-Things that failed without saying so now exit non-zero.
+**A command that did something other than what you typed, or failed without
+saying so, now exits non-zero.** Before upgrading, look at the scripts and CI
+jobs that call `zbc`. After upgrading the CLI, run `zbc update` too.
 
-**An argument a command has no place for is refused**, before anything is read
-or touched. `zbc apply <env> a b` applied `a`, dropped `b` and exited 0; to
-apply both, write `zbc apply <env> --only a,b`. The same holds for `destroy`,
-`run`, `list`, `add`, `init`, `update` and the `secret` commands (`secret
-request` still takes several keys). A script that passed a stray word now stops.
+### What needs what
 
-**An unknown flag is refused**, on every command, before anything is read or
-touched. The parser kept it aside, with the word after it, so
-`zbc destroy <env> --only a` tore down the whole environment. A camelCase
-spelling of a flag that has a default (`--overwriteEdits`), a lone `-`, and a
-`--version` after a command were all ignored before and are refused now.
-Everything after `--` in `secret exec` is the child command's, as before.
+The new CLI alone brings every refusal below, and a `zbc destroy` that carries on
+past a failed instance. The modules live in your project, so the deletes that
+used to be swallowed, and the `cloudflare-email` changes, arrive only with
+`zbc update`. Until you run it, `zbc destroy` can still print `destroyed` over a
+resource that is there. In copy mode `zbc update` keeps a module you have edited,
+which keeps its old behaviour. A CLI older than 0.37.0 running updated modules
+stops the run at a failed delete
+([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)).
 
-**An empty or blank name is refused**, for an environment, an instance or a list
-such as `--only ""`. `zbc destroy <env> "$NAME"` with `NAME` unset destroyed
-the whole environment. A list with one blank entry (`a,b,`) still works.
+### Commands that are now refused
 
-**A flag that takes a value refuses an empty one**, such as `--dir ""`,
-`--ref=` or a bare `--json`. `--flag=` with nothing after it took the next word:
-`zbc apply <env> --json= a` applied every instance and wrote the result to a
-file named `a`.
+Each is refused before anything is read or touched, with the form that works
+where there is one.
 
-**A value that starts with `-` is written with `=`** (`--reason=<value>`).
-`--reason "--urgent"` was read as another flag, so the reason was dropped; it is
-now refused.
+- **An argument with no place.** `zbc apply <env> a b` applied `a`, dropped `b`
+  and exited 0. To apply both, write `zbc apply <env> --only a,b`. The same holds
+  for `destroy`, `run`, `list`, `add`, `init`, `update` and the `secret`
+  commands (`secret request` still takes several keys).
+- **An unknown flag.** It was ignored, along with the word after it, so
+  `zbc destroy <env> --only a` tore down the whole environment. There is no
+  `--dry-run`. A camelCase spelling of a flag that has a default
+  (`--overwriteEdits`), a lone `-` and a `--version` after a command were ignored
+  too. What follows `--` in `secret exec` is the child command's, as before.
+- **An empty or blank name.** `zbc destroy <env> "$NAME"` with `NAME` unset
+  destroyed the whole environment. Check that the variables in your scripts are
+  set. A list with one blank entry (`a,b,`) still works.
+- **An empty value**, such as `--dir ""`, `--ref=` or a bare `--json`.
+  `--flag=` with nothing after it took the next word: `zbc apply <env> --json= a`
+  applied every instance and wrote the result to a file named `a`.
+- **A value that starts with `-` and no `=`.** `--reason "--urgent"` was read as
+  another flag and the reason was dropped. Write `--reason=<value>`.
+- **A flag given twice** where only one value is read. The command crashed or
+  misread the pair. Write `--only a --only b` as `--only a,b`. `secret exec --only` and
+  `update --overwrite-module` still add up.
 
-`zbc init --no-sops` is honoured; it was silently ignored.
+`zbc init --no-sops` is now honoured; it was ignored.
 
-**No message offers more than was asked.** The commands these refusals suggest
-keep every name you gave. A destroy that cannot have an import's outputs, one
-by name or one behind a credential that rotates `'never'`, now says the instance
-is deleted in the provider by hand. It used to advise steps that could not work,
-since outputs are not kept between runs.
+### `zbc destroy`
 
-**`zbc destroy` no longer reports `destroyed` over what is still there.**
-`cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly` and
-`incus-storage-pool` throw when a delete fails; a resource already gone is still
-a success. A failed `wrangler delete` is checked against the Cloudflare API
-first, because wrangler deletes the Worker, then lists KV namespaces, and can
-fail there with the Worker gone. The run goes on past a failure, except to what the failed instance
-imports, and ends by naming what stands, with a non-zero exit. A teardown in CI
-that passed while leaving a non-empty bucket behind now fails there. An
-`ephemeral` instance's re-apply is not stopped by these; it prints what was not
-cleared. The modules live in your project, so this needs `zbc update` as well as
-the new CLI
-([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)
-covers running one without the other). An import a destroy applied on demand now
-stays, and is named, when that destroy fails.
+- **It no longer reports `destroyed` over what is still there** (needs
+  `zbc update`). `cloudflare`, `turso`, `d1`, `r2`, `cloudflare-email`, `fly`
+  and `incus-storage-pool` logged a failed delete and returned; now they fail. A
+  resource that is already gone is still a success. A teardown in CI that passed
+  while leaving, say, a non-empty bucket behind now fails there: empty or remove
+  what it names, and run it again.
+- **It goes on past a failed instance** instead of stopping there, your own
+  modules' failures included. What the failed instance imports is left standing;
+  everything else is destroyed. The run ends by naming what stands and exits
+  non-zero. An import it applied on demand for a destroy that then failed is left
+  live, and named.
+- **Some instances can only be deleted by hand**: one that reads an import's
+  output, destroyed by name, or one behind a credential that rotates `'never'`.
+  Outputs are not kept between runs, so no earlier `apply` helps. Delete the
+  resource in the provider, then remove its instance file: behind such a
+  credential, every later destroy of the environment is refused while the file
+  is there.
+- **An `ephemeral` instance's re-apply is not stopped** by a delete that used to
+  be swallowed; it prints what was not cleared.
 
-**`cloudflare-email` destroy removes less.** Only an instance with
-`enableRouting` touches routing; it deletes the rules of the addresses it
-declares rather than every `zbc:` rule in the zone (another one on its domain is
-left and named), and resets the catch-all only when it
-declares `catchAll`. Rules of an instance that turned routing off are left.
-Routing is turned off for the zone only when no enabled rule and no enabled
-catch-all is left, whether zbc made it or not; otherwise the destroy says what
-still uses it and leaves it on. A Worker that sends from the zone without Email
-Sending, and routing records pointed at another provider, use it without a rule:
-turning it off says so. If that cannot be listed, routing stays on and
-the destroy fails.
+### `cloudflare-email` destroy removes less (needs `zbc update`)
+
+- Only an instance with `enableRouting` touches routing.
+- It deletes the rules of the addresses it declares, not every `zbc:` rule in the
+  zone. Another one on its domain is left and named.
+- It turns routing off for the zone only when no enabled rule and no enabled
+  catch-all is left, whether zbc made them or not; otherwise it says what still
+  uses routing and leaves it on. A Worker that sends from the zone without Email
+  Sending, and routing records pointed at another provider, use routing without a
+  rule, so turning it off says what may stop.
+- If what uses routing cannot be listed, routing stays on and the destroy fails.
 
 ## 0.36.0
 
