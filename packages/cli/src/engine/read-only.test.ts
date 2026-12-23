@@ -54,6 +54,23 @@ describe('under a hold', () => {
     expect(sent).toEqual(['GET https://api.example.com/a', 'head https://api.example.com/a'])
   })
 
+  test("one POST is a read: D1's ledger, matched whole", async () => {
+    const url = 'https://api.cloudflare.com/client/v4/accounts/a/d1/database/d/query'
+    const ledger = JSON.stringify({ sql: 'SELECT name FROM d1_migrations ORDER BY id' })
+    await fetch(url, { method: 'POST', body: ledger })
+    for (const [target, body] of [
+      [url, JSON.stringify({ sql: 'DELETE FROM d1_migrations' })],
+      [url, JSON.stringify({ sql: 'SELECT name FROM d1_migrations ORDER BY id; DROP TABLE t' })],
+      [url.replace('api.cloudflare.com', 'api.example.com'), ledger],
+      [url.replace('/query', '/import'), ledger],
+      [`${url}?also=1`, ledger],
+    ] as const) {
+      await expect(fetch(target, { method: 'POST', body })).rejects.toThrow(REFUSED)
+    }
+    await expect(fetch(url, { method: 'PUT', body: ledger })).rejects.toThrow(REFUSED)
+    expect(sent).toEqual([`POST ${url}`])
+  })
+
   test('a refusal names the request without its query', async () => {
     const { refused } = await collectingRefusals(() =>
       fetch('https://api.example.com/a?key=abcdef', { method: 'POST' }),

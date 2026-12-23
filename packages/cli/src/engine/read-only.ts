@@ -25,6 +25,21 @@ let record: string[] | undefined
 /** The only methods `fetch` and `http.request` send under a hold. */
 const READING = new Set(['GET', 'HEAD'])
 
+// The one read a provider spells as a POST: D1 takes SQL in a body. Matched
+// whole, the address and every byte of the body, so nothing else rides on it.
+const D1_QUERY =
+  /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[\w-]+\/d1\/database\/[\w-]+\/query$/
+const D1_LEDGER = JSON.stringify({ sql: 'SELECT name FROM d1_migrations ORDER BY id' })
+
+function isLedgerRead(method: string, input: unknown, init: RequestInit | undefined): boolean {
+  return (
+    method === 'POST' &&
+    !(input instanceof Request) &&
+    D1_QUERY.test(String(input)) &&
+    init?.body === D1_LEDGER
+  )
+}
+
 export class WriteRefused extends Error {
   constructor(what: string) {
     super(`zbc plan writes nothing: ${what} was refused`)
@@ -193,7 +208,7 @@ function readingFetch(before: typeof fetch): typeof fetch {
   const reading = async (input: any, init?: RequestInit) => {
     if (held > 0) {
       const method = methodOf(input, init)
-      if (!READING.has(method)) {
+      if (!READING.has(method) && !isLedgerRead(method, input, init)) {
         const url = input instanceof Request ? input.url : String(input)
         // Without its query: a signature or a key may be in one.
         refuse(`${method} ${url.split('?')[0]}`)

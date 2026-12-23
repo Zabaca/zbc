@@ -107,9 +107,11 @@ No secret value is printed.
 
 Read `3` before the list: the listed changes may not be all of them. A module
 without a plan (every built-in but `cloudflare`, `cloudflare-zone`,
-`cloudflare-email`, `cloudflare-access` and `r2`, and any module vendored before
-plans) is "can't tell, an apply would run it". A `cloudflare` Worker is always a
+`cloudflare-email`, `cloudflare-access`, `r2` and `d1`, and any module vendored
+before plans) is "can't tell, an apply would run it". A `cloudflare` Worker is always a
 `redeploy`, so an environment with one never exits `0`; its build is not run.
+A `d1` plan lists the migrations its ledger lacks; `statements` and
+`additiveColumns` on an existing database are "can't tell".
 
 A plan mints no token. Set `CLOUDFLARE_PLAN_TOKEN` (read-only is enough), in the
 environment or `secrets.yaml`; without it the Cloudflare modules read with the

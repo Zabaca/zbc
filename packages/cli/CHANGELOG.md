@@ -12,8 +12,8 @@ has to read before upgrading.
 Exit `0` no change, `2` changes, `3` could not tell. The plans are in the
 modules your project holds, so after upgrading the CLI run `zbc update`: until
 then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
-`cloudflare-email`, `cloudflare-access` and `r2` have a plan. What an apply does
-is unchanged.
+`cloudflare-email`, `cloudflare-access`, `r2` and `d1` have a plan. What an apply
+does is unchanged.
 
 A CLI without the command refuses it (`Unknown command plan`) and does nothing.
 

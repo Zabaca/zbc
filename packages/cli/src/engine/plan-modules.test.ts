@@ -407,7 +407,7 @@ describe('beside a cloudflare-api from before plan', () => {
         (value: any) => typeof value?.instance === 'function',
       ) as typeof r2Module
 
-    for (const name of ['cloudflare-zone', 'cloudflare-email', 'cloudflare-access']) {
+    for (const name of ['cloudflare-zone', 'cloudflare-email', 'cloudflare-access', 'd1']) {
       expect(await load(name)).toBeDefined()
     }
     const bucket = (await load('r2')).instance({

@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { defineModule } from '../../src/define-module'
+import type { PlanStep } from '../../src/types'
 import {
   type ApiTokenSource,
   apiTokenFor,
@@ -14,6 +15,9 @@ import {
   cfRaw,
   tokenScopeHint,
 } from '../cloudflare-api'
+// Reached through the namespace: an older `cloudflare-api` beside this module
+// then costs it the plan and not the apply, where a named import would not load.
+import * as cloudflareApi from '../cloudflare-api'
 
 /**
  * d1: provisions a Cloudflare D1 database via the REST API (r2-style:
@@ -122,6 +126,42 @@ async function query(
     throw new CfError(200, [], `D1 statement failed: ${failed.error ?? 'no error reported'}`)
   }
 }
+
+/**
+ * The names wrangler's ledger holds, for a plan. A database that was never
+ * migrated has no table, which is a ledger with nothing in it.
+ *
+ * The statement is the one read `zbc plan` lets out as a POST, matched byte for
+ * byte: change it here and in the engine's `read-only.ts` together.
+ */
+async function ledgerNames(
+  token: string,
+  accountId: string,
+  databaseId: string,
+  OPTS: CfOptions,
+): Promise<string[]> {
+  try {
+    const results = await cf<Array<{ results?: Array<{ name: string }> }>>(
+      token,
+      'POST',
+      `/accounts/${accountId}/d1/database/${databaseId}/query`,
+      { sql: 'SELECT name FROM d1_migrations ORDER BY id' },
+      OPTS,
+    )
+    return (results[0]?.results ?? []).map((row) => String(row.name))
+  } catch (err) {
+    if (/no such table: d1_migrations/i.test((err as Error).message)) return []
+    throw err
+  }
+}
+
+/** The `.sql` files directly in a migrations folder, as wrangler's migrator takes them. */
+const migrationsIn = (folder: string): string[] =>
+  fs
+    .readdirSync(folder, { withFileTypes: true })
+    .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && e.name.endsWith('.sql'))
+    .map((e) => e.name)
+    .toSorted()
 
 /**
  * Did this failure say the column is already there?
@@ -401,6 +441,64 @@ export const d1Module = defineModule({
     }
 
     return { databaseName, databaseId }
+  },
+  /**
+   * Whether the database is there and which migrations its ledger lacks. The
+   * replayed DDL is not compared: what it would change is not readable.
+   */
+  async plan(config, ctx) {
+    const read = cloudflareApi.planTokenFor(config.apiToken, ctx)
+    const OPTS = optsFor(config.apiToken)
+    const { accountId, databaseName, migrationsDir } = config
+    const folder =
+      migrationsDir === undefined ? undefined : path.resolve(ctx.projectRoot, migrationsDir)
+    if (folder !== undefined && !fs.existsSync(folder)) {
+      throw new Error(
+        `migrationsDir "${migrationsDir}" does not exist under the project root (${ctx.projectRoot})`,
+      )
+    }
+
+    const existing = (await listDatabases(read.token, accountId, OPTS)).find(
+      (d) => d.name === databaseName,
+    )
+    const steps: PlanStep[] = cloudflareApi.standInStep(read)
+    const what = `database ${databaseName}`
+    steps.push(existing ? { action: 'keep', what, why: 'it exists' } : { action: 'create', what })
+
+    if (folder !== undefined) {
+      try {
+        const ledger = existing ? await ledgerNames(read.token, accountId, existing.uuid, OPTS) : []
+        const files = migrationsIn(folder)
+        const pending = files.filter((file) => !ledger.includes(file))
+        for (const file of pending) {
+          steps.push({ action: 'create', what: `migration ${file}`, why: 'not in the ledger' })
+        }
+        const applied = files.length - pending.length
+        if (applied > 0) {
+          steps.push({ action: 'keep', what: `${applied} migration(s)`, why: 'in the ledger' })
+        }
+      } catch (err) {
+        steps.push({ action: 'unknown', what: 'migrations', why: (err as Error).message })
+      }
+    }
+
+    // Replayed by every apply. On a new database they all run.
+    const replayed = [
+      ...(config.statements.length > 0 ? [`${config.statements.length} statement(s)`] : []),
+      ...config.additiveColumns.map(({ table, column }) => `column ${table}.${column}`),
+    ]
+    for (const each of replayed) {
+      steps.push(
+        existing
+          ? { action: 'unknown', what: each, why: 'replayed by every apply; not compared' }
+          : { action: 'create', what: each, why: 'run on the new database' },
+      )
+    }
+
+    return {
+      steps,
+      outputs: { databaseName, ...(existing ? { databaseId: existing.uuid } : {}) },
+    }
   },
   /**
    * Delete the database. An already-absent one is a success. A delete that
