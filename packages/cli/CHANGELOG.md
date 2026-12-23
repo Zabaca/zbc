@@ -5,6 +5,25 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**`zbc update` no longer brings back a key you deleted from the engine's
+`config.ts`.** Where the file also held a key typed by hand, it was replaced
+whole. The update now stops, and whenever it stops on that file it says why,
+with the line: a missing `.zbc-vendor.json` is named where it is the cause.
+
+**Email Routing** (needs `zbc update`):
+
+- A sub-domain whose routing records are answered as a plain list, with an MX
+  that is not Email Routing's, is no longer read as set up: a plan says it
+  can't tell, and an apply asks for the records.
+- At the apex, whose records carry no status, an apply now warns when the zone's
+  Email Routing does not report `ready`.
+- An apply finds rules and destination addresses past the first 50, where it
+  would have made them again.
+- An `errors` or `records` entry that is not an object no longer fails the
+  apply or the plan.
+
 ## 0.37.0
 
 **A command that did something other than what you typed, or failed without
