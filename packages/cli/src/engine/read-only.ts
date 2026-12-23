@@ -116,9 +116,13 @@ function sealed(holder: any, name: string, label: string): void {
   })
 }
 
+/** The methods of `$` that answer `$` itself. */
+const SHELL_CHAINS = new Set<PropertyKey>(['cwd', 'env', 'nothrow', 'throws'])
+
 /**
  * `Bun.$` is stood in for whole: `$.Shell` cannot be replaced on it, and it
- * makes a shell of its own. A method that answers `$` answers the stand-in.
+ * makes a shell of its own. A method that answers `$` answers the stand-in, and
+ * the error and promise classes are handed out as they are.
  */
 function guardShell(bun: any): void {
   const shell = bun.$
@@ -131,10 +135,10 @@ function guardShell(bun: any): void {
     get(_target, property) {
       const value = Reflect.get(shell, property)
       if (property === 'Shell') return guarded(value, label)
-      if (typeof value !== 'function') return value
+      if (!SHELL_CHAINS.has(property)) return value
       return (...args: unknown[]) => {
-        const answer = Reflect.apply(value, shell, args)
-        return answer === shell ? stand : answer
+        Reflect.apply(value, shell, args)
+        return stand
       }
     },
     set: (_target, property, value) => Reflect.set(shell, property, value),

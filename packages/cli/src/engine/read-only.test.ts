@@ -174,6 +174,18 @@ describe('under a hold', () => {
     unchanged()
   })
 
+  test('the shell keeps its classes and chains outside a hold', async () => {
+    release()
+    // The default is global, and an earlier test turns it off.
+    Bun.$.throws(true)
+    const failed = await Bun.$`exit 3`.quiet().catch((error: unknown) => error)
+    expect(failed instanceof Bun.$.ShellError).toBe(true)
+    expect(Bun.$`true`.quiet() instanceof Bun.$.ShellPromise).toBe(true)
+    expect(Bun.$.nothrow()).toBe(Bun.$)
+    expect((await Bun.$`exit 3`.quiet()).exitCode).toBe(3)
+    Bun.$.throws(true)
+  })
+
   test('nothing ends the run', () => {
     expect(() => process.exit(0)).toThrow(REFUSED)
     expect(() => process.abort()).toThrow(REFUSED)
