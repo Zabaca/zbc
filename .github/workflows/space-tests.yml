@@ -78,8 +78,15 @@ jobs:
 
       # The suites build throwaway git repositories; an ambient signing setting
       # must not be what fails them.
+      #
+      # `DEV` empty: from 1.5.0 `bun test` sets `import.meta.env.DEV` to true,
+      # which the space's code reads as `vite dev` and answers with its
+      # stand-ins for Google and the push service, so three inbox tests failed
+      # and the rest ran a path production never takes. An empty variable makes
+      # it false again, as it was before 1.5.0.
       - name: Test the packages and the kit
         env:
+          DEV: ''
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_CONFIG_SYSTEM: /dev/null
         run: bun run test
