@@ -186,6 +186,42 @@ describe('under a hold', () => {
     Bun.$.throws(true)
   })
 
+  test('the packages Bun answers itself send and open nothing', async () => {
+    release()
+    const reached: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        reached.push(request.method)
+        return new Response('{}')
+      },
+    })
+    const url = `http://127.0.0.1:${server.port}/`
+    const socket = `ws://127.0.0.1:${server.port}/`
+    // Imported as a module would be, after the guard is on.
+    const imported: any[] = []
+    for (const name of ['node-fetch', 'isomorphic-fetch']) {
+      const module: any = await import(name)
+      imported.push(module.default, module.fetch, require(name))
+    }
+    const ws: any = await import('ws' as string)
+    release = holdReadOnly()
+
+    for (const send of imported) {
+      expect(() => send(url, { method: 'POST' })).toThrow(REFUSED)
+    }
+    for (const open of [ws.default, ws.WebSocket, require('ws')]) {
+      expect(() => new open(socket)).toThrow(REFUSED)
+    }
+    expect(() => new ws.WebSocketServer({ port: 0 })).toThrow(REFUSED)
+    expect(reached).toEqual([])
+
+    // Not pooled: a later server given the same port would not be the one asked.
+    for (const send of imported) await send(url, { headers: { connection: 'close' } })
+    expect(reached).toEqual(imported.map(() => 'GET'))
+    await server.stop(true)
+  })
+
   test('nothing ends the run', () => {
     expect(() => process.exit(0)).toThrow(REFUSED)
     expect(() => process.abort()).toThrow(REFUSED)

@@ -10,7 +10,8 @@
 //
 // This guards against a module's mistake, not against code written to get round
 // it. Known to stay open: `Bun.fetch` and `Bun.WebView` (read-only properties of
-// Bun), native code (`bun:ffi`, a native addon), and a re-bound native.
+// Bun), `@vercel/fetch` (Bun answers it with `Bun.fetch`), native code
+// (`bun:ffi`, a native addon), and a re-bound native.
 
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
@@ -179,6 +180,38 @@ function guardHandles(promises: any): void {
   })
 }
 
+const methodNamed = (each: unknown) => (each as { method?: string } | null | undefined)?.method
+
+/** A `fetch` of another package's making: what `init` says outranks the request. */
+const readsByFetch = ([input, init]: unknown[]) =>
+  READING.has(String(methodNamed(init) ?? methodNamed(input) ?? 'GET').toUpperCase())
+
+/**
+ * Bun answers these packages itself, over an installed one too, with requests
+ * and sockets that neither `fetch` nor `http` sees. Its aliases for them
+ * (`next/dist/compiled/*`, `ws/lib/websocket`) are the same modules.
+ *
+ * The whole of its list, read from 1.3.14: these two and `ws` here, `undici`
+ * in `installReadOnly`; `@vercel/fetch` can't be held; `utf-8-validate` and
+ * `abort-controller` reach no network.
+ */
+function guardBunPackages(): void {
+  for (const name of ['node-fetch', 'isomorphic-fetch']) {
+    const original = require(name)
+    const stand = guarded(original, `sending a request that writes (${name})`, readsByFetch)
+    // An `import` takes these two properties; a `require`, the cache's entry.
+    original.default = stand
+    original.fetch = stand
+    require.cache[name] = { id: name, filename: name, loaded: true, exports: stand } as any
+  }
+  // `ws`'s default export is the class itself, which can't be stood in for. Its
+  // constructors start with `super()`, which calls whatever their prototype is.
+  const ws = require('ws')
+  for (const made of [ws, ws.WebSocketServer]) {
+    Object.setPrototypeOf(made, guarded(Object.getPrototypeOf(made), 'opening a socket (ws)'))
+  }
+}
+
 /** A write to stdout or stderr by its number goes round the redaction. */
 const notToTerminal = ([fd]: unknown[]) => fd !== 1 && fd !== 2
 
@@ -279,7 +312,9 @@ export function installReadOnly(): void {
     for (const call of ['request', 'get'])
       wrap(http, call, 'sending a request that writes', requestsToRead)
   }
-  wrap(require('node:http'), 'ClientRequest', 'sending a request that writes', requestsToRead)
+  // Node's private name for the same class is, in Bun, an object of its own.
+  for (const name of ['node:http', 'node:_http_client'])
+    wrap(require(name), 'ClientRequest', 'sending a request that writes', requestsToRead)
   wrap(require('node:http2'), 'connect', 'opening a connection (http2.connect)')
   const dgram = require('node:dgram')
   wrap(dgram, 'createSocket', 'opening a socket (dgram.createSocket)')
@@ -295,6 +330,8 @@ export function installReadOnly(): void {
     wrap(undici, name, `sending a request (undici.${name})`)
   for (const name of ['Client', 'Pool', 'BalancedPool', 'Agent', 'ProxyAgent', 'WebSocket'])
     wrap(undici, name, `opening a connection (undici.${name})`)
+
+  guardBunPackages()
 
   const sqlite = require('bun:sqlite')
   for (const name of ['Database', 'default'])

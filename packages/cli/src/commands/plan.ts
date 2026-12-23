@@ -1,7 +1,13 @@
 import * as path from 'node:path'
 import { defineCommand } from 'citty'
 import type { PlanStep } from '../../templates/infra/src/types'
-import { type EnvironmentPlan, type InstancePlan, loadHeld, planEnvironment } from '../engine/plan'
+import {
+  type EnvironmentPlan,
+  type InstancePlan,
+  isDifference,
+  loadHeld,
+  planEnvironment,
+} from '../engine/plan'
 import { findProjectRoot } from '../utils/find-project-root'
 import { instanceTarget } from '../utils/instance-target'
 import { loadConfig } from '../utils/load-config'
@@ -49,14 +55,13 @@ function describeInstance(instance: InstancePlan): string[] {
     `${instance.module}:${instance.name}: ${HEADINGS[instance.status]}`,
     ...(instance.reason ? [`  ${MARKS.unknown}  ${instance.reason}`] : []),
     // What differs first; what every apply does after it.
-    ...instance.steps
-      .toSorted((a, b) => Number(!!a.every) - Number(!!b.every))
-      .flatMap(describeStep),
+    ...instance.steps.toSorted((a, b) => Number(late(a)) - Number(late(b))).flatMap(describeStep),
   ]
 }
 
-const differs = (instance: InstancePlan): boolean =>
-  instance.steps.some((step) => !step.every && !['keep', 'unknown'].includes(step.action))
+const late = (step: PlanStep): boolean => !!step.every && !isDifference(step)
+
+const differs = (instance: InstancePlan): boolean => instance.steps.some(isDifference)
 
 const summaryLine = (label: string, names: string[]): string[] =>
   names.length ? [`${label} (${names.length}): ${names.join(', ')}`] : []
@@ -76,6 +81,10 @@ export function summarizePlan(plan: EnvironmentPlan) {
       .filter((each) => each.status === 'unknown' && differs(each))
       .map((each) => `${each.module}:${each.name}`),
     none: named('none'),
+    /** Whatever else is said of them: an apply would stop there. */
+    applyWouldFail: plan.instances
+      .filter((each) => each.applyFails)
+      .map((each) => `${each.module}:${each.name}`),
   }
 }
 
@@ -89,6 +98,7 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
     `Plan for ${env}: what an apply would do now. Nothing was applied.`,
     ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
     '',
+    ...summaryLine('An apply would fail', summary.applyWouldFail),
     ...summaryLine('Would change', summary.change),
     ...summaryLine('Only what every apply does', summary.everyApply),
     ...summaryLine("Can't tell", unknown),

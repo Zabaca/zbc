@@ -35,6 +35,8 @@ export interface InstancePlan {
   status: PlanStatus
   /** Why nothing could be told about this instance. */
   reason?: string
+  /** An apply would refuse this instance's config, or stop at one of its steps. */
+  applyFails?: true
   steps: PlanStep[]
 }
 
@@ -59,6 +61,8 @@ export interface PlanInstancesOptions {
 
 const UNKNOWN_OUTPUT = Symbol.for('zbc.plan.unknownOutput')
 const ACTIONS = new Set(['create', 'change', 'delete', 'redeploy', 'keep', 'unknown'])
+/** The fields of a step that are yes or no; the rest are text. */
+const FLAGS = new Set(['every', 'applyFails'])
 /** Shorter than this, removing a value scrubs more text than it protects. */
 const MIN_REDACTED = 4
 /** An environment variable whose value is a credential, by its name. */
@@ -99,6 +103,11 @@ function captureOutput(redact: (text: string) => string): () => void {
   const write = process.stderr.write
   const toStderr = write.bind(process.stderr)
   const stdoutWrite = process.stdout.write
+  // `_write` and `end` reach the stream without `write`. The plan's own way out,
+  // bound before this, goes through neither.
+  const inner = [process.stdout, process.stderr].map(
+    (stream) => [stream, stream._write, stream.end] as const,
+  )
   const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'table'] as const
   const originals = methods.map((name) => [name, console[name]] as const)
   for (const name of methods) {
@@ -113,7 +122,18 @@ function captureOutput(redact: (text: string) => string): () => void {
   }
   process.stdout.write = written as typeof process.stdout.write
   process.stderr.write = written as typeof process.stderr.write
+  for (const [stream] of inner) {
+    stream._write = written as typeof stream._write
+    // Says its last words and leaves the stream open: the plan is still to print.
+    stream.end = ((chunk?: unknown, ...rest: unknown[]) => {
+      if (chunk !== undefined && chunk !== null && typeof chunk !== 'function') written(chunk)
+      const done = [chunk, ...rest].find((each) => typeof each === 'function')
+      ;(done as (() => void) | undefined)?.()
+      return stream
+    }) as typeof stream.end
+  }
   return () => {
+    for (const [stream, write_, end] of inner) Object.assign(stream, { _write: write_, end })
     for (const [name, original] of originals) console[name] = original
     process.stdout.write = stdoutWrite
     process.stderr.write = write
@@ -185,10 +205,14 @@ const WORST: PlanStatus[] = ['unknown', 'change', 'every-apply', 'none']
 const worst = (statuses: PlanStatus[]): PlanStatus =>
   WORST.find((status) => statuses.includes(status)) ?? 'none'
 
+/** A real difference. A delete is one even when every apply makes it. */
+export const isDifference = (step: PlanStep): boolean =>
+  step.action === 'delete' || (!step.every && step.action !== 'keep' && step.action !== 'unknown')
+
 const stepStatus = (step: PlanStep): PlanStatus => {
   if (step.action === 'unknown') return 'unknown'
   if (step.action === 'keep') return 'none'
-  return step.every ? 'every-apply' : 'change'
+  return isDifference(step) ? 'change' : 'every-apply'
 }
 
 /** A module's steps, checked: it is a module's code that made them. */
@@ -207,7 +231,7 @@ async function planInstance(
   instance: ModuleInstance,
   opts: { secrets: Record<string, string>; projectRoot: string },
   known: Map<string, Record<string, unknown>>,
-): Promise<{ steps: PlanStep[]; reason?: string }> {
+): Promise<{ steps: PlanStep[]; reason?: string; refusedConfig?: boolean }> {
   const ephemeral = isEphemeral(instance)
   const plan = instance._definition.plan
   if (!plan && !ephemeral) {
@@ -216,9 +240,13 @@ async function planInstance(
       reason: `module "${instance.moduleName}" has no plan, so an apply would run it`,
     }
   }
+  let refusedConfig = false
   const { refused, result, error } = await collectingRefusals(async () => {
     const [failure] = await checkConfigs([instance])
-    if (failure) throw new Error(`an apply refuses its config: ${failure.issues.join('; ')}`)
+    if (failure) {
+      refusedConfig = true
+      throw new Error(`an apply refuses its config: ${failure.issues.join('; ')}`)
+    }
     if (ephemeral || !plan) {
       // What it emits is made anew by the apply, so no importer can be told it.
       const steps: PlanStep[] = [
@@ -239,7 +267,8 @@ async function planInstance(
     }
   }
   if (error !== undefined || !result) {
-    return { steps: [], reason: error instanceof Error ? error.message : String(error) }
+    const reason = error instanceof Error ? error.message : String(error)
+    return { steps: [], reason, refusedConfig }
   }
   known.set(instance.name, knownOutputs(instance, result.outputs))
   return { steps: result.steps }
@@ -266,7 +295,7 @@ export async function planInstances(
   try {
     restore = captureOutput(redact)
     for (const instance of sorted) {
-      const { steps, reason } = await planInstance(
+      const { steps, reason, refusedConfig } = await planInstance(
         instance,
         { secrets, projectRoot: opts.projectRoot },
         known,
@@ -275,8 +304,8 @@ export async function planInstances(
         (step) =>
           Object.fromEntries(
             Object.entries(step)
-              .filter(([key, value]) => value !== undefined && (key !== 'every' || value === true))
-              .map(([key, value]) => [key, key === 'every' ? true : redact(String(value))]),
+              .filter(([key, value]) => value !== undefined && (!FLAGS.has(key) || value === true))
+              .map(([key, value]) => [key, FLAGS.has(key) ? true : redact(String(value))]),
           ) as unknown as PlanStep,
       )
       const why = opts.reason ?? reason
@@ -285,6 +314,9 @@ export async function planInstances(
         module: instance.moduleName,
         status: why === undefined ? worst(cleaned.map(stepStatus)) : 'unknown',
         ...(why === undefined ? {} : { reason: redact(why) }),
+        ...(refusedConfig || cleaned.some((step) => step.applyFails)
+          ? { applyFails: true as const }
+          : {}),
         steps: cleaned,
       })
     }

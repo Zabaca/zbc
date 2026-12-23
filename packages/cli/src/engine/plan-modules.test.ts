@@ -416,6 +416,10 @@ describe('what a plan must not read as unchanged', () => {
     expect(result.result).toBe('unknown')
     expect(changes(result, 'api')).toContain('unknown routes and custom domains')
     expect(changes(result, 'api').join()).not.toContain('a.example.com')
+    // An apply runs the build, so no line says it is left as it is.
+    expect(changes(result, 'api')).not.toContain('keep build')
+    const redeploy = stepsOf(result, 'api').find((step) => step.what === 'Worker api')
+    expect(redeploy!.why).toContain('builds')
   })
 
   test('a redeploy and a secret sent again are what every apply does, and say what is not compared', async () => {
@@ -427,7 +431,9 @@ describe('what a plan must not read as unchanged', () => {
     const redeploy = stepsOf(result, 'api').find((step) => step.what === 'Worker api')
     const secret = stepsOf(result, 'api').find((step) => step.what === 'secret API_KEY')
     expect(redeploy).toMatchObject({ action: 'redeploy', every: true })
-    expect(redeploy!.why).toContain('vars, crons and Durable Object migrations are not compared')
+    expect(redeploy!.why).toContain(
+      'vars, bindings, crons and Durable Object migrations are not compared',
+    )
     expect(secret).toMatchObject({ action: 'change', what: 'secret API_KEY', every: true })
   })
 
