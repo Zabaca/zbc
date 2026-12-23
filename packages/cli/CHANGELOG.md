@@ -7,6 +7,18 @@ has to read before upgrading.
 
 ## Unreleased
 
+**`zbc plan <env>` shows what an apply would do, and applies nothing**
+([ADR-0029](https://github.com/Zabaca/zbc/blob/main/docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)).
+Exit `0` nothing, `2` an apply would do something (differences are named apart
+from what every apply does anyway), `3` could not tell. The plans are in the
+modules your project holds, so after upgrading the CLI run `zbc update`: until
+then every instance reads "can't tell". `cloudflare`, `cloudflare-zone`,
+`cloudflare-email`, `cloudflare-access`, `cloudflare-token`,
+`cloudflare-stored-token`, `r2` and `d1` have a plan. What an apply does is
+unchanged.
+
+A CLI without the command refuses it (`Unknown command plan`) and does nothing.
+
 **A database change can be refused until it is merged, and every apply proves
 none was left out.** For the `d1` and `turso` modules with `migrationsDir`; run
 `zbc update` to get it.
