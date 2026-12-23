@@ -5,8 +5,7 @@
   // `types` arrays disagreeing is the only way that stops being true.
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": ".",
+    "noEmit": true,
     "types": ["node", "@types/bun"]
   },
   "include": ["src/**/*", "modules/**/*", "environments/**/*"],

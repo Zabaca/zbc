@@ -448,6 +448,8 @@ async function installApp(
   await copyTemplateDir(sourceDir, destDir, {
     vars: { PROJECT_NAME: project },
     exclude: ['registry.json', 'node_modules', '.wrangler', '.DS_Store'],
+    // A pack leaves bunfig.toml out, so a template holds it without the extension.
+    rename: { bunfig: 'bunfig.toml' },
   })
 
   // 2b. Say where the copy came from. From here it is the project's own, to

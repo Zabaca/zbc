@@ -218,15 +218,19 @@ export const initCommand = defineCommand({
         path.join(cwd, 'package.json'),
         { vars },
       )
-      await copyTemplateFile(
-        path.join(tplRoot, 'root/tsconfig.json'),
-        path.join(cwd, 'tsconfig.json'),
-        { vars },
-      )
       await copyTemplateFile(path.join(tplRoot, 'gitignore'), path.join(cwd, '.gitignore'))
     } else {
       await pinExisting(path.join(cwd, 'package.json'))
     }
+    // packages/infra/tsconfig.json extends the root's, so a workspace without
+    // one gets it too.
+    await copyTemplateFile(
+      path.join(tplRoot, 'root/tsconfig.json'),
+      path.join(cwd, 'tsconfig.json'),
+      {
+        vars,
+      },
+    )
 
     // 2. zbc.config.ts (both modes). It imports the engine by path: a package
     //    name would need the package linked at the root, which an install need
@@ -251,7 +255,8 @@ export const initCommand = defineCommand({
     if (args.subtree) {
       const bunfig = path.join(cwd, 'bunfig.toml')
       if (mode.kind === 'greenfield' && !(await Bun.file(bunfig).exists())) {
-        await copyTemplateFile(path.join(tplRoot, 'bunfig.toml'), bunfig)
+        // Named without its extension in the templates: a pack leaves bunfig.toml out.
+        await copyTemplateFile(path.join(tplRoot, 'bunfig'), bunfig)
       } else if (!(await hoists(bunfig))) {
         console.warn(
           `  warn: ${VENDOR_PREFIX}/ finds what it imports only in a hoisted install. If a module cannot find a package, add \`linker = "hoisted"\` under \`[install]\` in bunfig.toml and run \`bun install\`.`,

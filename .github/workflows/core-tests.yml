@@ -32,12 +32,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'packages/cli/templates/infra/**'
+      # Every template, not only the vendored ones: `init-loads.test.ts` packs
+      # the CLI, holds the pack to the tracked templates and runs init from it.
+      - 'packages/cli/templates/**'
       - 'packages/cli/src/**'
-      # What `zbc init` writes, which `init-loads.test.ts` installs and loads.
-      - 'packages/cli/templates/zbc.config.ts'
-      - 'packages/cli/templates/bunfig.toml'
-      - 'packages/cli/templates/root/**'
+      - 'packages/cli/package.json'
       # The typecheck below compiles the templates through `packages/infra`,
       # whose `modules/` and `src/` are symlinks into them — so its tsconfig,
       # its manifest and the root tsconfig it extends are all inputs to this
@@ -47,26 +46,21 @@ on:
       - 'scripts/**'
       - 'LICENSE'
       - 'packages/*/package.json'
-      - 'packages/cli/templates/apps/key-broker/**'
       - 'packages/cli/templates/apps/*/package.json'
-      - 'packages/cli/templates/apps/warehouse/**'
       - '.github/workflows/core-tests.yml'
   pull_request:
     paths:
-      - 'packages/cli/templates/infra/**'
+      # Every template, not only the vendored ones: `init-loads.test.ts` packs
+      # the CLI, holds the pack to the tracked templates and runs init from it.
+      - 'packages/cli/templates/**'
       - 'packages/cli/src/**'
-      # What `zbc init` writes, which `init-loads.test.ts` installs and loads.
-      - 'packages/cli/templates/zbc.config.ts'
-      - 'packages/cli/templates/bunfig.toml'
-      - 'packages/cli/templates/root/**'
+      - 'packages/cli/package.json'
       - 'packages/infra/**'
       - 'tsconfig.json'
       - 'scripts/**'
       - 'LICENSE'
       - 'packages/*/package.json'
-      - 'packages/cli/templates/apps/key-broker/**'
       - 'packages/cli/templates/apps/*/package.json'
-      - 'packages/cli/templates/apps/warehouse/**'
       - '.github/workflows/core-tests.yml'
   workflow_dispatch:
 

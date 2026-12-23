@@ -12,12 +12,19 @@ has to read before upgrading.
 not find `@<project>/infra` (copy mode, every published version), and a module
 under `vendor/zbc` could not find `zod` (subtree mode, since 0.10.2). `zbc init`
 now imports the engine by path, and a new subtree project gets a `bunfig.toml`
-asking for a hoisted install. npm and Bun 1.2 were not affected.
+asking for a hoisted install. npm and Bun 1.2 were not affected. It also
+typechecks: `packages/infra/tsconfig.json` sets `noEmit` in place of `rootDir`
+and `outDir`, since `rootDir` failed on every instance importing from
+`vendor/zbc`, and a workspace with no
+root `tsconfig.json` gets one. `zbc add warehouse` now writes the app's
+`bunfig.toml`, which no published package held.
 
 `zbc update` changes neither: a project that loads keeps working. One that does
 not, in copy mode, changes the import in `zbc.config.ts` to
 `./packages/infra/src/index`; in subtree mode, add `linker = "hoisted"` under
-`[install]` in `bunfig.toml` and run `bun install`.
+`[install]` in `bunfig.toml` and run `bun install`. `tsc` reporting TS6059 in a
+subtree project: in `packages/infra/tsconfig.json`, replace `rootDir` and
+`outDir` with `"noEmit": true`.
 
 **`zbc plan <env>` shows what an apply would do, and applies nothing**
 ([ADR-0029](https://github.com/Zabaca/zbc/blob/main/docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)).
