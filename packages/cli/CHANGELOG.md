@@ -26,6 +26,15 @@ Everything after `--` in `secret exec` is the child command's, as before.
 such as `--only ""`. `zbc destroy <env> "$NAME"` with `NAME` unset destroyed
 the whole environment. A list with one blank entry (`a,b,`) still works.
 
+**A flag that takes a value refuses an empty one**, such as `--dir ""`,
+`--ref=` or a bare `--json`. `--flag=` with nothing after it took the next word:
+`zbc apply <env> --json= a` applied every instance and wrote the result to a
+file named `a`.
+
+**A value that starts with `-` is written with `=`** (`--reason=<value>`).
+`--reason "--urgent"` was read as another flag, so the reason was dropped; it is
+now refused.
+
 `zbc init --no-sops` is honoured; it was silently ignored.
 
 **`zbc destroy` no longer reports `destroyed` over what is still there.**

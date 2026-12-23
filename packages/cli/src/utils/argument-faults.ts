@@ -1,13 +1,16 @@
 import type { ArgsDef, CommandDef } from 'citty'
 
 /**
- * A flag no command declares, and a name that is empty: both refused before
- * citty runs.
+ * A flag no command declares, and a value or name that is empty: both refused
+ * before citty runs.
  *
  * citty 0.1.6 takes any flag. One nobody declares is put aside, with the word
  * after it, so `zbc destroy <env> --only a` tore down the whole environment. An
  * empty positional reads as an absent one to every command, so
- * `zbc destroy <env> "$NAME"` with NAME unset did the same.
+ * `zbc destroy <env> "$NAME"` with NAME unset did the same. And `--flag=` with
+ * nothing after it takes the next word, so `zbc apply <env> --json= a` applied
+ * everything and wrote the result to a file named `a`. Every flag that takes a
+ * value therefore refuses a blank one.
  *
  * The line is read the way citty's parser reads it, so that nothing it
  * understands is refused: which flag takes the next word, which hands it back
@@ -29,8 +32,15 @@ export interface ReadArguments {
   positionals: string[]
 }
 
-/** The flags whose values name something, so an empty one names nothing. */
-const NAME_FLAGS = new Set(['env', 'only', 'overwrite-module'])
+/**
+ * The flags whose value is a name, and what it names: only the wording of a
+ * blank one depends on this, never whether it is refused.
+ */
+const NAMING_FLAGS: Record<string, string> = {
+  env: 'env',
+  only: 'instance',
+  'overwrite-module': 'module',
+}
 
 /** What did not happen, by the command that was asked. */
 export const NOTHING_DONE: Record<string, string> = {
@@ -76,18 +86,25 @@ function spellings(args: ArgsDef): Map<string, string> {
   for (const [name, def] of Object.entries(args)) {
     if (def.type === 'positional') continue
     found.set(name, name)
-    for (const alias of [(def as { alias?: string | string[] }).alias ?? []].flat()) {
-      found.set(alias, name)
-    }
+    for (const alias of aliasesOf(def)) found.set(alias, name)
     if (def.default === undefined) found.set(camelCase(name), name)
   }
   return found
 }
 
+const aliasesOf = (def: ArgsDef[string]): string[] =>
+  [(def as { alias?: string | string[] }).alias ?? []].flat()
+
 /** Split a command's words into flags and positionals, as citty's parser does. */
 export function readArguments(argv: string[], args: ArgsDef): ReadArguments {
   const known = spellings(args)
-  const isBoolean = (spelled: string): boolean => args[spelled]?.type === 'boolean'
+  // By name or alias, as the parser has it: never by the camelCase spelling.
+  const booleans = new Set(
+    Object.entries(args)
+      .filter(([, def]) => def.type === 'boolean')
+      .flatMap(([name, def]) => [name, ...aliasesOf(def)]),
+  )
+  const isBoolean = (spelled: string): boolean => booleans.has(spelled)
   const flags: ReadFlag[] = []
   const positionals: string[] = []
 
@@ -107,7 +124,8 @@ export function readArguments(argv: string[], args: ArgsDef): ReadArguments {
     // `--no-x` sets x to false and takes no value. Only a boolean has a use for it.
     if (body.startsWith('no-')) {
       const name = known.get(body.slice(3))
-      flags.push({ written: word, declared: name && isBoolean(name) ? name : undefined })
+      const written = word.split('=')[0]!
+      flags.push({ written, declared: name && args[name]?.type === 'boolean' ? name : undefined })
       continue
     }
 
@@ -141,28 +159,51 @@ export function readArguments(argv: string[], args: ArgsDef): ReadArguments {
   return { flags, positionals }
 }
 
+/**
+ * The command as it is written: the words that were given, `<…>` where a name
+ * is blank or one that is required is missing, then `tail`.
+ */
+function usage(command: string, args: ArgsDef, positionals: string[], tail: string[]): string {
+  const slots = Object.entries(args).filter(([, def]) => def.type === 'positional')
+  const required = slots.filter(([, def]) => def.required !== false).length
+  const words: string[] = []
+  for (let i = 0; i < Math.max(required, positionals.length); i++) {
+    const given = positionals[i]
+    // Past the last slot it is the last one again: `secret request` takes several.
+    const slot = (slots[i] ?? slots.at(-1))?.[0] ?? 'argument'
+    words.push(given?.trim() ? given : `<${slot === 'keys' ? 'key' : slot}>`)
+  }
+  return ['zbc', command, ...words, ...tail].join(' ')
+}
+
 /** The second line of an unknown-flag message: the form that works, or the flags there are. */
 function formThatWorks(
   command: string,
   args: ArgsDef,
   flag: ReadFlag,
   positionals: string[],
-  after: ReadFlag | undefined,
+  meantFor: ReadFlag | undefined,
 ): string {
   const name = flag.written.replace(/^-+/, '')
   const known = spellings(args)
-  const env = args.env?.type === 'positional' ? (positionals[0] ?? '<env>') : undefined
+  const env = args.env?.type === 'positional' ? positionals[0]?.trim() || '<env>' : undefined
 
   // The parser never gives a flag a value that starts with `-`.
-  if (after?.declared && args[after.declared]?.type === 'string' && after.value === undefined) {
-    return `A value that starts with - is written with =: ${after.written}=<value>`
+  if (
+    meantFor?.declared &&
+    args[meantFor.declared]?.type === 'string' &&
+    meantFor.value === undefined
+  ) {
+    return `A value that starts with - is written with =: ${meantFor.written}=<value>`
   }
   if (command === 'destroy' && (name === 'only' || name === 'instance')) {
-    const named = flag.value
-      ?.split(',')
+    const named = (flag.value ?? '')
+      .split(',')
       .map((instance) => instance.trim())
-      .filter(Boolean) ?? ['<instance>']
-    const forms = named.map((instance) => `zbc destroy ${env} ${instance}`)
+      .filter(Boolean)
+    const forms = (named.length > 0 ? named : ['<instance>']).map(
+      (instance) => `zbc destroy ${env} ${instance}`,
+    )
     return forms.length === 1
       ? `To destroy one instance, name it: ${forms[0]}`
       : [
@@ -171,7 +212,7 @@ function formThatWorks(
         ].join('\n')
   }
   if (name === 'env' && env !== undefined) {
-    return `The environment is the first argument: zbc ${command} ${flag.value ?? '<env>'}`
+    return `The environment is the first argument: zbc ${command} ${flag.value?.trim() || '<env>'}`
   }
   if (name === 'dry-run' && (command === 'apply' || command === 'destroy')) {
     return `There is no dry run. zbc list ${env} shows what an environment declares.`
@@ -214,19 +255,32 @@ function commandFault(command: string, args: ArgsDef, argv: string[]): string | 
     ].join('\n')
   }
 
-  const empty = (what: string) =>
-    `zbc ${command} was given an empty ${what}, probably from an unset variable. ${nothing}`
+  const empty = (what: string, form: string) =>
+    `zbc ${command} was given an empty ${what}, probably from an unset variable. ${nothing}\n` +
+    `The form that works: ${form}`
+  // What follows `--` in `secret exec` is the child command, kept out of `argv`.
+  const child = command === 'secret exec' ? ['--', '<command>'] : []
   for (const flag of flags) {
-    if (!NAME_FLAGS.has(flag.declared!)) continue
+    const name = flag.declared!
+    if (args[name]?.type !== 'string') continue
     // A blank entry beside a named one is let through: a list built in a shell
     // loop ends in a comma.
-    if ((flag.value ?? '').split(',').every((entry) => entry.trim() === '')) {
-      return empty(`name in --${flag.declared}`)
-    }
+    if ((flag.value ?? '').split(',').some((entry) => entry.trim() !== '')) continue
+    const named = command === 'secret exec' && name === 'only' ? 'key' : NAMING_FLAGS[name]
+    return empty(
+      `${named ? 'name in' : 'value for'} --${name}`,
+      usage(command, args, positionals, [`--${name} <${named ?? 'value'}>`, ...child]),
+    )
   }
   const slots = Object.keys(args).filter((name) => args[name]!.type === 'positional')
   const blank = positionals.findIndex((word) => word.trim() === '')
-  if (blank !== -1) return empty(POSITIONAL_NAMES[slots[blank] ?? ''] ?? 'argument')
+  if (blank !== -1) {
+    const form =
+      command === 'destroy' && blank > 0
+        ? `zbc destroy ${positionals[0]} <instance>`
+        : usage(command, args, positionals, child)
+    return empty(POSITIONAL_NAMES[slots[blank] ?? ''] ?? 'argument', form)
+  }
 
   return undefined
 }

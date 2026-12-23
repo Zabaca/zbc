@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { parseArgs, type ArgsDef, type CommandDef } from 'citty'
 import { main } from '../main'
 import { argumentFault, readArguments } from '../utils/argument-faults'
+import { splitPassthrough } from '../utils/passthrough'
 import { cleanupProjects, makeProject, runCli } from './fixtures'
 
 /**
@@ -121,7 +122,8 @@ describe('an empty name is refused before anything runs', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toBe(
       'zbc destroy was given an empty instance name, probably from an unset variable. ' +
-        'Nothing was destroyed.\n',
+        'Nothing was destroyed.\n' +
+        'The form that works: zbc destroy production <instance>\n',
     )
     expect(result.stdout).toBe('')
     expect(traces(root)).toEqual([])
@@ -159,6 +161,104 @@ describe('an empty name is refused before anything runs', () => {
     expect(result.stderr).toContain(said)
     expect(result.stderr).toContain('unset variable')
     expect(result.stdout).toBe('')
+    expect(traces(root)).toEqual([])
+  })
+})
+
+// `--x=` with nothing after it takes the next word as its value, so the word
+// that was meant as a name went into the flag and the rest of the line ran.
+describe('a flag given an empty value is refused', () => {
+  test.each([
+    [
+      ['apply', 'production', '--json=', 'a'],
+      'zbc apply was given an empty value for --json, probably from an unset variable. Nothing was applied.\n' +
+        'The form that works: zbc apply production --json <value>\n',
+    ],
+    [
+      ['init', '--dir=', 'hello'],
+      'zbc init was given an empty value for --dir, probably from an unset variable. Nothing was scaffolded.\n' +
+        'The form that works: zbc init --dir <value>\n',
+    ],
+    [
+      ['update', '--ref=', 'space'],
+      'zbc update was given an empty value for --ref, probably from an unset variable. Nothing was updated.\n' +
+        'The form that works: zbc update --ref <value>\n',
+    ],
+  ])('%p', async (argv, said) => {
+    const root = project()
+    const before = fs.readdirSync(root).toSorted()
+    const result = await runCli(root, argv)
+
+    expect(result.stderr).toBe(said)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(fs.readdirSync(root).toSorted()).toEqual(before)
+  })
+
+  // Read off the commands, so a flag added to one is covered without a list.
+  test('every flag that takes a value refuses a blank one, in every spelling', () => {
+    for (const [words, args] of commands()) {
+      const filled = Object.entries(args)
+        .filter(([, def]) => def.type === 'positional' && def.required !== false)
+        .map(([name]) => name)
+      for (const [name, def] of Object.entries(args)) {
+        if (def.type !== 'string') continue
+        for (const flag of [
+          [`--${name}=`],
+          [`--${name}`, ''],
+          [`--${name}`, '  '],
+          [`--${name}`],
+        ]) {
+          const argv = [...words, ...filled, ...flag]
+          expect([argv, argumentFault(main, argv)]).toEqual([
+            argv,
+            expect.stringContaining(`--${name} <`),
+          ])
+        }
+      }
+    }
+  })
+
+  test.each([
+    [['destroy', 'production', '--only', ''], 'name it: zbc destroy production <instance>'],
+    [['destroy', 'production', '--only', ' , '], 'name it: zbc destroy production <instance>'],
+    [['destroy', '', '--only', 'a'], 'name it: zbc destroy <env> a'],
+    [['destroy', '--env', ''], 'zbc destroy <env>'],
+    [['destroy', 'production', ''], 'The form that works: zbc destroy production <instance>'],
+    [['destroy', ''], 'The form that works: zbc destroy <env>'],
+    [['run', 'production', '', 'poke'], 'zbc run production <instance> poke'],
+    [['apply', '--only', ''], 'zbc apply <env> --only <instance>'],
+    [['secret', 'get', 'production', ''], 'zbc secret get production <key>'],
+    [['secret', 'request', 'A', ''], 'zbc secret request A <key>'],
+    [['secret', 'exec', '', '--', 'true'], 'zbc secret exec <env> -- <command>'],
+    [['secret', 'exec', 'production', '--only', ''], 'zbc secret exec production --only <key>'],
+  ])('%p shows a form that works', (argv, form) => {
+    expect(argumentFault(main, splitPassthrough(argv))?.split('\n')[1]).toContain(form)
+  })
+
+  test.each([
+    [['apply', 'production', '--no-token=hunter2']],
+    [['apply', '--no-token=hunter2', 'production']],
+    [['--no-token=hunter2', 'apply', 'production']],
+  ])('%p does not repeat the value', (argv) => {
+    const fault = argumentFault(main, argv)
+
+    expect(fault).toContain('has no --no-token flag')
+    expect(fault).not.toContain('hunter2')
+  })
+
+  test('apply itself refuses an --only that names nothing, whatever let it through', async () => {
+    const root = project()
+    const script = [
+      `import { runCommand } from '${Bun.resolveSync('citty', import.meta.dir)}'`,
+      `import { applyCommand } from '${path.join(import.meta.dir, 'apply.ts')}'`,
+      `await runCommand(applyCommand, { rawArgs: ['production', '--only', ' , '] })`,
+    ].join('\n')
+    const child = Bun.spawn(['bun', '-e', script], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
+    const stderr = await new Response(child.stderr).text()
+
+    expect(await child.exited).toBe(1)
+    expect(stderr).toContain('--only was given but named no instances.')
     expect(traces(root)).toEqual([])
   })
 })
@@ -260,9 +360,11 @@ describe('what was legitimate still is', () => {
     [['a', '-', 'b']],
     [['--yes', '', 'a']],
     [['--dryRun', 'x', 'a']],
+    [['-y', 'a']],
+    [['--y', 'a', 'b']],
   ])('positionals of %p', (argv) => {
     const args: ArgsDef = {
-      yes: { type: 'boolean' },
+      yes: { type: 'boolean', alias: 'y' },
       name: { type: 'string' },
       'dry-run': { type: 'boolean' },
     }

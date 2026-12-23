@@ -304,16 +304,14 @@ export const initCommand = defineCommand({
     console.log('')
     if (args.dir)
       console.log(`Run the next steps from ${path.relative(process.cwd(), cwd) || '.'}/.`)
-    if (mode.kind === 'greenfield') {
-      console.log('Next steps:')
-      console.log('  1. bun install')
-      console.log('  2. Add your age public keys to .sops.yaml')
-      console.log('  3. bunx @zabaca/zbc add turso       # or cloudflare')
-    } else {
-      console.log('Next steps:')
-      console.log('  1. bun install                       # pick up packages/infra')
-      console.log('  2. Add your age public keys to .sops.yaml')
-      console.log('  3. bunx @zabaca/zbc add turso       # or cloudflare')
-    }
+    const steps = [
+      mode.kind === 'greenfield'
+        ? 'bun install'
+        : 'bun install                       # pick up packages/infra',
+      ...(args.sops ? ['Add your age public keys to .sops.yaml'] : []),
+      'bunx @zabaca/zbc add turso       # or cloudflare',
+    ]
+    console.log('Next steps:')
+    steps.forEach((step, i) => console.log(`  ${i + 1}. ${step}`))
   },
 })

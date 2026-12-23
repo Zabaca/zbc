@@ -36,7 +36,7 @@ interface CommandShape {
   subCommands?: Record<string, CommandShape>
 }
 
-/** The top-level commands, as `src/index.ts` registers them. */
+/** The top-level commands, as `src/main.ts` registers them. */
 const COMMANDS: Record<string, CommandShape> = {
   add: addCommand,
   apply: applyCommand,
