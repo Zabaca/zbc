@@ -5,7 +5,7 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
-## Unreleased
+## 0.37.1
 
 **`zbc plan` no longer says "to create" about a Cloudflare Access object the
 token may not read** (needs `zbc update`). Cloudflare answers those lists with
