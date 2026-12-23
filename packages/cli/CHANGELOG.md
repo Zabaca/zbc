@@ -32,6 +32,10 @@ that destroy fails.
 `enableRouting` touches routing; it deletes the rules of its own domain rather
 than every `zbc:` rule in the zone, and resets the catch-all only when it
 declares `catchAll`. Rules of an instance that turned routing off are left.
+Routing is turned off for the zone only when no enabled rule and no enabled
+catch-all is left, whether zbc made it or not; otherwise the destroy says what
+still uses it and leaves it on. If that cannot be listed, routing stays on and
+the destroy fails.
 
 ([ADR-0028](https://github.com/Zabaca/zbc/blob/main/docs/adr/0028-a-destroy-says-what-it-left-standing.md)
 covers running one without the other).
