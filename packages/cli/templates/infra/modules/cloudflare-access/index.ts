@@ -1077,6 +1077,9 @@ interface ServiceToken {
 
 // ── Telling "there is none" from "not shown" ──────────────────────────────
 
+/** `access.api.error.not_found`, of a read by id the token was let make. */
+const NOT_FOUND = 12135
+
 /** A well-formed id nothing has. */
 export const NO_SUCH_ID = 'ffffffff-0000-4000-8000-000000000000'
 
@@ -1084,8 +1087,10 @@ export const NO_SUCH_ID = 'ffffffff-0000-4000-8000-000000000000'
  * The Access lists answer success with nothing in them to a token that may not
  * read them (seen 2026-12-23). Each of these is a read of the same permission
  * that refuses instead, and `expect` is the only answer of it that says the
- * token was let look. Not a read of an application by id: a token holding no
- * Access permission is answered "no such application" there.
+ * token was let look: read live on 2026-12-23 with a token that may, `apps/ca`
+ * answers a list and each id nothing has 404 with `NOT_FOUND`. Not a read of an
+ * application by id: it answers "no such application" (11021) with the
+ * permission and without.
  */
 const READS = {
   apps: {
@@ -1112,7 +1117,11 @@ const READS = {
 
 type Read = keyof typeof READS
 
-/** Throws on a rate limit or a server's failure, which say neither. */
+/** A rate limit or a server's failure says neither, and may not last. */
+const passing = (err: unknown): boolean =>
+  err instanceof CfError && (err.status === 429 || err.status >= 500)
+
+/** Throws on an answer that says neither and may not last. */
 async function look(
   token: string,
   account: string,
@@ -1123,16 +1132,16 @@ async function look(
     const result = await cf<unknown>(token, 'GET', `${account}${path}`)
     return expect === 'a list' && Array.isArray(result) ? 'yes' : 'unclear'
   } catch (err) {
-    if (!(err instanceof CfError) || err.status === 429 || err.status >= 500) throw err
+    if (!(err instanceof CfError) || passing(err)) throw err
     if (err.status === 401 || err.status === 403) return 'refused'
-    const none = err.status === 404 && err.codes.length > 0
+    const none = err.status === 404 && err.has(NOT_FOUND)
     return expect === 'no such thing' && none ? 'yes' : 'unclear'
   }
 }
 
 /**
- * How long a refusal is waited out before it is believed: a fresh token's
- * permissions lag (see `cloudflare-token`'s readiness). Exported so a test need
+ * How long a refusal, or an answer that may not last, is waited out: a fresh
+ * token's permissions lag (see `cloudflare-token`'s readiness). Exported so a test need
  * not sit it out.
  */
 export const tokenLag = {
@@ -1147,14 +1156,20 @@ export const tokenLag = {
  * takes the create as soon as the permission arrives. The caller lists again.
  */
 async function awaitRead(token: string, account: string, read: Read, what: string): Promise<void> {
-  for (let attempt = 1; (await look(token, account, read)) === 'refused'; attempt++) {
-    if (attempt >= tokenLag.attempts) {
-      throw new Error(
+  for (let attempt = 1; ; attempt++) {
+    let failure: unknown
+    try {
+      if ((await look(token, account, read)) !== 'refused') return
+      failure = new Error(
         `refusing to create ${what}: this token is refused a read of these, so a list without ` +
           `it says nothing about whether it exists. Grant "${READS[read].permission}" to the ` +
           `token this instance imports.`,
       )
+    } catch (err) {
+      if (!passing(err)) throw err
+      failure = err
     }
+    if (attempt >= tokenLag.attempts) throw failure
     await tokenLag.sleep(tokenLag.intervalMs)
   }
 }

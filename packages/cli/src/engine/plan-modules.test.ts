@@ -151,7 +151,7 @@ function route(method: string, url: URL, body: any): Response {
   const probed = at.match(/\/access\/(policies|identity_providers|service_tokens)\/ffffffff-/)
   if (probed) {
     const permission = { policies: 'policies', identity_providers: 'idps' }[probed[1]!] ?? 'tokens'
-    return lacks(permission) ? refused() : answer(null, 404, [{ code: 11021 }])
+    return lacks(permission) ? refused() : answer(null, 404, [{ code: 12135 }])
   }
   if (at === `${access}/service_tokens`) return answer([])
   if (at === `${access}/apps` && lacks('apps')) return answer([])
@@ -624,6 +624,8 @@ describe('an Access list that answers empty to a token that may not read it', ()
       () => new Response('<html>', { status: 200 }),
       () => new Response('<html>', { status: 404 }),
       () => Response.json({ success: false, errors: [{ code: 7000 }] }, { status: 400 }),
+      // A coded 404 that is not "not found": no such route, no such application.
+      () => Response.json({ success: false, errors: [{ code: 7003 }] }, { status: 404 }),
     ]) {
       cloudflare.odd = odd
 
@@ -633,6 +635,23 @@ describe('an Access list that answers empty to a token that may not read it', ()
         'unknown application "admin" on admin.example.com',
         'unknown policy "allowed people"',
       ])
+    }
+  })
+
+  test('by id, only Cloudflare’s "not found" says there is none', async () => {
+    cloudflare.providers = []
+    const stubbed = globalThis.fetch
+    for (const code of [7003, 11021, 12135]) {
+      globalThis.fetch = (async (input: any, init?: RequestInit) =>
+        new URL(String(input)).pathname.includes('/identity_providers/ffffffff-')
+          ? answer(null, 404, [{ code }])
+          : stubbed(input, init)) as typeof fetch
+
+      const result = await planned([guarded()])
+
+      expect(changes(result, 'admin')).toContain(
+        `${code === 12135 ? 'create' : 'unknown'} sign-in method onetimepin`,
+      )
     }
   })
 

@@ -285,9 +285,11 @@ const readRoutingSettings = (token: string, zoneId: string, OPTS: CfOptions) =>
     OPTS,
   )
 
+const isOn = (settings: { enabled?: boolean; status?: string }): boolean =>
+  settings.enabled === true || settings.status === 'ready'
+
 async function routingIsOn(token: string, zoneId: string, OPTS: CfOptions): Promise<boolean> {
-  const settings = await readRoutingSettings(token, zoneId, OPTS)
-  return settings.enabled === true || settings.status === 'ready'
+  return isOn(await readRoutingSettings(token, zoneId, OPTS))
 }
 
 /** What Cloudflare says of a subdomain's routing records. */
@@ -998,10 +1000,16 @@ export const cloudflareEmailModule = defineModule({
     }
 
     if (config.enableRouting) {
-      const on = await routingIsOn(token, zoneId, OPTS)
+      const settings = await readRoutingSettings(token, zoneId, OPTS)
+      const zone = await cf<{ name: string }>(token, 'GET', `/zones/${zoneId}`, undefined, OPTS)
+      // The zone's status is its apex's, and the warning an apply gives there.
+      const fault =
+        domain === zone.name && BROKEN_ROUTING.has(settings.status ?? '')
+          ? `, but it reports "${settings.status}"; mail may not flow`
+          : ''
       steps.push(
-        on
-          ? { action: 'keep', what: 'Email Routing on the zone', why: 'already on' }
+        isOn(settings)
+          ? { action: 'keep', what: 'Email Routing on the zone', why: `already on${fault}` }
           : {
               action: 'change',
               what: 'Email Routing on the zone',
@@ -1011,7 +1019,6 @@ export const cloudflareEmailModule = defineModule({
             },
       )
 
-      const zone = await cf<{ name: string }>(token, 'GET', `/zones/${zoneId}`, undefined, OPTS)
       if (domain !== zone.name) {
         const what = `routing records for ${domain}`
         const records = await readSubdomainRouting(token, zoneId, domain, OPTS)

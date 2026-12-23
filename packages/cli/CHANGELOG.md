@@ -16,7 +16,8 @@ permission to read with.
 **An apply asks the same before it creates** an Access application, policy or
 sign-in method, and so does `mint` before a service token. A permission just
 granted takes a moment to work, and until then the list is empty too: a refusal
-is waited out for half a minute, then the apply fails and names the permission.
+(or a rate limit or a server error) is waited out for half a minute, then the
+apply fails and, for a refusal, names the permission.
 
 **Other "create" lines read off a list:** a bucket not listed is asked for by
 name, and where there is no such read (custom domains, routes, sending domains,
@@ -37,7 +38,8 @@ with the line: a missing `.zbc-vendor.json` is named where it is the cause.
   that is not Email Routing's, is no longer read as set up: a plan says it
   can't tell, and an apply asks for the records.
 - At the apex, whose records carry no status, an apply now warns when the zone's
-  Email Routing reports itself unconfigured or misconfigured.
+  Email Routing reports itself unconfigured or misconfigured, and a plan says
+  so.
 - A destination address that is not listed is asked for among the unverified
   too before it is called new, or created.
 - An apply finds rules and destination addresses past the first 50, where it

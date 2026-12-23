@@ -698,7 +698,7 @@ function installFetch(world: World): void {
         JSON.stringify({
           success: false,
           result: null,
-          errors: [{ code: refused ? 10000 : 11021 }],
+          errors: [{ code: refused ? 10000 : 12135 }],
         }),
         { status },
       )
@@ -2298,6 +2298,30 @@ describe('an apply does not create what it may only have failed to see', () => {
       world.refusals = Number.POSITIVE_INFINITY
 
       await expect(apply(config)).rejects.toThrow(`Grant "${permission}"`)
+      expect(posts(world)).toEqual([])
+    }
+  })
+
+  test('a rate limit or a server failing is waited out as a refusal is', async () => {
+    for (const status of [429, 503]) {
+      const world = await converged({})
+      waited.length = 0
+      let failures = 2
+      const real = globalThis.fetch
+      // The application is not listed, so the apply asks whether it may be read.
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const { pathname } = new URL(String(input))
+        if (pathname.endsWith('/access/apps/ca') && failures > 0) {
+          failures--
+          return new Response('<html>', { status })
+        }
+        if (pathname.endsWith('/access/apps') && failures > 0) return ok([])
+        return real(input, init)
+      }) as typeof fetch
+
+      await apply({})
+
+      expect(waited).toEqual([2000, 2000])
       expect(posts(world)).toEqual([])
     }
   })

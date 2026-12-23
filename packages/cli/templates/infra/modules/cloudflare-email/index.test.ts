@@ -828,6 +828,18 @@ describe('a subdomain’s routing records', () => {
     )
   })
 
+  test('a plan says at the apex what an apply would warn of', async () => {
+    const said = async (status: string, domain: string) => {
+      routedZone(RECORDS, status)
+      const { steps } = await cloudflareEmailModule.plan!(config(domain), ctx as never)
+      return steps.find((step) => step.what === 'Email Routing on the zone')!.why
+    }
+
+    expect(await said('misconfigured', 'example.com')).toContain('reports "misconfigured"')
+    expect(await said('unlocked', 'example.com')).toBe('already on')
+    expect(await said('misconfigured', 'mail.example.com')).toBe('already on')
+  })
+
   test('an unverified destination, listed only when asked for, is not made again', async () => {
     const written: string[] = []
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
