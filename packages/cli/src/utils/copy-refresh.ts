@@ -70,6 +70,8 @@ export interface RefreshResult {
    * written at all: the caller stops and says how to proceed.
    */
   editedEngine: string[]
+  /** Why `config.ts`, when it is one of them, could not be replaced. */
+  configStop?: string
   /** Libraries added because a refreshed module imports them and the project had none. */
   added: string[]
   /**
@@ -274,7 +276,8 @@ export async function refreshCopiedTemplates(
         [engineDest, engineSrc].map((dir) => fs.readFile(path.join(dir, 'config.ts'), 'utf8')),
       )
       const superseded = supersededConfig(theirs!, ours!, options.vendored)
-      if (superseded) {
+      if ('stops' in superseded) result.configStop = superseded.stops
+      else {
         engine.edited = engine.edited.filter((file) => file !== 'config.ts')
         result.superseded.push({
           path: 'packages/infra/src/config.ts',

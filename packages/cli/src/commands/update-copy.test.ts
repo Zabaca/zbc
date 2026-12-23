@@ -487,6 +487,49 @@ describe('zbc update on an engine the project typed a key into', () => {
     })
   }
 
+  /** The message of an update that stopped, the file left as it was. */
+  function stopped(content: string, release: string | null): string {
+    const consumer = withConfig(content, release)
+    const res = zbc(consumer, ['update'])
+    expect(res.status).not.toBe(0)
+    expect(fs.readFileSync(path.join(consumer, CONFIG), 'utf8')).toBe(content)
+    return res.out
+  }
+
+  test('stops for a key deleted, which would come back, though another was typed', () => {
+    // 0.31.0 had `audience` and not `rootToken`.
+    const out = stopped(config('  keyBroker?: { url: string; rootToken?: string }\n'), '0.31.0')
+    expect(out).toContain('`keyBroker.audience` is not in it')
+  })
+
+  test('names the line that stops it', () => {
+    expect(stopped(config('  region: string\n'), '0.30.2')).toContain(
+      "line 4: `region` is not a key of zbc's type",
+    )
+    expect(stopped(config('  keyBroker?: {\n    url: number\n  }\n'), '0.30.2')).toContain(
+      'line 5: `keyBroker.url` is typed another way',
+    )
+    expect(stopped(config('', "return { ...config, project: 'x' }"), '0.30.2')).toContain(
+      'line 7 is not as zbc writes it',
+    )
+    expect(
+      stopped(
+        config(`  // Ours: never rename.\n  keyBroker?: { url: string }\n`).replace(
+          '  project: string',
+          '  project: string // Ours.',
+        ),
+        '0.30.2',
+      ),
+    ).toContain("line 2 is a comment zbc's file does not have")
+  })
+
+  test('says a missing stamp is the cause only where it is', () => {
+    const missing = '.zbc-vendor.json is missing'
+    expect(stopped(config(rootToken), null)).toContain(missing)
+    expect(stopped(config('  region: string\n'), null)).not.toContain(missing)
+    expect(stopped(config(rootToken), '0.33.0')).not.toContain(missing)
+  })
+
   test('every key added to the type says which release added it', () => {
     expect(configKeys(ourType()).toSorted()).toEqual(
       ['project', 'environments', ...Object.keys(ADDED_IN)].toSorted(),
