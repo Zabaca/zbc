@@ -11,6 +11,9 @@ has to read before upgrading.
 saying so, now exits non-zero.** Before upgrading, look at the scripts and CI
 jobs that call `zbc`. After upgrading the CLI, run `zbc update` too.
 
+If your CI runs `bunx @zabaca/zbc` with no version, it takes this release by
+itself: check its calls now, or pin `@zabaca/zbc@0.36.0` until you have.
+
 ### What needs what
 
 The new CLI alone brings every refusal below, and a `zbc destroy` that carries on
@@ -44,7 +47,7 @@ where there is one.
   applied every instance and wrote the result to a file named `a`.
 - **A value that starts with `-` and no `=`.** `--reason "--urgent"` was read as
   another flag and the reason was dropped. Write `--reason=<value>`.
-- **A flag given twice** where only one value is read. The command crashed or
+- **A flag that takes one value, given twice.** The command crashed or
   misread the pair. Write `--only a --only b` as `--only a,b`.
   `secret exec --only` and `update --overwrite-module` still add up.
 
@@ -74,7 +77,8 @@ where there is one.
 
 ### `cloudflare-email` destroy removes less (needs `zbc update`)
 
-- Only an instance with `enableRouting` touches routing.
+- Only an instance with `enableRouting` touches routing, and it resets the
+  catch-all only when it declares `catchAll`.
 - It deletes the rules of the addresses it declares, not every `zbc:` rule in the
   zone. Another one on its domain is left and named.
 - It turns routing off for the zone only when no enabled rule and no enabled
