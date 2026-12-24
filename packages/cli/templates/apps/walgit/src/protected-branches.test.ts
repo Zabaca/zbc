@@ -552,6 +552,11 @@ describe('reading the setting', () => {
 
   for (const [name, setting] of [
     ['a full ref', 'alpha:refs/heads/main'],
+    ['a ref short of its `refs/`', 'alpha:heads/main'],
+    ['a closing bracket', 'alpha:main]'],
+    ['a closing parenthesis', 'alpha:main)'],
+    ['a closing brace', 'alpha:main}'],
+    ['a closing angle bracket', 'alpha:main>'],
     ['no branch', 'alpha:'],
     ['a pattern', 'alpha:*'],
     ['HEAD', 'alpha:HEAD'],
@@ -577,6 +582,7 @@ describe('reading the setting', () => {
     ['two colons', 'alpha:main:release'],
     ['a semicolon between entries', 'alpha:main;beta:main'],
     ['a pattern for a repository', '*:main'],
+    ['a repository name that still ends in .git', 'alpha.git.git:main'],
     ['an empty repository', ':main'],
     ['quotes around the value', '"alpha:main"'],
     ['nothing but separators', ' , '],

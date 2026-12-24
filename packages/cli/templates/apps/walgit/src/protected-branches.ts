@@ -37,17 +37,20 @@ export interface ProtectedBranches {
 /** Is this a branch name a push could carry, and not something that was meant as more than one? */
 function isBranchName(branch: string): boolean {
   // Each of these is a legal ref to git, so an entry holding one would name a
-  // branch nobody has and protect nothing: a full ref where a branch was asked
-  // for, `HEAD` for "the default branch", and what a list or a shell is
-  // punctuated with.
-  if (branch === '' || branch === 'HEAD' || branch.startsWith('refs/')) return false
-  if (/[;|"'`]/.test(branch)) return false
+  // branch nobody has and protect nothing: a full ref (or one short of its
+  // `refs/`) where a branch was asked for, `HEAD` for "the default branch", and
+  // what a list or a shell is punctuated with. An opening `[` git refuses itself.
+  if (branch === '' || branch === 'HEAD' || /^(refs|heads)\//.test(branch)) return false
+  if (/[;|"'`\])}>]/.test(branch)) return false
   return git(['check-ref-format', `${HEADS}${branch}`]).status === 0
 }
 
 function repoName(name: string): string | null {
   try {
-    return normalizeRepoId(name)
+    const repoId = normalizeRepoId(name)
+    // One `.git` is the client's suffix and is taken off; a name that ends in
+    // another is not the repository any push arrives for.
+    return repoId.endsWith('.git') ? null : repoId
   } catch {
     return null
   }

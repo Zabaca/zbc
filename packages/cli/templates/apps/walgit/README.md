@@ -995,9 +995,10 @@ curl -X POST "https://$HOST/_walgit/merge?repo=my-thing" \
   size caps, `WALGIT_APPEND_ONLY`, [protected branches](#protected-branches),
   the Index compare-and-swap that publishes it
   — and the move is announced to Watchers and the push webhook like any push.
-  A refusal by one of those rules is `422` (`refused`) in the rule's own words;
-  a push that failed for any other reason (a store outage) is `503`
-  (`unavailable`) — retry it.
+  A refusal by one of those rules is `422` (`refused`) in the rule's own words,
+  except a protected target, which is `403` (`protected`) before any work is
+  done; a push that failed for any other reason (a store outage) is `503`
+  (`unavailable`), so retry it.
 - **Bounded.** Building the merge (merge base, ancestry, a squash's three-way
   merge) has **20 seconds**; past that it is `503` (`too-large`) — merge it in
   a clone. The push that publishes it has **two minutes**; past that it is
@@ -1018,7 +1019,10 @@ curl -X POST "https://$HOST/_walgit/merge?repo=my-thing" \
   before any work is done. Merge in a clone and push it signed.
 - **Who may merge is who may push**: a `write` scoped token for the repository
   or the deployment credential. A `read` token is `403`, another repository's
-  token `403`, none `401` (on a public deployment, anyone — as anyone may push).
+  token `403`, none `401` (on a public deployment, anyone, as anyone may push).
+  The exception is a [protected target](#protected-branches): there it takes a
+  token that says `move_protected` or the deployment credential, and an
+  anonymous request is refused like an ordinary token.
   A squash's author is the request's word: nothing records which credential
   asked for the merge.
 - **Squash and Proposals.** A Proposal is Merged when its tip is an ancestor of
