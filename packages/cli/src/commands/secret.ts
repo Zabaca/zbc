@@ -21,6 +21,7 @@ import {
   assertWritable,
   editInPlace,
   encryptToFile,
+  secretsToEdit,
   loadSecrets,
   readWording,
   openSopsFile,
@@ -203,7 +204,7 @@ export async function collectSecrets(opts: {
     }
   }
   if (missing.length === 0) return
-  await assertWritable(opts.projectRoot, envDir)
+  await assertWritable(opts.projectRoot, envDir, missing)
 
   const relayUrl = opts.relayUrl ?? (await resolveRelayUrl(opts.projectRoot))
 
@@ -709,24 +710,23 @@ const editCommand = defineCommand({
     // recipients). The plaintext is in this process and never on disk.
     const envDir = path.dirname(secretsPath)
     if (await activeBroker(envDir)) {
-      const { stringify, parse } = await import('yaml')
+      const { stringify, parseDocument } = await import('yaml')
       const edited = await editInBrowser({
         relayUrl,
         env,
-        plaintext: stringify(await loadSecrets(envDir)),
+        plaintext: stringify(await secretsToEdit(projectRoot, envDir)),
         timeoutMs: Number(args.timeout) * 1000,
       })
       // A parser's message quotes what it was reading, which here is secrets.
-      let parsed: unknown
-      try {
-        parsed = parse(edited)
-      } catch {
+      const document = parseDocument(edited, { intAsBigInt: true })
+      if (document.errors.length > 0) {
         throw new Error('the edited document is not valid YAML: secrets.yaml unchanged')
       }
+      const parsed: unknown = document.toJS()
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         throw new Error('the edited document is not a YAML mapping: secrets.yaml unchanged')
       }
-      await encryptToFile(projectRoot, secretsPath, edited)
+      await encryptToFile(projectRoot, secretsPath, document)
       console.log(`✓ ${env}/secrets.yaml updated`)
       return
     }
@@ -734,13 +734,17 @@ const editCommand = defineCommand({
     // sops decrypts to a temp file and invokes us back as the "editor"
     // (`secret _editor`), which ships the plaintext to the browser through the
     // relay and writes the edited result; sops then re-encrypts.
-    const code = await editInPlace(projectRoot, secretsPath, async (sopsArgs) => {
+    const editor = `${process.execPath} ${process.argv[1]} secret _editor`
+    const code = await editInPlace(projectRoot, secretsPath, async (sopsArgs, sopsEnv) => {
       const proc = Bun.spawn(['sops', ...sopsArgs], {
         cwd: projectRoot,
         stdio: ['inherit', 'inherit', 'inherit'],
         env: {
-          ...process.env,
-          SOPS_EDITOR: `${process.execPath} ${process.argv[1]} secret _editor`,
+          ...sopsEnv,
+          // The browser is the editor here, not the person's own. sops 3.9.0
+          // reads EDITOR and not SOPS_EDITOR.
+          EDITOR: editor,
+          SOPS_EDITOR: editor,
           ZBC_RELAY_URL: relayUrl,
           ZBC_EDIT_ENV: env,
           ZBC_EDIT_TIMEOUT: args.timeout,

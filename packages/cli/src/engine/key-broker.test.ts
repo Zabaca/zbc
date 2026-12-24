@@ -1,10 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as age from 'age-encryption'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   type BrokerConfig,
   configFromEnv,
@@ -12,7 +12,7 @@ import {
   memoryStore,
   parseGithubRules,
 } from '../../templates/apps/key-broker/src/broker'
-import { runCli } from '../commands/fixtures'
+import { nastySecrets, runCli } from '../commands/fixtures'
 import {
   DEFAULT_BROKER_URL,
   localKeyNamed,
@@ -397,6 +397,93 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     })
   }
 
+  test('encrypts to the file its own keys, whatever SOPS_AGE_RECIPIENTS names', async () => {
+    const { root, envDir, recipient } = await written(() => {})
+    const stranger = await age.identityToRecipient(await age.generateIdentity())
+    const held = process.env.SOPS_AGE_RECIPIENTS
+    process.env.SOPS_AGE_RECIPIENTS = stranger
+
+    try {
+      await writeSecrets(root, envDir, { NEW: 'new-value' })
+    } finally {
+      if (held === undefined) delete process.env.SOPS_AGE_RECIPIENTS
+      else process.env.SOPS_AGE_RECIPIENTS = held
+    }
+
+    expect(sealedTo(envDir)).toEqual([recipient])
+    expect(await loadSecrets(envDir)).toEqual({ OLD: 'old-value', NEW: 'new-value' })
+  })
+
+  test('writes every value back as it was meant, however it looks', async () => {
+    const { root, envDir } = await written(() => {})
+    const nasty = nastySecrets()
+
+    await writeSecrets(root, envDir, nasty)
+    // And again, over a file that holds them: a write of another key.
+    await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+    expect(await loadSecrets(envDir)).toEqual({ OLD: 'old-value', NEW: 'new-value', ...nasty })
+  })
+
+  /** A file sops itself made of `plain`, to the broker's key. */
+  async function madeBySops(plain: string) {
+    const recipient = await createKey('production')
+    const made = project([recipient])
+    const sops = Bun.spawnSync(
+      ['sops', '--config', path.join(made.root, '.sops.yaml'), '-e', '--input-type', 'yaml'].concat(
+        '--output-type',
+        'yaml',
+        '/dev/stdin',
+      ),
+      { stdin: new TextEncoder().encode(plain), env: process.env },
+    )
+    const file = path.join(made.envDir, 'secrets.yaml')
+    fs.writeFileSync(file, sops.stdout)
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+    return { ...made, file }
+  }
+
+  test('keeps the types a file holds, and integers no number holds', async () => {
+    const { root, envDir } = await madeBySops(
+      'N: 5\nF: 1.5\nB: true\nZ: null\nS: "5"\nBIG: 1234567890123456789\nLIST: [1, "1"]\n',
+    )
+
+    await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+    expect(await loadSecrets(envDir)).toEqual({
+      N: 5,
+      F: 1.5,
+      B: true,
+      Z: null,
+      S: '5',
+      BIG: '1234567890123456789',
+      LIST: [1, '1'],
+      NEW: 'new-value',
+    } as any)
+    expect(read(envDir)).toMatch(/BIG: ENC\[.*type:int\]/)
+  })
+
+  test('says that the comments of a file it writes whole are gone', async () => {
+    const { root, envDir } = await madeBySops('# the door key\nK: v\n')
+    const warned = spyOn(console, 'warn')
+
+    await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+    expect(warned.mock.calls.flat().join('\n')).toContain('comments')
+    warned.mockRestore()
+  })
+
+  test('refuses a file whose MAC does not match, as `sops set` does', async () => {
+    const { root, envDir, file } = await madeBySops('K: v\nTAKEN_OUT: w\n')
+    fs.writeFileSync(file, read(envDir).replace(/^TAKEN_OUT:.*\n/m, ''))
+    const before = read(envDir)
+
+    await expect(writeSecrets(root, envDir, { NEW: 'new-value' })).rejects.toThrow(
+      'MAC does not match',
+    )
+    expect(read(envDir)).toBe(before)
+  })
+
   test('keeps which values the file leaves plain, with no rule to say', async () => {
     const recipient = await createKey('production')
     const { root, envDir } = project([recipient])
@@ -429,7 +516,10 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     const file = path.join(envDir, 'secrets.yaml')
     fs.writeFileSync(
       file,
-      read(envDir).replace('sops:\n', 'sops:\n    kms:\n        - arn: arn:aws:kms:x\n'),
+      stringifyYaml({
+        ...parseYaml(read(envDir)),
+        sops: { ...parseYaml(read(envDir)).sops, kms: [{ arn: 'arn:aws:kms:x' }] },
+      }),
     )
     const before = read(envDir)
 
