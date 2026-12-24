@@ -138,8 +138,10 @@ pipe, redirect or `$`). `status` and `describe --dirty` are refused where git
 would have to run a filter or enter a submodule to compare the tree. Anything
 else that starts a process belongs in a build command or a module's apply; a refusal there that a file swallows makes the whole plan "can't tell". A
 file that cannot be loaded (one that lets such a refusal out, say) is named
-first with why, in `notLoaded` in `--json`: it is not planned, the rest is, and
-the plan is "can't tell". Before that, opening the
+first with its line and why, in `notLoaded` in `--json`: it is not planned and
+the plan is "can't tell". The rest is planned as it loaded, and may differ where
+it shares code with such a file, so never read its "nothing would change" as the
+environment's. Before that, opening the
 secrets may start `cloudflared` (a Key Broker sign-in) or the command in
 `SOPS_AGE_KEY_CMD`. No secret value is printed (a plain name equal to one is
 hidden too, and `--json` then says so in `redacted`). This guards against a module's mistake and is not a sandbox:

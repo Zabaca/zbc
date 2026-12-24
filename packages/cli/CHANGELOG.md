@@ -24,6 +24,9 @@ say which file it was.
   loaded it says nothing was planned. A file that fails of its own, which exited
   1 with a stack trace, is reported the same way, with the word that an apply
   would stop there.
+- The others are planned as they loaded, and may differ where they share code
+  with a file that did not; the last line says the plan is not the whole
+  environment. `--json` lists the files in `notLoaded` and `summary.notLoaded`.
 
 **Values could be written unencrypted into an encrypted `secrets.yaml`.** Two
 ways. With no `.sops.yaml` at the project's root (one kept a folder up, say, or

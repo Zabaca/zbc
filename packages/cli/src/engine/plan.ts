@@ -379,6 +379,27 @@ const loadRefusal = (refused: string[]): string =>
 /** A frame of a stack trace: `at name (path:line:column)`, the parts it has. */
 const FRAME = /^\s*at (?:.*? \()?(\/.*?):(\d+)(?::\d+)?\)?$/
 
+/** What an error says about where it is in a file, as Bun's build errors do. */
+interface Placed {
+  message?: string
+  position?: { file?: string; line?: number } | null
+}
+
+/** The errors of a file that did not parse; Bun names only their number above them. */
+const parseErrors = (error: unknown): Placed[] => {
+  const { errors } = (error ?? {}) as { errors?: unknown }
+  return Array.isArray(errors) ? (errors as Placed[]) : []
+}
+
+/** An error in words, every one of a file that did not parse with its line. */
+function sayError(error: unknown): string {
+  const each = parseErrors(error).map(({ message, position }) =>
+    position?.line ? `${message} (line ${position.line})` : String(message),
+  )
+  const said = error instanceof Error ? error.message : String(error)
+  return (each.length > 0 ? each.join('; ') : said).trim()
+}
+
 /**
  * The line of the project's own code an error came from: a parse error says
  * where, and otherwise it is the innermost frame that is not a dependency, the
@@ -387,12 +408,13 @@ const FRAME = /^\s*at (?:.*? \()?(\/.*?):(\d+)(?::\d+)?\)?$/
 function lineOf(error: unknown, projectRoot: string): string | undefined {
   const root = realpathSync(projectRoot)
   const cli = path.join(import.meta.dir, '..')
-  const { position, stack } = (error ?? {}) as {
-    position?: { file?: string; line?: number }
-    stack?: string
-  }
+  const { stack } = (error ?? {}) as { stack?: string }
   const frames = [
-    ...(position?.file && position.line ? [[position.file, String(position.line)]] : []),
+    ...[error as Placed, ...parseErrors(error)].flatMap((each) =>
+      each?.position?.file && each.position.line
+        ? [[each.position.file, String(each.position.line)]]
+        : [],
+    ),
     ...String(stack ?? '')
       .split('\n')
       .flatMap((line) => {
@@ -411,7 +433,7 @@ function lineOf(error: unknown, projectRoot: string): string | undefined {
 
 /** Why a file did not load, and what that says about an apply. */
 function whyNotLoaded(error: unknown, refusedAtAll: boolean): string {
-  const message = (error instanceof Error ? error.message : String(error)).trim()
+  const message = sayError(error)
   if (error instanceof WriteRefused) return `${message}. An apply would not refuse it.`
   // Anything refused anywhere may be what this file tripped on.
   if (refusedAtAll) return message
@@ -437,8 +459,11 @@ export async function planEnvironment(
   const { instances, failed } = loaded.result
   const refusedAtLoad = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
 
-  // A refusal that stopped its own file reached no other. One a file swallowed
-  // may have changed a name anywhere, so it counts against the whole plan.
+  // One a file swallowed may have changed a name anywhere, so it counts against
+  // the whole plan. A refusal that stopped a file is not counted, though what it
+  // left behind can still reach another: a shared object half made, or a second
+  // file that caught the first one's failure, which refuses nothing again. No
+  // count tells those apart, so the plan says the rest may differ.
   const stopped = new Set(failed.map((each) => each.error).filter((e) => e instanceof WriteRefused))
   const swallowed = refusedAtLoad.length > stopped.size
   const reason = swallowed ? loadRefusal(refusedAtLoad) : undefined
@@ -461,14 +486,22 @@ export async function planEnvironment(
   const targetLost = targets.some((name) => !instances.some((each) => each.name === name))
   if (failed.length > 0 && (instances.length === 0 || targetLost)) return nothing
 
-  const plan = await planInstances(instances, {
-    secrets,
-    projectRoot,
-    target: opts.target,
-    envLabel: envDir,
-    keepHeld: opts.keepHeld,
-    reason,
-    say,
-  })
+  let plan: EnvironmentPlan
+  try {
+    plan = await planInstances(instances, {
+      secrets,
+      projectRoot,
+      target: opts.target,
+      envLabel: envDir,
+      keepHeld: opts.keepHeld,
+      reason,
+      say,
+    })
+  } catch (error) {
+    if (failed.length === 0) throw error
+    // What is missing may be why, and the files are named either way.
+    const why = scrub(`what did load could not be put in order: ${sayError(error)}`)
+    return { ...nothing, reason: [reason, say ? say(why) : why].filter(Boolean).join('; ') }
+  }
   return failed.length > 0 ? { ...plan, result: 'unknown', notLoaded } : plan
 }

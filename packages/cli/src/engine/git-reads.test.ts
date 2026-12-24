@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { commandLineArgs, gitRead, quietGitEnv } from './git-reads'
+import { commandLineArgs, gitRead, gitSearchPath, quietGitEnv } from './git-reads'
 
 describe('a git command line', () => {
   test.each([
@@ -118,24 +118,32 @@ describe('what a file may ask git', () => {
 })
 
 test('the environment git reads in runs nothing, writes nothing and fetches nothing', () => {
-  const env = quietGitEnv({
+  const own = { GIT_CONFIG_GLOBAL: '/g', GIT_DIR: '/own', PATH: '/usr/bin:/project/bin' }
+  const asked = {
     HOME: '/h',
     PATH: '/somewhere/else',
-    GIT_CONFIG_GLOBAL: '/g',
+    GIT_CONFIG_GLOBAL: '/theirs',
+    GIT_CONFIG_SYSTEM: '/theirs',
     GIT_DIR: '/elsewhere',
     GIT_EXTERNAL_DIFF: 'x',
     GIT_CONFIG_PARAMETERS: "'core.pager=x'",
     GIT_TRACE: '/tmp/trace',
     GIT_EXEC_PATH: '/tmp',
-  })
+  }
 
-  expect(env).toEqual({
+  expect(quietGitEnv(asked, own, '/project')).toEqual({
     HOME: '/h',
-    PATH: process.env.PATH,
+    PATH: '/usr/bin',
     GIT_CONFIG_GLOBAL: '/g',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: 'none',
     GIT_TERMINAL_PROMPT: '0',
   })
+})
+
+test('git is not looked for inside the project, among its packages or beside the file', () => {
+  const path = '/usr/bin:/project/bin:/x/node_modules/.bin:.:bin::/projects/other/bin:/project'
+
+  expect(gitSearchPath(path, '/project')).toBe('/usr/bin:/projects/other/bin')
 })

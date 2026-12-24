@@ -274,6 +274,9 @@ function asGit<T>(body: () => T): T {
 /** Kept from before the wrappers: what `git` is started with under a hold. */
 let spawnDirectly: AnyFunction
 
+/** The environment and folder before any of the project's code ran. */
+let own: { env: Record<string, string | undefined>; cwd: string }
+
 type Ask = (args: string[], input?: string) => { status: number | null; stdout: unknown }
 
 const asking =
@@ -324,7 +327,8 @@ function comparingStarts(ask: Ask): string | null | undefined {
 /** A file's own read as it is run, or a refusal where it would start a program. */
 function quietRead(label: string, args: string[], cwd: unknown, env: unknown) {
   const read = gitRead(args) ?? refuse(label)
-  const quiet = quietGitEnv((env ?? process.env) as Record<string, string | undefined>)
+  const asked = (env ?? process.env) as Record<string, string | undefined>
+  const quiet = quietGitEnv(asked, own.env, own.cwd)
   const ask = asking(cwd, quiet)
   const starts = read.worktree ? comparingStarts(ask) : undefined
   if (starts) refuse(`${label}: comparing the working tree would run ${starts}, so it`)
@@ -343,7 +347,25 @@ function quietRead(label: string, args: string[], cwd: unknown, env: unknown) {
     const marked = String(stdout).replace(/\n$/, `${mark}\n`)
     return typeof stdout === 'string' ? marked : Buffer.from(marked)
   }
-  return { args: [...QUIET_GIT, ...run], env: quiet, answer }
+  const quietArgs = [...QUIET_GIT, ...run]
+  return { args: quietArgs, env: quiet, answer, ran: ['git', ...quietArgs].join(' ') }
+}
+
+/**
+ * A read that failed throws what it would in an apply: said as the file wrote
+ * it, without what the plan put ahead of the verb.
+ */
+function asWritten<T>(written: string, ran: string, args: string[] | undefined, run: () => T): T {
+  try {
+    return run()
+  } catch (error) {
+    const thrown = error as Record<string, unknown>
+    for (const key of ['message', 'stack', 'cmd']) {
+      if (typeof thrown[key] === 'string') thrown[key] = thrown[key].replace(ran, written)
+    }
+    if (args && Array.isArray(thrown.spawnargs)) thrown.spawnargs = args
+    throw thrown
+  }
 }
 
 const given = (options: Record<string, unknown>) =>
@@ -385,7 +407,12 @@ function guardGitStarts(childProcess: any): void {
     const label = 'starting a process (child_process.execFileSync)'
     if (file !== 'git' || !Array.isArray(args) || options?.shell) refuse(label)
     const read = quietRead(label, args.map(String), options?.cwd, options?.env)
-    return read.answer(asGit(() => original('git', read.args, nodeOptions(options, read.env))))
+    const written = ['git', ...args].join(' ')
+    return read.answer(
+      asWritten(written, read.ran, args, () =>
+        asGit(() => original('git', read.args, nodeOptions(options, read.env))),
+      ),
+    )
   })
   const execFileSync = childProcess.execFileSync
   under('execSync', (_original, [command, options]) => {
@@ -393,7 +420,19 @@ function guardGitStarts(childProcess: any): void {
     // Read into arguments and run with no shell at all.
     const args = commandLineArgs(String(command)) ?? refuse(label)
     const read = quietRead(label, args, options?.cwd, options?.env)
-    return read.answer(asGit(() => execFileSync('git', read.args, nodeOptions(options, read.env))))
+    return read.answer(
+      asWritten(String(command), read.ran, undefined, () => {
+        try {
+          return asGit(() => execFileSync('git', read.args, nodeOptions(options, read.env)))
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'ENOENT') throw error
+          // An apply runs the line through a shell, which answers 127.
+          throw Object.assign(new Error(`Command failed: ${command}\ngit: command not found\n`), {
+            status: 127,
+          })
+        }
+      }),
+    )
   })
 }
 
@@ -469,6 +508,7 @@ const FILE_WRITES = [
 export function installReadOnly(): void {
   if (installed) return
   installed = true
+  own = { env: { ...process.env }, cwd: process.cwd() }
   // Bun makes these streams on first use, by opening a file writer.
   void process.stdout
   void process.stderr

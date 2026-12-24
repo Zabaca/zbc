@@ -4,6 +4,8 @@
 //
 // Pure: `read-only.ts` runs them, and it must import no builtin that it wraps.
 
+import * as path from 'node:path'
+
 /** One word of a command line that a shell reads as it is written. */
 const WORD = /(?:'[^'\n]*'|"[^"\\$`\n]*"|[A-Za-z0-9_./=:,@^~+%{}-])+/.source
 const PLAIN_GIT = new RegExp(`^[ \\t]*git(?:[ \\t]+${WORD})+[ \\t]*$`)
@@ -157,19 +159,36 @@ const KEPT = new Set([
 ])
 
 /**
- * The environment they run in. Every other `GIT_` variable is dropped (one can
- * name a program, a trace file or another repository), the index is not
- * refreshed on disk, and nothing is fetched over any protocol.
+ * `PATH` without the folders a project can put a `git` of its own in: relative
+ * ones, any `node_modules`, and the folder the CLI was run in.
+ */
+export function gitSearchPath(search: string, cwd: string): string {
+  return search
+    .split(path.delimiter)
+    .filter((folder) => {
+      if (!path.isAbsolute(folder) || folder.split(path.sep).includes('node_modules')) return false
+      const inside = path.relative(cwd, folder)
+      return cwd === path.parse(cwd).root || inside.startsWith('..') || path.isAbsolute(inside)
+    })
+    .join(path.delimiter)
+}
+
+/**
+ * The environment they run in: what the file asked for, but no `GIT_` variable
+ * of its own (one can name a program, a trace file or another repository), only
+ * `own`, the CLI's from before any project code ran, saying which settings to
+ * read and where `git` is. The index is not refreshed on disk, and nothing is
+ * fetched over any protocol.
  */
 export function quietGitEnv(
-  env: Record<string, string | undefined>,
+  asked: Record<string, string | undefined>,
+  own: Record<string, string | undefined>,
+  cwd: string,
 ): Record<string, string | undefined> {
   return {
-    ...Object.fromEntries(
-      Object.entries(env).filter(([name]) => !name.startsWith('GIT_') || KEPT.has(name)),
-    ),
-    // Which `git` runs is not the file's to say.
-    PATH: process.env.PATH,
+    ...Object.fromEntries(Object.entries(asked).filter(([name]) => !name.startsWith('GIT_'))),
+    ...Object.fromEntries(Object.entries(own).filter(([name]) => KEPT.has(name))),
+    PATH: gitSearchPath(own.PATH ?? '', cwd),
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: 'none',

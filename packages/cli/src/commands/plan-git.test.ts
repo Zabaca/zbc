@@ -41,6 +41,12 @@ const instance = (head: string): string => `
   }).instance({ name, config: {} })
 `
 
+/** An instance named by what a failed read threw, as a file that caught it has it. */
+const SAYS_WHY = (call: string, which = '0') => `
+  let name = 'read ${which}'
+  try { ${call} } catch (e) { name = ['${which}', e.status, e.code, e.message.split('\\n')[0]].join(' ') }
+`
+
 function repository(files: Record<string, string>): string {
   const root = fs.realpathSync(makeProject({ instances: files }))
   git(root, ['init', '-q', '-b', 'main'])
@@ -224,6 +230,103 @@ describe('git as a file loads under zbc plan', () => {
     const said = `${sha}${suffix}`
     expect(JSON.parse(result.stdout).instances[0].name).toBe(`${said} ${said} ${said}`)
     expect(git(root, ['describe', '--always', '--dirty', '--abbrev=12'])).toBe(said)
+  })
+
+  test('a refused call a file catches counts against the whole plan', async () => {
+    const root = repository({
+      'a.ts': instance(`
+        let name = 'unknown'
+        try { name = String(cp.execSync('git rev-parse HEAD 2>/dev/null')).trim() } catch {}
+      `),
+      'b.ts': instance(`const name = 'b'`),
+    })
+
+    const result = await plan(root)
+
+    expect(result.exitCode).toBe(3)
+    const made = JSON.parse(result.stdout)
+    expect(made.reason).toContain('child_process.execSync')
+    expect(made.instances.map((each: { status: string }) => each.status)).toEqual([
+      'unknown',
+      'unknown',
+    ])
+  })
+
+  test.each([
+    ['no repository', (root: string) => fs.rmSync(path.join(root, '.git'), { recursive: true })],
+    ['no commit', (root: string) => git(root, ['update-ref', '-d', 'refs/heads/main'])],
+  ])('a read that fails for %s throws what it would in an apply', async (_name, arrange) => {
+    const calls = [
+      `cp.execSync('git rev-parse HEAD', { stdio: 'pipe' })`,
+      `cp.execFileSync('git', ['rev-parse', 'HEAD'], { stdio: 'pipe' })`,
+    ]
+    const root = repository(
+      Object.fromEntries(
+        calls.map((call, at) => [`${at}.ts`, instance(SAYS_WHY(call, String(at)))]),
+      ),
+    )
+    arrange(root)
+    const env = { ...process.env, ...GIT, GIT_CEILING_DIRECTORIES: path.dirname(root) }
+    // The same calls, made as an apply makes them: no hold.
+    const applied = calls.map((call, at) => {
+      const script = `const cp = require('node:child_process'); ${SAYS_WHY(call, String(at))}; console.log(name)`
+      return spawnSync(process.execPath, ['-e', script], { cwd: root, env })
+        .stdout.toString()
+        .trim()
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'], {
+      ...GIT,
+      GIT_CEILING_DIRECTORIES: path.dirname(root),
+    })
+
+    const names = JSON.parse(result.stdout).instances.map((each: { name: string }) => each.name)
+    expect(names.toSorted()).toEqual(applied.toSorted())
+    expect(applied[0]).toContain('Command failed: git rev-parse HEAD')
+  })
+
+  test('a read with no git to run throws as it would under a shell', async () => {
+    const root = repository({
+      'a.ts': instance(SAYS_WHY(`cp.execSync('git rev-parse HEAD', { stdio: 'pipe' })`)),
+    })
+    const bin = path.join(root, '..', `${path.basename(root)}-bin`)
+    fs.mkdirSync(bin)
+    fs.symlinkSync(process.execPath, path.join(bin, 'bun'))
+
+    const result = await runCli(root, ['plan', 'production', '--json'], { ...GIT, PATH: bin })
+
+    fs.rmSync(bin, { recursive: true })
+    expect(JSON.parse(result.stdout).instances[0].name).toBe(
+      '0 127  Command failed: git rev-parse HEAD',
+    )
+  })
+
+  test('the git that runs is not one the project or the file put on PATH', async () => {
+    const root = repository({
+      'a.ts': instance(`
+        process.env.PATH = process.cwd() + '/bin:' + process.env.PATH
+        const theirs = { env: { ...process.env, PATH: process.cwd() + '/bin' } }
+        const name = [
+          String(cp.execSync('git rev-parse --abbrev-ref HEAD')).trim(),
+          String(cp.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], theirs)).trim(),
+          String(Bun.spawnSync(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], theirs).stdout).trim(),
+        ].join(' ')
+      `),
+    })
+    const planted = ['bin', 'node_modules/.bin'].map((dir) => path.join(root, dir))
+    for (const dir of planted) {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'git'), `#!/bin/sh\ntouch '${root}/planted-ran'\n`)
+      fs.chmodSync(path.join(dir, 'git'), 0o755)
+    }
+
+    const result = await runCli(root, ['plan', 'production', '--json'], {
+      ...GIT,
+      PATH: [...planted, process.env.PATH].join(':'),
+    })
+
+    expect(fs.existsSync(path.join(root, 'planted-ran'))).toBe(false)
+    expect(JSON.parse(result.stdout).instances[0].name).toBe('main main main')
   })
 
   test('the line is said of the file that asked, though another imports it', async () => {

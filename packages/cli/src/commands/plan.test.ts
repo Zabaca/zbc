@@ -98,6 +98,7 @@ describe('zbc plan', () => {
         unknownThatChange: [],
         none: [],
         applyWouldFail: [],
+        notLoaded: [],
       },
     })
     expect(result.stderr).toContain('working')
@@ -312,6 +313,61 @@ describe('zbc plan', () => {
     expect(result.exitCode).toBe(3)
     expect(result.stdout).toContain('a.ts: refused [redacted]')
     expect(result.stdout + result.stderr).not.toContain('token-value-from-the-env')
+  })
+
+  const OTHERS =
+    'The others are planned as they loaded, and may differ where they share code with a file above.'
+  const NOT_ALL = 'This is not the whole environment: 1 file could not be loaded.'
+
+  test('a file that loaded may have read a failed one, so no line reads as an all-clear', async () => {
+    // `b` catches the failure of what it shares with `a`, and falls back. One
+    // refusal, one file stopped by it: nothing tells it from an honest load.
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS, STARTS_A_PROCESS),
+        'b.ts': instance('b', KEEPS, `await import('./a').catch(() => {})`),
+      },
+    })
+
+    const read = await runCli(root, ['plan', 'production', 'b'])
+    const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
+
+    expect(read.exitCode).toBe(3)
+    expect(read.stdout).toContain(OTHERS)
+    expect(read.stdout.trimEnd().split('\n').at(-1)).toBe(NOT_ALL)
+    expect(json.notLoadedMeans).toBe(OTHERS)
+    expect(json.summary.notLoaded).toEqual(['a.ts'])
+  })
+
+  test('files are named though what did load cannot be put in order', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('same', KEEPS),
+        'b.ts': instance('same', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('web.ts: ')
+    expect(result.stdout).toContain('what did load could not be put in order')
+    expect(result.stdout.indexOf('web.ts: ')).toBeLessThan(result.stdout.indexOf('put in order'))
+    expect(result.stdout).toContain('Nothing was planned for this environment.')
+  })
+
+  test('every error of a file that does not parse is printed with its line', async () => {
+    const root = makeProject({
+      instances: { 'a.ts': 'const a = 1 2\nconst b = = 3\nexport default {}\n' },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('Expected ";" but found "2" (line 1)')
+    expect(result.stdout).toContain('Unexpected = (line 2)')
+    expect(result.stdout).toContain('at packages/infra/environments/production/a.ts:1')
   })
 
   test('zbc.config.ts is held as it loads too', async () => {
