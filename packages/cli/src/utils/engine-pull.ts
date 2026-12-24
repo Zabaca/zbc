@@ -23,7 +23,7 @@ export interface PullResult {
   target: string
   /** The upstream commit the link was rebuilt on, when the pull needed it. */
   reconnected: string | null
-  /** Project-relative files that conflicted and read like an older published version. */
+  /** Repository-relative files that conflicted and read like an older published version. */
   replaced: string[]
   /** The pull took the engine to a commit behind the one last pulled. */
   back: boolean

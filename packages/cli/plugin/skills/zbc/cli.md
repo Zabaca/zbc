@@ -289,9 +289,11 @@ also reads every instance's config with its module's schema and exits non-zero
 when one is refused, naming each on stderr: what an apply would stop on, found
 before anything is applied. That includes a setting the module does not declare
 (a typo, or a key a module no longer reads): its schema would drop it, so the
-apply refuses it by name. It reads no secret and no import. It also warns, and
-still exits zero, of `ephemeral: true` written inside `config`: move it onto the
-instance, beside `name`.
+apply refuses it by name. It opens no secret and reads no import. It also warns,
+and still exits zero, of `ephemeral: true` written inside `config` (move it onto
+the instance, beside `name`), and of a `secrets.yaml` encrypted to other keys
+than its rule in `.sops.yaml` names, with the `sops updatekeys` command that
+re-wraps it: only the public keys in the two files are read.
 
 ## Secrets
 
@@ -302,6 +304,9 @@ zbc secret request <KEY> [KEY…] [--env production] [--reason <text>] [--relay 
 Asks a human for values through the project's Secret Relay. It prints a URL and
 a pairing code, opens a browser when there is a TTY, waits for the submission,
 and writes the values through `sops`. Keys that are already set are skipped.
+An encrypted `secrets.yaml` stays encrypted, to its own recipients, wherever
+`.sops.yaml` is; where zbc cannot write every value encrypted it writes nothing
+and says why. With a key on the machine, writing takes sops 3.11 or later.
 The relay URL comes from a `secret-relay` instance (production first) unless
 `--relay` is given.
 

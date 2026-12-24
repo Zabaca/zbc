@@ -5,6 +5,50 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**Values could be written unencrypted into an encrypted `secrets.yaml`.** Two
+ways. With no `.sops.yaml` at the project's root (one kept a folder up, say, or
+removed), `zbc secret request`, `zbc add` and an action that stores a secret
+(`zbc run`) wrote the new value plain beside the encrypted ones. And where a rule
+in reach leaves values plain (`encrypted_regex: ^(data|stringData)$`, usual in a
+Kubernetes repository), one write through the Key Broker put every value, old and
+new, on disk plain under a `sops:` block. Look in your own files and their history
+for a value that does not begin `ENC[` under a `sops:` block, and replace any you
+find at its provider. Now:
+
+- An encrypted file is only ever written back encrypted, to the recipients and
+  with the settings it has, with a key on the machine or through the Key Broker.
+  No rule of `.sops.yaml` changes an existing file's keys.
+- What sops wrote is read before it replaces a file: a value left unencrypted
+  that the file's own settings do not leave so is refused, and nothing written.
+  A new file under a rule with `encrypted_regex` is refused for that reason.
+- A new or plain file takes a rule from a `.sops.yaml` in the project or above it
+  up to the repository's root, no further, and `zbc` says so when a rule above
+  the project encrypts a file that was plain. A new `secrets.yaml` is not started
+  plain where another environment's is encrypted.
+- Values reach sops on stdin, never in its arguments, where every process on the
+  machine could read them. **Writing with a key on the machine takes sops 3.11 or
+  later.**
+- sops's messages are not passed on where they can quote a value. A file that
+  already holds a plain value is named, key by key, and left alone.
+- A write that fails leaves the file as it was, also with several values, and a
+  stopped one leaves no copy in the project.
+- `zbc secret edit` opens a file no rule of `.sops.yaml` covers, which `sops`
+  alone refuses.
+
+**`zbc list <env> --check` warns when `secrets.yaml` is encrypted to other keys
+than its rule in `.sops.yaml` names.** It reads the public keys in the two files,
+so it needs no age key and opens nothing, and it names the `sops updatekeys`
+command. A warning only: the exit code is what it was. A file gets another
+project's keys when it is encrypted from that project's folder
+(`sops -e --filename-override` with no `--config`), and nothing else said so.
+zbc's own writes name this project's `.sops.yaml` and are not affected.
+
+**`zbc update` in subtree mode reports a file the pull replaced apart** from the
+files of yours it replaced: the pull has committed it, so a bare `git diff` shows
+nothing, and the report gives the command that does.
+
 ## 0.37.1
 
 **`zbc plan` no longer says "to create" about a Cloudflare Access object the

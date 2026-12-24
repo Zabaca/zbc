@@ -192,7 +192,9 @@ rebuilding them in shell:
   every instance's config with its module's schema and exits non-zero when one
   is refused, each named on stderr: an apply parses a config only as it reaches
   the instance, so this is the way to learn it before anything is applied (a
-  pull request's CI, say). It reads no secret and no import.
+  pull request's CI, say). It opens no secret and reads no import. It also
+  warns, without failing, when `secrets.yaml` is encrypted to other keys than
+  its rule in `.sops.yaml` names, from the public keys in the two files.
 
 **An unknown setting is refused.** A module's `z.object` drops a key it does not
 declare, so a typo (`workerSecret`) or a key a module of the project's own once
@@ -389,6 +391,9 @@ All secrets are committed to the repo, encrypted with SOPS + age. Each developer
 - Secrets are encrypted to all recipients — anyone listed can decrypt
 - Each developer's **private key** stays on their machine only (never shared)
 - No secrets stored in provider dashboards, password managers, or other external systems
+- A `secrets.yaml` that is encrypted is only ever written back encrypted, by every zbc command that writes one, to the recipients and with the settings the file itself has (`sops set`, or through the Key Broker the whole file again): no rule changes an existing file's keys. A file not yet encrypted is encrypted by the rule of the `.sops.yaml` in the project, or above it up to the repository's root. With no such rule it is written plain, except where the project has a `.sops.yaml` of its own, or the file is new or empty and another environment's is encrypted: then nothing is written
+- What sops wrote is read before it replaces a file, and a value left unencrypted that the file's own settings do not leave so is refused. A new file has no settings of its own, so a rule with `encrypted_regex` (the usual one in a Kubernetes repository) does not start a `secrets.yaml`: give it a rule of its own
+- Values reach sops on stdin, never in its arguments, so writing with a key on the machine takes sops 3.11 or later
 
 ### Without a key on the machine: the Key Broker
 

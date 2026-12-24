@@ -3,6 +3,7 @@ import { defineCommand } from 'citty'
 import { listActions, type ListedAction } from '../engine/actions'
 import { checkConfigs, legacyEphemeral } from '../engine/check'
 import { discoverInstances } from '../engine/discover'
+import { describeDrift, recipientDrift } from '../engine/recipients'
 import { isEphemeral, isRetained, resolveOrder } from '../engine/resolve'
 import { refuseExtraArguments } from '../utils/extra-arguments'
 import { findProjectRoot } from '../utils/find-project-root'
@@ -50,7 +51,8 @@ export const listCommand = defineCommand({
     check: {
       type: 'boolean',
       description:
-        "Also read every instance's config with its module's schema, and exit non-zero if any is refused",
+        "Also read every instance's config with its module's schema, and exit non-zero if any is refused; " +
+        'warn when secrets.yaml has other recipients than its .sops.yaml rule',
       default: false,
     },
   },
@@ -92,6 +94,9 @@ export const listCommand = defineCommand({
     const failures = args.check ? await checkConfigs(sorted) : []
     const reportFailures = (): void => {
       if (!args.check) return
+      // A warning: the exit code says whether an apply would take the configs.
+      const drift = recipientDrift(projectRoot, envDir)
+      if (drift) for (const line of describeDrift(drift)) console.error(line)
       for (const name of legacyEphemeral(sorted)) {
         console.error(
           `⚠ ${name}: \`ephemeral: true\` inside config is the old spelling, and a typecheck refuses it. Move it onto the instance, beside \`name\`.`,
@@ -120,6 +125,7 @@ export const listCommand = defineCommand({
 
     if (listed.length === 0) {
       console.log(`No module instances declared in ${args.env}.`)
+      reportFailures()
       return
     }
 

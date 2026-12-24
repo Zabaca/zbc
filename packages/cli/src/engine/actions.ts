@@ -189,7 +189,7 @@ export async function runEnvironmentAction(
           `no environment "${where.environment}" beside ${path.basename(envDir)} (${path.relative(projectRoot, targetDir)} does not exist)`,
         )
       }
-      await writeSecrets(projectRoot, targetDir, { [key]: value }, { valueViaStdin: true })
+      await writeSecrets(projectRoot, targetDir, { [key]: value })
       // The one thing the operator has to do next, said where they will see it:
       // a stored secret that is not committed is lost with this checkout.
       const written = where
