@@ -128,9 +128,22 @@ what every apply does whatever the config says (a minted token rolled, a Worker
 deployed again, its secrets uploaded again); a delete is a difference even when
 every apply makes it. Where an apply would refuse or stop, the instance carries
 `applyFails` (`summary.applyWouldFail` in `--json`). It applies nothing: while it plans,
-requests only read, and starting a process (but for the git reads of
-`requireMerged`), writing a file, opening a socket or ending the run is refused, while `zbc.config.ts` and the instance files load
-too; a refusal there makes the whole plan "can't tell". Before that, opening the
+requests only read, and starting a process (but for git's reads, below),
+writing a file, opening a socket or ending the run is refused, while
+`zbc.config.ts` and the instance files load too. A file may ask git, as it
+loads, with `rev-parse`, `describe` (not `--dirty`) or `status --porcelain`:
+`execFileSync`, `spawnSync` or `Bun.spawnSync` with an argument list, or
+`execSync` with that one command and nothing else (no `;`, pipe, redirect or
+`$`). One is refused where plan's answer might not be an apply's: a `GIT_`
+variable that can change it, another `git` first on `PATH`, a failure in a
+partial clone, or a `status` that would have to run a filter or enter a
+submodule. Anything else that starts a process (`git log` and `git config`
+too) belongs in a build command or a module's apply; a refusal there that a file swallows makes the whole plan "can't tell". A
+file that cannot be loaded (one that lets such a refusal out, say) is named
+first with its line and why, in `notLoaded` in `--json`: it is not planned and
+the plan is "can't tell". The rest is planned as it loaded, and may differ where
+it shares code with such a file, so never read its "nothing would change" as the
+environment's. Before that, opening the
 secrets may start `cloudflared` (a Key Broker sign-in) or the command in
 `SOPS_AGE_KEY_CMD`. No secret value is printed (a plain name equal to one is
 hidden too, and `--json` then says so in `redacted`). This guards against a module's mistake and is not a sandbox:

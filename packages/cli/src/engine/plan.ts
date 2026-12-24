@@ -3,6 +3,8 @@
 // instance would do is its module's `plan`; everything the engine cannot tell
 // it reports as `unknown`.
 
+import { realpathSync } from 'node:fs'
+import * as path from 'node:path'
 import { format } from 'node:util'
 import { createApplyContext } from '../../templates/infra/src/context'
 import type {
@@ -13,9 +15,9 @@ import type {
 } from '../../templates/infra/src/types'
 import { checkConfigs } from './check'
 import { parseInstanceConfig } from './config'
-import { discoverInstances } from './discover'
+import { discoverEach } from './discover'
 import { keepSignIn, ROOT_HELD_BY_BROKER } from './key-broker'
-import { collectingRefusals, holdReadOnly } from './read-only'
+import { collectingRefusals, holdReadOnly, WriteRefused } from './read-only'
 import {
   assertEphemeralDestroyable,
   assertRotationSafe,
@@ -40,10 +42,20 @@ export interface InstancePlan {
   steps: PlanStep[]
 }
 
+/** A file of the environment that could not be loaded. Nothing in it is planned. */
+export interface NotLoaded {
+  file: string
+  /** The line that failed, `path:line` from the project's root, when it is known. */
+  at?: string
+  reason: string
+}
+
 export interface EnvironmentPlan {
   result: PlanStatus
   /** Why the plan as a whole can't be trusted: something refused as files loaded. */
   reason?: string
+  /** Set when a file could not be loaded; the result is then `unknown`. */
+  notLoaded?: NotLoaded[]
   /** In the order an apply would run them. */
   instances: InstancePlan[]
 }
@@ -364,6 +376,71 @@ const loadRefusal = (refused: string[]): string =>
   `loading the project's files tried to write (${refused.join(', ')}), which was refused, ` +
   'so a name or a value an apply would use may differ'
 
+/** A frame of a stack trace: `at name (path:line:column)`, the parts it has. */
+const FRAME = /^\s*at (?:.*? \()?(\/.*?):(\d+)(?::\d+)?\)?$/
+
+/** What an error says about where it is in a file, as Bun's build errors do. */
+interface Placed {
+  message?: string
+  position?: { file?: string; line?: number } | null
+}
+
+/** The errors of a file that did not parse; Bun names only their number above them. */
+const parseErrors = (error: unknown): Placed[] => {
+  const { errors } = (error ?? {}) as { errors?: unknown }
+  // Others come with a list too (`Promise.any`), of anything at all.
+  return Array.isArray(errors) ? (errors as Placed[]).filter((each) => each?.position) : []
+}
+
+/** An error in words, every one of a file that did not parse with its line. */
+function sayError(error: unknown): string {
+  const each = parseErrors(error).map(({ message, position }) =>
+    position?.line ? `${message} (line ${position.line})` : String(message),
+  )
+  const said = error instanceof Error ? error.message : String(error)
+  return (each.length > 0 ? each.join('; ') : said).trim()
+}
+
+/**
+ * The line of the project's own code an error came from: a parse error says
+ * where, and otherwise it is the innermost frame that is not a dependency, the
+ * vendored engine or this CLI.
+ */
+function lineOf(error: unknown, projectRoot: string): string | undefined {
+  const root = realpathSync(projectRoot)
+  const cli = path.join(import.meta.dir, '..')
+  const { stack } = (error ?? {}) as { stack?: string }
+  const frames = [
+    ...[error as Placed, ...parseErrors(error)].flatMap((each) =>
+      each?.position?.file && each.position.line
+        ? [[each.position.file, String(each.position.line)]]
+        : [],
+    ),
+    ...String(stack ?? '')
+      .split('\n')
+      .flatMap((line) => {
+        const found = FRAME.exec(line)
+        return found ? [[found[1]!, found[2]!]] : []
+      }),
+  ]
+  for (const [file, line] of frames) {
+    const inside = path.relative(root, file!)
+    if (inside.startsWith('..') || file!.startsWith(`${cli}${path.sep}`)) continue
+    if (/(^|\/)(node_modules|vendor)\//.test(inside)) continue
+    return `${inside}:${line}`
+  }
+  return undefined
+}
+
+/** Why a file did not load, and what that says about an apply. */
+function whyNotLoaded(error: unknown, refusedAtAll: boolean): string {
+  const message = sayError(error)
+  if (error instanceof WriteRefused) return `${message}. An apply would not refuse it.`
+  // Anything refused anywhere may be what this file tripped on.
+  if (refusedAtAll) return message
+  return `${message}. An apply loads every file first, so it would stop here.`
+}
+
 /**
  * The I/O half: decrypt the environment's secrets, then discover and plan with
  * writing already held off, so an instance file cannot write as it loads.
@@ -378,20 +455,54 @@ export async function planEnvironment(
   const say = await runWording(envDir)
   // With the root held there, every read made with it signs in again.
   if (Object.values(secrets).includes(ROOT_HELD_BY_BROKER)) await keepSignIn(envDir)
-  const loaded = await loadHeld(secrets, () => discoverInstances(envDir))
-  const refused = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
-  const reason = refused.length > 0 ? loadRefusal(refused) : undefined
-  if (!loaded.result) {
-    if (!reason) throw loaded.error
-    return { result: 'unknown', reason, instances: [] }
-  }
-  return planInstances(loaded.result, {
-    secrets,
-    projectRoot,
-    target: opts.target,
-    envLabel: envDir,
-    keepHeld: opts.keepHeld,
-    reason,
-    say,
+  const loaded = await loadHeld(secrets, () => discoverEach(envDir))
+  if (!loaded.result) throw loaded.error
+  const { instances, failed } = loaded.result
+  const refusedAtLoad = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
+
+  // One a file swallowed may have changed a name anywhere, so it counts against
+  // the whole plan. A refusal that stopped a file is not counted, though what it
+  // left behind can still reach another: a shared object half made, or a second
+  // file that caught the first one's failure, which refuses nothing again. No
+  // count tells those apart, so the plan says the rest may differ.
+  const stopped = new Set(failed.map((each) => each.error).filter((e) => e instanceof WriteRefused))
+  const swallowed = refusedAtLoad.length > stopped.size
+  const reason = swallowed ? loadRefusal(refusedAtLoad) : undefined
+
+  const scrub = redactor(secrets, process.env)
+  const notLoaded = failed.map(({ file, error }) => {
+    // One line each, after the redaction: a secret may hold a line break.
+    const why = scrub(whyNotLoaded(error, refusedAtLoad.length > 0)).replace(/\s*\n\s*/g, ' ')
+    const at = lineOf(error, projectRoot)
+    return { file, ...(at ? { at } : {}), reason: say ? say(why) : why }
   })
+
+  const nothing: EnvironmentPlan = {
+    result: 'unknown',
+    ...(reason ? { reason } : {}),
+    notLoaded,
+    instances: [],
+  }
+  const targets = [opts.target ?? []].flat()
+  const targetLost = targets.some((name) => !instances.some((each) => each.name === name))
+  if (failed.length > 0 && (instances.length === 0 || targetLost)) return nothing
+
+  let plan: EnvironmentPlan
+  try {
+    plan = await planInstances(instances, {
+      secrets,
+      projectRoot,
+      target: opts.target,
+      envLabel: envDir,
+      keepHeld: opts.keepHeld,
+      reason,
+      say,
+    })
+  } catch (error) {
+    if (failed.length === 0) throw error
+    // What is missing may be why, and the files are named either way.
+    const why = scrub(`what did load could not be put in order: ${sayError(error)}`)
+    return { ...nothing, reason: [reason, say ? say(why) : why].filter(Boolean).join('; ') }
+  }
+  return failed.length > 0 ? { ...plan, result: 'unknown', notLoaded } : plan
 }

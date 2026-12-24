@@ -86,7 +86,35 @@ export function summarizePlan(plan: EnvironmentPlan) {
     applyWouldFail: plan.instances
       .filter((each) => each.applyFails)
       .map((each) => `${each.module}:${each.name}`),
+    /** By file: nothing in one of these is an instance above. */
+    notLoaded: (plan.notLoaded ?? []).map((each) => each.file),
   }
+}
+
+/** What is planned beside a file that did not load is not known to be untouched by it. */
+const OTHERS_MAY_DIFFER =
+  'The others are planned as they loaded, and may differ where they share code with a file above.'
+
+/** Said last, so that no line above it ends the reading as an all-clear. */
+function notTheWhole({ notLoaded }: EnvironmentPlan): string {
+  if (!notLoaded) return ''
+  const files = notLoaded.length === 1 ? '1 file' : `${notLoaded.length} files`
+  return `\n\nThis is not the whole environment: ${files} could not be loaded.`
+}
+
+/** Said first, so that the rest is not read as the whole environment. */
+function describeNotLoaded({ notLoaded, instances }: EnvironmentPlan): string[] {
+  if (!notLoaded) return []
+  return [
+    '',
+    `Could not load, so did not plan (${notLoaded.length}):`,
+    ...notLoaded.flatMap(({ file, at, reason }) => [
+      `  ${MARKS.unknown}  ${file}: ${reason}`,
+      ...(at ? [`              at ${at}`] : []),
+    ]),
+    '',
+    instances.length === 0 ? 'Nothing was planned for this environment.' : OTHERS_MAY_DIFFER,
+  ]
 }
 
 /** The plan as a person reads it. */
@@ -97,6 +125,7 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
   )
   const lines = [
     `Plan for ${env}: what an apply would do now. Nothing was applied.`,
+    ...describeNotLoaded(plan),
     ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
     '',
     ...summaryLine('An apply would fail', summary.applyWouldFail),
@@ -107,7 +136,8 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
     ...plan.instances.flatMap(describeInstance),
   ]
   const text = lines.join('\n')
-  return text.includes(REDACTED) ? `${text}\n\n${REDACTED_MEANS}` : text
+  const redacted = text.includes(REDACTED) ? `${text}\n\n${REDACTED_MEANS}` : text
+  return `${redacted}${notTheWhole(plan)}`
 }
 
 /** Said under a plan that hid something: a hidden name otherwise reads as a fault. */
@@ -118,7 +148,13 @@ const REDACTED_MEANS =
 
 /** The plan as `--json` prints it, with the same word on what was hidden. */
 export function jsonPlan(env: string, plan: EnvironmentPlan): string {
-  const body = { env, ...plan, summary: summarizePlan(plan) }
+  const others = plan.notLoaded && plan.instances.length > 0
+  const body = {
+    env,
+    ...plan,
+    ...(others ? { notLoadedMeans: OTHERS_MAY_DIFFER } : {}),
+    summary: summarizePlan(plan),
+  }
   const text = JSON.stringify(body, null, 2)
   return text.includes(REDACTED)
     ? JSON.stringify({ ...body, redacted: REDACTED_MEANS }, null, 2)

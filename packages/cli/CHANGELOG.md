@@ -7,6 +7,27 @@ has to read before upgrading.
 
 ## Unreleased
 
+**`zbc plan` lets a file ask git, and names a file it cannot load.** An instance
+file that ran a command as it loaded (a `git rev-parse` for a version, say) was
+refused under plan's hold, and plan then listed no instance at all and did not
+say which file it was.
+
+- Three of git's reads now run as a file loads: `rev-parse`, `describe` (without
+  `--dirty`) and `status --porcelain`, by argument list or as one plain command.
+  One is refused where plan's answer might not be an apply's: a `GIT_` variable
+  that can change it, another `git` first on `PATH`, a failure in a partial
+  clone, or a `status` that would run a filter or enter a submodule.
+- Anything else that starts a process is still refused, and the message says
+  where to put it.
+- A file that does not load is named with its line and why, the others are
+  planned, and the run exits 3 (`notLoaded` in `--json`). Where nothing could be
+  loaded it says nothing was planned. A file that fails of its own, which exited
+  1 with a stack trace, is reported the same way, with the word that an apply
+  would stop there.
+- The others are planned as they loaded, and may differ where they share code
+  with a file that did not; the last line says the plan is not the whole
+  environment. `--json` lists the files in `notLoaded` and `summary.notLoaded`.
+
 **Values could be written unencrypted into an encrypted `secrets.yaml`.** Two
 ways. With no `.sops.yaml` at the project's root (one kept a folder up, say, or
 removed), `zbc secret request`, `zbc add` and an action that stores a secret

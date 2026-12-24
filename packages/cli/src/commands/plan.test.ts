@@ -98,6 +98,7 @@ describe('zbc plan', () => {
         unknownThatChange: [],
         none: [],
         applyWouldFail: [],
+        notLoaded: [],
       },
     })
     expect(result.stderr).toContain('working')
@@ -188,6 +189,198 @@ describe('zbc plan', () => {
     expect(result.exitCode).toBe(3)
     expect(result.stdout).toContain('writing a file (fs.writeFileSync)')
     expect(snapshot(root)).toEqual(before)
+  })
+
+  const STARTS_A_PROCESS = `import { execSync } from 'node:child_process'
+    execSync('make version')`
+
+  test('a file that cannot be loaded is named with why, and the others are planned', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('Could not load, so did not plan (1):')
+    expect(result.stdout).toMatch(
+      /web\.ts: .*child_process\.execSync.* An apply would not refuse it\./,
+    )
+    expect(result.stdout).toContain('a-module:a: nothing would change')
+    expect(result.stdout).not.toContain('web-module:web')
+    expect(result.stdout).not.toContain('Nothing was planned')
+  })
+
+  test('when no file can be loaded, it says nothing was planned', async () => {
+    const root = makeProject({
+      instances: { 'web.ts': instance('web', KEEPS, STARTS_A_PROCESS) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('web.ts: ')
+    expect(result.stdout).toContain('Nothing was planned for this environment.')
+    expect(result.stdout).not.toContain('Nothing would change')
+  })
+
+  test('a file that throws of its own is one an apply would stop at, and so is its importer', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'broken.ts': instance('broken', KEEPS, `throw new Error('no such setting')`),
+        'uses.ts': instance('uses', KEEPS, `import broken from './broken'; console.log(broken)`),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+
+    expect(result.exitCode).toBe(3)
+    const plan = JSON.parse(result.stdout)
+    expect(plan.result).toBe('unknown')
+    const stops = 'no such setting. An apply loads every file first, so it would stop here.'
+    // Both failed at the line that threw, in the one that was imported.
+    const at = expect.stringMatching(/production\/broken\.ts:\d+$/)
+    expect(plan.notLoaded).toEqual([
+      { file: 'broken.ts', at, reason: stops },
+      { file: 'uses.ts', at, reason: stops },
+    ])
+    expect(plan.instances.map((each: { name: string }) => each.name)).toEqual(['a'])
+    expect(plan.instances[0].status).toBe('none')
+  })
+
+  test('a refusal a file swallowed still counts against the whole plan beside one not loaded', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance(
+          'a',
+          KEEPS,
+          `import { execSync } from 'node:child_process'
+           try { execSync('echo real') } catch {}`,
+        ),
+        'web.ts': instance(
+          'web',
+          KEEPS,
+          `import { spawnSync } from 'node:child_process'
+           spawnSync('echo', ['x'])`,
+        ),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+
+    const plan = JSON.parse(result.stdout)
+    expect(plan.reason).toContain('child_process.execSync')
+    expect(plan.notLoaded.map((each: { file: string }) => each.file)).toEqual(['web.ts'])
+    expect(plan.instances.map((each: { status: string }) => each.status)).toEqual(['unknown'])
+  })
+
+  test.each([
+    ['one that did not load is', 'web', []],
+    ['one that did load is', 'a', ['a']],
+  ])('a plan of one instance when %s asked for', async (_name, target, planned) => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', target, '--json'])
+
+    expect(result.exitCode).toBe(3)
+    const plan = JSON.parse(result.stdout)
+    expect(plan.notLoaded.map((each: { file: string }) => each.file)).toEqual(['web.ts'])
+    expect(plan.instances.map((each: { name: string }) => each.name)).toEqual(planned)
+    expect(result.stderr).not.toContain('not found')
+  })
+
+  test('why a file could not be loaded shows no secret', async () => {
+    const root = makeProject({
+      secrets: 'API_KEY: plain-secret-value-1\n',
+      instances: {
+        'a.ts': instance('a', KEEPS, `throw new Error('refused ' + process.env.SOME_API_TOKEN)`),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production'], {
+      SOME_API_TOKEN: 'token-value-from-the-env',
+    })
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('a.ts: refused [redacted]')
+    expect(result.stdout + result.stderr).not.toContain('token-value-from-the-env')
+  })
+
+  const OTHERS =
+    'The others are planned as they loaded, and may differ where they share code with a file above.'
+  const NOT_ALL = 'This is not the whole environment: 1 file could not be loaded.'
+
+  test('a file that loaded may have read a failed one, so no line reads as an all-clear', async () => {
+    // `b` catches the failure of what it shares with `a`, and falls back. One
+    // refusal, one file stopped by it: nothing tells it from an honest load.
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS, STARTS_A_PROCESS),
+        'b.ts': instance('b', KEEPS, `await import('./a').catch(() => {})`),
+      },
+    })
+
+    const read = await runCli(root, ['plan', 'production', 'b'])
+    const json = JSON.parse((await runCli(root, ['plan', 'production', '--json'])).stdout)
+
+    expect(read.exitCode).toBe(3)
+    expect(read.stdout).toContain(OTHERS)
+    expect(read.stdout.trimEnd().split('\n').at(-1)).toBe(NOT_ALL)
+    expect(json.notLoadedMeans).toBe(OTHERS)
+    expect(json.summary.notLoaded).toEqual(['a.ts'])
+  })
+
+  test('files are named though what did load cannot be put in order', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('same', KEEPS),
+        'b.ts': instance('same', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('web.ts: ')
+    expect(result.stdout).toContain('what did load could not be put in order')
+    expect(result.stdout.indexOf('web.ts: ')).toBeLessThan(result.stdout.indexOf('put in order'))
+    expect(result.stdout).toContain('Nothing was planned for this environment.')
+  })
+
+  test.each([
+    ['a list of nothings', 'await Promise.any([Promise.reject(undefined)])'],
+    ['nothing at all', 'throw undefined'],
+    ['null', 'throw null'],
+  ])('a file that fails with %s is still named', async (_name, head) => {
+    const root = makeProject({ instances: { 'a.ts': instance('a', KEEPS, head) } })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('a.ts: ')
+  })
+
+  test('every error of a file that does not parse is printed with its line', async () => {
+    const root = makeProject({
+      instances: { 'a.ts': 'const a = 1 2\nconst b = = 3\nexport default {}\n' },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('Expected ";" but found "2" (line 1)')
+    expect(result.stdout).toContain('Unexpected = (line 2)')
+    expect(result.stdout).toContain('at packages/infra/environments/production/a.ts:1')
   })
 
   test('zbc.config.ts is held as it loads too', async () => {
