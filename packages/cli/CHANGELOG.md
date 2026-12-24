@@ -28,14 +28,22 @@ find at its provider. Now:
   the project encrypts a file that was plain. A new `secrets.yaml` is not started
   plain where another environment's is encrypted.
 - Values reach sops on stdin, never in its arguments, where every process on the
-  machine could read them. **Writing with a key on the machine takes sops 3.11 or
-  later.**
+  machine could read them. With a key on the machine that takes sops 3.11; an
+  older one (3.9, 3.10) reads and writes the file whole, which it can for a file
+  encrypted to age keys and no other.
+- `SOPS_AGE_RECIPIENTS`, `SOPS_KMS_ARN`, `SOPS_PGP_FP` and sops's other
+  variables that name keys are kept from the sops that writes, which would have
+  encrypted to them in place of the file's own keys (through the Key Broker,
+  locking the broker out). What was written is refused if its keys differ.
+- A value the file's own settings leave unencrypted is named when it is stored,
+  with the setting that does it.
+- A new file's rule is judged before anyone is asked for its values.
 - sops's messages are not passed on where they can quote a value. A file that
   already holds a plain value is named, key by key, and left alone.
 - A write that fails leaves the file as it was, also with several values, and a
   stopped one leaves no copy in the project.
 - `zbc secret edit` opens a file no rule of `.sops.yaml` covers, which `sops`
-  alone refuses.
+  alone refuses, and works with sops 3.9.0.
 
 **`zbc list <env> --check` warns when `secrets.yaml` is encrypted to other keys
 than its rule in `.sops.yaml` names.** It reads the public keys in the two files,

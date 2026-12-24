@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { encryptForChannel } from '../../templates/apps/secret-relay/src/crypto'
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
 import { findSopsConfig } from '../engine/recipients'
@@ -283,18 +283,38 @@ describe('a write that cannot be made', () => {
     expect(read(file)).toBe(before)
     expect(beside(file)).toEqual(['secrets.yaml'])
   })
+})
 
-  test('with a sops too old to take a value on stdin, says so before anyone is asked', async () => {
+describe('with a sops too old to take a value on stdin', () => {
+  // As 3.9 and 3.10 answer: `set` takes its value as an argument and no other way.
+  const OLD = `case "$1 $2" in "set --help") echo 'sops set file index value'; exit 0 ;; "set "*) exit 1 ;; esac`
+
+  test('a file encrypted to age keys alone is read and written whole', async () => {
     const { root, file } = project('nowhere')
+
+    await withRelay(async (relay) => {
+      const cli = spawnCli(root, ['secret', 'request', 'NEW_KEY', '--relay', relay], {
+        ...env(),
+        PATH: fakeSops(OLD),
+      })
+      expect((await submit(cli, { NEW_KEY: NEW })).exitCode).toBe(0)
+    })
+
+    expectSealed(file)
+  }, 20000)
+
+  test('any other is refused before anyone is asked', async () => {
+    const { root, file } = project('nowhere')
+    const doc = parseYaml(read(file))
+    doc.sops.pgp = [{ fp: 'ABCD', enc: 'x' }]
+    fs.writeFileSync(file, stringifyYaml(doc))
     const before = read(file)
-    const PATH = fakeSops(
-      `case "$*" in "set --help") echo 'sops set file index value'; exit 0 ;; esac`,
-    )
 
     await withRelay(async (relay) => {
       const result = await runCli(root, ['secret', 'request', 'NEW_KEY', '--relay', relay], {
         ...env(),
-        PATH,
+        SOPS_AGE_KEY: keys.secret,
+        PATH: fakeSops(OLD),
       })
 
       expect(result.exitCode).not.toBe(0)
@@ -303,6 +323,119 @@ describe('a write that cannot be made', () => {
     })
     expect(read(file)).toBe(before)
   })
+})
+
+describe('keys named in the environment', () => {
+  test('do not replace the rule of a new file', async () => {
+    const { root } = project('one folder up', { 'door.ts': MINT })
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+
+    const result = await runCli(root, ['run', 'production', 'door', 'mint'], {
+      ...env(),
+      SOPS_AGE_RECIPIENTS: other.public,
+      TARGET_ENV: 'host',
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(recipients(path.join(dir, 'secrets.yaml'))).toEqual([keys.public])
+  })
+
+  test('that sops takes all the same are caught in what it wrote', async () => {
+    const { root } = project('one folder up')
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+    const file = path.join(dir, 'secrets.yaml')
+    fs.writeFileSync(file, encrypted('OLD_KEY: old-value\n', keys.public))
+    const before = read(file)
+    // As a wrapper on PATH might.
+    const PATH = fakeSops(
+      `case "$*" in *" -e "*) export SOPS_AGE_RECIPIENTS=${other.public} ;; esac`,
+    )
+
+    await withSops(PATH, async () => {
+      const { encryptToFile } = await import('../engine/secrets')
+      await expect(encryptToFile(root, file, 'OLD_KEY: old-value\n')).rejects.toThrow(
+        'other keys than',
+      )
+    })
+
+    expect(read(file)).toBe(before)
+  })
+})
+
+/** An encrypted file made by a rule with `setting`, so that it keeps some values plain. */
+function partly(file: string, setting: string, plain: string): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-write-'))
+  dirs.push(dir)
+  const rule = path.join(dir, 'rule.yaml')
+  fs.writeFileSync(rule, `creation_rules:\n  - age: ${keys.public}\n    ${setting}\n`)
+  const args = ['--config', rule, '-e', '--input-type', 'yaml', '--output-type', 'yaml']
+  fs.writeFileSync(file, execFileSync('sops', [...args, '/dev/stdin'], { input: plain }))
+}
+
+describe('a file that keeps some values plain', () => {
+  test('a new key it keeps plain is said to be, and why', async () => {
+    const { root, file } = project('nowhere', { 'door.ts': MINT })
+    partly(file, 'encrypted_regex: ^OLD', 'OLD_KEY: old-value\nREGION: eu-west\n')
+
+    const result = await runCli(root, ['run', 'production', 'door', 'mint'], env())
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr).toContain(
+      `NEW_KEY is stored unencrypted in ${SECRETS}, because encrypted_regex (^OLD) does not match it`,
+    )
+    // REGION was plain already, and is not news.
+    expect(result.stderr).not.toContain('REGION')
+    expect(result.stderr).not.toContain(NEW)
+  })
+
+  for (const [sops, script] of [
+    ['a current sops', ''],
+    ['an older one', `case "$1 $2" in "set --help") exit 0 ;; esac`],
+  ] as const) {
+    test(`a pattern only sops can read is named as that, with ${sops}`, async () => {
+      const { root, file } = project('nowhere')
+      partly(file, "encrypted_regex: '(?i)^old'", 'OLD_KEY: old-value\nREGION: eu-west\n')
+      const before = read(file)
+
+      await withRelay(async (relay) => {
+        const result = await runCli(root, ['secret', 'request', 'NEW_KEY', '--relay', relay], {
+          ...env(),
+          ...(script && { PATH: fakeSops(script) }),
+        })
+
+        expect(result.exitCode).not.toBe(0)
+        expect(result.stderr).toContain('zbc cannot read the encrypted_regex')
+        expect(result.stderr).not.toContain('lost its encryption')
+        expect(result.stdout).not.toContain('/channels/')
+      })
+      expect(read(file)).toBe(before)
+    })
+  }
+})
+
+test("a new file's rule is judged before anyone is asked for its values", async () => {
+  const { root } = project('one folder up')
+  fs.writeFileSync(
+    path.join(root, '../.sops.yaml'),
+    `creation_rules:\n  - age: ${keys.public}\n    encrypted_regex: ^data$\n`,
+  )
+
+  await withRelay(async (relay) => {
+    const result = await runCli(
+      root,
+      ['secret', 'request', 'NEW_KEY', '--env', 'host', '--relay', relay],
+      env(),
+    )
+
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('NEW_KEY would be left unencrypted')
+    expect(result.stdout).not.toContain('/channels/')
+  })
+  expect(fs.existsSync(path.join(root, 'packages/infra/environments/host/secrets.yaml'))).toBe(
+    false,
+  )
 })
 
 // Whatever sops answers, and whatever rule it went by: what it wrote is read

@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as age from 'age-encryption'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   type BrokerConfig,
   configFromEnv,
@@ -397,6 +397,23 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     })
   }
 
+  test('encrypts to the file its own keys, whatever SOPS_AGE_RECIPIENTS names', async () => {
+    const { root, envDir, recipient } = await written(() => {})
+    const stranger = await age.identityToRecipient(await age.generateIdentity())
+    const held = process.env.SOPS_AGE_RECIPIENTS
+    process.env.SOPS_AGE_RECIPIENTS = stranger
+
+    try {
+      await writeSecrets(root, envDir, { NEW: 'new-value' })
+    } finally {
+      if (held === undefined) delete process.env.SOPS_AGE_RECIPIENTS
+      else process.env.SOPS_AGE_RECIPIENTS = held
+    }
+
+    expect(sealedTo(envDir)).toEqual([recipient])
+    expect(await loadSecrets(envDir)).toEqual({ OLD: 'old-value', NEW: 'new-value' })
+  })
+
   test('keeps which values the file leaves plain, with no rule to say', async () => {
     const recipient = await createKey('production')
     const { root, envDir } = project([recipient])
@@ -429,7 +446,10 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     const file = path.join(envDir, 'secrets.yaml')
     fs.writeFileSync(
       file,
-      read(envDir).replace('sops:\n', 'sops:\n    kms:\n        - arn: arn:aws:kms:x\n'),
+      stringifyYaml({
+        ...parseYaml(read(envDir)),
+        sops: { ...parseYaml(read(envDir)).sops, kms: [{ arn: 'arn:aws:kms:x' }] },
+      }),
     )
     const before = read(envDir)
 
