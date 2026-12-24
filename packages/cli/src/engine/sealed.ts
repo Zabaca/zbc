@@ -76,20 +76,33 @@ export function whyPlain(path: string[], settings: SopsSettings): string {
     : 'its settings leave it so'
 }
 
-/** The path of every value of `document` that is on disk as it reads. */
-export function plainPaths(document: unknown): string[][] {
-  const found: string[][] = []
+/** Every value of `document` that is not empty, its `sops` block apart, and its path. */
+function leaves(document: unknown): [string[], unknown][] {
+  const found: [string[], unknown][] = []
   const walk = (node: unknown, path: string[]) => {
     if (node === null || node === undefined || node === '') return
     if (typeof node === 'object') {
       for (const [step, value] of Object.entries(node)) walk(value, [...path, step])
-    } else if (!(typeof node === 'string' && node.startsWith('ENC[AES256_GCM,'))) found.push(path)
+    } else found.push([path, node])
   }
   for (const [key, value] of Object.entries((document ?? {}) as Record<string, unknown>)) {
     if (key !== 'sops') walk(value, [key])
   }
   return found
 }
+
+const isEncrypted = (value: unknown): value is string =>
+  typeof value === 'string' && value.startsWith('ENC[AES256_GCM,')
+
+/** The path of every value of `document` that is on disk as it reads. */
+export const plainPaths = (document: unknown): string[][] =>
+  leaves(document).flatMap(([path, value]) => (isEncrypted(value) ? [] : [path]))
+
+/** The path of every value of `document` that sops holds as a date. */
+export const datePaths = (document: unknown): string[][] =>
+  leaves(document).flatMap(([path, value]) =>
+    isEncrypted(value) && value.endsWith(',type:time]') ? [path] : [],
+  )
 
 /**
  * The dotted paths of `document`'s unencrypted values that `settings` does not

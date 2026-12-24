@@ -353,6 +353,13 @@ export async function unwrapDataKey(
   return dataKey
 }
 
+/** What is said of a value sops holds as a date, and the ways to have it as text again. */
+export const STORED_AS_DATE =
+  'is stored as a date, which an earlier zbc could make of one written as text. Someone with a ' +
+  'key for the file can write the value that was meant, in quotes, with `sops <file>`; with ' +
+  'only the broker, take the file from git as it was before the date got in, and set again ' +
+  'what changed since.'
+
 const ENCRYPTED = /^ENC\[AES256_GCM,data:(.*),iv:(.+),tag:(.+),type:(.+)\]$/
 
 function decryptValue(ciphertext: string, dataKey: Buffer, keyPath: string[]): unknown {
@@ -389,10 +396,7 @@ function decryptValue(ciphertext: string, dataKey: Buffer, keyPath: string[]): u
     case 'bytes':
       return plain
     case 'time':
-      throw new Error(
-        `value at ${keyPath.join('.')} is stored as a date, which an earlier zbc could make of ` +
-          'one written as text: set it again, in quotes, with `sops`',
-      )
+      throw new Error(`value at ${keyPath.join('.')} ${STORED_AS_DATE}`)
     default:
       throw new Error(`value at ${keyPath.join('.')} has an unknown sops type "${type}"`)
   }

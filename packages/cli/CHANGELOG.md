@@ -77,7 +77,10 @@ whole also:
 
 - is refused when its MAC does not match its values, as `sops set` refuses it
   (a merge of two branches can leave one so);
-- keeps integers past what a JavaScript number holds, which were rounded;
+- keeps integers past what a JavaScript number holds, which were rounded (one
+  left unencrypted has to be in quotes, and `zbc` says so);
+- is refused while the file holds a value stored as a date, which would be
+  saved as other text than was entered; the key is named, with the way out;
 - says so when it drops comments the file had.
 
 **`zbc list <env> --check` warns when `secrets.yaml` is encrypted to other keys
