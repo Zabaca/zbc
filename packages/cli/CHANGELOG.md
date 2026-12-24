@@ -7,6 +7,24 @@ has to read before upgrading.
 
 ## Unreleased
 
+**A value could be written unencrypted into an encrypted `secrets.yaml`.** With
+no `.sops.yaml` at the project's root (one kept a folder up, say, or removed),
+`zbc secret request`, `zbc add` and an action that stores a secret (`zbc run`)
+took the project for a plaintext one and wrote the new value plain beside the
+encrypted ones, which then went out with the next commit. Look in your own
+files for a value that does not begin `ENC[` under a `sops:` block, and replace
+any you find at its provider. Now:
+
+- An encrypted file is only ever written back encrypted. With a key on the
+  machine it keeps its recipients. Through the Key Broker it takes the rule of
+  the `.sops.yaml` in the project or above it in the repository, else the
+  recipients it has.
+- A new environment's `secrets.yaml` is not started plain where another is
+  encrypted, and takes a rule from a `.sops.yaml` above the project.
+- A write that fails leaves the file as it was, also with several values.
+- `zbc secret edit` opens a file no rule of `.sops.yaml` covers, which `sops`
+  alone refuses.
+
 **`zbc list <env> --check` warns when `secrets.yaml` is encrypted to other keys
 than its rule in `.sops.yaml` names.** It reads the public keys in the two files,
 so it needs no age key and opens nothing, and it names the `sops updatekeys`

@@ -391,6 +391,7 @@ All secrets are committed to the repo, encrypted with SOPS + age. Each developer
 - Secrets are encrypted to all recipients — anyone listed can decrypt
 - Each developer's **private key** stays on their machine only (never shared)
 - No secrets stored in provider dashboards, password managers, or other external systems
+- A `secrets.yaml` that is encrypted is only ever written back encrypted, by every zbc command that writes one. With a key on the machine it keeps the recipients it has (`sops set`); through the Key Broker it is encrypted by the rule `.sops.yaml` has for it (the project's, or one above it in the repository), else to the recipients it has. A file not yet encrypted is written plain only in a project that encrypts nothing (`zbc init --no-sops`)
 
 ### Without a key on the machine: the Key Broker
 

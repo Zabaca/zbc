@@ -25,7 +25,7 @@ export interface RecipientDrift {
  * The nearest .sops.yaml, from the project up to the top of its repository and
  * no further: one above that is another project's.
  */
-function findSopsConfig(projectRoot: string): string | undefined {
+export function findSopsConfig(projectRoot: string): string | undefined {
   for (let dir = path.resolve(projectRoot); ; dir = path.dirname(dir)) {
     const config = path.join(dir, '.sops.yaml')
     if (fs.existsSync(config)) return config

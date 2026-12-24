@@ -289,6 +289,102 @@ describe('a secrets file encrypted to the broker', () => {
   })
 })
 
+describe('a write through the broker, wherever .sops.yaml is', () => {
+  const read = (envDir: string) => fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
+  const sealedTo = (envDir: string) => wrappedOf(envDir).map((entry) => entry.recipient)
+
+  /** An encrypted project, then whatever `moved` does to its .sops.yaml. */
+  async function written(moved: (root: string) => void) {
+    const recipient = await createKey('production')
+    const made = project([recipient])
+    await writeSecrets(made.root, made.envDir, { OLD: 'old-value' })
+    moved(made.root)
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+    return { ...made, recipient }
+  }
+
+  for (const [where, moved] of [
+    ['gone', (root: string) => fs.rmSync(path.join(root, '.sops.yaml'))],
+    [
+      'with no rule for the file',
+      (root: string) =>
+        fs.writeFileSync(
+          path.join(root, '.sops.yaml'),
+          'creation_rules:\n  - path_regex: nothing-here\n    age: age1nobody\n',
+        ),
+    ],
+  ] as const) {
+    test(`keeps the recipients the file has, .sops.yaml ${where}`, async () => {
+      const { root, envDir, recipient } = await written(moved)
+
+      await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+      expect(read(envDir)).not.toContain('new-value')
+      expect(sealedTo(envDir)).toEqual([recipient])
+      expect(await loadSecrets(envDir)).toEqual({ OLD: 'old-value', NEW: 'new-value' })
+    })
+  }
+
+  test('takes the rule of a .sops.yaml above the project', async () => {
+    const offline = await age.identityToRecipient(await age.generateIdentity())
+    const recipient = await createKey('production')
+    const made = project([recipient])
+    await writeSecrets(made.root, made.envDir, { OLD: 'old-value' })
+    const root = path.join(made.root, 'deploy')
+    fs.mkdirSync(path.join(made.root, '.git'))
+    fs.mkdirSync(root)
+    for (const entry of ['zbc.config.ts', 'packages']) {
+      fs.renameSync(path.join(made.root, entry), path.join(root, entry))
+    }
+    fs.writeFileSync(
+      path.join(made.root, '.sops.yaml'),
+      `creation_rules:\n  - age: ${recipient},${offline}\n`,
+    )
+    const envDir = path.join(root, 'packages/infra/environments/production')
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+    expect(read(envDir)).not.toContain('new-value')
+    expect(sealedTo(envDir)).toEqual([recipient, offline])
+  })
+
+  test('keeps which values the file leaves plain, with no rule to say', async () => {
+    const recipient = await createKey('production')
+    const { root, envDir } = project([recipient])
+    fs.writeFileSync(
+      path.join(root, '.sops.yaml'),
+      `creation_rules:\n  - age: ${recipient}\n    encrypted_regex: ^SECRET\n`,
+    )
+    await writeSecrets(root, envDir, { SECRET_A: 'hidden', REGION: 'eu-west' })
+    fs.rmSync(path.join(root, '.sops.yaml'))
+    process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+    await writeSecrets(root, envDir, { SECRET_B: 'also-hidden' })
+
+    expect(read(envDir)).not.toContain('also-hidden')
+    expect(read(envDir)).not.toContain('SECRET_A: hidden')
+    expect(read(envDir)).toContain('REGION: eu-west')
+  })
+
+  test('stops, the file as it was, when it has keys this cannot keep', async () => {
+    const { root, envDir } = await written((dir) => fs.rmSync(path.join(dir, '.sops.yaml')))
+    const file = path.join(envDir, 'secrets.yaml')
+    fs.writeFileSync(
+      file,
+      read(envDir).replace('sops:\n', 'sops:\n    kms:\n        - arn: arn:aws:kms:x\n'),
+    )
+    const before = read(envDir)
+
+    await expect(writeSecrets(root, envDir, { NEW: 'new-value' })).rejects.toThrow(
+      'Add a rule for it to .sops.yaml',
+    )
+
+    expect(read(envDir)).toBe(before)
+    expect(fs.readdirSync(envDir)).toEqual(['secrets.yaml'])
+  })
+})
+
 describe('what a run may open', () => {
   async function files() {
     const production = project([await createKey('production')], 'production')

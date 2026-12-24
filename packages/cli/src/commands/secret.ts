@@ -18,6 +18,7 @@ import { applyEnvironment } from '../engine/apply'
 import { discoverInstances } from '../engine/discover'
 import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
 import {
+  editingArgs,
   encryptToFile,
   loadSecrets,
   readWording,
@@ -725,7 +726,8 @@ const editCommand = defineCommand({
     // sops decrypts to a temp file and invokes us back as the "editor"
     // (`secret _editor`), which ships the plaintext to the browser through the
     // relay and writes the edited result; sops then re-encrypts.
-    const proc = Bun.spawn(['sops', secretsPath], {
+    const editing = await editingArgs(projectRoot, secretsPath)
+    const proc = Bun.spawn(['sops', ...editing.args, secretsPath], {
       cwd: projectRoot,
       stdio: ['inherit', 'inherit', 'inherit'],
       env: {
@@ -737,6 +739,7 @@ const editCommand = defineCommand({
       },
     })
     const code = await proc.exited
+    editing.done()
     if (code !== 0) throw new Error(`sops exited with code ${code} — secrets.yaml unchanged`)
     console.log(`✓ ${env}/secrets.yaml updated`)
   },

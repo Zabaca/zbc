@@ -304,6 +304,8 @@ zbc secret request <KEY> [KEY…] [--env production] [--reason <text>] [--relay 
 Asks a human for values through the project's Secret Relay. It prints a URL and
 a pairing code, opens a browser when there is a TTY, waits for the submission,
 and writes the values through `sops`. Keys that are already set are skipped.
+An encrypted `secrets.yaml` stays encrypted wherever `.sops.yaml` is; where zbc
+cannot write it encrypted it writes nothing and says why.
 The relay URL comes from a `secret-relay` instance (production first) unless
 `--relay` is given.
 
