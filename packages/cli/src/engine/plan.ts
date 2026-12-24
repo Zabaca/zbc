@@ -3,6 +3,8 @@
 // instance would do is its module's `plan`; everything the engine cannot tell
 // it reports as `unknown`.
 
+import { realpathSync } from 'node:fs'
+import * as path from 'node:path'
 import { format } from 'node:util'
 import { createApplyContext } from '../../templates/infra/src/context'
 import type {
@@ -43,6 +45,8 @@ export interface InstancePlan {
 /** A file of the environment that could not be loaded. Nothing in it is planned. */
 export interface NotLoaded {
   file: string
+  /** The line that failed, `path:line` from the project's root, when it is known. */
+  at?: string
   reason: string
 }
 
@@ -372,9 +376,42 @@ const loadRefusal = (refused: string[]): string =>
   `loading the project's files tried to write (${refused.join(', ')}), which was refused, ` +
   'so a name or a value an apply would use may differ'
 
+/** A frame of a stack trace: `at name (path:line:column)`, the parts it has. */
+const FRAME = /^\s*at (?:.*? \()?(\/.*?):(\d+)(?::\d+)?\)?$/
+
+/**
+ * The line of the project's own code an error came from: a parse error says
+ * where, and otherwise it is the innermost frame that is not a dependency, the
+ * vendored engine or this CLI.
+ */
+function lineOf(error: unknown, projectRoot: string): string | undefined {
+  const root = realpathSync(projectRoot)
+  const cli = path.join(import.meta.dir, '..')
+  const { position, stack } = (error ?? {}) as {
+    position?: { file?: string; line?: number }
+    stack?: string
+  }
+  const frames = [
+    ...(position?.file && position.line ? [[position.file, String(position.line)]] : []),
+    ...String(stack ?? '')
+      .split('\n')
+      .flatMap((line) => {
+        const found = FRAME.exec(line)
+        return found ? [[found[1]!, found[2]!]] : []
+      }),
+  ]
+  for (const [file, line] of frames) {
+    const inside = path.relative(root, file!)
+    if (inside.startsWith('..') || file!.startsWith(`${cli}${path.sep}`)) continue
+    if (/(^|\/)(node_modules|vendor)\//.test(inside)) continue
+    return `${inside}:${line}`
+  }
+  return undefined
+}
+
 /** Why a file did not load, and what that says about an apply. */
 function whyNotLoaded(error: unknown, refusedAtAll: boolean): string {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = (error instanceof Error ? error.message : String(error)).trim()
   if (error instanceof WriteRefused) return `${message}. An apply would not refuse it.`
   // Anything refused anywhere may be what this file tripped on.
   if (refusedAtAll) return message
@@ -408,8 +445,10 @@ export async function planEnvironment(
 
   const scrub = redactor(secrets, process.env)
   const notLoaded = failed.map(({ file, error }) => {
-    const why = scrub(whyNotLoaded(error, refusedAtLoad.length > 0))
-    return { file, reason: say ? say(why) : why }
+    // One line each, after the redaction: a secret may hold a line break.
+    const why = scrub(whyNotLoaded(error, refusedAtLoad.length > 0)).replace(/\s*\n\s*/g, ' ')
+    const at = lineOf(error, projectRoot)
+    return { file, ...(at ? { at } : {}), reason: say ? say(why) : why }
   })
 
   const nothing: EnvironmentPlan = {

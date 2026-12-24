@@ -190,12 +190,15 @@ describe('zbc plan', () => {
     expect(snapshot(root)).toEqual(before)
   })
 
-  const GIT_AT_LOAD = `import { execSync } from 'node:child_process'
-    execSync('git rev-parse HEAD')`
+  const STARTS_A_PROCESS = `import { execSync } from 'node:child_process'
+    execSync('make version')`
 
   test('a file that cannot be loaded is named with why, and the others are planned', async () => {
     const root = makeProject({
-      instances: { 'a.ts': instance('a', KEEPS), 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
     })
 
     const result = await runCli(root, ['plan', 'production'])
@@ -212,7 +215,7 @@ describe('zbc plan', () => {
 
   test('when no file can be loaded, it says nothing was planned', async () => {
     const root = makeProject({
-      instances: { 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+      instances: { 'web.ts': instance('web', KEEPS, STARTS_A_PROCESS) },
     })
 
     const result = await runCli(root, ['plan', 'production'])
@@ -238,9 +241,11 @@ describe('zbc plan', () => {
     const plan = JSON.parse(result.stdout)
     expect(plan.result).toBe('unknown')
     const stops = 'no such setting. An apply loads every file first, so it would stop here.'
+    // Both failed at the line that threw, in the one that was imported.
+    const at = expect.stringMatching(/production\/broken\.ts:\d+$/)
     expect(plan.notLoaded).toEqual([
-      { file: 'broken.ts', reason: stops },
-      { file: 'uses.ts', reason: stops },
+      { file: 'broken.ts', at, reason: stops },
+      { file: 'uses.ts', at, reason: stops },
     ])
     expect(plan.instances.map((each: { name: string }) => each.name)).toEqual(['a'])
     expect(plan.instances[0].status).toBe('none')
@@ -277,7 +282,10 @@ describe('zbc plan', () => {
     ['one that did load is', 'a', ['a']],
   ])('a plan of one instance when %s asked for', async (_name, target, planned) => {
     const root = makeProject({
-      instances: { 'a.ts': instance('a', KEEPS), 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'web.ts': instance('web', KEEPS, STARTS_A_PROCESS),
+      },
     })
 
     const result = await runCli(root, ['plan', 'production', target, '--json'])

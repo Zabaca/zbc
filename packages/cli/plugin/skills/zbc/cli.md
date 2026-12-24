@@ -128,9 +128,15 @@ what every apply does whatever the config says (a minted token rolled, a Worker
 deployed again, its secrets uploaded again); a delete is a difference even when
 every apply makes it. Where an apply would refuse or stop, the instance carries
 `applyFails` (`summary.applyWouldFail` in `--json`). It applies nothing: while it plans,
-requests only read, and starting a process (but for the git reads of
-`requireMerged`), writing a file, opening a socket or ending the run is refused, while `zbc.config.ts` and the instance files load
-too; a refusal there that a file swallows makes the whole plan "can't tell". A
+requests only read, and starting a process (but for git's reads, below),
+writing a file, opening a socket or ending the run is refused, while
+`zbc.config.ts` and the instance files load too. A file may ask git, as it
+loads, with `rev-parse`, `describe`, `log -1 --format=…`, `status --porcelain`
+or `config --get`: `execFileSync`, `spawnSync` or `Bun.spawnSync` with an
+argument list, or `execSync` with that one command and nothing else (no `;`,
+pipe, redirect or `$`). `status` and `describe --dirty` are refused where git
+would have to run a filter or enter a submodule to compare the tree. Anything
+else that starts a process belongs in a build command or a module's apply; a refusal there that a file swallows makes the whole plan "can't tell". A
 file that cannot be loaded (one that lets such a refusal out, say) is named
 first with why, in `notLoaded` in `--json`: it is not planned, the rest is, and
 the plan is "can't tell". Before that, opening the

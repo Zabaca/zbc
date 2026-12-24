@@ -1,6 +1,7 @@
 // What `zbc plan` holds while the project's code runs (ADR-0029): requests read
-// and nothing else, no process starts but git for a few named reads, no file is
-// written, nothing ends the run.
+// and nothing else, no process starts but git for a few named reads (the merged
+// check's, and a file's own, `git-reads.ts`), no file is written, nothing ends
+// the run.
 //
 // The wrappers go onto the builtins once and pass everything through until a
 // hold is taken. They have to be there BEFORE anything imports the builtin:
@@ -16,6 +17,7 @@
 
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
+import { commandLineArgs, gitRead, QUIET_GIT, quietGitEnv } from './git-reads'
 
 const require = createRequire(import.meta.url)
 
@@ -44,15 +46,22 @@ function isLedgerRead(method: string, input: unknown, init: RequestInit | undefi
 }
 
 export class WriteRefused extends Error {
-  constructor(what: string) {
-    super(`zbc plan writes nothing: ${what} was refused`)
+  constructor(what: string, more = '') {
+    super(`zbc plan writes nothing: ${what} was refused${more}`)
     this.name = 'WriteRefused'
   }
 }
 
+/** Said with a refused start: how to have what it was for and a plan too. */
+const HOW_TO_START =
+  ". While a file loads, plan starts only git's reads (rev-parse, describe, log -1 with a " +
+  '--format, status --porcelain, config --get), written as ' +
+  "execFileSync('git', ['rev-parse', 'HEAD']) or as one plain command. Anything else belongs " +
+  "where only an apply runs it: a build command, or the module's apply"
+
 function refuse(what: string): never {
   record?.push(what)
-  throw new WriteRefused(what)
+  throw new WriteRefused(what, what.startsWith('starting a process') ? HOW_TO_START : '')
 }
 
 type AnyFunction = (...args: any[]) => any
@@ -249,21 +258,165 @@ function isGitRead([file, args, options]: unknown[]): boolean {
   return verb !== undefined && Object.hasOwn(GIT_READS, verb) && GIT_READS[verb]!(rest)
 }
 
-/** Set while one of those runs: Node's `spawnSync` starts it through `Bun.spawnSync`. */
+/** Set while git runs: Node's synchronous calls start it through `Bun.spawnSync`. */
 let gitReading = false
 
-/** `child_process.spawnSync`, which under a hold starts nothing but those reads. */
-function guardSpawnSync(childProcess: any): void {
-  childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
-    apply(target, thisArg, args) {
-      if (held === 0) return Reflect.apply(target, thisArg, args)
-      if (!isGitRead(args)) refuse('starting a process (child_process.spawnSync)')
-      gitReading = true
-      try {
-        return Reflect.apply(target, thisArg, args)
-      } finally {
-        gitReading = false
-      }
+function asGit<T>(body: () => T): T {
+  const before = gitReading
+  gitReading = true
+  try {
+    return body()
+  } finally {
+    gitReading = before
+  }
+}
+
+/** Kept from before the wrappers: what `git` is started with under a hold. */
+let spawnDirectly: AnyFunction
+
+type Ask = (args: string[], input?: string) => { status: number | null; stdout: unknown }
+
+const asking =
+  (cwd: unknown, env: unknown): Ask =>
+  (args, input) =>
+    asGit(() =>
+      spawnDirectly('git', [...QUIET_GIT, ...args], {
+        cwd,
+        env,
+        maxBuffer: 256 * 1024 * 1024,
+        ...(input === undefined ? {} : { input }),
+      }),
+    )
+
+/**
+ * Why comparing the working tree would start a program, when it would. Git runs
+ * a file's clean filter to compare it, and looks into each submodule under that
+ * submodule's own settings. Null where there is no checkout to compare.
+ */
+function comparingStarts(ask: Ask): string | null | undefined {
+  const staged = ask(['ls-files', '--stage', '-z', '--', ':/'])
+  if (staged.status !== 0) return null
+  const entries = String(staged.stdout).split('\0').filter(Boolean)
+  if (entries.some((entry) => entry.startsWith('160000 '))) return 'git in a submodule'
+  const configured = ask([
+    'config',
+    '--name-only',
+    '--get-regexp',
+    '^filter\\..*\\.(clean|process)$',
+  ])
+  // 1 is git's word for none configured.
+  if (configured.status === 1) return
+  const names = new Set(
+    String(configured.stdout)
+      .split('\n')
+      .map((key) => key.slice('filter.'.length, key.lastIndexOf('.'))),
+  )
+  const paths = entries.map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  const asked = ask(['check-attr', '--stdin', '-z', 'filter'], `${paths.join('\0')}\0`)
+  if (configured.status !== 0 || asked.status !== 0) return 'a filter that could not be ruled out'
+  // Each answer is three fields: the path, `filter`, and its value.
+  const used = String(asked.stdout)
+    .split('\0')
+    .find((value, at) => at % 3 === 2 && names.has(value))
+  return used === undefined ? undefined : `the "${used}" filter`
+}
+
+/** A file's own read as it is run, or a refusal where it would start a program. */
+function quietRead(label: string, args: string[], cwd: unknown, env: unknown) {
+  const read = gitRead(args) ?? refuse(label)
+  const quiet = quietGitEnv((env ?? process.env) as Record<string, string | undefined>)
+  const ask = asking(cwd, quiet)
+  const starts = read.worktree ? comparingStarts(ask) : undefined
+  if (starts) refuse(`${label}: comparing the working tree would run ${starts}, so it`)
+  let run = args
+  let mark = ''
+  // Where there is no checkout there is nothing to write, and git says so.
+  if (read.dirty && starts !== null) {
+    const status = ask(['status', '--porcelain', '--untracked-files=no'])
+    if (status.status !== 0) refuse(`${label}: whether the tree is dirty could not be read, so it`)
+    run = read.dirty.args
+    if (String(status.stdout) !== '') mark = read.dirty.mark
+  }
+  /** What git printed, with the mark `--dirty` would have added. */
+  const answer = (stdout: any): any => {
+    if (!mark || !stdout) return stdout
+    const marked = String(stdout).replace(/\n$/, `${mark}\n`)
+    return typeof stdout === 'string' ? marked : Buffer.from(marked)
+  }
+  return { args: [...QUIET_GIT, ...run], env: quiet, answer }
+}
+
+const given = (options: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined))
+
+/**
+ * Node's options for one, keeping only where it runs and how the answer comes
+ * back: no shell, and nothing printed past the plan's redaction.
+ */
+function nodeOptions(options: any, env: unknown) {
+  const { cwd, encoding, timeout, maxBuffer } = options ?? {}
+  return given({ cwd, encoding, timeout, maxBuffer, env, stdio: ['ignore', 'pipe', 'pipe'] })
+}
+
+/** `spawnSync`, `execFileSync` and `execSync`: under a hold, git's reads alone. */
+function guardGitStarts(childProcess: any): void {
+  const under = (name: string, run: (original: AnyFunction, args: any[]) => unknown) => {
+    childProcess[name] = new Proxy(childProcess[name], {
+      apply(target, thisArg, args) {
+        if (held === 0 || gitReading) return Reflect.apply(target, thisArg, args)
+        return run(target, args)
+      },
+    })
+  }
+  spawnDirectly = childProcess.spawnSync
+
+  under('spawnSync', (original, call) => {
+    const label = 'starting a process (child_process.spawnSync)'
+    const [file, args, options] = call
+    if (isGitRead(call)) return asGit(() => original(...call))
+    if (file !== 'git' || !Array.isArray(args) || options?.shell) refuse(label)
+    const read = quietRead(label, args.map(String), options?.cwd, options?.env)
+    const result: any = asGit(() => original('git', read.args, nodeOptions(options, read.env)))
+    if (result.status !== 0) return result
+    const stdout = read.answer(result.stdout)
+    return { ...result, stdout, output: [null, stdout, result.stderr] }
+  })
+  under('execFileSync', (original, [file, args, options]) => {
+    const label = 'starting a process (child_process.execFileSync)'
+    if (file !== 'git' || !Array.isArray(args) || options?.shell) refuse(label)
+    const read = quietRead(label, args.map(String), options?.cwd, options?.env)
+    return read.answer(asGit(() => original('git', read.args, nodeOptions(options, read.env))))
+  })
+  const execFileSync = childProcess.execFileSync
+  under('execSync', (_original, [command, options]) => {
+    const label = 'starting a process (child_process.execSync)'
+    // Read into arguments and run with no shell at all.
+    const args = commandLineArgs(String(command)) ?? refuse(label)
+    const read = quietRead(label, args, options?.cwd, options?.env)
+    return read.answer(asGit(() => execFileSync('git', read.args, nodeOptions(options, read.env))))
+  })
+}
+
+/** `Bun.spawnSync`, in either of its forms. */
+function guardBunSpawnSync(bun: any): void {
+  bun.spawnSync = new Proxy(bun.spawnSync, {
+    apply(target, thisArg, call) {
+      if (held === 0 || gitReading) return Reflect.apply(target, thisArg, call)
+      const label = 'starting a process (Bun.spawnSync)'
+      const [first, second] = call
+      const options = (Array.isArray(first) ? second : first) ?? {}
+      const cmd = Array.isArray(first) ? first : options.cmd
+      if (!Array.isArray(cmd) || cmd[0] !== 'git') refuse(label)
+      const read = quietRead(label, cmd.slice(1).map(String), options.cwd, options.env)
+      const { cwd, timeout, maxBuffer } = options
+      const result: any = asGit(() =>
+        Reflect.apply(target, thisArg, [
+          ['git', ...read.args],
+          given({ cwd, timeout, maxBuffer, env: read.env, stdout: 'pipe', stderr: 'pipe' }),
+        ]),
+      )
+      if (result.success) result.stdout = read.answer(result.stdout)
+      return result
     },
   })
 }
@@ -321,10 +474,10 @@ export function installReadOnly(): void {
   void process.stderr
 
   const childProcess = require('node:child_process')
-  for (const name of ['exec', 'execFile', 'execFileSync', 'execSync', 'fork', 'spawn']) {
+  for (const name of ['exec', 'execFile', 'fork', 'spawn']) {
     wrap(childProcess, name, `starting a process (child_process.${name})`)
   }
-  guardSpawnSync(childProcess)
+  guardGitStarts(childProcess)
   wrap(childProcess.ChildProcess?.prototype, 'spawn', 'starting a process (ChildProcess.spawn)')
   wrap(require('node:cluster'), 'fork', 'starting a process (cluster.fork)')
   wrap(require('node:worker_threads'), 'Worker', 'starting a worker')
@@ -389,7 +542,7 @@ export function installReadOnly(): void {
   const bun = Bun as any
   for (const name of ['spawn', 'openInEditor', 'Terminal'])
     wrap(bun, name, `starting a process (Bun.${name})`)
-  wrap(bun, 'spawnSync', 'starting a process (Bun.spawnSync)', () => gitReading)
+  guardBunSpawnSync(bun)
   guardShell(bun)
   wrap(bun.cron, 'remove', 'changing the crontab (Bun.cron.remove)')
   wrap(bun, 'cron', 'changing the crontab (Bun.cron)')

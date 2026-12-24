@@ -95,7 +95,10 @@ function describeNotLoaded({ notLoaded, instances }: EnvironmentPlan): string[] 
   return [
     '',
     `Could not load, so did not plan (${notLoaded.length}):`,
-    ...notLoaded.map(({ file, reason }) => `  ${MARKS.unknown}  ${file}: ${reason}`),
+    ...notLoaded.flatMap(({ file, at, reason }) => [
+      `  ${MARKS.unknown}  ${file}: ${reason}`,
+      ...(at ? [`              at ${at}`] : []),
+    ]),
     ...(instances.length === 0 ? ['', 'Nothing was planned for this environment.'] : []),
   ]
 }
