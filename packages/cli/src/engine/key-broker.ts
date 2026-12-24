@@ -377,14 +377,22 @@ function decryptValue(ciphertext: string, dataKey: Buffer, keyPath: string[]): u
   switch (type) {
     case 'str':
       return plain
-    case 'int':
-      return Number.parseInt(plain, 10)
+    case 'int': {
+      // Past what a number holds, the digits: rounded would be another secret.
+      const number = Number.parseInt(plain, 10)
+      return Number.isSafeInteger(number) ? number : plain
+    }
     case 'float':
       return Number.parseFloat(plain)
     case 'bool':
       return plain.toLowerCase() === 'true'
     case 'bytes':
       return plain
+    case 'time':
+      throw new Error(
+        `value at ${keyPath.join('.')} is stored as a date, which an earlier zbc could make of ` +
+          'one written as text: set it again, in quotes, with `sops`',
+      )
     default:
       throw new Error(`value at ${keyPath.join('.')} has an unknown sops type "${type}"`)
   }

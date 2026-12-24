@@ -21,6 +21,7 @@ import {
   assertWritable,
   editInPlace,
   encryptToFile,
+  secretsToEdit,
   loadSecrets,
   readWording,
   openSopsFile,
@@ -709,24 +710,23 @@ const editCommand = defineCommand({
     // recipients). The plaintext is in this process and never on disk.
     const envDir = path.dirname(secretsPath)
     if (await activeBroker(envDir)) {
-      const { stringify, parse } = await import('yaml')
+      const { stringify, parseDocument } = await import('yaml')
       const edited = await editInBrowser({
         relayUrl,
         env,
-        plaintext: stringify(await loadSecrets(envDir)),
+        plaintext: stringify(await secretsToEdit(projectRoot, envDir)),
         timeoutMs: Number(args.timeout) * 1000,
       })
       // A parser's message quotes what it was reading, which here is secrets.
-      let parsed: unknown
-      try {
-        parsed = parse(edited)
-      } catch {
+      const document = parseDocument(edited, { intAsBigInt: true })
+      if (document.errors.length > 0) {
         throw new Error('the edited document is not valid YAML: secrets.yaml unchanged')
       }
+      const parsed: unknown = document.toJS()
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         throw new Error('the edited document is not a YAML mapping: secrets.yaml unchanged')
       }
-      await encryptToFile(projectRoot, secretsPath, edited)
+      await encryptToFile(projectRoot, secretsPath, document)
       console.log(`✓ ${env}/secrets.yaml updated`)
       return
     }
@@ -741,7 +741,8 @@ const editCommand = defineCommand({
         stdio: ['inherit', 'inherit', 'inherit'],
         env: {
           ...sopsEnv,
-          // sops 3.9.0 reads EDITOR and not SOPS_EDITOR.
+          // The browser is the editor here, not the person's own. sops 3.9.0
+          // reads EDITOR and not SOPS_EDITOR.
           EDITOR: editor,
           SOPS_EDITOR: editor,
           ZBC_RELAY_URL: relayUrl,

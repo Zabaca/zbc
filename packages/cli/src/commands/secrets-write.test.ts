@@ -8,7 +8,7 @@ import { encryptForChannel } from '../../templates/apps/secret-relay/src/crypto'
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
 import { findSopsConfig } from '../engine/recipients'
 import { writeSecrets } from '../engine/secrets'
-import { cleanupProjects, makeProject, runCli, spawnCli } from './fixtures'
+import { cleanupProjects, makeProject, nastySecrets, runCli, spawnCli } from './fixtures'
 
 /**
  * A secrets file that is encrypted is only ever written back encrypted, by
@@ -325,6 +325,81 @@ describe('with a sops too old to take a value on stdin', () => {
   })
 })
 
+// sops has its own reading of YAML, and only reading back what it made shows it.
+describe('a value written with the whole file', () => {
+  const OLD = `case "$1 $2" in "set --help") exit 0 ;; "set "*) exit 1 ;; esac`
+  const sopsReads = (file: string) =>
+    JSON.parse(
+      execFileSync('sops', ['-d', '--output-type', 'json', file], {
+        env: { ...process.env, ...env() },
+      }).toString(),
+    )
+
+  test('is what was given, in a new file and over an old one', async () => {
+    const { root, file } = project('one folder up')
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+    const nasty = nastySecrets()
+
+    await withSops(fakeSops(OLD), async () => {
+      await writeSecrets(root, dir, nasty)
+      await writeSecrets(root, path.dirname(file), nasty)
+    })
+
+    expect(sopsReads(path.join(dir, 'secrets.yaml'))).toEqual(nasty)
+    expect(sopsReads(file)).toEqual({ OLD_KEY: 'old-value', ...nasty })
+  })
+
+  test('is read back before the file is replaced, and refused if it differs', async () => {
+    const { root, file } = project('one folder up')
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+    // A sops that stores something else than it was given.
+    const PATH = fakeSops(
+      `case "$*" in *" -e "*) sed 's/meant/other/' | ${Bun.which('sops')} "$@"; exit $? ;; esac`,
+    )
+
+    await withSops(PATH, () =>
+      expect(writeSecrets(root, dir, { NEW_KEY: 'meant', K: 'kept' })).rejects.toThrow(
+        'would read NEW_KEY in',
+      ),
+    )
+
+    expect(fs.readdirSync(dir)).toEqual([])
+    expect(recipients(file)).toEqual([keys.public])
+  })
+
+  test('is refused over a file whose MAC does not match, with an older sops too', async () => {
+    const { root, file } = project('nowhere')
+    fs.writeFileSync(file, encrypted('OLD_KEY: old-value\nTAKEN_OUT: w\n', keys.public))
+    fs.writeFileSync(file, read(file).replace(/^TAKEN_OUT:.*\n/m, ''))
+    const before = read(file)
+
+    await withSops(fakeSops(OLD), () =>
+      expect(writeSecrets(root, path.dirname(file), { NEW_KEY: NEW })).rejects.toThrow(
+        'MAC does not match',
+      ),
+    )
+
+    expect(read(file)).toBe(before)
+  })
+})
+
+test('a key entry without a field sops writes empty is the same key', async () => {
+  const { root, file } = project('nowhere')
+  const doc = parseYaml(read(file))
+  doc.sops.kms = [{ arn: 'x' }]
+  fs.writeFileSync(file, stringifyYaml(doc, { lineWidth: 0 }).replace(/- arn: x/, '- { arn: x }'))
+  // `sops set`, as it rewrites such an entry.
+  const PATH = fakeSops(
+    `case "$1$2" in "set--value-stdin") sed -i.bak 's/{ arn: x }/{ arn: x, aws_profile: "" }/' "$3"; exit 0 ;; esac`,
+  )
+
+  await withSops(PATH, () => writeSecrets(root, path.dirname(file), { NEW_KEY: NEW }))
+
+  expect(read(file)).toContain('aws_profile')
+})
+
 describe('keys named in the environment', () => {
   test('do not replace the rule of a new file', async () => {
     const { root } = project('one folder up', { 'door.ts': MINT })
@@ -355,7 +430,7 @@ describe('keys named in the environment', () => {
 
     await withSops(PATH, async () => {
       const { encryptToFile } = await import('../engine/secrets')
-      await expect(encryptToFile(root, file, 'OLD_KEY: old-value\n')).rejects.toThrow(
+      await expect(encryptToFile(root, file, { OLD_KEY: 'old-value' })).rejects.toThrow(
         'other keys than',
       )
     })
