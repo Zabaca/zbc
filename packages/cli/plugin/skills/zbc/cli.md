@@ -317,7 +317,8 @@ a pairing code, opens a browser when there is a TTY, waits for the submission,
 and writes the values through `sops`. Keys that are already set are skipped.
 An encrypted `secrets.yaml` stays encrypted, to its own recipients, wherever
 `.sops.yaml` is; where zbc cannot write every value encrypted it writes nothing
-and says why. With a key on the machine, writing takes sops 3.11 or later.
+and says why. A value the file's own settings leave unencrypted is named as it is
+stored.
 The relay URL comes from a `secret-relay` instance (production first) unless
 `--relay` is given.
 
