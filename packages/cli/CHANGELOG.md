@@ -7,6 +7,15 @@ has to read before upgrading.
 
 ## Unreleased
 
+**`zbc plan` names a file it cannot load and plans the rest.** An instance file
+that runs a command as it loads (a `git rev-parse` for a version, say) is
+refused under plan's hold, and plan then listed no instance at all and did not
+say which file it was. Now each such file is named with why, the others are
+planned, and the run exits 3 (`notLoaded` in `--json`). Where nothing could be
+loaded it says nothing was planned. A file that fails of its own, which exited 1
+with a stack trace, is reported the same way, with the word that an apply would
+stop there.
+
 **Values could be written unencrypted into an encrypted `secrets.yaml`.** Two
 ways. With no `.sops.yaml` at the project's root (one kept a folder up, say, or
 removed), `zbc secret request`, `zbc add` and an action that stores a secret

@@ -190,6 +190,122 @@ describe('zbc plan', () => {
     expect(snapshot(root)).toEqual(before)
   })
 
+  const GIT_AT_LOAD = `import { execSync } from 'node:child_process'
+    execSync('git rev-parse HEAD')`
+
+  test('a file that cannot be loaded is named with why, and the others are planned', async () => {
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', KEEPS), 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('Could not load, so did not plan (1):')
+    expect(result.stdout).toMatch(
+      /web\.ts: .*child_process\.execSync.* An apply would not refuse it\./,
+    )
+    expect(result.stdout).toContain('a-module:a: nothing would change')
+    expect(result.stdout).not.toContain('web-module:web')
+    expect(result.stdout).not.toContain('Nothing was planned')
+  })
+
+  test('when no file can be loaded, it says nothing was planned', async () => {
+    const root = makeProject({
+      instances: { 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+    })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('web.ts: ')
+    expect(result.stdout).toContain('Nothing was planned for this environment.')
+    expect(result.stdout).not.toContain('Nothing would change')
+  })
+
+  test('a file that throws of its own is one an apply would stop at, and so is its importer', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance('a', KEEPS),
+        'broken.ts': instance('broken', KEEPS, `throw new Error('no such setting')`),
+        'uses.ts': instance('uses', KEEPS, `import broken from './broken'; console.log(broken)`),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+
+    expect(result.exitCode).toBe(3)
+    const plan = JSON.parse(result.stdout)
+    expect(plan.result).toBe('unknown')
+    const stops = 'no such setting. An apply loads every file first, so it would stop here.'
+    expect(plan.notLoaded).toEqual([
+      { file: 'broken.ts', reason: stops },
+      { file: 'uses.ts', reason: stops },
+    ])
+    expect(plan.instances.map((each: { name: string }) => each.name)).toEqual(['a'])
+    expect(plan.instances[0].status).toBe('none')
+  })
+
+  test('a refusal a file swallowed still counts against the whole plan beside one not loaded', async () => {
+    const root = makeProject({
+      instances: {
+        'a.ts': instance(
+          'a',
+          KEEPS,
+          `import { execSync } from 'node:child_process'
+           try { execSync('echo real') } catch {}`,
+        ),
+        'web.ts': instance(
+          'web',
+          KEEPS,
+          `import { spawnSync } from 'node:child_process'
+           spawnSync('echo', ['x'])`,
+        ),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production', '--json'])
+
+    const plan = JSON.parse(result.stdout)
+    expect(plan.reason).toContain('child_process.execSync')
+    expect(plan.notLoaded.map((each: { file: string }) => each.file)).toEqual(['web.ts'])
+    expect(plan.instances.map((each: { status: string }) => each.status)).toEqual(['unknown'])
+  })
+
+  test.each([
+    ['one that did not load is', 'web', []],
+    ['one that did load is', 'a', ['a']],
+  ])('a plan of one instance when %s asked for', async (_name, target, planned) => {
+    const root = makeProject({
+      instances: { 'a.ts': instance('a', KEEPS), 'web.ts': instance('web', KEEPS, GIT_AT_LOAD) },
+    })
+
+    const result = await runCli(root, ['plan', 'production', target, '--json'])
+
+    expect(result.exitCode).toBe(3)
+    const plan = JSON.parse(result.stdout)
+    expect(plan.notLoaded.map((each: { file: string }) => each.file)).toEqual(['web.ts'])
+    expect(plan.instances.map((each: { name: string }) => each.name)).toEqual(planned)
+    expect(result.stderr).not.toContain('not found')
+  })
+
+  test('why a file could not be loaded shows no secret', async () => {
+    const root = makeProject({
+      secrets: 'API_KEY: plain-secret-value-1\n',
+      instances: {
+        'a.ts': instance('a', KEEPS, `throw new Error('refused ' + process.env.SOME_API_TOKEN)`),
+      },
+    })
+
+    const result = await runCli(root, ['plan', 'production'], {
+      SOME_API_TOKEN: 'token-value-from-the-env',
+    })
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('a.ts: refused [redacted]')
+    expect(result.stdout + result.stderr).not.toContain('token-value-from-the-env')
+  })
+
   test('zbc.config.ts is held as it loads too', async () => {
     const root = makeProject({ instances: { 'a.ts': instance('a', KEEPS) } })
     fs.writeFileSync(

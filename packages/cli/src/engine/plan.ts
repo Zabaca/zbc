@@ -13,9 +13,9 @@ import type {
 } from '../../templates/infra/src/types'
 import { checkConfigs } from './check'
 import { parseInstanceConfig } from './config'
-import { discoverInstances } from './discover'
+import { discoverEach } from './discover'
 import { keepSignIn, ROOT_HELD_BY_BROKER } from './key-broker'
-import { collectingRefusals, holdReadOnly } from './read-only'
+import { collectingRefusals, holdReadOnly, WriteRefused } from './read-only'
 import {
   assertEphemeralDestroyable,
   assertRotationSafe,
@@ -40,10 +40,18 @@ export interface InstancePlan {
   steps: PlanStep[]
 }
 
+/** A file of the environment that could not be loaded. Nothing in it is planned. */
+export interface NotLoaded {
+  file: string
+  reason: string
+}
+
 export interface EnvironmentPlan {
   result: PlanStatus
   /** Why the plan as a whole can't be trusted: something refused as files loaded. */
   reason?: string
+  /** Set when a file could not be loaded; the result is then `unknown`. */
+  notLoaded?: NotLoaded[]
   /** In the order an apply would run them. */
   instances: InstancePlan[]
 }
@@ -364,6 +372,15 @@ const loadRefusal = (refused: string[]): string =>
   `loading the project's files tried to write (${refused.join(', ')}), which was refused, ` +
   'so a name or a value an apply would use may differ'
 
+/** Why a file did not load, and what that says about an apply. */
+function whyNotLoaded(error: unknown, refusedAtAll: boolean): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (error instanceof WriteRefused) return `${message}. An apply would not refuse it.`
+  // Anything refused anywhere may be what this file tripped on.
+  if (refusedAtAll) return message
+  return `${message}. An apply loads every file first, so it would stop here.`
+}
+
 /**
  * The I/O half: decrypt the environment's secrets, then discover and plan with
  * writing already held off, so an instance file cannot write as it loads.
@@ -378,14 +395,34 @@ export async function planEnvironment(
   const say = await runWording(envDir)
   // With the root held there, every read made with it signs in again.
   if (Object.values(secrets).includes(ROOT_HELD_BY_BROKER)) await keepSignIn(envDir)
-  const loaded = await loadHeld(secrets, () => discoverInstances(envDir))
-  const refused = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
-  const reason = refused.length > 0 ? loadRefusal(refused) : undefined
-  if (!loaded.result) {
-    if (!reason) throw loaded.error
-    return { result: 'unknown', reason, instances: [] }
+  const loaded = await loadHeld(secrets, () => discoverEach(envDir))
+  if (!loaded.result) throw loaded.error
+  const { instances, failed } = loaded.result
+  const refusedAtLoad = [...(opts.refusedAtLoad ?? []), ...loaded.refused]
+
+  // A refusal that stopped its own file reached no other. One a file swallowed
+  // may have changed a name anywhere, so it counts against the whole plan.
+  const stopped = new Set(failed.map((each) => each.error).filter((e) => e instanceof WriteRefused))
+  const swallowed = refusedAtLoad.length > stopped.size
+  const reason = swallowed ? loadRefusal(refusedAtLoad) : undefined
+
+  const scrub = redactor(secrets, process.env)
+  const notLoaded = failed.map(({ file, error }) => {
+    const why = scrub(whyNotLoaded(error, refusedAtLoad.length > 0))
+    return { file, reason: say ? say(why) : why }
+  })
+
+  const nothing: EnvironmentPlan = {
+    result: 'unknown',
+    ...(reason ? { reason } : {}),
+    notLoaded,
+    instances: [],
   }
-  return planInstances(loaded.result, {
+  const targets = [opts.target ?? []].flat()
+  const targetLost = targets.some((name) => !instances.some((each) => each.name === name))
+  if (failed.length > 0 && (instances.length === 0 || targetLost)) return nothing
+
+  const plan = await planInstances(instances, {
     secrets,
     projectRoot,
     target: opts.target,
@@ -394,4 +431,5 @@ export async function planEnvironment(
     reason,
     say,
   })
+  return failed.length > 0 ? { ...plan, result: 'unknown', notLoaded } : plan
 }

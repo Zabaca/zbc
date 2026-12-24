@@ -89,6 +89,17 @@ export function summarizePlan(plan: EnvironmentPlan) {
   }
 }
 
+/** Said first, so that the rest is not read as the whole environment. */
+function describeNotLoaded({ notLoaded, instances }: EnvironmentPlan): string[] {
+  if (!notLoaded) return []
+  return [
+    '',
+    `Could not load, so did not plan (${notLoaded.length}):`,
+    ...notLoaded.map(({ file, reason }) => `  ${MARKS.unknown}  ${file}: ${reason}`),
+    ...(instances.length === 0 ? ['', 'Nothing was planned for this environment.'] : []),
+  ]
+}
+
 /** The plan as a person reads it. */
 export function describePlan(env: string, plan: EnvironmentPlan): string {
   const summary = summarizePlan(plan)
@@ -98,6 +109,7 @@ export function describePlan(env: string, plan: EnvironmentPlan): string {
   const lines = [
     `Plan for ${env}: what an apply would do now. Nothing was applied.`,
     ...(plan.reason ? ['', `${MARKS.unknown}  ${plan.reason}`] : []),
+    ...describeNotLoaded(plan),
     '',
     ...summaryLine('An apply would fail', summary.applyWouldFail),
     ...summaryLine('Would change', summary.change),

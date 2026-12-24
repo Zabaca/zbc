@@ -130,7 +130,10 @@ every apply makes it. Where an apply would refuse or stop, the instance carries
 `applyFails` (`summary.applyWouldFail` in `--json`). It applies nothing: while it plans,
 requests only read, and starting a process (but for the git reads of
 `requireMerged`), writing a file, opening a socket or ending the run is refused, while `zbc.config.ts` and the instance files load
-too; a refusal there makes the whole plan "can't tell". Before that, opening the
+too; a refusal there that a file swallows makes the whole plan "can't tell". A
+file that cannot be loaded (one that lets such a refusal out, say) is named
+first with why, in `notLoaded` in `--json`: it is not planned, the rest is, and
+the plan is "can't tell". Before that, opening the
 secrets may start `cloudflared` (a Key Broker sign-in) or the command in
 `SOPS_AGE_KEY_CMD`. No secret value is printed (a plain name equal to one is
 hidden too, and `--json` then says so in `redacted`). This guards against a module's mistake and is not a sandbox:
