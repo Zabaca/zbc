@@ -5,7 +5,7 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
-## Unreleased
+## 0.37.2
 
 **`zbc plan` lets a file ask git, and names a file it cannot load.** An instance
 file that ran a command as it loaded (a `git rev-parse` for a version, say) was
