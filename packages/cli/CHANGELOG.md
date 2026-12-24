@@ -34,13 +34,24 @@ removed), `zbc secret request`, `zbc add` and an action that stores a secret
 (`zbc run`) wrote the new value plain beside the encrypted ones. And where a rule
 in reach leaves values plain (`encrypted_regex: ^(data|stringData)$`, usual in a
 Kubernetes repository), one write through the Key Broker put every value, old and
-new, on disk plain under a `sops:` block. Look in your own files and their history
-for a value that does not begin `ENC[` under a `sops:` block, and replace any you
-find at its provider. Now:
+new, on disk plain. **Look in your own files and their history:** in a file that has
+a `sops:` block, any value outside that block that does not begin `ENC[`, except an
+empty one and those you left plain on purpose. Replace any you find at its provider.
+Now:
 
 - An encrypted file is only ever written back encrypted, to the recipients and
   with the settings it has, with a key on the machine or through the Key Broker.
   No rule of `.sops.yaml` changes an existing file's keys.
+  **So a change of recipients in `.sops.yaml` is now yours to carry into each file,**
+  where a write through the Key Broker used to do it. After adding one, run
+  `sops updatekeys <file>` with a key on the machine. After removing one, run that and
+  then `sops rotate -i <file>`: without the first the removed key still opens new
+  values, and without the second its holder may still have the key inside the file.
+  What they could read before is known to them, so replace those values too.
+  `zbc list <env> --check` names a file whose keys and rule differ.
+- A file that also has a cloud provider's KMS keys, Vault keys or key groups is not
+  written through the Key Broker, which cannot write it back to them: it is refused.
+  Change it with `sops` and one of its keys.
 - What sops wrote is read before it replaces a file: a value left unencrypted
   that the file's own settings do not leave so is refused, and nothing written.
   A new file under a rule with `encrypted_regex` is refused for that reason.
@@ -71,7 +82,8 @@ Broker, and into a new file, text that sops reads as something else was stored a
 that: `2024-06-20` as a date, after which zbc could not read the file, `1_000` as
 the number 1000. Through the broker a write of another key could do it to a value
 already there. Look in your files for `type:time]`, and for `type:int]` or
-`type:float]` where you meant text. Now every string reaches sops quoted, and the
+`type:float]` where you meant text. Set such a number again from where it came, with
+`zbc secret edit`; for a date, any write names the key and the way out. Now every string reaches sops quoted, and the
 result is read back, value and type, before it replaces the file. A file written
 whole also:
 
@@ -88,8 +100,8 @@ than its rule in `.sops.yaml` names.** It reads the public keys in the two files
 so it needs no age key and opens nothing, and it names the `sops updatekeys`
 command. A warning only: the exit code is what it was. A file gets another
 project's keys when it is encrypted from that project's folder
-(`sops -e --filename-override` with no `--config`), and nothing else said so.
-zbc's own writes name this project's `.sops.yaml` and are not affected.
+(`sops -e --filename-override` with no `--config`), or when `.sops.yaml` changed
+after the file was made, and nothing else said so.
 
 **`zbc update` in subtree mode reports a file the pull replaced apart** from the
 files of yours it replaced: the pull has committed it, so a bare `git diff` shows
