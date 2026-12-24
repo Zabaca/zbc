@@ -61,3 +61,19 @@ export function differences(meant: unknown, read: unknown, path: string[] = []):
     differences(was[key], is[key], [...path, key]),
   )
 }
+
+/**
+ * What a sops document shows of its values with no key: every path, each
+ * encrypted value's type and length, and each plain value.
+ */
+export function outline(document: Record<string, unknown>): string {
+  const { sops: _, ...values } = document
+  return JSON.stringify(values, (_key, value) =>
+    typeof value === 'string'
+      ? value.replace(
+          /^ENC\[AES256_GCM,data:(.*),iv:.+,tag:.+,type:(.+)\]$/,
+          (_all, data: string, type: string) => `ENC ${type} ${data.length}`,
+        )
+      : value,
+  )
+}

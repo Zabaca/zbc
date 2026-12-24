@@ -14,11 +14,12 @@ import {
   namedLocalKeys,
   ROOT_HELD_BY_BROKER,
   routeRootCallsToBroker,
+  STORED_AS_DATE,
   unwrapDataKey,
 } from './key-broker'
-import { differences, exact, yamlForSops } from './faithful'
+import { differences, exact, outline, yamlForSops } from './faithful'
 import { findSopsConfig } from './recipients'
-import { plainPaths, unreadablePattern, unsealed, whyPlain } from './sealed'
+import { datePaths, plainPaths, unreadablePattern, unsealed, whyPlain } from './sealed'
 
 export async function loadSecrets(envDir: string): Promise<Record<string, string>> {
   const secretsPath = path.join(envDir, 'secrets.yaml')
@@ -185,7 +186,7 @@ export async function writeSecrets(
     const broker = await activeBroker(envDir)
     if (broker || !takesValueOnStdin()) {
       if (!broker && !ageOnly(current.sops)) throw new Error(OLD_SOPS)
-      const held = await valuesToRewrite(projectRoot, secretsPath, current, broker)
+      const held = await valuesToRewrite(projectRoot, secretsPath, current, broker, values)
       await encryptToFile(projectRoot, secretsPath, { ...held, ...values })
     } else setEach(projectRoot, secretsPath, current, values)
     return
@@ -227,7 +228,7 @@ async function startFile(
   const encrypted = config && encryptByRule(projectRoot, config, secretsPath, plaintext)
   if (encrypted) {
     const written = refuseUnfit(projectRoot, secretsPath, encrypted)
-    await assertReadsAsMeant(projectRoot, secretsPath, plaintext, merged, written.sops)
+    await assertReadsAsMeant(projectRoot, secretsPath, plaintext, merged, written)
     return { content: encrypted, config }
   }
 
@@ -261,7 +262,8 @@ export async function assertWritable(
   const broker = await activeBroker(envDir)
   if (broker || !takesValueOnStdin()) {
     if (!broker && !ageOnly(current.sops)) throw new Error(OLD_SOPS)
-    await valuesToRewrite(projectRoot, secretsPath, current, broker)
+    const replaced = Object.fromEntries(keys.map((key) => [key, '']))
+    await valuesToRewrite(projectRoot, secretsPath, current, broker, replaced)
   } else refuseDamaged(projectRoot, secretsPath, current)
 }
 
@@ -284,14 +286,26 @@ export async function secretsToEdit(
  * a file whose MAC does not match its values is refused as `sops set` refuses it,
  * and none is rounded on the way. With a broker, sops is given the file with its
  * data key wrapped to a key made for this read.
+ *
+ * A date does not come back as the text it was made of, so a file holding one is
+ * refused, unless the write is to put a value of `replaced` in its place.
  */
 async function valuesToRewrite(
   projectRoot: string,
   secretsPath: string,
   current: Record<string, any>,
   broker: Awaited<ReturnType<typeof activeBroker>>,
+  replaced: Record<string, string> = {},
 ): Promise<Record<string, unknown>> {
   refuseDamaged(projectRoot, secretsPath, current)
+  const dates = datePaths(current).filter(([key]) => !Object.hasOwn(replaced, key!))
+  if (dates.length > 0) {
+    const named = dates.map((keys) => keys.join('.')).join(', ')
+    throw new Error(
+      `nothing was written: ${named} in ${path.relative(projectRoot, secretsPath)} ` +
+        STORED_AS_DATE,
+    )
+  }
   const env = sopsEnv()
   let input: Uint8Array | undefined
   if (broker) {
@@ -325,8 +339,9 @@ function notRead(
   const file = path.relative(projectRoot, secretsPath)
   const why = said.includes('MAC mismatch')
     ? 'its MAC does not match its values, so something other than sops changed it (merging two ' +
-      `branches does). Check what did; once you trust the values, \`sops --ignore-mac ${file}\` ` +
-      'and save a change'
+      'branches does). Someone with a key for the file can check the values and, trusting them, ' +
+      `\`sops --ignore-mac ${file}\` and save a change; with only the broker, take the file ` +
+      'from git as it was before that change, and set again what changed since'
     : said.includes('Failed to get the data key')
       ? 'none of the keys it is encrypted to is on this machine (name one with SOPS_AGE_KEY_FILE)'
       : `\`sops -d ${file} > /dev/null\` shows why`
@@ -372,7 +387,7 @@ export async function encryptToFile(
   if (!encrypted) throw new Error(noRule(projectRoot, secretsPath))
   const held = before.sops ? before : undefined
   const written = refuseUnfit(projectRoot, secretsPath, encrypted, held)
-  await assertReadsAsMeant(projectRoot, secretsPath, plaintext, meant, written.sops)
+  await assertReadsAsMeant(projectRoot, secretsPath, plaintext, meant, written)
   replaceSealed(projectRoot, secretsPath, encrypted, held)
   sayCommentsGone(projectRoot, secretsPath, text)
 }
@@ -390,18 +405,19 @@ function sayCommentsGone(projectRoot: string, secretsPath: string, before: strin
  * Throw unless sops reads `plaintext` as what was `meant`, value and type. Asked
  * by encrypting the same text, with the same settings, to a key made for this and
  * gone after it, and reading that as zbc reads the file: the file itself may be
- * encrypted to no key this machine holds.
+ * encrypted to no key this machine holds. `written`, which is to be the file, has
+ * to show the same paths, types and lengths.
  */
 async function assertReadsAsMeant(
   projectRoot: string,
   secretsPath: string,
   plaintext: string,
   meant: unknown,
-  settings: Record<string, unknown>,
+  written: Record<string, any>,
 ): Promise<void> {
   const file = path.relative(projectRoot, secretsPath)
   const identity = await age.generateIdentity()
-  const rule = { age: await age.identityToRecipient(identity), ...keptSettings(settings) }
+  const rule = { age: await age.identityToRecipient(identity), ...keptSettings(written.sops) }
   const copy = parseYaml(new TextDecoder().decode(encryptWith(projectRoot, rule, plaintext)))
   const decrypter = new age.Decrypter()
   decrypter.addIdentity(identity)
@@ -417,11 +433,25 @@ async function assertReadsAsMeant(
     )
   }
   const changed = differences(meant, read)
-  if (changed.length === 0) return
-  throw new Error(
-    `nothing was written: sops would read ${changed.join(', ')} in ${file} as something other ` +
-      'than what was given.',
-  )
+  if (changed.length > 0) {
+    // Past what a number holds, zbc can read back only an encrypted one.
+    const long = changed.some(
+      (at) => typeof at.split('.').reduce<any>((node, step) => node?.[step], meant) === 'bigint',
+    )
+    throw new Error(
+      `nothing was written: sops would read ${changed.join(', ')} in ${file} as something ` +
+        'other than what was given.' +
+        (long
+          ? ' A long number that is left unencrypted has to be in quotes: it is the same value ' +
+            'to sops, so quoting it by hand in the file keeps the file valid.'
+          : ''),
+    )
+  }
+  if (outline(written) !== outline(copy)) {
+    throw new Error(
+      `nothing was written: sops made two different files of the same text (${file}).`,
+    )
+  }
 }
 
 /** The file as YAML, or `{}` for none. A parser's message would quote the file. */

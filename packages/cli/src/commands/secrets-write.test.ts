@@ -18,6 +18,8 @@ import { cleanupProjects, makeProject, nastySecrets, runCli, spawnCli } from './
  */
 
 const FIXTURES = path.join(import.meta.dir, '../engine/fixtures.ts')
+// `sops set` takes a value on stdin from 3.11; what is about that is skipped below it.
+const SET_ON_STDIN = execFileSync('sops', ['set', '--help']).toString().includes('value-stdin')
 const SECRETS = 'packages/infra/environments/production/secrets.yaml'
 const NEW = 'brand-new-value'
 
@@ -268,7 +270,7 @@ describe('a write that cannot be made', () => {
     ])
   })
 
-  test('writes none of several values when a later one fails', async () => {
+  test.skipIf(!SET_ON_STDIN)('writes none of several values when a later one fails', async () => {
     const { root, file } = project('nowhere')
     const before = read(file)
     // A sops that takes the first value and refuses the second.
@@ -369,6 +371,22 @@ describe('a value written with the whole file', () => {
     expect(recipients(file)).toEqual([keys.public])
   })
 
+  test('is refused when the file to be is not like the one that was read back', async () => {
+    const { root } = project('one folder up')
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+    // Only the file itself is named to sops by --filename-override.
+    const PATH = fakeSops(
+      `case "$*" in *--filename-override*) sed 's/meant/another/' | ${Bun.which('sops')} "$@"; exit $? ;; esac`,
+    )
+
+    await withSops(PATH, () =>
+      expect(writeSecrets(root, dir, { NEW_KEY: 'meant' })).rejects.toThrow('two different files'),
+    )
+
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   test('is refused over a file whose MAC does not match, with an older sops too', async () => {
     const { root, file } = project('nowhere')
     fs.writeFileSync(file, encrypted('OLD_KEY: old-value\nTAKEN_OUT: w\n', keys.public))
@@ -385,20 +403,23 @@ describe('a value written with the whole file', () => {
   })
 })
 
-test('a key entry without a field sops writes empty is the same key', async () => {
-  const { root, file } = project('nowhere')
-  const doc = parseYaml(read(file))
-  doc.sops.kms = [{ arn: 'x' }]
-  fs.writeFileSync(file, stringifyYaml(doc, { lineWidth: 0 }).replace(/- arn: x/, '- { arn: x }'))
-  // `sops set`, as it rewrites such an entry.
-  const PATH = fakeSops(
-    `case "$1$2" in "set--value-stdin") sed -i.bak 's/{ arn: x }/{ arn: x, aws_profile: "" }/' "$3"; exit 0 ;; esac`,
-  )
+test.skipIf(!SET_ON_STDIN)(
+  'a key entry without a field sops writes empty is the same key',
+  async () => {
+    const { root, file } = project('nowhere')
+    const doc = parseYaml(read(file))
+    doc.sops.kms = [{ arn: 'x' }]
+    fs.writeFileSync(file, stringifyYaml(doc, { lineWidth: 0 }).replace(/- arn: x/, '- { arn: x }'))
+    // `sops set`, as it rewrites such an entry.
+    const PATH = fakeSops(
+      `case "$1$2" in "set--value-stdin") sed -i.bak 's/{ arn: x }/{ arn: x, aws_profile: "" }/' "$3"; exit 0 ;; esac`,
+    )
 
-  await withSops(PATH, () => writeSecrets(root, path.dirname(file), { NEW_KEY: NEW }))
+    await withSops(PATH, () => writeSecrets(root, path.dirname(file), { NEW_KEY: NEW }))
 
-  expect(read(file)).toContain('aws_profile')
-})
+    expect(read(file)).toContain('aws_profile')
+  },
+)
 
 describe('keys named in the environment', () => {
   test('do not replace the rule of a new file', async () => {
@@ -519,7 +540,7 @@ describe('a sops that exits 0 and writes a value plain', () => {
   const SET = `case "$1$2" in "set--value-stdin") printf 'NEW_KEY: %s\\n' "$(cat)" >> "$3"; exit 0 ;; esac`
   const ENCRYPT = `case "$*" in *" -e "*) cat; printf 'sops:\\n  version: 3\\n'; exit 0 ;; esac`
 
-  test('leaves an encrypted file as it was', async () => {
+  test.skipIf(!SET_ON_STDIN)('leaves an encrypted file as it was', async () => {
     const { root, file } = project('nowhere')
     const before = read(file)
 
@@ -580,7 +601,7 @@ describe('a file that already holds a plain value', () => {
   }
 })
 
-test('a value is never in the arguments of a command', async () => {
+test.skipIf(!SET_ON_STDIN)('a value is never in the arguments of a command', async () => {
   const { root, file } = project('nowhere')
   const log = path.join(path.dirname(root), `${path.basename(root)}.argv`)
   dirs.push(log)

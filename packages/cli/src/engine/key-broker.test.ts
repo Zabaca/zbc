@@ -25,6 +25,7 @@ import {
   openSopsFile,
   parseDocumentPath,
   valueAt,
+  secretsToEdit,
   writeSecrets,
 } from './secrets'
 
@@ -426,9 +427,10 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
   })
 
   /** A file sops itself made of `plain`, to the broker's key. */
-  async function madeBySops(plain: string) {
+  async function madeBySops(plain: string, setting = '') {
     const recipient = await createKey('production')
     const made = project([recipient])
+    fs.appendFileSync(path.join(made.root, '.sops.yaml'), setting)
     const sops = Bun.spawnSync(
       ['sops', '--config', path.join(made.root, '.sops.yaml'), '-e', '--input-type', 'yaml'].concat(
         '--output-type',
@@ -482,6 +484,43 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
       'MAC does not match',
     )
     expect(read(envDir)).toBe(before)
+  })
+
+  test('is not made from a date an earlier zbc stored, unless it is the one replaced', async () => {
+    // Unquoted, as that zbc gave it to sops.
+    const { root, envDir } = await madeBySops('SINCE: 2024-06-20\nK: v\n')
+    const before = read(envDir)
+    const refused =
+      'SINCE in packages/infra/environments/production/secrets.yaml is stored as a date'
+
+    await expect(writeSecrets(root, envDir, { NEW: 'new-value' })).rejects.toThrow(refused)
+    await expect(secretsToEdit(root, envDir)).rejects.toThrow('with only the broker')
+    await expect(loadSecrets(envDir)).rejects.toThrow('with only the broker')
+    expect(read(envDir)).toBe(before)
+
+    await writeSecrets(root, envDir, { SINCE: '2024-06-20' })
+
+    expect(await loadSecrets(envDir)).toEqual({ SINCE: '2024-06-20', K: 'v' })
+  })
+
+  test('says to quote a long number left unencrypted, which by hand is enough', async () => {
+    const { root, envDir, file } = await madeBySops(
+      'SECRET_A: a\nID: 1234567890123456789\n',
+      '    encrypted_regex: ^SECRET\n',
+    )
+    const before = read(envDir)
+
+    await expect(writeSecrets(root, envDir, { SECRET_B: 'b' })).rejects.toThrow('in quotes')
+    expect(read(envDir)).toBe(before)
+
+    fs.writeFileSync(file, before.replace('ID: 1234567890123456789', 'ID: "1234567890123456789"'))
+    await writeSecrets(root, envDir, { SECRET_B: 'b' })
+
+    expect(await loadSecrets(envDir)).toEqual({
+      SECRET_A: 'a',
+      SECRET_B: 'b',
+      ID: '1234567890123456789',
+    })
   })
 
   test('keeps which values the file leaves plain, with no rule to say', async () => {
