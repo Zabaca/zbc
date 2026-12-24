@@ -10,6 +10,12 @@ export interface UpdateReport {
   changed: string[]
   /** Files of the project's own making or changing that were replaced, by name. */
   replaced: string[]
+  /**
+   * Files a subtree pull replaced, each the text of a version zbc published.
+   * The pull committed them, so only `since`, the commit the update began at,
+   * shows the change.
+   */
+  pulled?: { since: string; files: string[] }
   /** What the project wrote or edited, so the update left it as it was. */
   kept: string[]
   /** One step each; a line break continues the step. */
@@ -62,6 +68,14 @@ export function renderReport(report: UpdateReport): string[] {
   if (report.replaced.length > 0) {
     section('Replaced, though this project had changed it (`git diff` shows what went):', [
       ...report.replaced,
+    ])
+  }
+  if (report.pulled && report.pulled.files.length > 0) {
+    const { since, files } = report.pulled
+    section('Replaced by the pull, and already committed:', [
+      ...files,
+      'Each read exactly like a version zbc published. To see what changed, from the',
+      `repository's top: \`git diff ${since.slice(0, 12)} HEAD -- <file>\``,
     ])
   }
   if (report.kept.length > 0) {

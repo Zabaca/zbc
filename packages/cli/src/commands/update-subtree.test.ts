@@ -97,6 +97,7 @@ describe('a pull that conflicts', () => {
     write(consumer, VENDORED, moduleAt('two'))
     commit(consumer, 'take one file early')
     release(core, moduleAt('three'))
+    const before = head(consumer)
 
     const res = update(consumer, core)
 
@@ -104,6 +105,13 @@ describe('a pull that conflicts', () => {
     expect(read(consumer, VENDORED)).toBe(moduleAt('three'))
     expect(res.out).toContain(`replaced ${VENDORED}`)
     expect(sh(consumer, 'git ls-files -u')).toBe('')
+    // The pull committed it, so a bare `git diff` shows nothing: the report
+    // says so, and the command it gives shows the change.
+    expect(res.out).toContain('Replaced by the pull, and already committed')
+    expect(res.out).not.toContain('this project had changed it')
+    const command = /`(git diff [0-9a-f]+ HEAD -- )<file>`/.exec(res.out)?.[1]
+    expect(command).toContain(before.slice(0, 7))
+    expect(sh(consumer, `${command}${VENDORED}`)).toContain("-export const top = 'two'")
   })
 
   test("with the project's own edit leaves the tree as it was, naming the file and the command", () => {

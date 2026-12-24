@@ -192,7 +192,9 @@ rebuilding them in shell:
   every instance's config with its module's schema and exits non-zero when one
   is refused, each named on stderr: an apply parses a config only as it reaches
   the instance, so this is the way to learn it before anything is applied (a
-  pull request's CI, say). It reads no secret and no import.
+  pull request's CI, say). It opens no secret and reads no import. It also
+  warns, without failing, when `secrets.yaml` is encrypted to other keys than
+  its rule in `.sops.yaml` names, from the public keys in the two files.
 
 **An unknown setting is refused.** A module's `z.object` drops a key it does not
 declare, so a typo (`workerSecret`) or a key a module of the project's own once

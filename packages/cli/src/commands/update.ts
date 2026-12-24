@@ -450,8 +450,8 @@ export const updateCommand = defineCommand({
         }
         for (const file of pull.replaced) {
           console.log(`  replaced ${file}: it read exactly like a version zbc published`)
-          report.replaced.push(`${file}: it read exactly like a version zbc published`)
         }
+        report.pulled = { since: start, files: pull.replaced }
         const audit = auditPrefix(projectRoot, pull.target)
         ownInPrefix = audit.own.length
         report.kept.push(
