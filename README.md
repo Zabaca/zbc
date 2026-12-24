@@ -391,7 +391,9 @@ All secrets are committed to the repo, encrypted with SOPS + age. Each developer
 - Secrets are encrypted to all recipients — anyone listed can decrypt
 - Each developer's **private key** stays on their machine only (never shared)
 - No secrets stored in provider dashboards, password managers, or other external systems
-- A `secrets.yaml` that is encrypted is only ever written back encrypted, by every zbc command that writes one. With a key on the machine it keeps the recipients it has (`sops set`); through the Key Broker it is encrypted by the rule `.sops.yaml` has for it (the project's, or one above it in the repository), else to the recipients it has. A file not yet encrypted is written plain only in a project that encrypts nothing (`zbc init --no-sops`)
+- A `secrets.yaml` that is encrypted is only ever written back encrypted, by every zbc command that writes one, to the recipients and with the settings the file itself has (`sops set`, or through the Key Broker the whole file again): no rule changes an existing file's keys. A file not yet encrypted is encrypted by the rule of the `.sops.yaml` in the project, or above it up to the repository's root. With no such rule it is written plain, except where the project has a `.sops.yaml` of its own, or the file is new or empty and another environment's is encrypted: then nothing is written
+- What sops wrote is read before it replaces a file, and a value left unencrypted that the file's own settings do not leave so is refused. A new file has no settings of its own, so a rule with `encrypted_regex` (the usual one in a Kubernetes repository) does not start a `secrets.yaml`: give it a rule of its own
+- Values reach sops on stdin, never in its arguments, so writing with a key on the machine takes sops 3.11 or later
 
 ### Without a key on the machine: the Key Broker
 

@@ -18,7 +18,8 @@ import { applyEnvironment } from '../engine/apply'
 import { discoverInstances } from '../engine/discover'
 import { activeBroker, brokerFetch, brokerFor } from '../engine/key-broker'
 import {
-  editingArgs,
+  assertWritable,
+  editInPlace,
   encryptToFile,
   loadSecrets,
   readWording,
@@ -202,6 +203,7 @@ export async function collectSecrets(opts: {
     }
   }
   if (missing.length === 0) return
+  await assertWritable(opts.projectRoot, envDir)
 
   const relayUrl = opts.relayUrl ?? (await resolveRelayUrl(opts.projectRoot))
 
@@ -714,7 +716,13 @@ const editCommand = defineCommand({
         plaintext: stringify(await loadSecrets(envDir)),
         timeoutMs: Number(args.timeout) * 1000,
       })
-      const parsed = parse(edited)
+      // A parser's message quotes what it was reading, which here is secrets.
+      let parsed: unknown
+      try {
+        parsed = parse(edited)
+      } catch {
+        throw new Error('the edited document is not valid YAML: secrets.yaml unchanged')
+      }
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         throw new Error('the edited document is not a YAML mapping: secrets.yaml unchanged')
       }
@@ -726,21 +734,21 @@ const editCommand = defineCommand({
     // sops decrypts to a temp file and invokes us back as the "editor"
     // (`secret _editor`), which ships the plaintext to the browser through the
     // relay and writes the edited result; sops then re-encrypts.
-    const editing = await editingArgs(projectRoot, secretsPath)
-    const proc = Bun.spawn(['sops', ...editing.args, secretsPath], {
-      cwd: projectRoot,
-      stdio: ['inherit', 'inherit', 'inherit'],
-      env: {
-        ...process.env,
-        SOPS_EDITOR: `${process.execPath} ${process.argv[1]} secret _editor`,
-        ZBC_RELAY_URL: relayUrl,
-        ZBC_EDIT_ENV: env,
-        ZBC_EDIT_TIMEOUT: args.timeout,
-      },
+    const code = await editInPlace(projectRoot, secretsPath, async (sopsArgs) => {
+      const proc = Bun.spawn(['sops', ...sopsArgs], {
+        cwd: projectRoot,
+        stdio: ['inherit', 'inherit', 'inherit'],
+        env: {
+          ...process.env,
+          SOPS_EDITOR: `${process.execPath} ${process.argv[1]} secret _editor`,
+          ZBC_RELAY_URL: relayUrl,
+          ZBC_EDIT_ENV: env,
+          ZBC_EDIT_TIMEOUT: args.timeout,
+        },
+      })
+      return proc.exited
     })
-    const code = await proc.exited
-    editing.done()
-    if (code !== 0) throw new Error(`sops exited with code ${code} — secrets.yaml unchanged`)
+    if (code !== 0) throw new Error(`sops exited with code ${code}, secrets.yaml unchanged`)
     console.log(`✓ ${env}/secrets.yaml updated`)
   },
 })

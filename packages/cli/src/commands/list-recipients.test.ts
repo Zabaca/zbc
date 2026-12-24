@@ -106,6 +106,7 @@ describe('zbc list --check: who can open secrets.yaml', () => {
   test('reads a .sops.yaml above the project, and names it from the project', async () => {
     const above = project(encryptedTo(OTHER))
     const root = path.join(above, 'deploy')
+    fs.mkdirSync(path.join(above, '.git'))
     fs.mkdirSync(root)
     for (const entry of ['zbc.config.ts', 'package.json', 'packages']) {
       fs.renameSync(path.join(above, entry), path.join(root, entry))

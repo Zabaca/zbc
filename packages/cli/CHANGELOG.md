@@ -7,21 +7,33 @@ has to read before upgrading.
 
 ## Unreleased
 
-**A value could be written unencrypted into an encrypted `secrets.yaml`.** With
-no `.sops.yaml` at the project's root (one kept a folder up, say, or removed),
-`zbc secret request`, `zbc add` and an action that stores a secret (`zbc run`)
-took the project for a plaintext one and wrote the new value plain beside the
-encrypted ones, which then went out with the next commit. Look in your own
-files for a value that does not begin `ENC[` under a `sops:` block, and replace
-any you find at its provider. Now:
+**Values could be written unencrypted into an encrypted `secrets.yaml`.** Two
+ways. With no `.sops.yaml` at the project's root (one kept a folder up, say, or
+removed), `zbc secret request`, `zbc add` and an action that stores a secret
+(`zbc run`) wrote the new value plain beside the encrypted ones. And where a rule
+in reach leaves values plain (`encrypted_regex: ^(data|stringData)$`, usual in a
+Kubernetes repository), one write through the Key Broker put every value, old and
+new, on disk plain under a `sops:` block. Look in your own files and their history
+for a value that does not begin `ENC[` under a `sops:` block, and replace any you
+find at its provider. Now:
 
-- An encrypted file is only ever written back encrypted. With a key on the
-  machine it keeps its recipients. Through the Key Broker it takes the rule of
-  the `.sops.yaml` in the project or above it in the repository, else the
-  recipients it has.
-- A new environment's `secrets.yaml` is not started plain where another is
-  encrypted, and takes a rule from a `.sops.yaml` above the project.
-- A write that fails leaves the file as it was, also with several values.
+- An encrypted file is only ever written back encrypted, to the recipients and
+  with the settings it has, with a key on the machine or through the Key Broker.
+  No rule of `.sops.yaml` changes an existing file's keys.
+- What sops wrote is read before it replaces a file: a value left unencrypted
+  that the file's own settings do not leave so is refused, and nothing written.
+  A new file under a rule with `encrypted_regex` is refused for that reason.
+- A new or plain file takes a rule from a `.sops.yaml` in the project or above it
+  up to the repository's root, no further, and `zbc` says so when a rule above
+  the project encrypts a file that was plain. A new `secrets.yaml` is not started
+  plain where another environment's is encrypted.
+- Values reach sops on stdin, never in its arguments, where every process on the
+  machine could read them. **Writing with a key on the machine takes sops 3.11 or
+  later.**
+- sops's messages are not passed on where they can quote a value. A file that
+  already holds a plain value is named, key by key, and left alone.
+- A write that fails leaves the file as it was, also with several values, and a
+  stopped one leaves no copy in the project.
 - `zbc secret edit` opens a file no rule of `.sops.yaml` covers, which `sops`
   alone refuses.
 

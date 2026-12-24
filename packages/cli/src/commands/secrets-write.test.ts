@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { encryptForChannel } from '../../templates/apps/secret-relay/src/crypto'
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
+import { findSopsConfig } from '../engine/recipients'
 import { writeSecrets } from '../engine/secrets'
 import { cleanupProjects, makeProject, runCli, spawnCli } from './fixtures'
 
@@ -71,6 +72,37 @@ const MINT = `
     },
   }).instance({ name: 'door', config: {} })
 `
+
+/** What is beside a secrets file that is, or was copied from, one. */
+const beside = (file: string) =>
+  fs.readdirSync(path.dirname(file)).filter((name) => name.includes('secrets'))
+
+/** A PATH whose sops runs `script` and, unless that ended it, the real sops. */
+function fakeSops(script: string): string {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-write-'))
+  dirs.push(bin)
+  fs.writeFileSync(
+    path.join(bin, 'sops'),
+    `#!/bin/sh\n${script}\nexec ${Bun.which('sops')} "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  )
+  return `${bin}:${process.env.PATH}`
+}
+
+/** Run `work` in this process with `PATH`, and the key that opens the file. */
+async function withSops(PATH: string, work: () => unknown): Promise<void> {
+  const held = { PATH: process.env.PATH, SOPS_AGE_KEY: process.env.SOPS_AGE_KEY }
+  Object.assign(process.env, { PATH, SOPS_AGE_KEY: keys.secret })
+  try {
+    await work()
+  } finally {
+    process.env.PATH = held.PATH
+    if (held.SOPS_AGE_KEY === undefined) delete process.env.SOPS_AGE_KEY
+    else process.env.SOPS_AGE_KEY = held.SOPS_AGE_KEY
+  }
+}
 
 type Layout = 'one folder up' | 'nowhere' | 'at the root, its rule for other files'
 
@@ -240,32 +272,144 @@ describe('a write that cannot be made', () => {
     const { root, file } = project('nowhere')
     const before = read(file)
     // A sops that takes the first value and refuses the second.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-write-'))
-    dirs.push(bin)
-    fs.writeFileSync(
-      path.join(bin, 'sops'),
-      `#!/bin/sh\ncase "$*" in *SECOND*) echo refused >&2; exit 1 ;; esac\nexec ${Bun.which('sops')} "$@"\n`,
-      { mode: 0o755 },
-    )
-    const held = { PATH: process.env.PATH, SOPS_AGE_KEY: process.env.SOPS_AGE_KEY }
-    process.env.PATH = `${bin}:${held.PATH}`
-    process.env.SOPS_AGE_KEY = keys.secret
+    const PATH = fakeSops(`case "$*" in *SECOND*) echo refused >&2; exit 1 ;; esac`)
 
-    try {
-      await expect(
+    await withSops(PATH, () =>
+      expect(
         writeSecrets(root, path.dirname(file), { FIRST: 'one', SECOND: 'two' }),
-      ).rejects.toThrow('secrets.yaml is as it was')
-    } finally {
-      process.env.PATH = held.PATH
-      if (held.SOPS_AGE_KEY === undefined) delete process.env.SOPS_AGE_KEY
-      else process.env.SOPS_AGE_KEY = held.SOPS_AGE_KEY
-    }
+      ).rejects.toThrow('secrets.yaml is as it was'),
+    )
 
     expect(read(file)).toBe(before)
-    expect(fs.readdirSync(path.dirname(file)).filter((n) => n.includes('secrets'))).toEqual([
-      'secrets.yaml',
-    ])
+    expect(beside(file)).toEqual(['secrets.yaml'])
   })
+
+  test('with a sops too old to take a value on stdin, says so before anyone is asked', async () => {
+    const { root, file } = project('nowhere')
+    const before = read(file)
+    const PATH = fakeSops(
+      `case "$*" in "set --help") echo 'sops set file index value'; exit 0 ;; esac`,
+    )
+
+    await withRelay(async (relay) => {
+      const result = await runCli(root, ['secret', 'request', 'NEW_KEY', '--relay', relay], {
+        ...env(),
+        PATH,
+      })
+
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stderr).toContain('sops 3.11 or later')
+      expect(result.stdout).not.toContain('/channels/')
+    })
+    expect(read(file)).toBe(before)
+  })
+})
+
+// Whatever sops answers, and whatever rule it went by: what it wrote is read
+// before it takes a file's place.
+describe('a sops that exits 0 and writes a value plain', () => {
+  const SET = `case "$1$2" in "set--value-stdin") printf 'NEW_KEY: %s\\n' "$(cat)" >> "$3"; exit 0 ;; esac`
+  const ENCRYPT = `case "$*" in *" -e "*) cat; printf 'sops:\\n  version: 3\\n'; exit 0 ;; esac`
+
+  test('leaves an encrypted file as it was', async () => {
+    const { root, file } = project('nowhere')
+    const before = read(file)
+
+    await withSops(fakeSops(SET), () =>
+      expect(writeSecrets(root, path.dirname(file), { NEW_KEY: NEW })).rejects.toThrow(
+        'NEW_KEY would be left unencrypted',
+      ),
+    )
+
+    expect(read(file)).toBe(before)
+    expect(beside(file)).toEqual(['secrets.yaml'])
+  })
+
+  test('starts no new file', async () => {
+    const { root } = project('one folder up')
+    const dir = path.join(root, 'packages/infra/environments/host')
+    fs.mkdirSync(dir)
+
+    await withSops(fakeSops(ENCRYPT), () =>
+      expect(writeSecrets(root, dir, { NEW_KEY: NEW })).rejects.toThrow(
+        'NEW_KEY would be left unencrypted',
+      ),
+    )
+
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+})
+
+// As an earlier zbc could leave one. sops refuses such a file, and says the
+// value in refusing it.
+describe('a file that already holds a plain value', () => {
+  const damaged = () => {
+    const made = project('nowhere', { 'door.ts': MINT })
+    fs.appendFileSync(made.file, 'LOOSE_KEY: loose-value\n')
+    return made
+  }
+  const commands: [string, (relay: string) => string[]][] = [
+    ['a secret an action stores', () => ['run', 'production', 'door', 'mint']],
+    ['zbc secret request', (relay) => ['secret', 'request', 'NEW_KEY', '--relay', relay]],
+    ['zbc secret edit', (relay) => ['secret', 'edit', 'production', '--relay', relay]],
+  ]
+
+  for (const [name, args] of commands) {
+    test(`${name} names the key, never the value, and writes nothing`, async () => {
+      const { root, file } = damaged()
+      const before = read(file)
+
+      await withRelay(async (relay) => {
+        const result = await runCli(root, args(relay), env())
+
+        expect(result.exitCode).not.toBe(0)
+        expect(result.stderr + result.stdout).toContain('LOOSE_KEY')
+        expect(result.stderr + result.stdout).not.toContain('loose-value')
+        expect(result.stdout).not.toContain('/channels/')
+      })
+      expect(read(file)).toBe(before)
+    }, 20000)
+  }
+})
+
+test('a value is never in the arguments of a command', async () => {
+  const { root, file } = project('nowhere')
+  const log = path.join(path.dirname(root), `${path.basename(root)}.argv`)
+  dirs.push(log)
+
+  await withSops(fakeSops(`echo "$@" >> '${log}'`), () =>
+    writeSecrets(root, path.dirname(file), { NEW_KEY: NEW }),
+  )
+
+  expect(read(log)).toContain('--value-stdin')
+  expect(read(log)).not.toContain(NEW)
+  // Nor is the file worked on inside the project, where a stopped run would leave it.
+  expect(read(log)).not.toContain(root)
+})
+
+test('a file that was plain is said to be encrypted now, and by which rule', async () => {
+  const { root, file } = project('one folder up', { 'door.ts': MINT })
+  fs.writeFileSync(file, 'OLD_KEY: old-value\n')
+
+  const result = await runCli(root, ['run', 'production', 'door', 'mint'], env())
+
+  expect(result.stdout).toContain(`${SECRETS} is now encrypted, by the rule in ../.sops.yaml`)
+  expectSealed(file)
+})
+
+test('a .sops.yaml is looked for no further than the repository, or the project outside one', () => {
+  const above = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-write-'))
+  dirs.push(above)
+  const repo = path.join(above, 'repo')
+  const root = path.join(repo, 'deploy')
+  fs.mkdirSync(root, { recursive: true })
+  fs.writeFileSync(path.join(above, '.sops.yaml'), '')
+  expect(findSopsConfig(root)).toBeUndefined()
+
+  fs.writeFileSync(path.join(repo, '.sops.yaml'), '')
+  expect(findSopsConfig(root)).toBeUndefined()
+  fs.mkdirSync(path.join(repo, '.git'))
+  expect(findSopsConfig(root)).toBe(path.join(repo, '.sops.yaml'))
 })
 
 describe('an environment with no secrets.yaml yet', () => {

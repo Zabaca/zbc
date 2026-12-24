@@ -22,14 +22,22 @@ export interface RecipientDrift {
 }
 
 /**
- * The nearest .sops.yaml, from the project up to the top of its repository and
- * no further: one above that is another project's.
+ * The nearest .sops.yaml, from the project up to the root of its repository and
+ * no further: one above that is another project's. In no repository, only the
+ * project's own.
  */
 export function findSopsConfig(projectRoot: string): string | undefined {
-  for (let dir = path.resolve(projectRoot); ; dir = path.dirname(dir)) {
+  const project = path.resolve(projectRoot)
+  let top = project
+  while (!fs.existsSync(path.join(top, '.git')) && path.dirname(top) !== top) {
+    top = path.dirname(top)
+  }
+  // Ran to the top of the disk without one: the project is in no repository.
+  if (!fs.existsSync(path.join(top, '.git'))) top = project
+  for (let dir = project; ; dir = path.dirname(dir)) {
     const config = path.join(dir, '.sops.yaml')
     if (fs.existsSync(config)) return config
-    if (fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return undefined
+    if (dir === top) return undefined
   }
 }
 

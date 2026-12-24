@@ -41,7 +41,7 @@ describe('writeSecrets with the value on stdin', () => {
   test('a key is added to an encrypted file, the others untouched, nothing in plaintext', async () => {
     const { root, envDir } = project({ sops: true })
     await writeSecrets(root, envDir, { EXISTING: 'kept-value' })
-    await writeSecrets(root, envDir, { DOOR_CLIENT_SECRET: awkward }, { valueViaStdin: true })
+    await writeSecrets(root, envDir, { DOOR_CLIENT_SECRET: awkward })
 
     const onDisk = fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
     expect(parseYaml(onDisk).sops).toBeDefined()
@@ -56,13 +56,13 @@ describe('writeSecrets with the value on stdin', () => {
   test('an existing key is replaced', async () => {
     const { root, envDir } = project({ sops: true })
     await writeSecrets(root, envDir, { K: 'first-value' })
-    await writeSecrets(root, envDir, { K: 'second-value' }, { valueViaStdin: true })
+    await writeSecrets(root, envDir, { K: 'second-value' })
     expect(await loadSecrets(envDir)).toEqual({ K: 'second-value' })
   })
 
   test('with no secrets.yaml yet, one is created encrypted', async () => {
     const { root, envDir } = project({ sops: true })
-    await writeSecrets(root, envDir, { K: awkward }, { valueViaStdin: true })
+    await writeSecrets(root, envDir, { K: awkward })
     const onDisk = fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
     expect(onDisk).toContain('ENC[')
     expect(await loadSecrets(envDir)).toEqual({ K: awkward })
@@ -71,7 +71,7 @@ describe('writeSecrets with the value on stdin', () => {
   test('a project with no .sops.yaml keeps its plain file plain', async () => {
     const { root, envDir } = project({ sops: false })
     await writeSecrets(root, envDir, { A: '1' })
-    await writeSecrets(root, envDir, { B: awkward }, { valueViaStdin: true })
+    await writeSecrets(root, envDir, { B: awkward })
     expect(await loadSecrets(envDir)).toEqual({ A: '1', B: awkward })
   })
 })

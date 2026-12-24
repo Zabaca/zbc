@@ -230,7 +230,7 @@ describe('a secrets file encrypted to the broker', () => {
     await writeSecrets(root, envDir, { A: 'first' })
     process.env.ZBC_KEY_BROKER_TOKEN = await person()
 
-    await writeSecrets(root, envDir, { B: 'second' }, { valueViaStdin: true })
+    await writeSecrets(root, envDir, { B: 'second' })
 
     const onDisk = fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
     expect(onDisk).not.toContain('first')
@@ -289,6 +289,10 @@ describe('a secrets file encrypted to the broker', () => {
   })
 })
 
+// The usual rule of a Kubernetes repository, over a flat file of secrets.
+const k8sRule = (recipient: string) =>
+  `creation_rules:\n  - age: ${recipient}\n    encrypted_regex: ^(data|stringData)$\n`
+
 describe('a write through the broker, wherever .sops.yaml is', () => {
   const read = (envDir: string) => fs.readFileSync(path.join(envDir, 'secrets.yaml'), 'utf8')
   const sealedTo = (envDir: string) => wrappedOf(envDir).map((entry) => entry.recipient)
@@ -325,7 +329,7 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     })
   }
 
-  test('takes the rule of a .sops.yaml above the project', async () => {
+  test("keeps a file's own recipients, and gives a new one the rule above the project", async () => {
     const offline = await age.identityToRecipient(await age.generateIdentity())
     const recipient = await createKey('production')
     const made = project([recipient])
@@ -346,8 +350,52 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     await writeSecrets(root, envDir, { NEW: 'new-value' })
 
     expect(read(envDir)).not.toContain('new-value')
-    expect(sealedTo(envDir)).toEqual([recipient, offline])
+    expect(sealedTo(envDir)).toEqual([recipient])
+
+    const staging = path.join(root, 'packages/infra/environments/staging')
+    fs.mkdirSync(staging)
+    await writeSecrets(root, staging, { NEW: 'new-value' })
+
+    expect(read(staging)).not.toContain('new-value')
+    expect(sealedTo(staging)).toEqual([recipient, offline])
   })
+
+  for (const [where, move] of [
+    ['in the project', false],
+    ['above the project', true],
+  ] as const) {
+    test(`leaves nothing plain under encrypted_regex ${where}`, async () => {
+      const recipient = await createKey('production')
+      const made = project([recipient])
+      await writeSecrets(made.root, made.envDir, { OLD: 'old-value' })
+      let root = made.root
+      if (move) {
+        root = path.join(made.root, 'deploy')
+        fs.mkdirSync(path.join(made.root, '.git'))
+        fs.mkdirSync(root)
+        for (const entry of ['zbc.config.ts', 'packages']) {
+          fs.renameSync(path.join(made.root, entry), path.join(root, entry))
+        }
+      }
+      fs.writeFileSync(path.join(made.root, '.sops.yaml'), k8sRule(recipient))
+      const envDir = path.join(root, 'packages/infra/environments/production')
+      process.env.ZBC_KEY_BROKER_TOKEN = await person()
+
+      await writeSecrets(root, envDir, { NEW: 'new-value' })
+
+      expect(read(envDir)).not.toContain('old-value')
+      expect(read(envDir)).not.toContain('new-value')
+      expect(await loadSecrets(envDir)).toEqual({ OLD: 'old-value', NEW: 'new-value' })
+
+      // A new file has only the rule to go by, and is refused.
+      const staging = path.join(root, 'packages/infra/environments/staging')
+      fs.mkdirSync(staging)
+      await expect(writeSecrets(root, staging, { NEW: 'new-value' })).rejects.toThrow(
+        'NEW would be left unencrypted',
+      )
+      expect(fs.readdirSync(staging)).toEqual([])
+    })
+  }
 
   test('keeps which values the file leaves plain, with no rule to say', async () => {
     const recipient = await createKey('production')
@@ -356,7 +404,16 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
       path.join(root, '.sops.yaml'),
       `creation_rules:\n  - age: ${recipient}\n    encrypted_regex: ^SECRET\n`,
     )
-    await writeSecrets(root, envDir, { SECRET_A: 'hidden', REGION: 'eu-west' })
+    // Made by sops itself: a partly plain file is the project's to make.
+    const made = Bun.spawnSync(
+      ['sops', '--config', path.join(root, '.sops.yaml'), '-e', '--input-type', 'yaml'].concat(
+        '--output-type',
+        'yaml',
+        '/dev/stdin',
+      ),
+      { stdin: new TextEncoder().encode('SECRET_A: hidden\nREGION: eu-west\n'), env: process.env },
+    )
+    fs.writeFileSync(path.join(envDir, 'secrets.yaml'), made.stdout)
     fs.rmSync(path.join(root, '.sops.yaml'))
     process.env.ZBC_KEY_BROKER_TOKEN = await person()
 
@@ -377,7 +434,7 @@ describe('a write through the broker, wherever .sops.yaml is', () => {
     const before = read(envDir)
 
     await expect(writeSecrets(root, envDir, { NEW: 'new-value' })).rejects.toThrow(
-      'Add a rule for it to .sops.yaml',
+      'encrypted with keys zbc cannot write it back to',
     )
 
     expect(read(envDir)).toBe(before)

@@ -16,6 +16,7 @@ import {
   unwrapDataKey,
 } from './key-broker'
 import { findSopsConfig } from './recipients'
+import { unsealed } from './sealed'
 
 export async function loadSecrets(envDir: string): Promise<Record<string, string>> {
   const secretsPath = path.join(envDir, 'secrets.yaml')
@@ -156,23 +157,24 @@ export async function loadRunSecrets(
  * Merge `values` into the environment's secrets.yaml.
  *
  * A file that is encrypted (it has a `sops` block) is only ever written back
- * encrypted, wherever the project's .sops.yaml is and whatever its rules say:
- * `sops set` per key, which keeps the file's recipients, or, for a project with
- * a Key Broker, the whole file encrypted again (`encryptToFile`). A file that
- * is not is encrypted where a .sops.yaml has a rule for it, and written plain
- * only in a project that encrypts nothing (`init --no-sops`), with plaintext
- * never on disk otherwise. The file is replaced whole or left as it was.
+ * encrypted, to the recipients and with the settings it already has, wherever
+ * the project's .sops.yaml is and whatever its rules say: `sops set` per key,
+ * or, for a project with a Key Broker, the whole file encrypted again
+ * (`encryptToFile`). A file that is not is encrypted where a .sops.yaml has a
+ * rule for it, and written plain only in a project that encrypts nothing
+ * (`init --no-sops`). No value is ever in an argument or a plaintext file, what
+ * sops wrote is read before it takes the file's place (`unsealed`), and the file
+ * is replaced whole or left as it was.
  */
 export async function writeSecrets(
   projectRoot: string,
   envDir: string,
   values: Record<string, string>,
-  opts: { valueViaStdin?: boolean } = {},
 ): Promise<void> {
   const secretsPath = path.join(envDir, 'secrets.yaml')
   const file = Bun.file(secretsPath)
   const exists = await file.exists()
-  const current = exists ? (parseYaml(await file.text()) ?? {}) : {}
+  const current = await readDocument(secretsPath)
 
   if (current.sops) {
     // `sops set` opens the file with a private key, which a project with a Key
@@ -182,7 +184,7 @@ export async function writeSecrets(
     if (await activeBroker(envDir)) {
       const merged = { ...(await loadSecrets(envDir)), ...values }
       await encryptToFile(projectRoot, secretsPath, stringifyYaml(merged))
-    } else setEach(projectRoot, secretsPath, values, opts)
+    } else setEach(projectRoot, secretsPath, current, values)
     return
   }
 
@@ -191,12 +193,22 @@ export async function writeSecrets(
   const merged = stringifyYaml({ ...current, ...values })
   const config = findSopsConfig(projectRoot)
   const encrypted = config && encryptByRule(projectRoot, config, secretsPath, merged)
-  if (encrypted) return replaceFile(secretsPath, encrypted)
+  const own = config !== undefined && path.dirname(config) === path.resolve(projectRoot)
+  if (encrypted) {
+    refuseUnsealed(projectRoot, secretsPath, encrypted)
+    replaceFile(secretsPath, encrypted)
+    if (exists && !own) {
+      console.log(
+        `  ${path.relative(projectRoot, secretsPath)} is now encrypted, by the rule in ` +
+          `${path.relative(projectRoot, config!)}.`,
+      )
+    }
+    return
+  }
 
   // Plain only where nothing says the project encrypts: not a .sops.yaml of its
   // own, and, for a file with nothing in it yet, no encrypted environment beside
   // it.
-  const own = config !== undefined && path.dirname(config) === path.resolve(projectRoot)
   if (own || (Object.keys(current).length === 0 && encryptsAnother(envDir))) {
     throw new Error(noRule(projectRoot, secretsPath))
   }
@@ -204,32 +216,119 @@ export async function writeSecrets(
 }
 
 /**
- * Encrypt a whole YAML document to `secretsPath`: by the rule .sops.yaml has
- * for it, the project's or one above it in the repository, else to the age
- * recipients the file already has. The plaintext goes to sops on stdin and is
- * never on disk. Needs no private key. Throws with the file as it was when
- * neither can be done.
+ * Before a person is asked for values: what would stop the write of an encrypted
+ * file with a key on this machine, said while there is nothing typed to lose.
+ */
+export async function assertWritable(projectRoot: string, envDir: string): Promise<void> {
+  const secretsPath = path.join(envDir, 'secrets.yaml')
+  const current = await readDocument(secretsPath)
+  if (!current.sops || (await activeBroker(envDir))) return
+  refuseDamaged(projectRoot, secretsPath, current)
+  const help = Bun.spawnSync(['sops', 'set', '--help'], { env: process.env, stderr: 'pipe' })
+  if (!`${help.stdout}${help.stderr}`.includes('value-stdin')) throw new Error(OLD_SOPS)
+}
+
+/**
+ * Encrypt a whole YAML document to `secretsPath`: a file already encrypted, to
+ * the recipients and with the settings it has; any other, by the rule .sops.yaml
+ * has for it, the project's or one above it in the repository. The plaintext goes
+ * to sops on stdin and is never on disk. Needs no private key. Throws with the
+ * file as it was when it cannot be done, or when a value would be left plain.
  */
 export async function encryptToFile(
   projectRoot: string,
   secretsPath: string,
   plaintext: string,
 ): Promise<void> {
-  const config = findSopsConfig(projectRoot)
-  replaceFile(
-    secretsPath,
-    (config && encryptByRule(projectRoot, config, secretsPath, plaintext)) ??
-      (await encryptAsItIs(projectRoot, secretsPath, plaintext)),
-  )
+  const before = await readDocument(secretsPath)
+  const config = before.sops ? undefined : findSopsConfig(projectRoot)
+  const encrypted = before.sops
+    ? encryptAsItIs(projectRoot, secretsPath, before.sops, plaintext)
+    : config && encryptByRule(projectRoot, config, secretsPath, plaintext)
+  if (!encrypted) throw new Error(noRule(projectRoot, secretsPath))
+  refuseUnsealed(projectRoot, secretsPath, encrypted, before.sops ? before : undefined)
+  replaceFile(secretsPath, encrypted)
+  // Written whole, so a value an earlier zbc left plain is encrypted now.
+  const were = before.sops ? unsealed(before, before.sops, before) : []
+  if (were.length > 0) {
+    console.warn(
+      `⚠ ${were.join(', ')} had been unencrypted in ${path.relative(projectRoot, secretsPath)}. ` +
+        'Encrypted now; if the file was committed like that, replace each at its provider.',
+    )
+  }
+}
+
+/** The file as YAML, or `{}` for none. A parser's message would quote the file. */
+async function readDocument(secretsPath: string): Promise<Record<string, any>> {
+  const file = Bun.file(secretsPath)
+  if (!(await file.exists())) return {}
+  try {
+    return parseYaml(await file.text()) ?? {}
+  } catch {
+    throw new Error(`${secretsPath} is not valid YAML: nothing was written.`)
+  }
 }
 
 const NO_RULE = 'no matching creation rules'
+const OLD_SOPS =
+  'zbc hands sops a value on stdin, never in its arguments, which takes sops 3.11 or later: ' +
+  'upgrade sops. Nothing was written.'
 
 const noRule = (projectRoot: string, secretsPath: string): string => {
   const file = path.relative(projectRoot, secretsPath)
   return (
     `no creation rule in .sops.yaml covers ${file}, so it cannot be written encrypted: ` +
     'nothing was written. Add a rule for it to .sops.yaml and run this again.'
+  )
+}
+
+/**
+ * Throw, naming the keys and nothing else, when `encrypted` is not a sops file
+ * or holds a value its settings do not leave plain. `before` is the encrypted
+ * file it replaces; without one, only sops's default suffix leaves a value plain.
+ */
+function refuseUnsealed(
+  projectRoot: string,
+  secretsPath: string,
+  encrypted: Uint8Array,
+  before?: Record<string, any>,
+): void {
+  const file = path.relative(projectRoot, secretsPath)
+  let written: Record<string, any> | undefined
+  try {
+    written = parseYaml(new TextDecoder().decode(encrypted))
+  } catch {}
+  if (!written?.sops) {
+    throw new Error(`sops did not write an encrypted file, so nothing was written to ${file}.`)
+  }
+  const { sops: _, ...values } = written
+  // Settings that leave every value plain are ones that miss the file, not ones
+  // that keep a few of its values readable.
+  const sealed = JSON.stringify(values).includes('"ENC[AES256_GCM,')
+  const plain = unsealed(written, sealed ? before?.sops : {}, before)
+  if (plain.length === 0) return
+  const why = before
+    ? "The file's own settings leave them so (encrypted_regex, or a suffix). Put it back as it " +
+      'was before it lost its encryption (git has it), and replace each at its provider.'
+    : 'The rule it was encrypted by leaves them plain (encrypted_regex, or a suffix): put a ' +
+      'rule for this file, without that, ahead of it in .sops.yaml.'
+  throw new Error(
+    `nothing was written: ${plain.join(', ')} would be left unencrypted in ${file}. ${why}`,
+  )
+}
+
+/** A file with a plain value in it is one sops cannot write, and would print. */
+function refuseDamaged(
+  projectRoot: string,
+  secretsPath: string,
+  current: Record<string, any>,
+): void {
+  const plain = unsealed(current, current.sops, current)
+  if (plain.length === 0) return
+  throw new Error(
+    `${path.relative(projectRoot, secretsPath)} holds values that are not encrypted ` +
+      `(${plain.join(', ')}), as an earlier zbc could write them: nothing was written. Put the ` +
+      'file back as it was before them (git has it), and replace each at its provider.',
   )
 }
 
@@ -245,20 +344,32 @@ function sopsEncrypt(projectRoot: string, args: string[], plaintext: string) {
   )
 }
 
+/** sops's output, or undefined when the config of `args` has no rule for the file. */
+function encrypt(projectRoot: string, args: string[], plaintext: string): Uint8Array | undefined {
+  const proc = sopsEncrypt(projectRoot, args, plaintext)
+  if (proc.exitCode === 0) return proc.stdout
+  // sops's message can quote what it was given, so it is only ever shown from a
+  // run on nothing secret.
+  const probe = sopsEncrypt(projectRoot, args, 'probe: probe\n')
+  const said = probe.stderr.toString()
+  if (probe.exitCode === 0) {
+    throw new Error(
+      `sops could not encrypt this document (exit ${proc.exitCode}; its message is held back, ` +
+        'since it can quote a value). Nothing was written.',
+    )
+  }
+  if (said.includes(NO_RULE)) return undefined
+  throw new Error(`sops encrypt failed, and nothing was written: ${said}`)
+}
+
 /** `plaintext` as `config`'s rule for this file encrypts it, or undefined when it has none. */
-function encryptByRule(
+const encryptByRule = (
   projectRoot: string,
   config: string,
   secretsPath: string,
   plaintext: string,
-): Uint8Array | undefined {
-  const args = ['--config', config, '--filename-override', secretsPath]
-  const proc = sopsEncrypt(projectRoot, args, plaintext)
-  if (proc.exitCode === 0) return proc.stdout
-  const said = proc.stderr.toString()
-  if (said.includes(NO_RULE)) return undefined
-  throw new Error(`sops encrypt failed, and nothing was written: ${said}`)
-}
+): Uint8Array | undefined =>
+  encrypt(projectRoot, ['--config', config, '--filename-override', secretsPath], plaintext)
 
 /** What a rule must say to encrypt a file the way it already is. */
 const KEPT_SETTINGS = [
@@ -270,48 +381,56 @@ const KEPT_SETTINGS = [
   'encrypted_comment_regex',
   'mac_only_encrypted',
 ]
-/** Keys that are not age recipients, which the rule below would drop. */
-const OTHER_KEYS = ['kms', 'gcp_kms', 'azure_kv', 'hc_vault', 'hckms', 'pgp', 'key_groups']
+/** Keys the rule below does not carry over. */
+const OTHER_KEYS = ['kms', 'gcp_kms', 'azure_kv', 'hc_vault', 'hckms', 'key_groups']
 
-async function encryptAsItIs(
+/** Encrypted to the recipients and with the settings of `held`, a file's `sops` block. */
+function encryptAsItIs(
   projectRoot: string,
   secretsPath: string,
+  held: Record<string, any>,
   plaintext: string,
-): Promise<Uint8Array> {
-  const file = Bun.file(secretsPath)
-  const held = (await file.exists()) ? parseYaml(await file.text())?.sops : undefined
-  const age: Array<{ recipient: string }> = held?.age ?? []
-  if (age.length === 0 || OTHER_KEYS.some((kind) => held[kind]?.length > 0)) {
-    throw new Error(noRule(projectRoot, secretsPath))
+): Uint8Array {
+  const age: Array<{ recipient: string }> = held.age ?? []
+  const pgp: Array<{ fp: string }> = held.pgp ?? []
+  if (age.length + pgp.length === 0 || OTHER_KEYS.some((kind) => held[kind]?.length > 0)) {
+    throw new Error(
+      `${path.relative(projectRoot, secretsPath)} is encrypted with keys zbc cannot write it ` +
+        'back to (it can for age and PGP recipients): nothing was written. Change it with ' +
+        '`sops` and one of its keys.',
+    )
   }
-  const rule: Record<string, unknown> = { age: age.map((entry) => entry.recipient).join(',') }
+  const rule: Record<string, unknown> = {}
+  if (age.length > 0) rule['age'] = age.map((entry) => entry.recipient).join(',')
+  if (pgp.length > 0) rule['pgp'] = pgp.map((entry) => entry.fp).join(',')
   for (const setting of KEPT_SETTINGS) {
     if (held[setting] !== undefined) rule[setting] = held[setting]
   }
   // A config of this one rule, public keys only: with a .sops.yaml in reach,
   // sops asks it for a rule even when the recipients are named to it.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-rule-'))
-  try {
+  return inScratch((dir) => {
     const config = path.join(dir, '.sops.yaml')
     fs.writeFileSync(config, JSON.stringify({ creation_rules: [rule] }))
-    const proc = sopsEncrypt(projectRoot, ['--config', config], plaintext)
-    if (proc.exitCode !== 0) {
-      throw new Error(`sops encrypt failed, and nothing was written: ${proc.stderr.toString()}`)
-    }
-    return proc.stdout
+    return encrypt(projectRoot, ['--config', config], plaintext)!
+  })
+}
+
+/** `work` in a new folder outside the project, gone afterwards. */
+function inScratch<T>(work: (dir: string) => T): T {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-sops-'))
+  try {
+    return work(dir)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
-
-const unused = () => randomBytes(4).toString('hex')
 
 /** Put `content` at `file` in one step, so no failure leaves half of it. */
 function replaceFile(file: string, content: string | Uint8Array): void {
   const exists = fs.existsSync(file)
   // Through a symlink, to the file it names, which is what was read.
   const target = exists ? fs.realpathSync(file) : file
-  const temp = `${target}.zbc-${unused()}`
+  const temp = `${target}.zbc-${randomBytes(4).toString('hex')}`
   fs.mkdirSync(path.dirname(target), { recursive: true })
   try {
     fs.writeFileSync(temp, content)
@@ -324,45 +443,50 @@ function replaceFile(file: string, content: string | Uint8Array): void {
 
 /**
  * `sops set` for every value, on a copy of the encrypted file that takes its
- * place when all of them are in.
+ * place when all of them are in. The copy is outside the project, so a run that
+ * is stopped leaves nothing to commit.
  */
 function setEach(
   projectRoot: string,
   secretsPath: string,
+  current: Record<string, any>,
   values: Record<string, string>,
-  opts: { valueViaStdin?: boolean },
 ): void {
-  const target = fs.realpathSync(secretsPath)
-  // Named .yaml, which is how sops knows what it is reading.
-  const copy = path.join(path.dirname(target), `.secrets-${unused()}.yaml`)
-  try {
-    fs.copyFileSync(target, copy)
+  refuseDamaged(projectRoot, secretsPath, current)
+  const written = inScratch((dir) => {
+    // Named .yaml, which is how sops knows what it is reading.
+    const copy = path.join(dir, 'secrets.yaml')
+    fs.copyFileSync(secretsPath, copy)
     for (const [key, value] of Object.entries(values)) {
-      // On stdin the value is in no process listing. `--value-stdin` is newer
-      // than `sops set` itself, so only the caller that asks for it depends on it.
-      const proc = opts.valueViaStdin
-        ? Bun.spawnSync(['sops', 'set', '--value-stdin', copy, `["${key}"]`], {
-            cwd: projectRoot,
-            env: process.env,
-            stdin: new TextEncoder().encode(JSON.stringify(value)),
-            stderr: 'pipe',
-          })
-        : Bun.spawnSync(['sops', 'set', copy, `["${key}"]`, JSON.stringify(value)], {
-            cwd: projectRoot,
-            env: process.env,
-            stderr: 'pipe',
-          })
-      if (proc.exitCode !== 0) {
-        throw new Error(
-          `sops set failed for ${key}, and secrets.yaml is as it was (it is written with one of ` +
-            `its own keys, named in SOPS_AGE_KEY_FILE): ${proc.stderr.toString().replaceAll(copy, target)}`,
-        )
-      }
+      // On stdin, so the value is in no process listing.
+      const proc = Bun.spawnSync(['sops', 'set', '--value-stdin', copy, `["${key}"]`], {
+        cwd: projectRoot,
+        env: process.env,
+        stdin: new TextEncoder().encode(JSON.stringify(value)),
+        stderr: 'pipe',
+      })
+      if (proc.exitCode !== 0) throw new Error(setFailed(projectRoot, secretsPath, key, proc))
     }
-    fs.renameSync(copy, target)
-  } finally {
-    fs.rmSync(copy, { force: true })
-  }
+    return fs.readFileSync(copy)
+  })
+  refuseUnsealed(projectRoot, secretsPath, written, current)
+  replaceFile(secretsPath, written)
+}
+
+/** Why `sops set` failed, without its words: they can quote a value of the file. */
+function setFailed(
+  projectRoot: string,
+  secretsPath: string,
+  key: string,
+  proc: { exitCode: number | null; stderr: { toString(): string } },
+): string {
+  const said = proc.stderr.toString()
+  if (said.includes('flag provided but not defined')) return OLD_SOPS
+  const file = path.relative(projectRoot, secretsPath)
+  const why = said.includes('Failed to get the data key')
+    ? 'none of the keys it is encrypted to is on this machine (name one with SOPS_AGE_KEY_FILE)'
+    : `\`sops -d ${file} > /dev/null\` shows why`
+  return `sops set failed for ${key} (exit ${proc.exitCode}), and ${file} is as it was: ${why}.`
 }
 
 /** Whether another environment of this project has an encrypted secrets.yaml. */
@@ -376,28 +500,38 @@ function encryptsAnother(envDir: string): boolean {
 }
 
 /**
- * The arguments that let `sops <file>` open an encrypted file for editing from
- * the project. sops asks .sops.yaml for a rule even to edit a file that has its
- * recipients, and refuses where none covers it; it is then given a config that
- * names them. `done` removes it.
+ * `sops <file>` on an encrypted secrets file, for `secret edit`: `open` is given
+ * sops's arguments, for a copy outside the project, and answers its exit code.
+ * The copy takes the file's place only when sops succeeded and left nothing
+ * plain.
  */
-export async function editingArgs(
+export async function editInPlace(
   projectRoot: string,
   secretsPath: string,
-): Promise<{ args: string[]; done: () => void }> {
-  const probe = sopsEncrypt(projectRoot, ['--filename-override', secretsPath], 'probe: probe\n')
-  const none = { args: [], done: () => {} }
-  if (probe.exitCode === 0 || !probe.stderr.toString().includes(NO_RULE)) return none
-  const held = parseYaml(await Bun.file(secretsPath).text())?.sops
-  const age: Array<{ recipient: string }> = held?.age ?? []
-  if (age.length === 0) return none
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-rule-'))
-  const config = path.join(dir, '.sops.yaml')
-  const rule = { age: age.map((entry) => entry.recipient).join(',') }
-  fs.writeFileSync(config, JSON.stringify({ creation_rules: [rule] }))
-  return {
-    args: ['--config', config],
-    done: () => fs.rmSync(dir, { recursive: true, force: true }),
+  open: (args: string[]) => Promise<number>,
+): Promise<number> {
+  const current = await readDocument(secretsPath)
+  if (current.sops) refuseDamaged(projectRoot, secretsPath, current)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-sops-'))
+  try {
+    const copy = path.join(dir, 'secrets.yaml')
+    fs.copyFileSync(secretsPath, copy)
+    // sops asks a .sops.yaml for a rule even to edit a file that has its
+    // recipients. No rule of the project's is for the copy, and none may change
+    // the file's keys, so it gets one that only lets sops open it.
+    const config = path.join(dir, '.sops.yaml')
+    const age: Array<{ recipient: string }> = current.sops?.age ?? []
+    const rule = age.length > 0 ? { age: age.map((entry) => entry.recipient).join(',') } : {}
+    fs.writeFileSync(config, JSON.stringify({ creation_rules: [rule] }))
+    const code = await open(['--config', config, copy])
+    if (code === 0) {
+      const written = fs.readFileSync(copy)
+      refuseUnsealed(projectRoot, secretsPath, written, current)
+      replaceFile(secretsPath, written)
+    }
+    return code
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
