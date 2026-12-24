@@ -131,12 +131,14 @@ every apply makes it. Where an apply would refuse or stop, the instance carries
 requests only read, and starting a process (but for git's reads, below),
 writing a file, opening a socket or ending the run is refused, while
 `zbc.config.ts` and the instance files load too. A file may ask git, as it
-loads, with `rev-parse`, `describe`, `log -1 --format=…`, `status --porcelain`
-or `config --get`: `execFileSync`, `spawnSync` or `Bun.spawnSync` with an
-argument list, or `execSync` with that one command and nothing else (no `;`,
-pipe, redirect or `$`). `status` and `describe --dirty` are refused where git
-would have to run a filter or enter a submodule to compare the tree. Anything
-else that starts a process belongs in a build command or a module's apply; a refusal there that a file swallows makes the whole plan "can't tell". A
+loads, with `rev-parse`, `describe` (not `--dirty`) or `status --porcelain`:
+`execFileSync`, `spawnSync` or `Bun.spawnSync` with an argument list, or
+`execSync` with that one command and nothing else (no `;`, pipe, redirect or
+`$`). One is refused where plan's answer might not be an apply's: a `GIT_`
+variable that can change it, another `git` first on `PATH`, a failure in a
+partial clone, or a `status` that would have to run a filter or enter a
+submodule. Anything else that starts a process (`git log` and `git config`
+too) belongs in a build command or a module's apply; a refusal there that a file swallows makes the whole plan "can't tell". A
 file that cannot be loaded (one that lets such a refusal out, say) is named
 first with its line and why, in `notLoaded` in `--json`: it is not planned and
 the plan is "can't tell". The rest is planned as it loaded, and may differ where

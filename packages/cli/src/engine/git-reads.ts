@@ -1,6 +1,8 @@
-// What a project's own file may ask git while `zbc plan` holds it (ADR-0029):
-// a few reads, each by the shape of its whole argument list, run with everything
-// switched off that would have git start a program, write or fetch.
+// What a project's own file may ask git while `zbc plan` holds it (ADR-0029).
+// A read is let through only where plan's answer is surely an apply's: what
+// cannot be told to be so is refused. The reads are few, each matched by the
+// shape of its whole argument list, and run with what would have git start a
+// program, write or fetch switched off.
 //
 // Pure: `read-only.ts` runs them, and it must import no builtin that it wraps.
 
@@ -26,6 +28,10 @@ export function commandLineArgs(line: string): string[] | undefined {
 /** A commit by any of its names. Never an option, and never a `commit:path`. */
 const REVISION = /^[A-Za-z0-9_@][A-Za-z0-9_./^~{}@-]*$/
 
+/** What the refusal of anything else says is let through. */
+export const ALLOWED_READS =
+  'git rev-parse, git describe (without --dirty) and git status --porcelain'
+
 interface Shape {
   /** The options it may have, each matched whole. */
   options: RegExp
@@ -42,14 +48,8 @@ const SHAPES: Record<string, Shape> = {
   },
   describe: {
     options:
-      /^(--tags|--all|--always|--long|--exact-match|--first-parent|--abbrev=\d+|--candidates=\d+|--(match|exclude)=.*|--dirty(=.*)?)$/,
+      /^(--tags|--all|--always|--long|--exact-match|--first-parent|--abbrev=\d+|--candidates=\d+|--(match|exclude)=.*)$/,
     takesValue: ['--match', '--exclude'],
-  },
-  log: {
-    options:
-      /^(-1|-n1|--max-count=1|--oneline|--no-merges|--first-parent|--no-decorate|--abbrev=\d+|--date=[A-Za-z0-9:%_-]+|--(format|pretty)=.+)$/,
-    takesValue: ['-n'],
-    paths: true,
   },
   status: {
     options:
@@ -58,100 +58,64 @@ const SHAPES: Record<string, Shape> = {
   },
 }
 
-/** `%G?` and its like check a signature, which starts the signing program. */
-const ASKS_A_SIGNATURE = /%[-+ ]?G/
-
-/** A format spelled out. Any other name is a setting's, and it may say anything. */
-const SPELLED_OUT = /^(oneline|short|medium|full|fuller|reference|raw|t?format:.*|.*%.*)$/s
-
-/** `git log` of the one newest commit, in a format the line itself gives. */
-function isOneLog(options: string[]): boolean {
-  const counts = options.filter((word) => /^(-1|-n1|-n 1|--max-count=1)$/.test(word))
-  const formats = options.filter((word) => /^--(oneline$|format=|pretty=)/.test(word))
-  return (
-    counts.length > 0 &&
-    formats.length > 0 &&
-    formats.every((word) => {
-      if (word === '--oneline') return true
-      const value = word.slice(word.indexOf('=') + 1)
-      return SPELLED_OUT.test(value) && !ASKS_A_SIGNATURE.test(value)
-    })
-  )
-}
-
-/** `config --get <key>`, from one file of settings or all of them. */
-function isConfigGet(words: string[]): boolean {
-  const rest = /^--(local|global|system)$/.test(words[0] ?? '') ? words.slice(1) : words
-  const [get, key, ...more] = rest
-  return get === '--get' && /^[A-Za-z0-9_][^\s]*\.[A-Za-z0-9-]+$/.test(key ?? '') && !more.length
-}
-
-export interface GitRead {
-  /** It compares the working tree, which can start a filter. */
-  worktree: boolean
-  /**
-   * Set for `describe --dirty`, which writes the index whatever it is told
-   * (only `status` heeds `GIT_OPTIONAL_LOCKS`): what to ask instead, and what
-   * to add to its answer when `status` finds a change.
-   */
-  dirty?: { args: string[]; mark: string }
-}
-
-/** Whether `args` is one of the reads. No option goes before the verb. */
-export function gitRead(args: string[]): GitRead | undefined {
+/**
+ * Whether `args` is one of the reads, and whether it compares the working tree,
+ * which can start a filter. No option goes before the verb.
+ */
+export function gitRead(args: string[]): { worktree: boolean } | undefined {
   const [verb = '', ...words] = args
-  if (verb === 'config') return isConfigGet(words) ? { worktree: false } : undefined
   if (!Object.hasOwn(SHAPES, verb)) return undefined
   const shape = SHAPES[verb]!
-  const options: string[] = []
-  let revisions = 0
+  let porcelain = false
   for (let at = 0; at < words.length; at++) {
     const word = words[at]!
     if (word === '--' && shape.paths) break
     if (shape.takesValue?.includes(word)) {
       const value = words[++at]
       if (value === undefined || value.startsWith('-')) return undefined
-      options.push(`${word} ${value}`)
     } else if (word.startsWith('-')) {
       if (!shape.options.test(word)) return undefined
-      options.push(word)
+      porcelain ||= word.startsWith('--porcelain')
     } else if (verb === 'status' || !REVISION.test(word)) {
       return undefined
-    } else {
-      revisions++
     }
   }
-  if (verb === 'log' && !isOneLog(options)) return undefined
-  if (verb === 'status' && !options.some((word) => word.startsWith('--porcelain'))) return undefined
-  const dirty = verb === 'describe' && options.find((word) => /^--dirty(=|$)/.test(word))
-  if (!dirty) return { worktree: verb === 'status' }
-  // Git refuses the two together.
-  if (revisions > 0) return undefined
-  return {
-    worktree: true,
-    dirty: {
-      args: args.filter((word) => !/^--dirty(=|$)/.test(word)),
-      mark: dirty.includes('=') ? dirty.slice(dirty.indexOf('=') + 1) : '-dirty',
-    },
-  }
+  if (verb === 'status' && !porcelain) return undefined
+  return { worktree: verb === 'status' }
 }
 
-/**
- * Ahead of the verb: no pager, no watching program, no hooks, no signature
- * check. A `-c` outranks every file of settings.
- */
+/** Ahead of the verb: no pager, no watching program, no hooks. */
 export const QUIET_GIT = [
   '--no-pager',
   '-c',
   'core.fsmonitor=false',
   '-c',
   'core.hooksPath=/dev/null',
-  '-c',
-  'log.showSignature=false',
 ]
 
-/** The `GIT_` variables that only say which settings and folders to read. */
-const KEPT = new Set([
+type Env = Record<string, string | undefined>
+
+/** `GIT_` variables that change what none of the reads answers. */
+const ANSWERS_NO_DIFFERENTLY = new Set([
+  'GIT_TERMINAL_PROMPT',
+  'GIT_OPTIONAL_LOCKS',
+  'GIT_PAGER',
+  'GIT_EDITOR',
+  'GIT_SEQUENCE_EDITOR',
+  'GIT_ASKPASS',
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+  'GIT_COMMITTER_DATE',
+])
+
+/** How to reach a remote, which no read does: proxies and certificates are often set. */
+const ABOUT_THE_NETWORK = /^GIT_((SSL|SSH|HTTP|PROXY)(_|$)|CURL_VERBOSE$)/
+
+/** These only say which settings and folders to read: fine as the CLI itself was given them. */
+const AS_THE_CLI_HAS_IT = new Set([
   'GIT_CONFIG_GLOBAL',
   'GIT_CONFIG_SYSTEM',
   'GIT_CONFIG_NOSYSTEM',
@@ -159,36 +123,46 @@ const KEPT = new Set([
 ])
 
 /**
- * `PATH` without the folders a project can put a `git` of its own in: relative
- * ones, any `node_modules`, and the folder the CLI was run in.
+ * The first `GIT_` variable the file would run git with that may change its
+ * answer under a plan. `own` is the CLI's environment before any project code.
  */
-export function gitSearchPath(search: string, cwd: string): string {
+export function unsureGitVariable(asked: Env, own: Env): string | undefined {
+  return Object.keys(asked).find(
+    (name) =>
+      name.startsWith('GIT_') &&
+      asked[name] !== undefined &&
+      !ANSWERS_NO_DIFFERENTLY.has(name) &&
+      !ABOUT_THE_NETWORK.test(name) &&
+      !(AS_THE_CLI_HAS_IT.has(name) && asked[name] === own[name]),
+  )
+}
+
+/**
+ * `PATH` without the folders a project can put a `git` of its own in: relative
+ * ones, any `node_modules`, and the project.
+ */
+export function gitSearchPath(search: string, project: string): string {
   return search
     .split(path.delimiter)
     .filter((folder) => {
       if (!path.isAbsolute(folder) || folder.split(path.sep).includes('node_modules')) return false
-      const inside = path.relative(cwd, folder)
-      return cwd === path.parse(cwd).root || inside.startsWith('..') || path.isAbsolute(inside)
+      const inside = path.relative(project, folder)
+      return (
+        project === path.parse(project).root || inside.startsWith('..') || path.isAbsolute(inside)
+      )
     })
     .join(path.delimiter)
 }
 
 /**
- * The environment they run in: what the file asked for, but no `GIT_` variable
- * of its own (one can name a program, a trace file or another repository), only
- * `own`, the CLI's from before any project code ran, saying which settings to
- * read and where `git` is. The index is not refreshed on disk, and nothing is
- * fetched over any protocol.
+ * The environment a read runs in: the file's own, on a `PATH` without the
+ * project's folders, with no index refresh on disk and nothing fetched over any
+ * protocol.
  */
-export function quietGitEnv(
-  asked: Record<string, string | undefined>,
-  own: Record<string, string | undefined>,
-  cwd: string,
-): Record<string, string | undefined> {
+export function quietGitEnv(asked: Env, search: string): Env {
   return {
-    ...Object.fromEntries(Object.entries(asked).filter(([name]) => !name.startsWith('GIT_'))),
-    ...Object.fromEntries(Object.entries(own).filter(([name]) => KEPT.has(name))),
-    PATH: gitSearchPath(own.PATH ?? '', cwd),
+    ...asked,
+    PATH: search,
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: 'none',

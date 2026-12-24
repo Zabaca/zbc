@@ -357,6 +357,19 @@ describe('zbc plan', () => {
     expect(result.stdout).toContain('Nothing was planned for this environment.')
   })
 
+  test.each([
+    ['a list of nothings', 'await Promise.any([Promise.reject(undefined)])'],
+    ['nothing at all', 'throw undefined'],
+    ['null', 'throw null'],
+  ])('a file that fails with %s is still named', async (_name, head) => {
+    const root = makeProject({ instances: { 'a.ts': instance('a', KEEPS, head) } })
+
+    const result = await runCli(root, ['plan', 'production'])
+
+    expect(result.exitCode).toBe(3)
+    expect(result.stdout).toContain('a.ts: ')
+  })
+
   test('every error of a file that does not parse is printed with its line', async () => {
     const root = makeProject({
       instances: { 'a.ts': 'const a = 1 2\nconst b = = 3\nexport default {}\n' },

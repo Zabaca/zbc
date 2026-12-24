@@ -17,7 +17,16 @@
 
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
-import { commandLineArgs, gitRead, QUIET_GIT, quietGitEnv } from './git-reads'
+import * as path from 'node:path'
+import {
+  ALLOWED_READS,
+  commandLineArgs,
+  gitRead,
+  gitSearchPath,
+  QUIET_GIT,
+  quietGitEnv,
+  unsureGitVariable,
+} from './git-reads'
 
 const require = createRequire(import.meta.url)
 
@@ -54,10 +63,10 @@ export class WriteRefused extends Error {
 
 /** Said with a refused start: how to have what it was for and a plan too. */
 const HOW_TO_START =
-  ". While a file loads, plan starts only git's reads (rev-parse, describe, log -1 with a " +
-  '--format, status --porcelain, config --get), written as ' +
-  "execFileSync('git', ['rev-parse', 'HEAD']) or as one plain command. Anything else belongs " +
-  "where only an apply runs it: a build command, or the module's apply"
+  `. While a file loads, plan starts only ${ALLOWED_READS}, written as ` +
+  "execFileSync('git', ['rev-parse', 'HEAD']) or as one plain command, with no shell, no GIT_ " +
+  "variable that can change the answer and the system's own git. Anything else belongs where " +
+  "only an apply runs it: a build command, or the module's apply"
 
 function refuse(what: string): never {
   record?.push(what)
@@ -274,8 +283,17 @@ function asGit<T>(body: () => T): T {
 /** Kept from before the wrappers: what `git` is started with under a hold. */
 let spawnDirectly: AnyFunction
 
-/** The environment and folder before any of the project's code ran. */
-let own: { env: Record<string, string | undefined>; cwd: string }
+/** The environment and the project, as they were before any of its code ran. */
+let own: { env: Record<string, string | undefined>; project: string }
+
+/** The folder that holds `zbc.config.ts`, or the one the CLI was run in. */
+function projectFolder(from: string): string {
+  const { existsSync } = require('node:fs')
+  for (let folder = from; ; folder = path.dirname(folder)) {
+    if (existsSync(path.join(folder, 'zbc.config.ts'))) return folder
+    if (path.dirname(folder) === folder) return from
+  }
+}
 
 type Ask = (args: string[], input?: string) => { status: number | null; stdout: unknown }
 
@@ -324,44 +342,79 @@ function comparingStarts(ask: Ask): string | null | undefined {
   return used === undefined ? undefined : `the "${used}" filter`
 }
 
-/** A file's own read as it is run, or a refusal where it would start a program. */
+/**
+ * A file's own read as it is run, or a refusal: where it is not one, or where
+ * plan's answer might not be an apply's.
+ */
 function quietRead(label: string, args: string[], cwd: unknown, env: unknown) {
   const read = gitRead(args) ?? refuse(label)
   const asked = (env ?? process.env) as Record<string, string | undefined>
-  const quiet = quietGitEnv(asked, own.env, own.cwd)
+  const unsure = unsureGitVariable(asked, own.env)
+  if (unsure) refuse(`${label}: ${unsure} is set and may change what git answers, so it`)
+  const search = gitSearchPath(own.env.PATH ?? '', own.project)
+  const where = String(cwd ?? process.cwd())
+  const found = (on: string) => Bun.which('git', { PATH: on, cwd: where })
+  // An apply runs whichever is first on the file's PATH.
+  if (found(asked.PATH ?? '') !== found(search)) {
+    refuse(`${label}: another git is first on the PATH it was given, so it`)
+  }
+  const quiet = quietGitEnv(asked, search)
   const ask = asking(cwd, quiet)
   const starts = read.worktree ? comparingStarts(ask) : undefined
   if (starts) refuse(`${label}: comparing the working tree would run ${starts}, so it`)
-  let run = args
-  let mark = ''
-  // Where there is no checkout there is nothing to write, and git says so.
-  if (read.dirty && starts !== null) {
-    const status = ask(['status', '--porcelain', '--untracked-files=no'])
-    if (status.status !== 0) refuse(`${label}: whether the tree is dirty could not be read, so it`)
-    run = read.dirty.args
-    if (String(status.stdout) !== '') mark = read.dirty.mark
+  const run = [...QUIET_GIT, ...args]
+  return {
+    args: run,
+    env: quiet,
+    ran: ['git', ...run].join(' '),
+    /**
+     * After a read that failed. A partial clone lacks objects an apply would
+     * fetch, so there the failure may be the plan's own.
+     */
+    failed() {
+      const partial = ask([
+        'config',
+        '--get-regexp',
+        '^(remote\\..*\\.(promisor|partialclonefilter)|extensions\\.partialclone)$',
+      ])
+      if (partial.status === 0) {
+        refuse(`${label}: it failed in a partial clone, where an apply can fetch, so it`)
+      }
+    },
   }
-  /** What git printed, with the mark `--dirty` would have added. */
-  const answer = (stdout: any): any => {
-    if (!mark || !stdout) return stdout
-    const marked = String(stdout).replace(/\n$/, `${mark}\n`)
-    return typeof stdout === 'string' ? marked : Buffer.from(marked)
-  }
-  const quietArgs = [...QUIET_GIT, ...run]
-  return { args: quietArgs, env: quiet, answer, ran: ['git', ...quietArgs].join(' ') }
+}
+
+/** Where an apply's `stdio` leaves an output: it comes back only when piped. */
+const piped = (output: unknown) =>
+  output === undefined || output === null || output === 'pipe' || output === 'overlapped'
+
+/**
+ * A `stdio` that gives back what the file's own would: nothing for an output it
+ * sends elsewhere. Git's words go nowhere rather than past the redaction.
+ */
+function sameStdio(stdio: unknown) {
+  if (stdio === undefined || stdio === null) return undefined
+  const [, out, err] = Array.isArray(stdio) ? stdio : [stdio, stdio, stdio]
+  return ['ignore', piped(out) ? 'pipe' : 'ignore', piped(err) ? 'pipe' : 'ignore']
 }
 
 /**
  * A read that failed throws what it would in an apply: said as the file wrote
  * it, without what the plan put ahead of the verb.
  */
-function asWritten<T>(written: string, ran: string, args: string[] | undefined, run: () => T): T {
+function asWritten<T>(
+  read: { ran: string; failed(): void },
+  written: string,
+  args: string[] | undefined,
+  run: () => T,
+): T {
   try {
     return run()
   } catch (error) {
+    read.failed()
     const thrown = error as Record<string, unknown>
     for (const key of ['message', 'stack', 'cmd']) {
-      if (typeof thrown[key] === 'string') thrown[key] = thrown[key].replace(ran, written)
+      if (typeof thrown[key] === 'string') thrown[key] = thrown[key].replace(read.ran, written)
     }
     if (args && Array.isArray(thrown.spawnargs)) thrown.spawnargs = args
     throw thrown
@@ -376,8 +429,8 @@ const given = (options: Record<string, unknown>) =>
  * back: no shell, and nothing printed past the plan's redaction.
  */
 function nodeOptions(options: any, env: unknown) {
-  const { cwd, encoding, timeout, maxBuffer } = options ?? {}
-  return given({ cwd, encoding, timeout, maxBuffer, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const { cwd, encoding, timeout, maxBuffer, stdio } = options ?? {}
+  return given({ cwd, encoding, timeout, maxBuffer, env, stdio: sameStdio(stdio) })
 }
 
 /** `spawnSync`, `execFileSync` and `execSync`: under a hold, git's reads alone. */
@@ -399,19 +452,15 @@ function guardGitStarts(childProcess: any): void {
     if (file !== 'git' || !Array.isArray(args) || options?.shell) refuse(label)
     const read = quietRead(label, args.map(String), options?.cwd, options?.env)
     const result: any = asGit(() => original('git', read.args, nodeOptions(options, read.env)))
-    if (result.status !== 0) return result
-    const stdout = read.answer(result.stdout)
-    return { ...result, stdout, output: [null, stdout, result.stderr] }
+    if (result.status !== 0) read.failed()
+    return result
   })
   under('execFileSync', (original, [file, args, options]) => {
     const label = 'starting a process (child_process.execFileSync)'
     if (file !== 'git' || !Array.isArray(args) || options?.shell) refuse(label)
     const read = quietRead(label, args.map(String), options?.cwd, options?.env)
-    const written = ['git', ...args].join(' ')
-    return read.answer(
-      asWritten(written, read.ran, args, () =>
-        asGit(() => original('git', read.args, nodeOptions(options, read.env))),
-      ),
+    return asWritten(read, ['git', ...args].join(' '), args, () =>
+      asGit(() => original('git', read.args, nodeOptions(options, read.env))),
     )
   })
   const execFileSync = childProcess.execFileSync
@@ -420,19 +469,17 @@ function guardGitStarts(childProcess: any): void {
     // Read into arguments and run with no shell at all.
     const args = commandLineArgs(String(command)) ?? refuse(label)
     const read = quietRead(label, args, options?.cwd, options?.env)
-    return read.answer(
-      asWritten(String(command), read.ran, undefined, () => {
-        try {
-          return asGit(() => execFileSync('git', read.args, nodeOptions(options, read.env)))
-        } catch (error) {
-          if ((error as { code?: string }).code !== 'ENOENT') throw error
-          // An apply runs the line through a shell, which answers 127.
-          throw Object.assign(new Error(`Command failed: ${command}\ngit: command not found\n`), {
-            status: 127,
-          })
-        }
-      }),
-    )
+    return asWritten(read, String(command), undefined, () => {
+      try {
+        return asGit(() => execFileSync('git', read.args, nodeOptions(options, read.env)))
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'ENOENT') throw error
+        // An apply runs the line through a shell, which answers 127.
+        throw Object.assign(new Error(`Command failed: ${command}\ngit: command not found\n`), {
+          status: 127,
+        })
+      }
+    })
   })
 }
 
@@ -447,14 +494,22 @@ function guardBunSpawnSync(bun: any): void {
       const cmd = Array.isArray(first) ? first : options.cmd
       if (!Array.isArray(cmd) || cmd[0] !== 'git') refuse(label)
       const read = quietRead(label, cmd.slice(1).map(String), options.cwd, options.env)
-      const { cwd, timeout, maxBuffer } = options
+      const { cwd, timeout, maxBuffer, stdio } = options
+      const kept = (output: unknown) => (piped(output) ? 'pipe' : 'ignore')
       const result: any = asGit(() =>
         Reflect.apply(target, thisArg, [
           ['git', ...read.args],
-          given({ cwd, timeout, maxBuffer, env: read.env, stdout: 'pipe', stderr: 'pipe' }),
+          given({
+            cwd,
+            timeout,
+            maxBuffer,
+            env: read.env,
+            stdout: kept(options.stdout ?? stdio?.[1]),
+            stderr: kept(options.stderr ?? stdio?.[2]),
+          }),
         ]),
       )
-      if (result.success) result.stdout = read.answer(result.stdout)
+      if (!result.success) read.failed()
       return result
     },
   })
@@ -508,7 +563,7 @@ const FILE_WRITES = [
 export function installReadOnly(): void {
   if (installed) return
   installed = true
-  own = { env: { ...process.env }, cwd: process.cwd() }
+  own = { env: { ...process.env }, project: projectFolder(process.cwd()) }
   // Bun makes these streams on first use, by opening a file writer.
   void process.stdout
   void process.stderr

@@ -388,7 +388,8 @@ interface Placed {
 /** The errors of a file that did not parse; Bun names only their number above them. */
 const parseErrors = (error: unknown): Placed[] => {
   const { errors } = (error ?? {}) as { errors?: unknown }
-  return Array.isArray(errors) ? (errors as Placed[]) : []
+  // Others come with a list too (`Promise.any`), of anything at all.
+  return Array.isArray(errors) ? (errors as Placed[]).filter((each) => each?.position) : []
 }
 
 /** An error in words, every one of a file that did not parse with its line. */

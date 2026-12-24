@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { commandLineArgs, gitRead, gitSearchPath, quietGitEnv } from './git-reads'
+import {
+  commandLineArgs,
+  gitRead,
+  gitSearchPath,
+  quietGitEnv,
+  unsureGitVariable,
+} from './git-reads'
 
 describe('a git command line', () => {
   test.each([
@@ -50,12 +56,6 @@ describe('what a file may ask git', () => {
     'rev-parse --show-toplevel',
     'describe --tags --always --abbrev=8',
     'describe --match v* --exclude=*-rc HEAD',
-    'log -1 --format=%h',
-    'log -n 1 --pretty=oneline origin/main',
-    'log -n1 --oneline -- packages/web',
-    'log --max-count=1 --format=%cI --date=iso-strict --no-merges',
-    'config --get remote.origin.url',
-    'config --global --get user.email',
   ])('git %s', (line) => {
     expect(gitRead(line.split(' '))).toEqual({ worktree: false })
   })
@@ -69,72 +69,68 @@ describe('what a file may ask git', () => {
   })
 
   test.each([
-    ['describe --always --dirty', '-dirty'],
-    ['describe --always --dirty=+', '+'],
-  ])('git %s is asked in two halves, neither of which writes', (line, mark) => {
-    expect(gitRead(line.split(' '))).toEqual({
-      worktree: true,
-      dirty: { args: ['describe', '--always'], mark },
-    })
-  })
-
-  test.each([
     '-c core.fsmonitor=false status --porcelain',
     '-c alias.x=!rm rev-parse HEAD',
     '--exec-path=/tmp rev-parse HEAD',
     '-C /tmp rev-parse HEAD',
-    '--paginate log -1 --format=%h',
     'rev-parse --parseopt',
     'rev-parse --output=x',
     'describe --output=x',
+    'describe --dirty',
+    'describe --always --dirty=+',
     'describe --broken',
-    'describe --dirty HEAD',
-    'log -1',
-    'log --format=%h',
-    'log -2 --format=%h',
-    'log -1 --format=%G?',
-    'log -1 --format=%h%+GS',
-    'log -1 --format=mine',
-    'log -1 --format=%h --show-signature',
-    'log -1 --format=%h -p',
-    'log -1 --format=%h --ext-diff',
-    'log -1 --format=%h --textconv',
-    'log -1 --format=%h --output=x',
+    'log -1 --format=%h',
+    'log -1 --format=%h -- packages/web',
+    'config --get remote.origin.url',
+    'config --get core.hooksPath',
     'status',
     'status --porcelain -v',
     'status --porcelain packages',
-    'config user.name someone',
-    'config --get a.b c',
-    'config --unset a.b',
-    'config --get --edit',
     'commit -m x',
     'fetch',
     'ls-remote origin',
     'diff',
-    'gc',
   ])('not git %s', (line) => {
     expect(gitRead(line.split(' '))).toBeUndefined()
   })
 })
 
-test('the environment git reads in runs nothing, writes nothing and fetches nothing', () => {
-  const own = { GIT_CONFIG_GLOBAL: '/g', GIT_DIR: '/own', PATH: '/usr/bin:/project/bin' }
-  const asked = {
-    HOME: '/h',
-    PATH: '/somewhere/else',
-    GIT_CONFIG_GLOBAL: '/theirs',
-    GIT_CONFIG_SYSTEM: '/theirs',
-    GIT_DIR: '/elsewhere',
-    GIT_EXTERNAL_DIFF: 'x',
-    GIT_CONFIG_PARAMETERS: "'core.pager=x'",
-    GIT_TRACE: '/tmp/trace',
-    GIT_EXEC_PATH: '/tmp',
-  }
+test('a GIT_ variable that may change an answer is named', () => {
+  const own = { GIT_CONFIG_GLOBAL: '/g', GIT_DIR: '/own' }
 
-  expect(quietGitEnv(asked, own, '/project')).toEqual({
+  // As the CLI has it, or one that no read answers differently for.
+  expect(
+    unsureGitVariable(
+      {
+        HOME: '/h',
+        GIT_CONFIG_GLOBAL: '/g',
+        GIT_PAGER: 'cat',
+        GIT_EDITOR: 'x',
+        GIT_SSL_CAINFO: '/ca',
+        GIT_SSH_COMMAND: 'ssh',
+        GIT_HTTP_USER_AGENT: 'x',
+      },
+      own,
+    ),
+  ).toBeUndefined()
+  for (const name of [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_NAMESPACE',
+    'GIT_REPLACE_REF_BASE',
+    'GIT_TRACE',
+  ]) {
+    expect(unsureGitVariable({ [name]: '/theirs' }, own)).toBe(name)
+  }
+})
+
+test('the environment a read runs in writes nothing and fetches nothing', () => {
+  expect(quietGitEnv({ HOME: '/h', PATH: '/theirs' }, '/usr/bin')).toEqual({
     HOME: '/h',
     PATH: '/usr/bin',
-    GIT_CONFIG_GLOBAL: '/g',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: 'none',
@@ -142,7 +138,7 @@ test('the environment git reads in runs nothing, writes nothing and fetches noth
   })
 })
 
-test('git is not looked for inside the project, among its packages or beside the file', () => {
+test('git is not looked for inside the project or among its packages', () => {
   const path = '/usr/bin:/project/bin:/x/node_modules/.bin:.:bin::/projects/other/bin:/project'
 
   expect(gitSearchPath(path, '/project')).toBe('/usr/bin:/projects/other/bin')

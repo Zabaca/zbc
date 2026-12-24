@@ -47,6 +47,50 @@ const SAYS_WHY = (call: string, which = '0') => `
   try { ${call} } catch (e) { name = ['${which}', e.status, e.code, e.message.split('\\n')[0]].join(' ') }
 `
 
+/**
+ * Every shape that is let through, in every way of calling it, ending in one
+ * value that holds what each call answered or threw.
+ */
+const EVERY_READ = `
+  const shapes = [
+    'rev-parse HEAD', 'rev-parse --short HEAD', 'rev-parse --short=12 HEAD',
+    'rev-parse --abbrev-ref HEAD', 'rev-parse --symbolic-full-name HEAD',
+    'rev-parse --show-toplevel', 'rev-parse --show-prefix', 'rev-parse --git-dir',
+    'rev-parse --git-common-dir', 'rev-parse --is-inside-work-tree',
+    'rev-parse --is-shallow-repository', 'rev-parse --verify --quiet HEAD',
+    'rev-parse -q --verify nowhere',
+    'describe', 'describe --tags', 'describe --all', 'describe --always',
+    'describe --long --tags', 'describe --exact-match', 'describe --first-parent --always',
+    'describe --abbrev=10 --always', 'describe --candidates=2 --always',
+    'describe --match v* --tags', 'describe --match=v* --tags', 'describe --exclude v* --always',
+    'status --porcelain', 'status --porcelain=v1', 'status --porcelain=v2',
+    'status --porcelain -z', 'status --porcelain --branch', 'status -b --porcelain',
+    'status --porcelain -uno', 'status --porcelain --untracked-files=all',
+    'status --porcelain -- packages',
+  ]
+  const argv = (shape) => shape.split(' ')
+  const line = (shape) => 'git ' + argv(shape).map((w) => (w.includes('*') ? "'" + w + "'" : w)).join(' ')
+  const forms = [
+    (shape) => cp.execSync(line(shape), { encoding: 'utf8' }),
+    (shape) => cp.execSync(line(shape), { stdio: 'pipe' }),
+    (shape) => cp.execSync(line(shape), { stdio: 'inherit' }),
+    (shape) => cp.execFileSync('git', argv(shape), { stdio: 'ignore' }),
+    (shape) => cp.execFileSync('git', argv(shape), { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }),
+    (shape) => cp.spawnSync('git', argv(shape), { encoding: 'utf8' }),
+    (shape) => Bun.spawnSync(['git', ...argv(shape)]),
+    (shape) => Bun.spawnSync(['git', ...argv(shape)], { stdout: 'inherit', stderr: 'ignore' }),
+  ]
+  const shown = (r) =>
+    r === null || r === undefined ? String(r)
+    : typeof r === 'object' && 'stdout' in r
+      ? [r.status ?? r.exitCode, String(r.stdout), String(r.stderr)]
+      : String(r)
+  const answers = forms.flatMap((form) => shapes.map((shape) => {
+    try { return shown(form(shape)) }
+    catch (e) { return ['threw', e.status, e.message, String(e.stderr)] }
+  }))
+`
+
 function repository(files: Record<string, string>): string {
   const root = fs.realpathSync(makeProject({ instances: files }))
   git(root, ['init', '-q', '-b', 'main'])
@@ -99,22 +143,14 @@ afterEach(() => {
 })
 
 describe('git as a file loads under zbc plan', () => {
-  test('its reads answer as they would an apply, and run and write nothing', async () => {
+  test('its reads run and write nothing, whatever the settings name', async () => {
     const root = repository({
       'a.ts': instance(`
-        const text = (b) => b.toString().trim()
-        const sha = text(cp.execSync('git rev-parse --short=12 HEAD'))
-        const said = [
-          text(cp.execFileSync('git', ['log', '-1', '--format=%h', '--abbrev=12'])),
-          text(cp.spawnSync('git', ['rev-parse', '--short=12', 'HEAD']).stdout),
-          text(Bun.spawnSync(['git', 'rev-parse', '--short=12', 'HEAD']).stdout),
-          text(Bun.spawnSync({ cmd: ['git', 'rev-parse', '--short=12', 'HEAD'] }).stdout),
-          cp.execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8', stdio: 'inherit' }).trim(),
-          cp.execSync('git describe --always --dirty --abbrev=12', { encoding: 'utf8' }).trim(),
-          cp.execSync('git status --porcelain --untracked-files=no', { encoding: 'utf8' }).trim(),
-          text(cp.execSync('git config --get core.pager')).split('/').at(-1),
-        ]
-        const name = [sha, ...said].join(' ')
+        const name = [
+          String(cp.execSync('git rev-parse --short=12 HEAD')).trim(),
+          String(cp.execSync('git describe --always --abbrev=12')).trim(),
+          String(cp.execSync('git status --porcelain --untracked-files=no')).trim(),
+        ].join(' ')
       `),
     })
     const traps = setTraps(root)
@@ -128,14 +164,10 @@ describe('git as a file loads under zbc plan', () => {
     expect(fs.readFileSync(path.join(root, '.git', 'index'))).toEqual(index)
     expect(result.exitCode).toBe(0)
     const sha = git(root, ['rev-parse', '--short=12', 'HEAD'])
-    expect(JSON.parse(result.stdout).instances[0].name).toBe(
-      `${sha} ${sha} ${sha} ${sha} ${sha} main ${sha}  pager`,
-    )
+    expect(JSON.parse(result.stdout).instances[0].name).toBe(`${sha} ${sha} `)
     // The same settings do start their programs outside the hold.
     spawnSync('git', ['status', '--porcelain'], { cwd: root, env: { ...process.env, ...GIT } })
-    spawnSync('git', ['log', '-1', '--format=%h'], { cwd: root, env: { ...process.env, ...GIT } })
     expect(traps.ran()).toContain('ran-fsmonitor')
-    expect(traps.ran()).toContain('ran-gpg')
   })
 
   test.each([
@@ -206,32 +238,6 @@ describe('git as a file loads under zbc plan', () => {
     expect(traps.ran()).toEqual([])
   })
 
-  test.each([
-    ['a changed tree', 'two\n', '-dirty'],
-    ['an untouched one', 'one\n', ''],
-  ])('describe --dirty of %s answers as git does', async (_name, content, suffix) => {
-    const root = repository({
-      'a.ts': instance(`
-        const name = [
-          cp.execSync('git describe --always --dirty --abbrev=12', { encoding: 'utf8' }).trim(),
-          String(cp.spawnSync('git', ['describe', '--always', '--dirty', '--abbrev=12']).stdout).trim(),
-          String(Bun.spawnSync(['git', 'describe', '--always', '--dirty', '--abbrev=12']).stdout).trim(),
-        ].join(' ')
-      `),
-    })
-    fs.writeFileSync(path.join(root, 'tracked'), content)
-    fs.utimesSync(path.join(root, 'tracked'), new Date(1000), new Date(1000))
-    const index = fs.readFileSync(path.join(root, '.git', 'index'))
-
-    const result = await plan(root)
-
-    expect(fs.readFileSync(path.join(root, '.git', 'index'))).toEqual(index)
-    const sha = git(root, ['rev-parse', '--short=12', 'HEAD'])
-    const said = `${sha}${suffix}`
-    expect(JSON.parse(result.stdout).instances[0].name).toBe(`${said} ${said} ${said}`)
-    expect(git(root, ['describe', '--always', '--dirty', '--abbrev=12'])).toBe(said)
-  })
-
   test('a refused call a file catches counts against the whole plan', async () => {
     const root = repository({
       'a.ts': instance(`
@@ -252,39 +258,6 @@ describe('git as a file loads under zbc plan', () => {
     ])
   })
 
-  test.each([
-    ['no repository', (root: string) => fs.rmSync(path.join(root, '.git'), { recursive: true })],
-    ['no commit', (root: string) => git(root, ['update-ref', '-d', 'refs/heads/main'])],
-  ])('a read that fails for %s throws what it would in an apply', async (_name, arrange) => {
-    const calls = [
-      `cp.execSync('git rev-parse HEAD', { stdio: 'pipe' })`,
-      `cp.execFileSync('git', ['rev-parse', 'HEAD'], { stdio: 'pipe' })`,
-    ]
-    const root = repository(
-      Object.fromEntries(
-        calls.map((call, at) => [`${at}.ts`, instance(SAYS_WHY(call, String(at)))]),
-      ),
-    )
-    arrange(root)
-    const env = { ...process.env, ...GIT, GIT_CEILING_DIRECTORIES: path.dirname(root) }
-    // The same calls, made as an apply makes them: no hold.
-    const applied = calls.map((call, at) => {
-      const script = `const cp = require('node:child_process'); ${SAYS_WHY(call, String(at))}; console.log(name)`
-      return spawnSync(process.execPath, ['-e', script], { cwd: root, env })
-        .stdout.toString()
-        .trim()
-    })
-
-    const result = await runCli(root, ['plan', 'production', '--json'], {
-      ...GIT,
-      GIT_CEILING_DIRECTORIES: path.dirname(root),
-    })
-
-    const names = JSON.parse(result.stdout).instances.map((each: { name: string }) => each.name)
-    expect(names.toSorted()).toEqual(applied.toSorted())
-    expect(applied[0]).toContain('Command failed: git rev-parse HEAD')
-  })
-
   test('a read with no git to run throws as it would under a shell', async () => {
     const root = repository({
       'a.ts': instance(SAYS_WHY(`cp.execSync('git rev-parse HEAD', { stdio: 'pipe' })`)),
@@ -301,32 +274,135 @@ describe('git as a file loads under zbc plan', () => {
     )
   })
 
-  test('the git that runs is not one the project or the file put on PATH', async () => {
-    const root = repository({
-      'a.ts': instance(`
-        process.env.PATH = process.cwd() + '/bin:' + process.env.PATH
-        const theirs = { env: { ...process.env, PATH: process.cwd() + '/bin' } }
-        const name = [
-          String(cp.execSync('git rev-parse --abbrev-ref HEAD')).trim(),
-          String(cp.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], theirs)).trim(),
-          String(Bun.spawnSync(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], theirs).stdout).trim(),
-        ].join(' ')
-      `),
-    })
-    const planted = ['bin', 'node_modules/.bin'].map((dir) => path.join(root, dir))
-    for (const dir of planted) {
+  /** A `git` of the project's own that says it ran. */
+  function plantGit(root: string): { folders: string[]; ran: () => boolean } {
+    const folders = ['bin', 'node_modules/.bin'].map((dir) => path.join(root, dir))
+    for (const dir of folders) {
       fs.mkdirSync(dir, { recursive: true })
       fs.writeFileSync(path.join(dir, 'git'), `#!/bin/sh\ntouch '${root}/planted-ran'\n`)
       fs.chmodSync(path.join(dir, 'git'), 0o755)
     }
+    return { folders, ran: () => fs.existsSync(path.join(root, 'planted-ran')) }
+  }
 
-    const result = await runCli(root, ['plan', 'production', '--json'], {
-      ...GIT,
-      PATH: [...planted, process.env.PATH].join(':'),
+  test.each([
+    [
+      'the file put on its PATH',
+      `process.env.PATH = process.cwd() + '/bin:' + process.env.PATH
+       cp.execSync('git rev-parse HEAD')`,
+    ],
+    [
+      'the file gave the call',
+      `cp.execFileSync('git', ['rev-parse', 'HEAD'], { env: { PATH: process.cwd() + '/bin' } })`,
+    ],
+  ])('a git %s is neither run nor stood in for', async (_name, call) => {
+    const root = repository({ 'a.ts': instance(`${call}\nconst name = 'a'`) })
+    const planted = plantGit(root)
+
+    const result = await plan(root)
+
+    expect(planted.ran()).toBe(false)
+    expect(JSON.parse(result.stdout).notLoaded[0].reason).toContain('another git is first')
+  })
+
+  test('a git in the project is not run from a folder below it', async () => {
+    const root = repository({
+      'a.ts': instance(`cp.execSync('git rev-parse HEAD')\nconst name = 'a'`),
     })
+    const planted = plantGit(root)
 
-    expect(fs.existsSync(path.join(root, 'planted-ran'))).toBe(false)
-    expect(JSON.parse(result.stdout).instances[0].name).toBe('main main main')
+    const result = await runCli(
+      path.join(root, 'packages', 'infra'),
+      ['plan', 'production', '--json'],
+      { ...GIT, PATH: [...planted.folders, process.env.PATH].join(':') },
+    )
+
+    expect(planted.ran()).toBe(false)
+    expect(result.exitCode).toBe(3)
+    expect(JSON.parse(result.stdout).notLoaded[0].reason).toContain('another git is first')
+  })
+
+  test.each([
+    ['GIT_DIR in the shell', '', { GIT_DIR: '.git' }, 'GIT_DIR'],
+    ['settings in the environment', '', { GIT_CONFIG_COUNT: '0' }, 'GIT_CONFIG_COUNT'],
+    [
+      'a variable in the call',
+      `, { env: { ...process.env, GIT_DIR: '/elsewhere' } }`,
+      {},
+      'GIT_DIR',
+    ],
+    [
+      'other settings in the call',
+      `, { env: { ...process.env, GIT_CONFIG_GLOBAL: '/theirs' } }`,
+      {},
+      'GIT_CONFIG_GLOBAL',
+    ],
+  ])(
+    '%s is refused and counted, though the file catches it',
+    async (_name, options, env, named) => {
+      const root = repository({
+        'a.ts': instance(`
+        let name = 'unknown'
+        try { name = String(cp.execFileSync('git', ['rev-parse', 'HEAD']${options})) } catch {}
+      `),
+      })
+
+      const result = await runCli(root, ['plan', 'production', '--json'], { ...GIT, ...env })
+
+      expect(result.exitCode).toBe(3)
+      expect(JSON.parse(result.stdout).reason).toContain(`${named} is set`)
+    },
+  )
+
+  test('a read that fails in a partial clone is refused and counted', async () => {
+    const root = repository({
+      'a.ts': instance(`
+        let name = 'unknown'
+        try { name = String(cp.execSync('git rev-parse --verify nowhere')) } catch {}
+      `),
+    })
+    git(root, ['config', 'remote.origin.promisor', 'true'])
+
+    const result = await plan(root)
+
+    expect(result.exitCode).toBe(3)
+    expect(JSON.parse(result.stdout).reason).toContain('partial clone')
+  })
+
+  test.each([
+    [
+      'a repository with a tag and a change',
+      (root: string) => {
+        git(root, ['tag', '-a', 'v1', '-m', 'v1'])
+        fs.writeFileSync(path.join(root, 'tracked'), 'two\n')
+        fs.writeFileSync(path.join(root, 'untracked'), 'new\n')
+      },
+    ],
+    ['one with no commit', (root: string) => git(root, ['update-ref', '-d', 'refs/heads/main'])],
+    ['no repository', (root: string) => fs.rmSync(path.join(root, '.git'), { recursive: true })],
+  ])('every read answers or fails under a plan as outside one, in %s', async (_name, arrange) => {
+    const root = repository({
+      'a.ts': instance(`${EVERY_READ}\nconst name = JSON.stringify(answers)`),
+    })
+    arrange(root)
+    const env = { ...GIT, GIT_CEILING_DIRECTORIES: path.dirname(root) }
+    // Outside a plan: the same calls in a script, which writes what it was told.
+    const out = `${root}-answers.json`
+    const script = `const cp = require('node:child_process')\n${EVERY_READ}\nrequire('node:fs').writeFileSync(process.env.OUT, JSON.stringify(answers))`
+    const applied = spawnSync(process.execPath, ['-e', script], {
+      cwd: root,
+      env: { ...process.env, ...env, OUT: out },
+    })
+    if (applied.status !== 0) throw new Error(applied.stderr.toString())
+
+    const result = await runCli(root, ['plan', 'production', '--json'], env)
+
+    const outside = JSON.parse(fs.readFileSync(out, 'utf8'))
+    fs.rmSync(out)
+    const made = JSON.parse(result.stdout)
+    expect(made.notLoaded).toBeUndefined()
+    expect(made.reason).toBeUndefined()
+    expect(JSON.parse(made.instances[0].name)).toEqual(outside)
   })
 
   test('the line is said of the file that asked, though another imports it', async () => {

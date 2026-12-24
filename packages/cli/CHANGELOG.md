@@ -12,11 +12,11 @@ file that ran a command as it loaded (a `git rev-parse` for a version, say) was
 refused under plan's hold, and plan then listed no instance at all and did not
 say which file it was.
 
-- Git's reads now run as a file loads: `rev-parse`, `describe`, `log -1` with a
-  format, `status --porcelain` and `config --get`, by argument list or as one
-  plain command, with the pager, hooks, file watcher and signature check off.
-  `status` and `describe --dirty` are refused where comparing the tree would run
-  a filter or enter a submodule.
+- Three of git's reads now run as a file loads: `rev-parse`, `describe` (without
+  `--dirty`) and `status --porcelain`, by argument list or as one plain command.
+  One is refused where plan's answer might not be an apply's: a `GIT_` variable
+  that can change it, another `git` first on `PATH`, a failure in a partial
+  clone, or a `status` that would run a filter or enter a submodule.
 - Anything else that starts a process is still refused, and the message says
   where to put it.
 - A file that does not load is named with its line and why, the others are
