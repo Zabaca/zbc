@@ -11,9 +11,7 @@
     "packages/cli/templates/apps/secret-relay",
     "packages/cli/templates/apps/key-broker",
     "packages/cli/templates/apps/warehouse",
-    "packages/cli/templates/apps/walgit",
-    "packages/cli/templates/apps/space/packages/*",
-    "packages/cli/templates/apps/space/kit"
+    "packages/cli/templates/apps/walgit"
   ],
   "scripts": {
     "build": "turbo run build",

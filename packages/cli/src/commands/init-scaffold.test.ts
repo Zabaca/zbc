@@ -56,11 +56,9 @@ function withEmDash(files: string[], root: string): string[] {
 /**
  * App templates `zbc add` copies that still carry em dashes. Each is a large,
  * actively developed codebase of its own, so rewriting its comments belongs in
- * a change of its own; this list may only shrink. `space` is the generated
- * copy of Zabaca/zbc-space, whose one hit is a test that checks a dash is
- * stripped, and it is not shipped in the published CLI at all.
+ * a change of its own; this list may only shrink.
  */
-const EXEMPT_APPS = ['walgit', 'space']
+const EXEMPT_APPS = ['walgit']
 
 describe('what zbc init scaffolds', () => {
   test('a new project starts with the domain-docs pattern', () => {

@@ -49,11 +49,6 @@ const ORDINARY = `
 
 /** Names a file has to hold, by the same hash. */
 const ALLOWED: Record<string, string[]> = {
-  // The space's own check for a private package scope, changed where the space is.
-  'packages/cli/templates/apps/space/packages/workspace/src/public-check.ts': ['31d123108dba5fd3'],
-  'packages/cli/templates/apps/space/packages/workspace/test/public-check.test.ts': [
-    '31d123108dba5fd3',
-  ],
   // Live DNS records: renaming one is a change to what runs.
   'packages/infra/environments/production/zabaca-zone.ts': ['0765b48639052909', '3b6eacba866af413'],
 }

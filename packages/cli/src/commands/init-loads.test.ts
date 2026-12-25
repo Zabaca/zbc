@@ -144,8 +144,8 @@ test('the pack holds every template file git does', () => {
   const tracked = sh(CLI_DIR, 'git ls-files templates')
     .split('\n')
     .filter(Boolean)
-    // Left out on purpose: tests, and the space, which `zbc add` pulls from its own repository.
-    .filter((file) => !file.endsWith('.test.ts') && !file.startsWith('templates/apps/space/'))
+    // Left out on purpose: tests.
+    .filter((file) => !file.endsWith('.test.ts'))
   expect(tracked.length).toBeGreaterThan(100)
   expect(tracked.filter((file) => !inPack.has(`package/${file}`))).toEqual([])
 })

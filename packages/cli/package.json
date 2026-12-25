@@ -24,8 +24,7 @@
     "!templates/**/node_modules",
     "!templates/**/*.test.ts",
     "!templates/**/.wrangler",
-    "!templates/**/.DS_Store",
-    "!templates/apps/space"
+    "!templates/**/.DS_Store"
   ],
   "scripts": {
     "test": "bun test",
