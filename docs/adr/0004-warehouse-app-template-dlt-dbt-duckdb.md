@@ -1,6 +1,6 @@
 # The warehouse app template runs dlt + dbt-duckdb in a container; marts are parquet-in-R2 with a required schema contract
 
-**Status:** accepted
+**Status:** superseded: the template has left zbc, because [croft](https://github.com/Zabaca/croft) does that job.
 
 `zbc add warehouse` scaffolds a data warehouse/BI app template (ported from cedarpad's ADR-0017
 design, generalized for any zbc project): a Container-backed Worker running the real `duckdb` CLI

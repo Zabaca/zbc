@@ -137,7 +137,7 @@ export function affectedInstances(changed: string[], instances: InstancePaths[])
  * The I/O half: read an environment directory into the flattened map above.
  *
  * `workdir` is realpath'd because the packages the instances name are symlinks
- * (`packages/walgit` and `packages/warehouse` point into
+ * (`packages/walgit`, say, points into
  * `packages/cli/templates/apps/`), which is where git reports the change. A map
  * built on the symlink path would match nothing a push ever contains, and this
  * script would answer ALL forever without anyone noticing it had stopped

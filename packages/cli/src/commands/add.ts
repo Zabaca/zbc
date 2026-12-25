@@ -6,6 +6,7 @@ import { findProjectRoot } from '../utils/find-project-root'
 import { missingEngineNames } from '../utils/engine-carries'
 import { refuseExtraArguments } from '../utils/extra-arguments'
 import { loadConfig } from '../utils/load-config'
+import { REMOVED_APPS } from '../utils/removed-apps'
 import {
   bundledAppsCandidates,
   bundledModulesCandidates,
@@ -72,7 +73,7 @@ interface RegistryManifest {
    *  packages/infra/modules/. 'library': code the modules beside it import and
    *  that defines no module — same directory shape, same install path, but
    *  nothing to write an instance file for. 'app': a full package scaffolded
-   *  into targetDir (e.g. packages/warehouse). */
+   *  into targetDir (e.g. packages/walgit). */
   kind?: RegistryKind
   description?: string
   files?: RegistryFile[]
@@ -524,7 +525,7 @@ export const addCommand = defineCommand({
     module: {
       type: 'positional',
       description:
-        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, warehouse, space); `zbc add --list` shows them all',
+        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, space); `zbc add --list` shows them all',
       required: false,
     },
     list: {
@@ -573,6 +574,11 @@ export const addCommand = defineCommand({
     const name = args.module
     if (!name) {
       console.error('✗ Name a module or app to add, or run `zbc add --list` to see them.')
+      process.exit(1)
+    }
+    const removed = REMOVED_APPS[name]
+    if (removed) {
+      console.error(removed.line)
       process.exit(1)
     }
     const projectRoot = await findProjectRoot()

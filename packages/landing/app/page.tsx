@@ -84,14 +84,13 @@ export default function Page() {
               <Stack gap="md">
                 <span className="eyebrow">App templates</span>
                 <Measure size="display" as="h2">
-                  <code className="font-mono text-[0.62em]">zbc add warehouse</code> is not a
-                  resource. It&rsquo;s a warehouse.
+                  <code className="font-mono text-[0.62em]">zbc add secret-relay</code> is not a
+                  resource. It&rsquo;s an application.
                 </Measure>
                 <Measure size="wide" as="p" className="lede">
-                  A Container running dlt and dbt-duckdb that extracts incrementally into an
-                  append-only raw layer in R2 and materializes parquet marts on a daily Cron
-                  Trigger. Two instance files and <code>zbc apply</code>. Vendored into your repo as
-                  source: read it, change it, it&rsquo;s yours.
+                  A whole package: the Worker, its code and what it deploys through. An instance
+                  file and <code>zbc apply</code>. Vendored into your repo as source: read it,
+                  change it, it&rsquo;s yours.
                 </Measure>
               </Stack>
 
@@ -214,9 +213,8 @@ export default function Page() {
                 same command. No special case.
               </Measure>
               <Measure as="p">
-                This page, that NATS server, a warehouse and a secret relay are four instances in
-                one <code>environments/production/</code> directory. One command applies all of
-                them.
+                This page, that NATS server and a secret relay are instances in one{' '}
+                <code>environments/production/</code> directory. One command applies all of them.
               </Measure>
               {/* Mounted once. Renders the fixed cursor overlay for the whole
                   page plus the presence line right here. */}
@@ -328,10 +326,6 @@ const COMMANDS = [
 
 const APP_TEMPLATES = [
   {
-    name: 'warehouse',
-    body: 'A Container running dlt and dbt-duckdb. Connectors extract incrementally into a durable append-only raw layer in R2; a daily Cron Trigger materializes schema-declared parquet marts, read at the edge with no container wake.',
-  },
-  {
     name: 'secret-relay',
     body: 'A permanent worker that brokers secret requests between the CLI and a human’s browser. It carries ciphertext only. The value is decrypted on your machine, never in the relay and never in an agent’s context.',
   },
@@ -422,11 +416,11 @@ function Terminal() {
         <span className="text-ink-3">$ </span>
         <span className="text-paper-0">zbc apply production</span>
         {'\n\n'}
-        <span className="text-paper-0">→ r2:warehouse-bucket</span>
+        <span className="text-paper-0">→ r2:files</span>
         {'\n'}
-        <span className="text-ink-4"> Bucket "myproject-warehouse" ready</span>
+        <span className="text-ink-4"> Bucket "myproject-files" ready</span>
         {'\n'}
-        <span className="text-paper-0">✓ r2:warehouse-bucket applied</span>
+        <span className="text-paper-0">✓ r2:files applied</span>
         {'\n\n'}
         <span className="text-paper-0">→ turso:main-db</span>
         {'\n'}

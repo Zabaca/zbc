@@ -1,6 +1,6 @@
 # zbc
 
-Zabaca's open-source stack bootstrap. It holds the `zbc` CLI, the infrastructure modules that make deploying an application easy, a small set of applications most software companies want (`warehouse`, …) as app templates, and `space`, a small company's whole workspace, as an app each consumer pulls into its own repo.
+Zabaca's open-source stack bootstrap. It holds the `zbc` CLI, the infrastructure modules that make deploying an application easy, a small set of applications most software companies want (`secret-relay`, …) as app templates, and `space`, a small company's whole workspace, as an app each consumer pulls into its own repo.
 
 **Who it's for:** zbc is open source, and its consumers are other software companies, not just Zabaca. A consumer forks this repo or installs just the CLI, then vendors the engine and built-in modules as a git subtree at `vendor/zbc` ([ADR-0005](./docs/adr/0005-subtree-distribution-zbc-core.md)). Nothing is Zabaca-hosted — every consumer runs their own copy of everything, including any supporting service.
 
