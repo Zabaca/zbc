@@ -9,11 +9,8 @@
 # CLI that could not `zbc add vm`. Nothing reported it, because nothing was
 # failing.
 #
-# @zabaca/agentgit joined it on 2026-08-30, and for a sharper reason: the
-# agentgit homepage prints `bunx @zabaca/agentgit watch` as the one command it
-# asks anyone to run. A version in the repo that is not on npm is that command
-# failing for every visitor, which is worse than a stale CLI — it is a broken
-# promise on the front page.
+# @zabaca/agentgit was published from here too, and is published from
+# https://github.com/Zabaca/walgit now, where it is written.
 #
 # The matrix runs every package on every dispatch, which is deliberate: the
 # already-published check makes the others a no-op, and a version that was
@@ -75,15 +72,6 @@ jobs:
             # tree on npm under a version number consumers pin.
             test: bun test packages/cli/templates/infra
             build: ''
-          - package: '@zabaca/agentgit'
-            slug: agentgit
-            dir: packages/agentgit
-            # The published artefact is a bundle, and the suite builds it the
-            # way `build` does and runs it under node. That is the only check
-            # that catches a bun global reaching a package whose whole promise
-            # is `npx` — neither the typechecker nor `bun test` alone can.
-            test: bun test packages/agentgit/src
-            build: bun run build
           - package: '@zabaca/agent'
             slug: agent
             dir: packages/agent
@@ -95,7 +83,7 @@ jobs:
             # macOS sandboxes with Seatbelt and never asks for them.
             #
             # First consumer outside the workspace is the Zabaca fork of
-            # claude-mem, which installs from npm — so unlike the other two
+            # claude-mem, which installs from npm — so unlike the CLI
             # this is compiled with tsc, not bundled: it is a library, and the
             # consumer's own bundler wants the SDK as a real dependency.
             test: bun test packages/agent/src
@@ -214,8 +202,6 @@ jobs:
         include:
           - package: '@zabaca/zbc'
             slug: zbc
-          - package: '@zabaca/agentgit'
-            slug: agentgit
           - package: '@zabaca/agent'
             slug: agent
     name: publish ${{ matrix.package }}

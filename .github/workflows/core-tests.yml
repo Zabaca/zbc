@@ -18,9 +18,9 @@
 # `templates/infra/`; a pure-engine change was ungated.
 #
 # **Still scoped, and the narrowing is stated rather than left to be
-# discovered.** `bun test packages/cli` would also run walgit, which has its
-# own workflow (`walgit-e2e`) and takes minutes; this one names its suites
-# instead.
+# discovered.** It names its suites rather than running all of `packages/cli`.
+# walgit is written and tested in https://github.com/Zabaca/walgit; the copy in
+# `packages/walgit` is pulled from there and is not tested here.
 name: core-tests
 
 on:
@@ -140,8 +140,7 @@ jobs:
       # need its `@{{PROJECT_NAME}}/infra` manifest installed as a workspace, and
       # would compile it against a tsconfig no consumer has.
       #
-      # This is the gate `walgit-e2e.yml` says it was waiting on. Keep it green:
-      # a red arriving here is a module that does not compile in every repository
+      # Keep it green: a red arriving here is a module that does not compile in every repository
       # that vendored it.
       - name: Typecheck the modules consumers vendor
         run: bun run typecheck
