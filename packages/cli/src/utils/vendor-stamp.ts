@@ -373,14 +373,18 @@ export function cliBehindEngine(input: {
   cliVersion: string
   stamp: VendorStamp | null
   engineIsLinked?: boolean
+  /** The command refused, when it is not `run`. */
+  command?: string
 }): string | null {
-  const { cliVersion, stamp } = input
+  const { cliVersion, stamp, command = 'run' } = input
   if (input.engineIsLinked || !stamp) return null
   if (compareVersions(stamp.cliVersion, cliVersion) <= 0) return null
   return (
     `zbc v${cliVersion} is older than the engine this project vendored (zbc v${stamp.cliVersion}, per ${STAMP_FILE}). ` +
-    'An action stores what it mints through the CLI, and an older one can file it in the wrong place.\n' +
-    `  Run it as: bunx @zabaca/zbc@${stamp.cliVersion} run …`
+    (command === 'run'
+      ? 'An action stores what it mints through the CLI, and an older one can file it in the wrong place.\n'
+      : 'The module may expect more of the CLI than an older one does.\n') +
+    `  Run it as: bunx @zabaca/zbc@${stamp.cliVersion} ${command} …`
   )
 }
 

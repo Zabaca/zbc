@@ -17,9 +17,11 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { bundledRegistryNames } from './commands/add'
 import { applyCommand } from './commands/apply'
+import { deployCommand } from './commands/deploy'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
 import { listCommand } from './commands/list'
+import { liveCommand } from './commands/live'
 import { planCommand } from './commands/plan'
 import { runCommand } from './commands/run'
 import { secretCommand } from './commands/secret'
@@ -41,9 +43,11 @@ interface CommandShape {
 const COMMANDS: Record<string, CommandShape> = {
   add: addCommand,
   apply: applyCommand,
+  deploy: deployCommand,
   destroy: destroyCommand,
   init: initCommand,
   list: listCommand,
+  live: liveCommand,
   plan: planCommand,
   run: runCommand,
   secret: secretCommand,

@@ -279,6 +279,29 @@ and `zbc destroy <env> ""`. `secret exec --only` and `update --overwrite-module`
 may be repeated. `apply` has no `--dry-run`: that is `zbc plan`.
 
 ```bash
+zbc deploy <env> <app>
+zbc live <env> <app> [--json]
+```
+
+`<app>` is the instance that deploys a Worker (the `cloudflare` module).
+`apply` is for infrastructure and for an app's first deploy; `deploy` is for new
+code and can change nothing else. It puts the checkout's commit live: it builds
+without the keys (so a database migration inside `build.command` fails), uploads
+a version that serves nobody, compares its bindings, vars, secret names,
+compatibility date and flags and crons with the live one's, and switches only if
+they match. What differs is named, and `zbc apply <env> <app>` is what changes
+it. It needs `CLOUDFLARE_API_TOKEN` in the environment, opens no secrets file
+and applies no import. It refuses a Worker with containers, uncommitted changes
+to tracked files, and a var, binding or `deployCheck` header that comes from
+`secrets.yaml` or an import. Routes, queue consumers and logging settings are
+not part of a version and are not compared.
+
+`live` says which commit is live, since when and by which command, and the same
+of the version that was live before that one first went live. It only reads.
+The last line each prints on stdout is one sentence saying what came of it
+(`--json`: the data, with that sentence as `summary`); exit 0 or 1.
+
+```bash
 zbc run <env> <instance> [action] [--yes]
 ```
 

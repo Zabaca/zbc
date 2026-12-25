@@ -9,7 +9,8 @@ if (process.argv.slice(2).find((word) => !word.startsWith('-')) === 'plan') inst
 
 const { runMain } = await import('citty')
 const { main } = await import('./main')
-const { argumentFault } = await import('./utils/argument-faults')
+const { appArgs } = await import('./commands/deploy')
+const { argumentFault, NOTHING_DONE, readArguments } = await import('./utils/argument-faults')
 const { splitPassthrough } = await import('./utils/passthrough')
 const { oldBunWarning } = await import('./utils/bun-version')
 
@@ -17,8 +18,21 @@ const argv = splitPassthrough(process.argv.slice(2))
 
 // Before citty, which takes a flag nobody declares without a word.
 const fault = argumentFault(main, argv)
+// `deploy` and `live` end on a sentence on stdout, which a workflow quotes.
+const verb = argv.find((word) => !word.startsWith('-'))
 if (fault) {
   console.error(fault)
+  if (verb === 'deploy' || verb === 'live') console.log(`zbc ${fault.split('\n')[0]!.slice(4)}`)
+  process.exit(1)
+}
+
+// citty would answer a missing name with the usage, on stdout.
+if (
+  (verb === 'deploy' || verb === 'live') &&
+  !argv.some((word) => word === '--help' || word === '-h') &&
+  readArguments(argv.slice(argv.indexOf(verb) + 1), appArgs).positionals.length < 2
+) {
+  console.log(`zbc ${verb} takes an environment and an app: ${NOTHING_DONE[verb]}`)
   process.exit(1)
 }
 

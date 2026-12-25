@@ -2,9 +2,11 @@ import { defineCommand } from 'citty'
 import pkg from '../package.json' with { type: 'json' }
 import { addCommand } from './commands/add'
 import { applyCommand } from './commands/apply'
+import { deployCommand } from './commands/deploy'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
 import { listCommand } from './commands/list'
+import { liveCommand } from './commands/live'
 import { planCommand } from './commands/plan'
 import { runCommand } from './commands/run'
 import { secretCommand } from './commands/secret'
@@ -20,6 +22,8 @@ export const main = defineCommand({
   subCommands: {
     plan: planCommand,
     apply: applyCommand,
+    deploy: deployCommand,
+    live: liveCommand,
     destroy: destroyCommand,
     init: initCommand,
     add: addCommand,

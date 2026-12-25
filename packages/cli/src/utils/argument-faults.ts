@@ -51,6 +51,8 @@ export const NOTHING_DONE: Record<string, string> = {
   plan: 'Nothing was planned.',
   destroy: 'Nothing was destroyed.',
   run: 'Nothing was run.',
+  deploy: 'Nothing was deployed.',
+  live: 'Nothing was read.',
   list: 'Nothing was listed.',
   add: 'Nothing was added.',
   init: 'Nothing was scaffolded.',

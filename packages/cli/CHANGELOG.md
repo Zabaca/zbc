@@ -5,6 +5,15 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**`zbc deploy <env> <app>` and `zbc live <env> <app>`.** `deploy` puts the
+checkout's commit live in a Worker that is there already and changes nothing
+else; `live` says which commit is live and which one was before it. `zbc apply`
+now writes the commit down on the version it deploys (`--tag`, `--message`),
+where the project is a git checkout and its wrangler has those flags. A project
+needs `zbc update` for the module to take the two new commands.
+
 ## 0.38.0
 
 **walgit is now pulled from [its own repository](https://github.com/Zabaca/walgit).**
