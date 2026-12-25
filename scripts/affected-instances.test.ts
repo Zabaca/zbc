@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import * as path from 'node:path'
-import { type InstancePaths, affectedInstances, readEnvironment } from './affected-instances'
+import {
+  type InstancePaths,
+  affectedInstances,
+  declaredInstances,
+  readEnvironment,
+} from './affected-instances'
 
 const web: InstancePaths = {
   name: 'web',
@@ -89,6 +94,61 @@ describe('affectedInstances', () => {
     const result = affectedInstances(['.github/workflows/production.yml'], graph)
     expect(result.kind).toBe('all')
     expect(affectedInstances(['.github/workflows/core-tests.yml'], graph)).toEqual({ kind: 'none' })
+  })
+})
+
+describe('declaredInstances', () => {
+  const own = (instance: InstancePaths, ...more: string[]): InstancePaths => ({
+    ...instance,
+    declaration: [instance.paths[0]!, ...more],
+  })
+  const declared = [own(web, 'packages/web/wrangler.jsonc'), own(bucket), own(unrelated)]
+  const file = 'packages/infra/environments/production/bucket.ts'
+
+  test('an instance by its own file, and not the one that imports it', () => {
+    expect(declaredInstances([file], declared)).toEqual({
+      kind: 'declared',
+      instances: ['bucket'],
+    })
+  })
+
+  test('an instance by its wrangler config', () => {
+    expect(declaredInstances(['packages/web/wrangler.jsonc'], declared)).toEqual({
+      kind: 'declared',
+      instances: ['web'],
+    })
+  })
+
+  test('not by its module or its code: those are no declaration', () => {
+    const files = ['packages/cli/templates/infra/modules/r2/index.ts', 'packages/web/src/index.ts']
+    expect(declaredInstances(files, declared)).toEqual({ kind: 'by-hand', files })
+  })
+
+  test('a file that belongs to no instance is applied by hand', () => {
+    const secrets = 'packages/infra/environments/production/secrets.yaml'
+    expect(declaredInstances([file, secrets], declared)).toEqual({
+      kind: 'by-hand',
+      files: [secrets],
+    })
+  })
+
+  test('prose declares nothing', () => {
+    expect(declaredInstances(['packages/infra/environments/production/a.md'], declared)).toEqual({
+      kind: 'declared',
+      instances: [],
+    })
+  })
+
+  test("this repo's website is declared by its file and its wrangler config", async () => {
+    const root = path.resolve(import.meta.dir, '..')
+    const instances = await readEnvironment(
+      root,
+      path.join(root, 'packages', 'infra', 'environments', 'production'),
+    )
+    expect(declaredInstances(['packages/landing/wrangler.jsonc'], instances)).toEqual({
+      kind: 'declared',
+      instances: ['landing'],
+    })
   })
 })
 

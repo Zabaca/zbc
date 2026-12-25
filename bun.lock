@@ -5,6 +5,7 @@
     "": {
       "name": "zbc",
       "devDependencies": {
+        "@babel/parser": "^7.29.2",
         "@tursodatabase/api": "^2.0.0",
         "lefthook": "^2.1.6",
         "oxfmt": "^0.46.0",
@@ -44,7 +45,7 @@
     },
     "packages/cli": {
       "name": "@zabaca/zbc",
-      "version": "0.37.2",
+      "version": "0.38.0",
       "bin": {
         "zbc": "./bin/zbc.js",
       },

@@ -87,7 +87,7 @@ Run `apply` again and nothing changes except the code deploy. Each later step is
 │
 └── .github/
     └── workflows/
-        ├── production.yml                  # zbc apply production, dispatched only
+        ├── production.yml                  # plans a changed declaration, applies when told to
         └── preview.yml                     # zbc apply/destroy preview on PR events
 ```
 
@@ -374,7 +374,7 @@ export default tursoModule.instance({
 
 ## Environments
 
-- **production**: `zbc apply production`, dispatched deliberately (`gh workflow run production.yml -f instances=…`). A merge to main applies nothing. New code of zbc's website is the one thing that goes live by itself: `deploy.yml` puts a change to it live with `zbc deploy`, and goes back on a `repository_dispatch` of type `back`
+- **production**: `zbc apply production`, run by `production.yml` when told to. A merge to main applies nothing. A push to main that changes a declaration (`packages/infra/environments/production/`, or the website's `wrangler.jsonc`) plans the instances whose own declaration it changed, and says on the commit what an apply would do (the check `plan production`: `nothing`, `adds` or `changes`, in words, with a digest). A `repository_dispatch` of type `apply` that sends the commit, the instances and the digest back applies them, only where a new plan still has that digest (the check `apply production`). Removing an instance and a change to `secrets.yaml` are applied by hand (`gh workflow run production.yml -f instances=…`). New code of zbc's website is the one thing that goes live by itself: `deploy.yml` puts a change to it live with `zbc deploy`, and goes back on a `repository_dispatch` of type `back`
 - **preview** — `zbc apply preview`, ephemeral per-PR resources, triggered on PR open/push, cleaned up on PR close via `zbc destroy preview`
 
 ## Secrets Management
@@ -421,7 +421,7 @@ CI has its own age keypair. The private key is stored as a single GitHub Actions
 1. Add the project under `packages/<project>/`.
 2. For each environment it needs, add module instances in `packages/infra/environments/<env>/` — typically a Turso database and a Cloudflare Worker deploy, wired via imports.
 3. Put any required secrets (API tokens, provider credentials) into `packages/infra/environments/<env>/secrets.yaml`, encrypted via SOPS.
-4. Run `zbc apply <env>` locally to validate. Preview still applies automatically on PRs; production does not: it ships when someone dispatches `production.yml`.
+4. Run `zbc apply <env>` locally to validate. Preview still applies automatically on PRs; production does not: a changed declaration shows what it would do, and ships when someone says yes to that or dispatches `production.yml` ([Environments](#environments)).
 
 ## Releasing
 

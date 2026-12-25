@@ -1,19 +1,47 @@
-# Converges the production environment. **Dispatch only**: a merge says the code
-# is right, a deploy says now is the moment to move production.
+# The production environment, applied from GitHub in two ways and never by a
+# merge alone.
 #
-# Nothing dispatches it by itself: every run is by hand, on the owner's word. New
-# code of zbc's website goes live without it (deploy.yml). An apply of `landing`
-# also applies what it imports: `zabaca-zone`, which converges zabaca.com's DNS
-# from main's head, and `zabaca-dns-token`.
+# 1. **Told what it would do.** A push to main that changes a declaration
+#    (packages/infra/environments/production, or the website's wrangler config)
+#    plans the instances whose own declaration it changed, changes nothing, and
+#    says on the commit what an apply would do: the check `plan production`,
+#    with `{ kind, instances, digest }` as its text (scripts/plan-words.ts). An
+#    importer or a changed module is not planned for. A change to a file that is
+#    no instance's (secrets.yaml, a deleted one) fails the check: apply it by
+#    hand.
+# 2. **Done when told to.** The yes is a dispatch that sends that back:
 #
-# `instances` is what `scripts/affected-instances.ts`
-# prints for the files that changed; `ALL` (the default) converges the whole
-# environment. Pass a narrower list only when you know what a change touched:
-# the script is built to answer ALL whenever it is unsure, and hand-narrowing
-# past it gives up that protection.
+#      gh api repos/<owner>/<repo>/dispatches -f event_type=apply \
+#        -f 'client_payload[place]=production' -f 'client_payload[commit]=<40 hex>' \
+#        -f 'client_payload[instances]=<a,b>' -f 'client_payload[digest]=<64 hex>'
+#
+#    It plans main as it is now again, applies only where the digest is still
+#    that one, and says what came of it in the check `apply production`.
+# 3. **By hand** (`workflow_dispatch`): `instances` is what
+#    `scripts/affected-instances.ts` prints for the files that changed; `ALL`
+#    (the default) converges the whole environment. Pass a narrower list only
+#    when you know what a change touched: the script is built to answer ALL
+#    whenever it is unsure, and hand-narrowing past it gives up that protection.
+#
+# An apply of an instance also applies what it imports: `landing` brings
+# `zabaca-zone`, which converges zabaca.com's DNS from main's head, and
+# `zabaca-dns-token`. New code of zbc's website goes live without any of this
+# (deploy.yml).
+#
+# Working out a plan runs the declarations with production's keys before anyone
+# said yes, so scripts/declares-only.test.ts holds them to declaring only, and
+# runs before anything loads them. scripts/production-workflow.test.ts holds
+# this file to the above.
 name: Production
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/infra/environments/production/**'
+      - 'packages/landing/wrangler.jsonc'
+  repository_dispatch:
+    types: [apply]
   workflow_dispatch:
     inputs:
       instances:
@@ -22,25 +50,271 @@ on:
         default: 'ALL'
         type: string
 
-# `queue: max`: every dispatch waits its turn. By default only one waits, and a
+# The group stands on the jobs, so that one that waits its turn already shows on
+# its commit. `queue: max`: every run waits. By default only one waits, and a
 # second would cancel it. deploy.yml waits in the same group.
-concurrency:
-  group: production
-  cancel-in-progress: false
-  queue: max
-
 jobs:
+  plan:
+    name: plan production (run)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # to ask the Key Broker for the data key, as this run
+      checks: write # to say on the commit what came of it
+    concurrency:
+      group: production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # main as it is now, not the commit that started the run.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        id: checkout
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: latest
+
+      - name: Install
+        id: install
+        run: bun install --frozen-lockfile
+
+      # The fly module shells out to flyctl, which ubuntu-latest does not ship.
+      - name: Install flyctl
+        run: |
+          curl -L https://fly.io/install.sh | sh
+          echo "$HOME/.fly/bin" >> "$GITHUB_PATH"
+
+      - name: Check that the declarations only declare
+        id: declares
+        run: bun test ./scripts/declares-only.test.ts
+
+      - name: Plan what the push changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames "$BEFORE" "$AFTER" -- \
+            packages/infra/environments/production packages/landing/wrangler.jsonc \
+            > "$RUNNER_TEMP/changed"
+          mapfile -t changed < "$RUNNER_TEMP/changed"
+          if ! INSTANCES=$(bun scripts/affected-instances.ts --declared production "${changed[@]}" \
+            2> "$RUNNER_TEMP/why"); then
+            cat "$RUNNER_TEMP/why" >&2
+            exit 1
+          fi
+          if [ -z "$INSTANCES" ]; then
+            bun scripts/plan-words.ts check production '' > "$RUNNER_TEMP/plan-check.json"
+            exit 0
+          fi
+          code=0
+          bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
+            > "$RUNNER_TEMP/plan.json" || code=$?
+          case "$code" in
+            0 | 2 | 3) ;;
+            *) exit 1 ;;
+          esac
+          bun scripts/plan-words.ts check production "$INSTANCES" "$RUNNER_TEMP/plan.json" \
+            > "$RUNNER_TEMP/plan-check.json"
+          [ "$(jq -r .conclusion "$RUNNER_TEMP/plan-check.json")" = success ]
+
+      - name: Say on the commit what it would do
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ github.sha }}
+          DECLARES: ${{ steps.declares.outcome }}
+        run: |
+          set -euo pipefail
+          # post <name> <conclusion> <summary> [text]
+          post() {
+            local more=()
+            if [ -n "${4:-}" ]; then more=(-f "output[text]=$4"); fi
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name="$1" \
+              -f head_sha="$ASKED" \
+              -f status=completed \
+              -f conclusion="$2" \
+              -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              -f "output[title]=$1" \
+              -f "output[summary]=$3" "${more[@]}"
+          }
+          check="$RUNNER_TEMP/plan-check.json"
+          planned() {
+            post 'plan production' "$(jq -r .conclusion "$check")" \
+              "$(jq -r .summary "$check")" "$(jq -r .text "$check")"
+          }
+          if [ -s "$check" ]; then
+            planned
+          elif [ "$DECLARES" = failure ]; then
+            post 'plan production' failure 'A declaration does more than declare, or cannot be read, so nothing was loaded: see the run.'
+          elif grep -qE 'applied by hand|could not be loaded' "$RUNNER_TEMP/why" 2> /dev/null; then
+            post 'plan production' failure "$(cat "$RUNNER_TEMP/why")"
+          else
+            post 'plan production' failure 'The plan could not be made: see the run.'
+          fi
+
+  apply:
+    name: apply production (run)
+    if: github.event_name == 'repository_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # to ask the Key Broker for the data key, as this run
+      checks: write # to say on the commit what came of it
+    concurrency:
+      group: production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Check what was asked
+        id: asked
+        env:
+          PLACE: ${{ github.event.client_payload.place }}
+          COMMIT: ${{ github.event.client_payload.commit }}
+          INSTANCES: ${{ join(github.event.client_payload.instances, ',') }}
+          DIGEST: ${{ github.event.client_payload.digest }}
+        run: |
+          if [ "$PLACE" != production ]; then
+            echo "::error::the place to apply is production"
+            exit 1
+          fi
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the commit is 40 hex characters"
+            exit 1
+          fi
+          if ! [[ "$INSTANCES" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]]; then
+            echo "::error::the instances are their names"
+            exit 1
+          fi
+          if ! [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the digest is 64 hex characters"
+            exit 1
+          fi
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        id: checkout
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: latest
+
+      - name: Install
+        id: install
+        run: bun install --frozen-lockfile
+
+      # The fly module shells out to flyctl, which ubuntu-latest does not ship.
+      - name: Install flyctl
+        run: |
+          curl -L https://fly.io/install.sh | sh
+          echo "$HOME/.fly/bin" >> "$GITHUB_PATH"
+
+      - name: Check that the declarations only declare
+        id: declares
+        run: bun test ./scripts/declares-only.test.ts
+
+      - name: Plan the same instances again
+        env:
+          INSTANCES: ${{ join(github.event.client_payload.instances, ',') }}
+        run: |
+          set -euo pipefail
+          bun scripts/plan-words.ts known production "$INSTANCES"
+          code=0
+          bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
+            > "$RUNNER_TEMP/plan.json" || code=$?
+          case "$code" in
+            0 | 2 | 3) ;;
+            *) exit 1 ;;
+          esac
+          bun scripts/plan-words.ts check production "$INSTANCES" "$RUNNER_TEMP/plan.json" \
+            > "$RUNNER_TEMP/plan-check.json"
+
+      - name: Apply, where it is still what was said yes to
+        env:
+          INSTANCES: ${{ join(github.event.client_payload.instances, ',') }}
+          DIGEST: ${{ github.event.client_payload.digest }}
+        run: |
+          set -euo pipefail
+          if [ "$(jq -r .digest "$RUNNER_TEMP/plan-check.json")" != "$DIGEST" ]; then
+            touch "$RUNNER_TEMP/differs"
+            echo 'Nothing was applied: what an apply would do is no longer what was said yes to. See the new check plan production.' \
+              > "$RUNNER_TEMP/said"
+            exit 1
+          fi
+          code=0
+          bun run --cwd packages/cli src/index.ts apply production --only "$INSTANCES" 2>&1 \
+            | tee "$RUNNER_TEMP/applied" || code=$?
+          bun scripts/plan-words.ts applied "$RUNNER_TEMP/applied" "$code" > "$RUNNER_TEMP/said"
+          exit "$code"
+
+      - name: Say on the commit what came of it
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ github.event.client_payload.commit }}
+          STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$ASKED" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no commit to say it on"
+            exit 1
+          fi
+          # post <name> <conclusion> <summary> [text]
+          post() {
+            local more=()
+            if [ -n "${4:-}" ]; then more=(-f "output[text]=$4"); fi
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name="$1" \
+              -f head_sha="$ASKED" \
+              -f status=completed \
+              -f conclusion="$2" \
+              -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              -f "output[title]=$1" \
+              -f "output[summary]=$3" "${more[@]}"
+          }
+          check="$RUNNER_TEMP/plan-check.json"
+          planned() {
+            post 'plan production' "$(jq -r .conclusion "$check")" \
+              "$(jq -r .summary "$check")" "$(jq -r .text "$check")"
+          }
+          if [ -e "$RUNNER_TEMP/differs" ]; then planned; fi
+          conclusion=failure
+          if [ "$STATUS" = success ]; then conclusion=success; fi
+          # An apply that was cut off said nothing: read how far it got.
+          if [ ! -s "$RUNNER_TEMP/said" ] && [ -e "$RUNNER_TEMP/applied" ]; then
+            bun scripts/plan-words.ts applied "$RUNNER_TEMP/applied" 1 > "$RUNNER_TEMP/said"
+          fi
+          summary='Nothing was applied: the run stopped before the apply. See the run.'
+          if [ -s "$RUNNER_TEMP/said" ]; then summary=$(cat "$RUNNER_TEMP/said"); fi
+          post 'apply production' "$conclusion" "$summary"
+
   deploy:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # No SOPS_AGE_KEY: the run asks the Key Broker at keys.zabaca.com for the
       # data key, as itself, by the OIDC token this permission lets it request.
       id-token: write
+    concurrency:
+      group: production
+      cancel-in-progress: false
+      queue: max
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
 

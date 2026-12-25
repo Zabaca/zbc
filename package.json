@@ -15,6 +15,7 @@
     "preview": "turbo run preview"
   },
   "devDependencies": {
+    "@babel/parser": "^7.29.2",
     "@tursodatabase/api": "^2.0.0",
     "lefthook": "^2.1.6",
     "oxfmt": "^0.46.0",

@@ -27,6 +27,11 @@ export interface InstancePaths {
   imports: string[]
   /** Repo-relative path prefixes this instance owns. */
   paths: string[]
+  /**
+   * The files that are its own declaration: its file in the environment, and
+   * the wrangler config its `workdir` may hold.
+   */
+  declaration?: string[]
 }
 
 export type Affected =
@@ -133,6 +138,31 @@ export function affectedInstances(changed: string[], instances: InstancePaths[])
   return { kind: 'scoped', instances: Array.from(closure).toSorted() }
 }
 
+export type Declared =
+  | { kind: 'declared'; instances: string[] }
+  /** Changed files that are no instance's declaration: a person applies these. */
+  | { kind: 'by-hand'; files: string[] }
+
+/**
+ * Whose own declaration did a push change? The narrow question beside
+ * `affectedInstances`: no importer and no module counts, and where it cannot
+ * say, it hands the change to a person instead of widening it. Prose and tests
+ * declare nothing.
+ */
+export function declaredInstances(changed: string[], instances: InstancePaths[]): Declared {
+  const owners = new Set<string>()
+  const strangers: string[] = []
+  for (const file of changed) {
+    if (INERT_SUFFIXES.some((s) => file.endsWith(s))) continue
+    const matched = instances.filter((inst) => inst.declaration?.includes(file))
+    if (matched.length === 0) strangers.push(file)
+    for (const inst of matched) owners.add(inst.name)
+  }
+  return strangers.length > 0
+    ? { kind: 'by-hand', files: strangers }
+    : { kind: 'declared', instances: Array.from(owners).toSorted() }
+}
+
 /**
  * The I/O half: read an environment directory into the flattened map above.
  *
@@ -154,24 +184,29 @@ export async function readEnvironment(
 
   for (const file of files) {
     const absolutePath = path.resolve(envDir, file)
-    const mod = await import(absolutePath)
+    const mod = await import(absolutePath).catch((err) => {
+      throw new Error(`${file} could not be loaded: ${(err as Error).message}`)
+    })
     const instance: ModuleInstance = mod.default
 
-    const paths = [
-      path.posix.join(relEnvDir, file),
-      `packages/cli/templates/infra/modules/${instance.moduleName}/`,
-    ]
+    const declaration = [path.posix.join(relEnvDir, file)]
+    const paths = [declaration[0]!, `packages/cli/templates/infra/modules/${instance.moduleName}/`]
 
     const workdir = (instance.config as { workdir?: string }).workdir
     if (workdir) {
       const real = fs.realpathSync(path.resolve(projectRoot, workdir))
-      paths.push(`${path.relative(projectRoot, real)}/`)
+      const relative = path.relative(projectRoot, real)
+      paths.push(`${relative}/`)
+      for (const each of ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']) {
+        declaration.push(path.posix.join(relative, each))
+      }
     }
 
     instances.push({
       name: instance.name,
       imports: instance.imports.map((dep) => dep.name),
       paths,
+      declaration,
     })
   }
 
@@ -179,14 +214,33 @@ export async function readEnvironment(
 }
 
 if (import.meta.main) {
-  const [env, ...changed] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const declaredOnly = args[0] === '--declared'
+  const [env, ...changed] = declaredOnly ? args.slice(1) : args
   if (!env) {
-    console.error('usage: affected-instances.ts <env> <changed file>...')
+    console.error('usage: affected-instances.ts [--declared] <env> <changed file>...')
     process.exit(2)
   }
 
   const projectRoot = path.resolve(import.meta.dir, '..')
   const envDir = path.join(projectRoot, 'packages', 'infra', 'environments', env)
+
+  // No fallback here: a file that does not load is an error, not ALL.
+  if (declaredOnly) {
+    const instances = await readEnvironment(projectRoot, envDir).catch((err) => {
+      console.error((err as Error).message)
+      process.exit(1)
+    })
+    const found = declaredInstances(changed, instances)
+    if (found.kind === 'by-hand') {
+      console.error(
+        `${found.files.join(', ')}: no instance's own declaration, so this one is applied by hand`,
+      )
+      process.exit(1)
+    }
+    console.log(found.instances.join(','))
+    process.exit(0)
+  }
 
   let result: Affected
   try {
