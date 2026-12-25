@@ -1,0 +1,58 @@
+# `@zabaca/agent`'s typecheck and tests, on every change to it. Until this
+# workflow they ran only when a release dispatched `publish-npm.yml`, so a
+# change that broke them was found by whoever released next.
+#
+# A workflow of its own, so that a change here does not start the engine's
+# suites and a change to the engine does not start this one.
+name: agent-tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/agent/**'
+      - '.github/workflows/agent-tests.yml'
+  pull_request:
+    paths:
+      - 'packages/agent/**'
+      - '.github/workflows/agent-tests.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: agent-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install
+
+      # The suite drives the real sandbox, which on Linux needs `bwrap`,
+      # `socat` and `rg`. The same step as `publish-npm.yml`'s "Sandbox
+      # dependencies", which says why each line is there; keep the two alike.
+      - name: Sandbox dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap socat ripgrep
+          key=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "${key}" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if command -v aa-teardown >/dev/null 2>&1; then
+            sudo aa-teardown || true
+          fi
+
+      - run: bun run typecheck
+        working-directory: packages/agent
+
+      - run: bun test packages/agent/src
