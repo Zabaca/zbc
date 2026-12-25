@@ -1,16 +1,14 @@
-# Converges the production environment. **Manual only.**
+# Converges the production environment. **Dispatch only**: a merge says the code
+# is right, a deploy says now is the moment to move production.
 #
-# Until 2026-09-03 this fired on every push to main, which made merging and
-# deploying the same act. They are not: a merge says the code is right, a deploy
-# says now is the moment to move production. Releasing is now one deliberate
-# step — `/release` — and this is the half of it that touches infrastructure.
+# A release dispatches it for `landing` alone, zbc's website (publish-npm.yml).
+# Anything else is a dispatch by hand, on the owner's word.
 #
-# `instances` is what `scripts/affected-instances.ts` prints. `/release` runs
-# that locally against the commits since the last release commit and passes the
-# answer through; `ALL` (the default) converges the whole environment. Pass a
-# narrower list only when you know what a change touched — the script is built
-# to answer ALL whenever it is unsure, and hand-narrowing past it gives up that
-# protection.
+# For a dispatch by hand, `instances` is what `scripts/affected-instances.ts`
+# prints for the files that changed; `ALL` (the default) converges the whole
+# environment. Pass a narrower list only when you know what a change touched:
+# the script is built to answer ALL whenever it is unsure, and hand-narrowing
+# past it gives up that protection.
 name: Production
 
 on:

@@ -27,8 +27,7 @@
     "!templates/**/.DS_Store"
   ],
   "scripts": {
-    "test": "bun test",
-    "publish:npm": "bun publish --access public"
+    "test": "bun test"
   },
   "publishConfig": {
     "access": "public"

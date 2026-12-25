@@ -8,6 +8,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # a release runs this before it tags (publish-npm.yml)
 
 jobs:
   check:

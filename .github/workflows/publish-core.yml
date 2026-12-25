@@ -1,26 +1,39 @@
-# Publishes packages/cli/templates/infra/ as the Zabaca/zbc-core repo — the
-# subtree consumers vendor. Deterministic `git subtree split`, so pushes are
-# fast-forward as long as zbc's main history isn't rewritten. Tags mirror the
-# CLI version (zbc-core-v<x.y.z>) so consumers pin upgrades.
+# Publishes packages/cli/templates/infra/ as the Zabaca/zbc-core repo, the
+# subtree consumers vendor, tagged `zbc-core-v<cli version>` so they pin
+# upgrades. A deterministic `git subtree split`, so pushes are fast-forward as
+# long as zbc's main history isn't rewritten.
+#
+# A step of a release and nothing else: `publish-npm.yml` calls it. `main` and
+# the tag go in one atomic push, so zbc-core never moves without a version
+# naming where it moved to.
 name: publish-core
 
-# **Manual only since 2026-09-03.** It used to fire on any main push touching
-# the prefix, which meant the split ran continuously while the TAG step skipped
-# unless the version had moved — the exact shape that let two prefix commits
-# land between v0.10.6 and v0.10.7 with no version naming them. Publishing is
-# now one deliberate act (`/release`), so the split and the tag happen together
-# or not at all.
 on:
-  workflow_dispatch:
-
-concurrency: publish-core
+  workflow_call:
+    inputs:
+      ref:
+        description: 'The release commit: its tag, or its sha in a dry run'
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      dry-run:
+        type: boolean
+        default: false
+    secrets:
+      ZBC_CORE_DEPLOY_KEY:
+        required: true
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 0 # subtree split walks full history
 
       - name: Set up deploy key
@@ -30,18 +43,19 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan github.com >> ~/.ssh/known_hosts
 
-      - name: Split and push main
+      # Every release, engine changed or not: `init --subtree` and `update` pin
+      # the tag of the CLI's own version, with no fallback to an older one. With
+      # nothing changed under the prefix the split is the head zbc-core already
+      # has, and only the tag is new.
+      - name: Split, and push main with the version's tag
+        env:
+          TAG: zbc-core-v${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
+          set -euo pipefail
           git subtree split --prefix=packages/cli/templates/infra -b core-main
-          git push git@github.com:Zabaca/zbc-core.git core-main:refs/heads/main
-
-      - name: Tag with the CLI version (once per version)
-        run: |
-          VERSION=$(jq -r .version packages/cli/package.json)
-          TAG="zbc-core-v${VERSION}"
-          if git ls-remote --exit-code --tags git@github.com:Zabaca/zbc-core.git "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "${TAG} already published — skipping"
-          else
-            git tag "${TAG}" core-main
-            git push git@github.com:Zabaca/zbc-core.git "refs/tags/${TAG}"
-          fi
+          git tag "${TAG}" core-main
+          flags=(--atomic)
+          if [ "${DRY_RUN}" = true ]; then flags+=(--dry-run); fi
+          git push "${flags[@]}" git@github.com:Zabaca/zbc-core.git \
+            core-main:refs/heads/main "refs/tags/${TAG}"

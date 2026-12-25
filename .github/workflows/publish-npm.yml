@@ -1,155 +1,193 @@
-# Publishes this repository's npm packages when a version field changes.
+# The whole release. A release is a raised `version` on main:
+# `packages/cli/package.json` for @zabaca/zbc, `packages/agent/package.json`
+# for @zabaca/agent. Every push to main asks `scripts/release.ts` what is not
+# released yet; when the answer is nothing, every other job is skipped. When
+# there is something:
 #
-# For @zabaca/zbc this is the other half of a release: `publish-core.yml` splits
-# the vendored subtree and tags `zbc-core-v<version>`; this ships the CLI that
-# the same version names. Both are driven by `packages/cli/package.json`, and
-# until 2026-08-22 only the first was automated — so npm sat at 0.10.2 while the
-# repo reached 0.10.7, and the published package carried NINE of the
-# twenty-three modules the tree actually ships. Anyone installing from npm got a
-# CLI that could not `zbc add vm`. Nothing reported it, because nothing was
-# failing.
+#   tests  ->  release tag here  ->  zbc-core tag  ->  npm  ->  zbc's website
 #
-# @zabaca/agentgit was published from here too, and is published from
-# https://github.com/Zabaca/walgit now, where it is written.
+# The zbc-core tag goes first because `zbc init --subtree` and `zbc update` pin
+# `zbc-core-v<cli version>` exactly, so npm never offers a CLI without one.
 #
-# The matrix runs every package on every dispatch, which is deliberate: the
-# already-published check makes the others a no-op, and a version that was
-# missed heals on the next release of anything.
+# A run that stopped part way is finished by "Re-run failed jobs", by the next
+# push to main, or by a dispatch. Each asks what is still missing and builds it
+# from the tagged commit.
 #
-# ── Trusted publishing, since 2026-09-30 ──────────────────────────────────
-# There is no npm token. Each package names this repository and this workflow
-# file as its trusted publisher on npmjs.com, and the publish job proves it is
-# that workflow with a GitHub OIDC token minted for the run. It replaced a
-# granular token with 2FA bypass, for two reasons at once: that token expired
-# under a 0.22.0 publish (a 404 from the registry, which is how npm refuses a
-# credential for a scoped package), and npm is withdrawing publish rights from
-# 2FA-bypass tokens altogether around January 2027
-# (https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/).
+# ── The file's name ───────────────────────────────────────────────────────
+# There is no npm token. Each package names this repository and this file as its
+# trusted publisher on npmjs.com, and npm checks the workflow that was
+# triggered, so renaming this file, or moving `npm publish` into a workflow of
+# its own, breaks publishing until npmjs.com is changed to match. A publish
+# refused with a `404` for a package that plainly exists is npm refusing the
+# credential, not a missing package.
 #
-# That shapes the whole file, in three ways:
-#
-#   - **Two jobs, not one.** Only `publish` holds `id-token: write`, so `pack`
-#     tests and packs each package with read access alone and `publish` uploads
-#     the tarball. The tarball crosses as an artifact, so what is published is
-#     byte-for-byte what was tested. (Until 2026-11-10 there was a second
-#     reason: @zabaca/agent's tests ran on a self-hosted runner, and npm refuses
-#     OIDC from one.)
+#   - **Two jobs build and upload.** Only `publish` holds `id-token: write`, so
+#     `pack` builds each package with read access alone and `publish` uploads
+#     the tarball. It crosses as an artifact, so what is published is
+#     byte-for-byte what was packed.
 #   - **bun packs, npm publishes.** Only the npm CLI speaks trusted publishing.
-#     But `npm publish` from the package directory drops `bin/zbc.js` — "bin[zbc]
-#     script name bin/zbc.js was invalid and removed" (npm 11.6.2, 2026-09-30)
-#     — which ships a CLI with no command. Handed a tarball `bun pm pack` built,
-#     the same npm reports no correction. The dry run before the real publish
-#     refuses if npm ever starts rewriting that manifest too.
+#     But `npm publish` from the package directory drops `bin/zbc.js` ("bin[zbc]
+#     script name bin/zbc.js was invalid and removed", npm 11.6.2), which ships
+#     a CLI with no command. Handed a tarball `bun pm pack` built, the same npm
+#     reports no correction.
 #   - **Provenance is automatic**, because the repository is public. npm then
-#     insists each package.json's `repository.url` names this repository, and
-#     refuses the publish when it does not.
-name: publish-npm
+#     insists each package.json's `repository.url` names this repository.
+#
+# ── A dry run ─────────────────────────────────────────────────────────────
+# `gh workflow run publish-npm.yml --ref <branch> -f dry_run=true` goes through
+# a release of the next patch version, on any branch: the tests, the pushes with
+# `--dry-run`, the pack, `npm publish --dry-run`, and a dispatch of a workflow
+# that only reads in place of the deploy. Nothing is published, tagged or
+# deployed. Without `dry_run`, a branch with an unreleased version is refused.
+name: release
 
-# **Manual only since 2026-09-03**, when releasing moved out of merging and into
-# `/release`, which dispatches this.
+# Never `pull_request`: nothing here is for a change that is not on main.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Go through a release of the next patch version, publishing, tagging and deploying nothing'
+        type: boolean
+        default: false
 
-concurrency: publish-npm
+permissions:
+  contents: read
+
+# One release at a time. GitHub drops all but the newest waiting run, which
+# loses nothing: that run releases whatever is missing.
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.dry_run }}
+  cancel-in-progress: false
+
+env:
+  DRY_RUN: ${{ inputs.dry_run == true }}
 
 jobs:
-  pack:
+  plan:
+    # A fork has nothing to release.
+    if: github.repository == 'Zabaca/zbc'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      # Never cancel a sibling: two packages publishing in one run are
-      # independent, and a failure in one must not leave the other half-shipped.
-      fail-fast: false
-      matrix:
-        include:
-          - package: '@zabaca/zbc'
-            slug: zbc
-            dir: packages/cli
-            # What ships is what this covers. A version-only bump does not touch
-            # `templates/infra`, so core-tests.yml does not fire on a release
-            # commit — publishing without running these would put an untested
-            # tree on npm under a version number consumers pin.
-            test: bun test packages/cli/templates/infra
-            build: ''
-          - package: '@zabaca/agent'
-            slug: agent
-            dir: packages/agent
-            # Its tests drive the real sandbox rather than a stub, so this is
-            # the one entry with a step of its own, "Sandbox dependencies"
-            # below. Every one of the 25 tests that touch the sandbox failed
-            # with one line, `Sandbox dependencies not available`, from
-            # 2026-09-14 until those were installed; it passes on a Mac because
-            # macOS sandboxes with Seatbelt and never asks for them.
-            #
-            # First consumer outside the workspace is the Zabaca fork of
-            # claude-mem, which installs from npm, so unlike the CLI
-            # this is compiled with tsc, not bundled: it is a library, and the
-            # consumer's own bundler wants the SDK as a real dependency.
-            test: bun test packages/agent/src
-            build: bun run build
-    name: pack ${{ matrix.package }}
+    outputs:
+      zbc: ${{ steps.plan.outputs.zbc }}
+      agent: ${{ steps.plan.outputs.agent }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # names the commits no release holds
 
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
+      - name: What is left to release
+        id: plan
+        run: bun scripts/release.ts
+
+  # The suites main runs, run again here so that a tag cannot get ahead of them.
+  private-names:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.zbc).tag || fromJSON(needs.plan.outputs.agent).tag
+    uses: ./.github/workflows/private-names.yml
+
+  core-tests:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.zbc).tag
+    uses: ./.github/workflows/core-tests.yml
+
+  agent-tests:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.agent).tag
+    uses: ./.github/workflows/agent-tests.yml
+
+  tag:
+    needs: [plan, private-names, core-tests, agent-tests]
+    # `!failure()`: one failed test and nothing is tagged.
+    if: >-
+      !failure() && !cancelled() && needs.plan.result == 'success' &&
+      (fromJSON(needs.plan.outputs.zbc).tag || fromJSON(needs.plan.outputs.agent).tag)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag the release commit
+        env:
+          ZBC: ${{ needs.plan.outputs.zbc }}
+          AGENT: ${{ needs.plan.outputs.agent }}
+        run: |
+          set -euo pipefail
+          flags=(--atomic)
+          if [ "${DRY_RUN}" = true ]; then flags+=(--dry-run); fi
+          refs=()
+          for step in "${ZBC}" "${AGENT}"; do
+            if [ "$(jq -r .tag <<<"${step}")" = true ]; then
+              name=$(jq -r .releaseTag <<<"${step}")
+              git tag "${name}"
+              refs+=("refs/tags/${name}")
+            fi
+          done
+          git push "${flags[@]}" origin "${refs[@]}"
+
+  core:
+    needs: [plan, tag]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.zbc).core &&
+      (needs.tag.result == 'success' || !fromJSON(needs.plan.outputs.zbc).tag)
+    uses: ./.github/workflows/publish-core.yml
+    with:
+      ref: ${{ fromJSON(needs.plan.outputs.zbc).ref }}
+      version: ${{ fromJSON(needs.plan.outputs.zbc).version }}
+      dry-run: ${{ inputs.dry_run == true }}
+    secrets:
+      ZBC_CORE_DEPLOY_KEY: ${{ secrets.ZBC_CORE_DEPLOY_KEY }}
+
+  pack:
+    needs: [plan, tag]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish != '[]' &&
+      (needs.tag.result == 'success' ||
+      (!fromJSON(needs.plan.outputs.zbc).tag && !fromJSON(needs.plan.outputs.agent).tag))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      # Two packages in one run are independent: a failure in one must not
+      # leave the other half-shipped.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.publish) }}
+    name: pack ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # The next patch is in no manifest: this copy of one says it, so the
+      # tarball is what that release's would be.
+      - name: Give the dry run's version to the manifest
+        if: env.DRY_RUN == 'true'
+        working-directory: ${{ matrix.dir }}
+        run: |
+          jq '.version = "${{ matrix.version }}"' package.json > "${RUNNER_TEMP}/package.json"
+          cp "${RUNNER_TEMP}/package.json" package.json
+
       - run: bun install
 
-      # `@anthropic-ai/sandbox-runtime` refuses to start on Linux without
-      # `bwrap`, `socat` and `rg`, and a GitHub VM has none of them. Ubuntu
-      # 24.04 also confines unprivileged user namespaces with AppArmor, so a
-      # bwrap that is installed still dies on its first call with
-      # `loopback: Failed RTM_NEWADDR: Operation not permitted`. Lifting that
-      # restriction is a setting on this one throwaway VM, and the step exists
-      # for this one entry: nothing else in the matrix asks for a sandbox.
-      # The key is absent on a kernel without the restriction, which needs
-      # nothing, so its absence is not an error.
-      #
-      # Since the runner image of late November 2026 that sysctl is no longer
-      # enough: Ubuntu ships an AppArmor profile for bwrap itself
-      # (`bwrap-userns-restrict`) that lets it make a user namespace and then
-      # denies capabilities inside it, so the runtime's seccomp helper, which
-      # makes a second one, dies with `write /proc/self/setgroups ... Permission
-      # denied` and all 25 sandbox tests fail on one line. Unloading the loaded
-      # profiles takes that off, again on this one VM only.
-      - name: Sandbox dependencies
+      # @zabaca/agent is a library, compiled with tsc. Building here rather than
+      # relying on a committed `dist/` keeps what is on npm identical to the
+      # tagged source.
+      - name: Build
         if: matrix.slug == 'agent'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap socat ripgrep
-          key=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "${key}" ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          if command -v aa-teardown >/dev/null 2>&1; then
-            sudo aa-teardown || true
-          fi
-
-      - name: Test what ships
-        run: ${{ matrix.test }}
-
-      - name: Is this version already on npm?
-        id: state
-        run: |
-          VERSION=$(jq -r .version ${{ matrix.dir }}/package.json)
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          if npm view "${{ matrix.package }}@${VERSION}" version >/dev/null 2>&1; then
-            echo "published=yes" >> "$GITHUB_OUTPUT"
-            echo "${{ matrix.package }}@${VERSION} is already on npm — nothing to do"
-          else
-            echo "published=no" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Only for a package that has one. Building in the pack job rather than
-      # relying on a committed `dist/` is what keeps the artefact on npm
-      # identical to the source this commit tested.
-      - name: Build the artefact
-        if: steps.state.outputs.published == 'no' && matrix.build != ''
         working-directory: ${{ matrix.dir }}
-        run: ${{ matrix.build }}
+        run: bun run build
 
       # Which commit the templates in this tarball are. `zbc add` of an app
       # template copies it into a project once and records where the copy came
@@ -157,117 +195,136 @@ jobs:
       # written here, into the package only. It is never committed
       # (.gitignore), and a CLI without it records the copy without a commit.
       - name: Record the commit the templates are
-        if: steps.state.outputs.published == 'no' && matrix.slug == 'zbc'
-        run: printf '{"commit":"%s"}\n' "${GITHUB_SHA}" > packages/cli/templates/source.json
+        if: matrix.slug == 'zbc'
+        run: printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > packages/cli/templates/source.json
 
-      # `bun pm pack` is the packer `bun publish` used, so the tarball holds
-      # what the token-era workflow shipped. A correct @zabaca/zbc is ~2 MB
-      # unpacked; its file list is in this step's log.
+      # A correct @zabaca/zbc is ~2 MB unpacked; its file list is in this log.
       - name: Pack
-        if: steps.state.outputs.published == 'no'
         working-directory: ${{ matrix.dir }}
         run: |
           rm -rf "${RUNNER_TEMP}/pack" && mkdir -p "${RUNNER_TEMP}/pack"
           bun pm pack --destination "${RUNNER_TEMP}/pack"
           count=$(find "${RUNNER_TEMP}/pack" -name '*.tgz' | wc -l)
           if [ "${count}" -ne 1 ]; then
-            echo "::error::expected one tarball for ${{ matrix.package }}, found ${count}"
+            echo "::error::expected one tarball for ${{ matrix.name }}, found ${count}"
             exit 1
           fi
 
       - name: Hand the tarball to the publish job
-        if: steps.state.outputs.published == 'no'
         uses: actions/upload-artifact@v4
         with:
           name: tarball-${{ matrix.slug }}
           path: ${{ runner.temp }}/pack/*.tgz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30 # as long as a failed job can be re-run
 
   publish:
-    needs: pack
-    # A failed pack elsewhere in the matrix must not hold back a package whose
-    # own pack succeeded — the same reason `fail-fast` is off above. A package
-    # with no tarball has nothing to publish, and its leg says so and stops;
-    # the run is already red from the pack that failed.
-    if: ${{ !cancelled() }}
+    needs: [plan, core, pack]
+    # A failed pack of one package must not hold back the other: its leg finds
+    # no tarball and fails by itself.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.pack.result == 'success' || needs.pack.result == 'failure')
     # GitHub-hosted, always: npm refuses trusted publishing from anything else.
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    outputs:
+      zbc: ${{ steps.upload.outputs.zbc || steps.rehearsal.outputs.zbc }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - package: '@zabaca/zbc'
-            slug: zbc
-          - package: '@zabaca/agent'
-            slug: agent
-    name: publish ${{ matrix.package }}
+        include: ${{ fromJSON(needs.plan.outputs.publish) }}
+    name: publish ${{ matrix.name }}
     steps:
+      - name: No npm release without its zbc-core tag
+        if: matrix.core && needs.core.result != 'success'
+        run: |
+          echo "::error::zbc-core has no tag for ${{ matrix.version }}, so npm does not get that version"
+          exit 1
+
       - name: Fetch the tarball
-        id: fetch
-        # Absent when the pack job found the version already on npm, or failed.
-        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: tarball-${{ matrix.slug }}
           path: ${{ runner.temp }}/pack
 
-      - name: Anything to publish?
-        id: state
-        run: |
-          TARBALL=$(find "${RUNNER_TEMP}/pack" -name '*.tgz' 2>/dev/null | head -1)
-          if [ -z "${TARBALL}" ]; then
-            echo "publish=no" >> "$GITHUB_OUTPUT"
-            echo "no tarball for ${{ matrix.package }} — already on npm, or its pack failed (see the pack job)"
-            exit 0
-          fi
-          VERSION=$(tar -xzOf "${TARBALL}" package/package.json | jq -r .version)
-          echo "publish=yes" >> "$GITHUB_OUTPUT"
-          echo "tarball=${TARBALL}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
       # Trusted publishing needs npm >= 11.5.1 and node >= 22.14. No
       # `registry-url` here: it would write an .npmrc expecting a token.
       - uses: actions/setup-node@v4
-        if: steps.state.outputs.publish == 'yes'
         with:
           node-version: 24
 
       - name: Install an npm that speaks OIDC
-        if: steps.state.outputs.publish == 'yes'
         run: |
           npm install -g npm@^11.5.1
           npm --version
 
       # The shebang guard. A dry run prints what npm would change about the
       # manifest; any correction at all means the published package would not
-      # be the one bun packed — for @zabaca/zbc, a CLI with no `zbc` command.
+      # be the one bun packed (for @zabaca/zbc, a CLI with no `zbc` command).
       - name: Refuse if npm would rewrite the manifest
-        if: steps.state.outputs.publish == 'yes'
+        shell: bash
         run: |
-          npm publish --dry-run --access public "${{ steps.state.outputs.tarball }}" 2>&1 | tee "${RUNNER_TEMP}/dry-run.log"
+          npm publish --dry-run --access public "${RUNNER_TEMP}"/pack/*.tgz 2>&1 | tee "${RUNNER_TEMP}/dry-run.log"
           if grep -qiE 'auto-corrected|was invalid and removed' "${RUNNER_TEMP}/dry-run.log"; then
-            echo "::error::npm would rewrite ${{ matrix.package }}'s package.json on publish — see the lines above. Not publishing."
+            echo "::error::npm would rewrite ${{ matrix.name }}'s package.json on publish: see the lines above. Not publishing."
             exit 1
           fi
 
-      # Verbose, because a failed OIDC exchange is otherwise silent: npm drops
-      # to publishing with no credential and reports only `ENEEDAUTH` — which
-      # is all the first trusted-publishing run said. The `oidc` lines at this
-      # level carry the registry's actual reason, typically a trusted-publisher
-      # setting on npmjs.com that does not match this repository or workflow.
+      # npm answers a publish with `202 Accepted` and holds the version for
+      # review for a while, and `npm view` does not list it then. A run in that
+      # while tries again, npm refuses, and that refusal is not a failure.
       #
-      # This step's exit code is the last thing the run checks. The registry
-      # answers a trusted publish with `202 Accepted` and holds the version as
-      # "Validating" for an automated review first; 0.22.0 was still there
-      # after three minutes, so a polling step can only turn a good publish
-      # red. Watch the versions tab on npmjs.com instead — and do not
-      # re-dispatch while a version is Validating: `npm view` does not see it
-      # yet, so this run would try to publish it a second time.
+      # Verbose, because a failed OIDC exchange is otherwise silent: npm drops
+      # to publishing with no credential and reports only `ENEEDAUTH`. The
+      # `oidc` lines at this level carry the registry's actual reason.
       - name: Publish
-        if: steps.state.outputs.publish == 'yes'
-        run: npm publish --access public --loglevel verbose "${{ steps.state.outputs.tarball }}"
+        id: upload
+        if: env.DRY_RUN != 'true'
+        shell: bash
+        run: |
+          log="${RUNNER_TEMP}/publish.log"
+          if npm publish --access public --loglevel verbose "${RUNNER_TEMP}"/pack/*.tgz 2>&1 | tee "${log}"; then
+            echo "${{ matrix.slug }}=yes" >> "${GITHUB_OUTPUT}"
+          elif grep -qiE 'cannot publish over (the )?previously (published|staged) version' "${log}"; then
+            echo "::warning::npm already holds ${{ matrix.name }} ${{ matrix.version }} and does not list it yet, so nothing was uploaded. If it stays unlisted, see the versions tab on npmjs.com."
+          else
+            exit 1
+          fi
 
+      - name: Stop short of the upload (dry run)
+        id: rehearsal
+        if: env.DRY_RUN == 'true'
+        run: echo "${{ matrix.slug }}=dry" >> "${GITHUB_OUTPUT}"
+
+  # After an upload of zbc, and only then. The other production instances are a
+  # dispatch of production.yml by hand.
+  site:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.outputs.zbc != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # to dispatch a workflow
+      checks: read # `gh run watch` reads the run's annotations
+    steps:
+      # Dispatched and not called: the Key Broker knows a run by the workflow
+      # that started it, and what `landing` imports needs what it gives only
+      # production.yml.
+      - name: Put zbc's website up to date, through production.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow=production.yml
+          inputs=(-f 'inputs[instances]=landing')
+          # A dry run deploys nothing: it dispatches a workflow that only reads,
+          # which shows that this job can start one and wait for it.
+          if [ "${DRY_RUN}" = true ]; then
+            workflow=private-names.yml
+            inputs=()
+          fi
+          id=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
+            -f ref="${GITHUB_REF_NAME}" -F return_run_details=true "${inputs[@]}" --jq .workflow_run_id)
+          gh run watch "${id}" --repo "${GITHUB_REPOSITORY}" --exit-status --interval 20

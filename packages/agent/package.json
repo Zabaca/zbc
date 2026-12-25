@@ -70,8 +70,7 @@
     "typecheck": "tsc --noEmit",
     "ui": "bun run ui/server.ts",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "prepublishOnly": "bun run typecheck && bun test src && bun run build",
-    "publish:npm": "bun run build && bun publish --access public"
+    "prepublishOnly": "bun run typecheck && bun test src && bun run build"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.291",

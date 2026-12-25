@@ -1,6 +1,5 @@
-# `@zabaca/agent`'s typecheck and tests, on every change to it. Until this
-# workflow they ran only when a release dispatched `publish-npm.yml`, so a
-# change that broke them was found by whoever released next.
+# `@zabaca/agent`'s typecheck and tests, on every change to it and before a
+# release of it is tagged (publish-npm.yml calls this).
 #
 # A workflow of its own, so that a change here does not start the engine's
 # suites and a change to the engine does not start this one.
@@ -17,9 +16,12 @@ on:
       - 'packages/agent/**'
       - '.github/workflows/agent-tests.yml'
   workflow_dispatch:
+  workflow_call:
 
+# By workflow too, so that a release's call and the push that started it do not
+# cancel each other.
 concurrency:
-  group: agent-tests-${{ github.ref }}
+  group: agent-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,9 +39,25 @@ jobs:
 
       - run: bun install
 
-      # The suite drives the real sandbox, which on Linux needs `bwrap`,
-      # `socat` and `rg`. The same step as `publish-npm.yml`'s "Sandbox
-      # dependencies", which says why each line is there; keep the two alike.
+      # The suite drives the real sandbox rather than a stub. It passes on a Mac
+      # with nothing installed, because macOS sandboxes with Seatbelt.
+      #
+      # `@anthropic-ai/sandbox-runtime` refuses to start on Linux without
+      # `bwrap`, `socat` and `rg`, and a GitHub VM has none of them. Ubuntu
+      # 24.04 also confines unprivileged user namespaces with AppArmor, so a
+      # bwrap that is installed still dies on its first call with
+      # `loopback: Failed RTM_NEWADDR: Operation not permitted`. Lifting that
+      # restriction is a setting on this one throwaway VM. The key is absent on
+      # a kernel without the restriction, which needs nothing, so its absence is
+      # not an error.
+      #
+      # Since the runner image of late November 2026 that sysctl is no longer
+      # enough: Ubuntu ships an AppArmor profile for bwrap itself
+      # (`bwrap-userns-restrict`) that lets it make a user namespace and then
+      # denies capabilities inside it, so the runtime's seccomp helper, which
+      # makes a second one, dies with `write /proc/self/setgroups ... Permission
+      # denied` and every sandbox test fails on one line. Unloading the loaded
+      # profiles takes that off, again on this one VM only.
       - name: Sandbox dependencies
         run: |
           sudo apt-get update -qq
