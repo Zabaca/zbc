@@ -1,9 +1,13 @@
 import { cloudflareModule } from '../../modules/cloudflare'
 import zabacaZone from './zabaca-zone'
 
-// Static Next export + a tiny Worker for the two /api routes (worker/index.ts).
-// The module builds out/ locally (turbo) then `wrangler deploy` ships the worker
-// + assets (topology in packages/landing/wrangler.jsonc).
+// Static Next export + a tiny Worker for the two /api routes (worker/index.ts;
+// topology in packages/landing/wrangler.jsonc).
+// A change to packages/landing, other than that wrangler.jsonc, goes live by
+// `zbc deploy` at GitHub once it is on main (.github/workflows/deploy.yml).
+// An apply of this instance is for its route, its secret and its other settings:
+// a changed declaration is planned at GitHub and applied only after a yes, and a
+// changed secrets.yaml is applied by hand (.github/workflows/production.yml).
 //
 // NATS config is sourced directly, NOT via `imports: [nats]` — the generic
 // cloudflare module can't emit nats's structured outputs. NATS_URL /
