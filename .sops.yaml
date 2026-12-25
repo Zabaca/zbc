@@ -21,6 +21,20 @@ creation_rules:
       age1pf9s80kx8dv60lmg3jw95fwvwjqd4zlf6wyp5vsmavlru2j8p5nqkjvq6k,
       age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
       age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343
+  # One app's own key to Cloudflare, so that a run which deploys the app is lent
+  # this and no environment's secrets. Its first recipient is a broker key of
+  # its own. It is an Editor on that app's Worker, and Cloudflare refuses it
+  # every other Worker's code and settings, and D1, R2, DNS, routes and tokens
+  # by its API. That is not all it reaches: by a version of its own Worker it
+  # can tie any database, bucket or Worker of the account to it and read and
+  # write through them, and by an upload with a migration it can take over
+  # another Worker's Durable Object. A guard against mistakes, not a wall
+  # against whoever runs code where it is lent.
+  - path_regex: packages/infra/app-keys/landing\.yaml$
+    age: >-
+      age193gn2zdusurxz5te20kyg8m0shc04mvue4l7keutq67tdrv7pucsv4h0mw,
+      age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
+      age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343
   - age: >-
       age1y46vagdc8da4y5lw6hazlgfufy4zyfg6cgccfu4hulwqhhllrsyql7up48,
       age1mkwj9hhvaer3ks5rd0ujzvmzwq56vdwlzruy2pld4zm6r73jl40qg4p343

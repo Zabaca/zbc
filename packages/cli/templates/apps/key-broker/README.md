@@ -26,9 +26,10 @@ It does not change these, and you should decide with them in view:
 - **The Cloudflare account is the boundary.** Anyone who can deploy a Worker to
   this account can replace the broker with code that returns its keys. That
   includes any API token with Workers Scripts write on the account. Since
-  September 2026 Cloudflare can limit a token to one Worker, so give other
-  Workers' deploys such a token. If that is not enough, deploy the broker to an
-  account of its own that nothing else holds a token for.
+  September 2026 Cloudflare can limit a token to one Worker. Give other Workers'
+  deploys such a token as a guard against mistakes, but do not count it as a
+  wall: it reaches past its own Worker for whoever holds it. Where that matters,
+  deploy the broker to an account of its own that nothing else holds a token for.
 - **A read is a read.** Someone who opened a file holds its data key until the
   file is re-encrypted. Removing them from the sign-in policy stops the next
   unwrap. Rotate the secrets they saw.
