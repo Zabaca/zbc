@@ -90,8 +90,10 @@ describe('production.yml', () => {
         if (first !== -1) expect(first).toBeGreaterThan(checked)
       }
     }
+    // These two jobs hold it, not toolroom.json's checks: no package is installed
+    // where those run, and it needs a parser, so there it ends no change's checks.
     const { checks } = JSON.parse(read('toolroom.json')) as { checks: string[] }
-    expect(checks).toContain('bun test ./scripts/declares-only.test.ts')
+    expect(checks).not.toContain('bun test ./scripts/declares-only.test.ts')
   })
 
   test('every job waits its turn in one group', () => {
