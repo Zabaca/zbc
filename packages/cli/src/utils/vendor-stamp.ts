@@ -223,6 +223,9 @@ export async function assertStampReadable(projectRoot: string): Promise<void> {
  * Record one app's pull, leaving the engine's stamp and the other apps' as they
  * are. A project with no engine stamp gets a file holding only `apps`, which
  * `readStamp` reads as "unknown", exactly as it read the missing file.
+ *
+ * An app once copied as a template (`walgit`) is that copy no longer, so its
+ * entry under `templates` goes.
  */
 export async function writeAppStamp(
   projectRoot: string,
@@ -247,6 +250,11 @@ export async function writeAppStamp(
     ref: stamp.ref,
     commit: stamp.commit,
     vendoredAt: stamp.vendoredAt ?? new Date().toISOString(),
+  }
+  const templates = await readTemplateStamps(projectRoot)
+  if (templates[name]) {
+    delete templates[name]
+    whole.templates = Object.keys(templates).length > 0 ? templates : undefined
   }
   await Bun.write(stampPath(projectRoot), `${JSON.stringify({ ...whole, apps }, null, 2)}\n`)
 }

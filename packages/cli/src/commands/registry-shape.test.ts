@@ -53,7 +53,7 @@ const appDirs = manifests(APPS)
 
 test('the walk found something to check', () => {
   expect(moduleDirs.length).toBeGreaterThanOrEqual(12)
-  expect(appDirs.length).toBeGreaterThanOrEqual(3)
+  expect(appDirs.length).toBeGreaterThanOrEqual(2)
 })
 
 describe('a declared kind matches the code in the directory', () => {

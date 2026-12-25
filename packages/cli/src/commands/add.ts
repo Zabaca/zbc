@@ -73,7 +73,7 @@ interface RegistryManifest {
    *  packages/infra/modules/. 'library': code the modules beside it import and
    *  that defines no module — same directory shape, same install path, but
    *  nothing to write an instance file for. 'app': a full package scaffolded
-   *  into targetDir (e.g. packages/walgit). */
+   *  into targetDir (e.g. packages/secret-relay). */
   kind?: RegistryKind
   description?: string
   files?: RegistryFile[]
@@ -525,7 +525,7 @@ export const addCommand = defineCommand({
     module: {
       type: 'positional',
       description:
-        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, space); `zbc add --list` shows them all',
+        'Module or app name (e.g. turso, cloudflare, cloudflare-email, r2, secret-relay, space, walgit); `zbc add --list` shows them all',
       required: false,
     },
     list: {
@@ -550,11 +550,12 @@ export const addCommand = defineCommand({
     },
     ref: {
       type: 'string',
-      description: 'Vendored apps (space): the ref to pull (default: the newest version tag)',
+      description:
+        'Vendored apps (space, walgit): the ref to pull (default: the newest version tag)',
     },
     'app-url': {
       type: 'string',
-      description: 'Vendored apps (space): pull from this repository instead (a fork)',
+      description: 'Vendored apps (space, walgit): pull from this repository instead (a fork)',
     },
   },
   async run({ args }) {

@@ -7,6 +7,17 @@ has to read before upgrading.
 
 ## Unreleased
 
+**walgit is now pulled from [its own repository](https://github.com/Zabaca/walgit).**
+`zbc add walgit` pulls it into `packages/walgit` as a git subtree, and
+`zbc update walgit` pulls newer versions over it. `add` now needs a clean git
+tree and no longer asks for secrets: `packages/walgit/docs/install.md` lists
+them.
+
+If you already have walgit, nothing breaks if you do nothing: your copy, its
+instance files and what you deployed stay as they are. To get newer versions,
+run `zbc update walgit`. It changes nothing in a copied folder; it prints the
+steps that replace it with a pulled one and carry your edits over.
+
 **The warehouse app template is gone.** [croft](https://github.com/Zabaca/croft)
 does that job. `zbc add warehouse` says so and changes nothing. A project that
 added it keeps its copy as its own: `zbc update` leaves it alone and says the

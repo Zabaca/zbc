@@ -8,9 +8,17 @@ import {
   describeAppAudit,
   newestTag,
   updateVendoredApp,
+  VENDORED_APPS,
   type VendoredApp,
 } from './vendored-app'
-import { readAppStamps, readStamp, writeStamp } from './vendor-stamp'
+import {
+  readAppStamps,
+  readStamp,
+  readTemplateStamps,
+  writeStamp,
+  writeTemplateStamp,
+} from './vendor-stamp'
+import cliPackage from '../../package.json' with { type: 'json' }
 
 /**
  * Real-git tests, as the engine's vendoring has (`subtree.test.ts`): a
@@ -359,5 +367,124 @@ describe('the stamp', () => {
     await addVendoredApp(project, appAt(upstream), { env: 'production' })
     expect(await readStamp(project)).toBeNull()
     expect(Object.keys(await readAppStamps(project))).toEqual(['demo'])
+  })
+})
+
+/** A stand-in for walgit's repository: a package at the root, a manifest naming no workspace. */
+function makeWalgit(): string {
+  const dir = tmpdir('zbc-walgit-upstream-')
+  makeRepo(dir)
+  write(dir, 'package.json', JSON.stringify({ name: '@zbc/walgit' }))
+  write(dir, 'zbc-app.json', JSON.stringify({ name: 'walgit', modules: ['cloudflare', 'r2'] }))
+  write(dir, 'src/server.ts', 'export const port = 1\n\n\n\n\nexport const version = 1\n')
+  commit(dir, 'walgit')
+  sh(dir, 'git tag v0.1.0')
+  return dir
+}
+
+const walgitAt = (url: string): VendoredApp => ({ ...VENDORED_APPS.walgit!, url })
+
+describe('zbc add walgit', () => {
+  test('pulls it into packages/walgit', async () => {
+    const upstream = makeWalgit()
+    const project = makeProject()
+    const result = await addVendoredApp(project, walgitAt(upstream), { env: 'production' })
+    expect(fs.existsSync(path.join(project, 'packages/walgit/src/server.ts'))).toBe(true)
+    expect(sh(project, 'git log --format=%B')).toContain('git-subtree-dir: packages/walgit')
+    expect(result.manifest.modules).toEqual(['cloudflare', 'r2'])
+    expect((await readAppStamps(project)).walgit?.ref).toBe('v0.1.0')
+  })
+})
+
+describe('zbc update on a folder that was copied, never pulled', () => {
+  /** A project as an earlier `add` left it: the files copied, stamped under `templates`, committed. */
+  async function copied(): Promise<{ upstream: string; project: string; app: VendoredApp }> {
+    const upstream = makeWalgit()
+    const project = makeProject()
+    write(project, '.gitignore', '.dev.vars\nnode_modules\n')
+    for (const file of ['package.json', 'zbc-app.json', 'src/server.ts']) {
+      write(project, `packages/walgit/${file}`, fs.readFileSync(path.join(upstream, file), 'utf8'))
+    }
+    for (const name of ['walgit', 'secret-relay']) {
+      await writeTemplateStamp(project, name, { cliVersion: '0.1.0', path: `packages/${name}` })
+    }
+    commit(project, 'zbc add walgit')
+    return { upstream, project, app: walgitAt(upstream) }
+  }
+
+  const edit = (project: string, from: string, to: string) => {
+    const file = path.join(project, 'packages/walgit/src/server.ts')
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to))
+  }
+
+  async function refusal(project: string, app: VendoredApp): Promise<string> {
+    const head = sh(project, 'git rev-parse HEAD')
+    const message = await updateVendoredApp(project, app, {}).then(
+      () => '',
+      (err: Error) => err.message,
+    )
+    expect(sh(project, 'git rev-parse HEAD')).toBe(head)
+    expect(sh(project, 'git status --porcelain')).toBe('')
+    return message
+  }
+
+  /** The commands as printed, with the CLI's `add` done by its function: there is no registry here. */
+  async function follow(project: string, app: VendoredApp, message: string): Promise<void> {
+    const steps = message.split('\n').filter((line) => /^ {4}(git|rm|bunx) /.test(line))
+    for (const step of steps.map((line) => line.trim())) {
+      if (step === `bunx @zabaca/zbc@${cliPackage.version} add walgit`) {
+        await addVendoredApp(project, app, { env: 'production' })
+      } else {
+        sh(project, step)
+      }
+    }
+  }
+
+  test('changes nothing and prints the steps, which keep the edit on the new version', async () => {
+    const { upstream, project, app } = await copied()
+    const first = sh(project, 'git rev-parse --short=12 HEAD').trim()
+    edit(project, 'port = 1', 'port = 8080')
+    commit(project, 'our port')
+    const was = sh(project, 'git rev-parse --short=12 HEAD').trim()
+    write(upstream, 'src/server.ts', 'export const port = 1\n\n\n\n\nexport const version = 2\n')
+    commit(upstream, 'newer')
+    sh(upstream, 'git tag v0.2.0')
+    write(project, 'packages/walgit/.dev.vars', 'TOKEN=x\n')
+
+    const message = await refusal(project, app)
+    expect(message).toContain('Nothing was changed')
+    expect(message).toContain(`git diff --binary ${first} ${was} -- packages/walgit > `)
+    expect(message).toContain(`git apply --3way ../walgit-edits.patch`)
+    expect(message).toContain(`git diff ${was} -- packages/walgit\n`)
+    expect(message).toContain('    packages/walgit/.dev.vars')
+
+    // The patch lands beside the project, which is in the temporary folder.
+    roots.push(path.join(project, '../walgit-edits.patch'))
+    await follow(project, app, message)
+    const server = () =>
+      fs.readFileSync(path.join(project, 'packages/walgit/src/server.ts'), 'utf8')
+    expect(server()).toContain('port = 8080')
+    expect(server()).toContain('version = 2')
+    expect(Object.keys(await readTemplateStamps(project))).toEqual(['secret-relay'])
+    expect((await readAppStamps(project)).walgit?.ref).toBe('v0.2.0')
+    commit(project, 'walgit, pulled, with our port')
+
+    write(upstream, 'src/later.ts', 'export const later = 1\n')
+    commit(upstream, 'newer still')
+    sh(upstream, 'git tag v0.3.0')
+    const result = await updateVendoredApp(project, app, {})
+    expect(result.ref).toBe('v0.3.0')
+    expect(server()).toContain('port = 8080')
+    expect(fs.existsSync(path.join(project, 'packages/walgit/src/later.ts'))).toBe(true)
+  })
+
+  test('an unedited copy gets no patch lines', async () => {
+    const { project, app } = await copied()
+    const message = await refusal(project, app)
+    expect(message).toContain('git rm -rq packages/walgit')
+    expect(message).not.toContain('git apply')
+    expect(message).not.toContain('--binary')
+    await follow(project, app, message)
+    expect((await readAppStamps(project)).walgit?.ref).toBe('v0.1.0')
   })
 })

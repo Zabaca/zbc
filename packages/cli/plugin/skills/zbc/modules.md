@@ -9,7 +9,8 @@ reads and the token scopes it needs.
 **Kinds.** A *module* gets instances. A *library* is code that sibling modules
 import as `../<name>`; it has no instance, and `zbc add` installs it
 automatically. An *app* is a whole package scaffolded into `packages/<name>/`,
-together with the modules it deploys through.
+together with the modules it deploys through. A *vendored app* is pulled from
+its own repository instead of copied, so it can be updated.
 
 ## Cloudflare
 
@@ -98,13 +99,12 @@ trigger a restart.
 | --- | --- | --- |
 | `secret-relay` | The project's own Secret Relay, which `zbc secret request` / `edit` need | `cloudflare` |
 | `key-broker` | The project's own Key Broker: holds the age keys so no machine does, and opens `secrets.yaml` for a signed-in person or an allowed CI run | `cloudflare`, `cloudflare-access` |
-| `walgit` | A git host whose source of truth is a write-ahead log in object storage | `cloudflare`, `r2` |
 
 An app template has no placeholders. Its per-project identity (`workerName`,
 bucket bindings, vars) lives in the instance files you write for it, and
 `zbc add <app>` prints them.
 
-## The vendored app
+## The vendored apps
 
 `space` is a small company's whole workspace in one Worker: mail, chat and
 calls, a calendar, forms and signed documents, clients and knowledge. It is not
@@ -126,3 +126,15 @@ its own version tags:
 - What to fill in before the first apply is `vendor/space/docs/install.md`.
   The install's declaration, install file and secrets are the project's own and
   stay outside `vendor/space/`.
+
+`walgit` is a git host whose source of truth is a write-ahead log in object
+storage. It is pulled the same way, from its own repository on its own version
+tags, into `packages/walgit/`:
+
+- `bunx @zabaca/zbc add walgit` needs a clean git tree. It installs the modules
+  its deploy uses (`cloudflare`, `r2`). It does not ask for secrets:
+  `packages/walgit/docs/install.md` lists them.
+- `bunx @zabaca/zbc update walgit` pulls a newer copy over it and keeps the
+  project's edits. A `packages/walgit/` that an earlier CLI copied there is not
+  touched: the command prints the steps that replace it with a pulled one and
+  carry the edits over.

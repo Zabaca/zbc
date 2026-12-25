@@ -252,11 +252,11 @@ export const updateCommand = defineCommand({
     ref: {
       type: 'string',
       description:
-        'With an app: the ref to pull (default: the newest version tag; a branch pulls the newest commit)',
+        'Vendored apps (space, walgit): the ref to pull (default: the newest version tag; a branch pulls the newest commit)',
     },
     'app-url': {
       type: 'string',
-      description: 'With an app: pull from this repository instead (a fork)',
+      description: 'Vendored apps (space, walgit): pull from this repository instead (a fork)',
     },
     'core-url': {
       type: 'string',

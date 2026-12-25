@@ -1,10 +1,12 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
+import cliPackage from '../../package.json' with { type: 'json' }
 import { copyTemplateFile } from './copy-template'
 import {
   ensureCleanGitTree,
   git,
   isVendorMode,
+  projectSubdir,
   subtreeAdd,
   subtreePull,
   subtreeSplitCommit,
@@ -39,10 +41,16 @@ export interface VendoredApp {
 export const VENDORED_APPS: Record<string, VendoredApp> = {
   space: {
     name: 'space',
-    url: 'https://github.com/Zabaca/zbc-space.git',
+    url: 'https://github.com/Zabaca/space.git',
     prefix: 'vendor/space',
     description:
       "A small company's whole workspace (mail, chat, calendar, forms, clients, knowledge).",
+  },
+  walgit: {
+    name: 'walgit',
+    url: 'https://github.com/Zabaca/walgit.git',
+    prefix: 'packages/walgit',
+    description: 'A git host whose source of truth is a write-ahead log in object storage.',
   },
 }
 
@@ -320,6 +328,11 @@ export async function updateVendoredApp(
     throw new Error(`${app.prefix}/ is not there. \`zbc add ${app.name}\` pulls it first.`)
   }
   ensureCleanGitTree(projectRoot)
+  // A folder that was copied here has nothing to pull onto, and the edits in it
+  // are the project's: it is left as it is, and the way across is printed.
+  if (subtreeSplitCommit(projectRoot, app.prefix) === null) {
+    throw new Error(neverPulled(projectRoot, app, opts))
+  }
   await assertStampReadable(projectRoot)
   // A fork pulls from where it was added from, unless told otherwise.
   const stamped = (await readAppStamps(projectRoot))[app.name]
@@ -328,6 +341,81 @@ export async function updateVendoredApp(
   subtreePull(projectRoot, { url, ref, prefix: app.prefix })
   const result = await finishPull(projectRoot, app, { url, ref })
   return { ...result, audit: auditVendoredApp(projectRoot, app, result.commit) }
+}
+
+/**
+ * Why a folder git has no pull of is not updated, and the steps that replace it
+ * with a pulled one while keeping the project's edits. Only reads: every command
+ * that changes something is the operator's to run.
+ */
+function neverPulled(
+  projectRoot: string,
+  app: VendoredApp,
+  opts: { ref?: string; url?: string },
+): string {
+  const manifest = `${app.prefix}/package.json`
+  const why = `git has no record that ${app.prefix}/ was pulled: it was copied there, so there is nothing to pull a newer copy onto. Nothing was changed.`
+  // The newest commit that added it: the copy that is there now.
+  const first = git(projectRoot, [
+    'log',
+    '-1',
+    '--diff-filter=A',
+    '--no-renames',
+    '--format=%h',
+    '--abbrev=12',
+    '--',
+    manifest,
+  ]).trim()
+  if (first === '') {
+    return `${why}\nNo commit adds ${manifest}, so your edits cannot be told apart. Commit ${app.prefix}/ first, then run \`zbc update ${app.name}\` again for the steps.`
+  }
+  const was = git(projectRoot, ['rev-parse', '--short=12', 'HEAD']).trim()
+  const edited = git(projectRoot, ['diff', '--name-only', first, was, '--', app.prefix]) !== ''
+  // Beside the repository, not the project: inside it the patch would be an uncommitted file, and `add` refuses those.
+  const depth = projectSubdir(projectRoot).split('/').filter(Boolean).length
+  const patch = `${'../'.repeat(depth + 1)}${app.name}-edits.patch`
+  const add = [
+    `bunx @zabaca/zbc@${cliPackage.version} add ${app.name}`,
+    ...(opts.ref ? [`--ref ${opts.ref}`] : []),
+    ...(opts.url ? [`--app-url ${opts.url}`] : []),
+  ].join(' ')
+  const steps = [
+    ...(edited ? [`git diff --binary ${first} ${was} -- ${app.prefix} > ${patch}`] : []),
+    `git rm -rq ${app.prefix}`,
+    `rm -rf ${app.prefix}`,
+    `git commit -m "Remove the copied ${app.name}, to pull it instead"`,
+    add,
+    ...(edited ? [`git apply --3way ${patch}`] : []),
+    `git diff ${was} -- ${app.prefix}`,
+  ]
+  // `rm -rf` also takes what git ignores, which no commit holds. What an install makes again is not named.
+  const ignored = git(projectRoot, [
+    'ls-files',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory',
+    '--',
+    app.prefix,
+  ])
+    .split('\n')
+    .filter((file) => file !== '' && !/(^|\/)node_modules\/?$/.test(file))
+  return [
+    why,
+    ...(ignored.length > 0
+      ? [
+          '',
+          'git ignores these, so `rm -rf` below deletes them for good. Copy out any you want to keep first:',
+          ...ignored.map((file) => `    ${file}`),
+        ]
+      : []),
+    '',
+    "To pull it instead, run these one at a time from the project's folder:",
+    ...steps.map((step) => `    ${step}`),
+    '',
+    'The last line shows all that still differs from the old copy, so an edit made before',
+    `${first} (the commit that added the folder) is seen too. Then commit what is there.`,
+  ].join('\n')
 }
 
 async function finishPull(

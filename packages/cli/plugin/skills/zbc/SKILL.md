@@ -54,10 +54,11 @@ disagree.
    disk and this installs its npm dependencies. In copy mode it copies the
    module in. Either way it installs the libraries the module imports and
    prints the secrets the module reads plus any setup instructions — read them.
-   For an app template (`secret-relay`, `key-broker`, `walgit`) it
-   scaffolds the whole package into `packages/<name>/`. For the vendored app
-   `space` it pulls the app's public copy into `vendor/space/` as a git
-   subtree (see **modules.md**, "The vendored app").
+   For an app template (`secret-relay`, `key-broker`) it
+   scaffolds the whole package into `packages/<name>/`. For a vendored app
+   (`space`, `walgit`) it pulls the app's own repository into `vendor/space/`
+   or `packages/walgit/` as a git subtree (see **modules.md**, "The vendored
+   apps").
 3. **Write the instance file** — `packages/infra/environments/<env>/<instance>.ts`:
 
    ```ts

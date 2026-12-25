@@ -71,7 +71,7 @@ test('the built-in registry census is non-empty and holds the promoted host prim
   // Floors, because every assertion below is vacuously true against an empty
   // walk — a mistyped MODULES would otherwise pass silently.
   expect(modules.length).toBeGreaterThanOrEqual(12)
-  expect(apps.length).toBeGreaterThanOrEqual(3)
+  expect(apps.length).toBeGreaterThanOrEqual(2)
   // Named rather than counted: the group this file exists because of.
   expect(modules).toContain('host-dir')
   expect(modules).toContain('host-exec')
@@ -122,7 +122,7 @@ test('`zbc add --list` offers every name `zbc add <name>` resolves, plus the ven
   expect(status).toBe(0)
 
   const listed = lines.map((l) => columns(l).name).toSorted()
-  expect(listed).toEqual([...census(MODULES), ...census(APPS), 'space'].toSorted())
+  expect(listed).toEqual([...census(MODULES), ...census(APPS), 'space', 'walgit'].toSorted())
 })
 
 test('`zbc add --list` gives each entry its kind and one line from its registry.json', () => {
@@ -132,7 +132,7 @@ test('`zbc add --list` gives each entry its kind and one line from its registry.
     expect(description.length).toBeGreaterThan(0)
     expect(description.length).toBeLessThanOrEqual(90)
 
-    if (name === 'space') {
+    if (name === 'space' || name === 'walgit') {
       expect(kind).toBe('app')
       continue
     }
