@@ -53,7 +53,7 @@ const COMMANDS: Record<string, CommandShape> = {
 /** Every `zbc …` invocation in a ```bash fence of the CLI reference. */
 function documentedInvocations(): string[] {
   const md = read(SKILLS, 'zbc', 'cli.md')
-  const fences = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
+  const fences = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]!)
   return fences.flatMap((body) => body.split('\n').filter((line) => line.startsWith('zbc ')))
 }
 
@@ -73,13 +73,13 @@ describe('the CLI reference', () => {
 
   test.each(invocations)('%s — names a real command and real flags', (line) => {
     const words = line.split(/\s+/)
-    let command = COMMANDS[words[1]]
+    let command = COMMANDS[words[1]!]!
     expect(command).toBeDefined()
     if (command.subCommands && words[2] && command.subCommands[words[2]]) {
-      command = command.subCommands[words[2]]
+      command = command.subCommands[words[2]]!
     }
     for (const [, flag] of line.matchAll(/--([a-z][a-z-]*)/g)) {
-      expect(hasFlag(command, flag), `--${flag} on "${line}"`).toBe(true)
+      expect(hasFlag(command, flag!), `--${flag} on "${line}"`).toBe(true)
     }
   })
 
@@ -145,8 +145,8 @@ describe('the plugin', () => {
     for (const file of fs.readdirSync(path.join(SKILLS, skill))) {
       const md = read(SKILLS, skill, file)
       for (const [, target] of md.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
-        if (/^[a-z]+:/.test(target)) continue
-        expect(fs.existsSync(path.join(SKILLS, skill, target)), `${file} → ${target}`).toBe(true)
+        if (/^[a-z]+:/.test(target!)) continue
+        expect(fs.existsSync(path.join(SKILLS, skill, target!)), `${file} → ${target}`).toBe(true)
       }
     }
   })

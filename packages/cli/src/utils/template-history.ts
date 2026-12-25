@@ -67,7 +67,10 @@ export const treeText = (node: unknown): string =>
     return typeof value === 'bigint' ? `${value}n` : value
   })
 
-export function parseSource(content: string, file: string) {
+export function parseSource(
+  content: string,
+  file: string,
+): ReturnType<typeof parse> | ReturnType<typeof parseExpression> {
   const source = unixLines(content)
   const options: ParserOptions = { sourceType: 'module', plugins: ['typescript'], tokens: true }
   return file.endsWith('.json') ? parseExpression(source, options) : parse(source, options)
