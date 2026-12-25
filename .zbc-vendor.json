@@ -1,0 +1,10 @@
+{
+  "apps": {
+    "walgit": {
+      "url": "https://github.com/Zabaca/walgit.git",
+      "ref": "v0.1.0",
+      "commit": "7560072413be57bdac0ed59023a5f82889c27cfc",
+      "vendoredAt": "2026-12-25T17:25:55.340Z"
+    }
+  }
+}

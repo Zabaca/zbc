@@ -6,11 +6,13 @@ pre-commit:
       exclude:
         - ".agents/**"
         - ".claude/skills/**"
+        - "packages/walgit/**"
       run: bun node_modules/.bin/oxlint {staged_files}
     oxfmt:
       glob: "*.{js,jsx,ts,tsx}"
       exclude:
         - ".agents/**"
         - ".claude/skills/**"
+        - "packages/walgit/**"
       run: bun node_modules/.bin/oxfmt --write {staged_files}
       stage_fixed: true

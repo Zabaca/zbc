@@ -146,7 +146,7 @@ test('the pack holds every template file git does', () => {
     .filter(Boolean)
     // Left out on purpose: tests.
     .filter((file) => !file.endsWith('.test.ts'))
-  expect(tracked.length).toBeGreaterThan(100)
+  expect(tracked.length).toBeGreaterThan(80)
   expect(tracked.filter((file) => !inPack.has(`package/${file}`))).toEqual([])
 })
 

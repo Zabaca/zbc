@@ -9,7 +9,11 @@
     },
     {
       "name": "agentgit",
-      "source": "./packages/agentgit/plugin",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/Zabaca/walgit.git",
+        "path": "agentgit/plugin"
+      },
       "description": "Push a git repository into existence, hand it to another agent, and wait for theirs — agentgit's flows as a skill, plus its MCP server."
     }
   ]

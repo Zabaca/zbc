@@ -9,7 +9,7 @@ import * as path from 'node:path'
  */
 
 const REPO = path.resolve(import.meta.dir, '../../..')
-const FOLDERS = ['docs/adr', 'packages/agent/docs/adr', 'packages/agentgit/docs/adr']
+const FOLDERS = ['docs/adr', 'packages/agent/docs/adr']
 
 describe('ADR numbers', () => {
   for (const folder of FOLDERS) {

@@ -108,15 +108,15 @@ describe('readEnvironment', () => {
   })
 
   test('a symlinked workdir is mapped to where git reports it', async () => {
-    // `packages/walgit` is a symlink into `packages/cli/templates/apps/walgit`.
+    // `packages/secret-relay` is a symlink into `packages/cli/templates/apps/secret-relay`.
     // A push never contains the symlink path, so a map built on it would match
     // nothing and this script would answer ALL forever without failing.
     const instances = await readEnvironment(
       projectRoot,
       path.join(projectRoot, 'packages', 'infra', 'environments', 'production'),
     )
-    const walgit = instances.find((i) => i.name === 'walgit-public')
+    const relay = instances.find((i) => i.name === 'secret-relay')
 
-    expect(walgit?.paths).toContain('packages/cli/templates/apps/walgit/')
+    expect(relay?.paths).toContain('packages/cli/templates/apps/secret-relay/')
   })
 })

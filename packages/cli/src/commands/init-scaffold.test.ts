@@ -53,13 +53,6 @@ function withEmDash(files: string[], root: string): string[] {
     .map((f) => path.relative(root, f))
 }
 
-/**
- * App templates `zbc add` copies that still carry em dashes. Each is a large,
- * actively developed codebase of its own, so rewriting its comments belongs in
- * a change of its own; this list may only shrink.
- */
-const EXEMPT_APPS = ['walgit']
-
 describe('what zbc init scaffolds', () => {
   test('a new project starts with the domain-docs pattern', () => {
     const dir = tmpdir('zbc-scaffold-')
@@ -95,13 +88,10 @@ describe('what zbc init scaffolds', () => {
 
 describe('what the templates carry', () => {
   test('no template zbc init or zbc add copies contains an em dash', () => {
-    const files = filesUnder(TEMPLATES).filter((f) => {
-      const rel = path.relative(TEMPLATES, f)
-      // The fingerprints `zbc update` reads are not copied anywhere.
-      if (rel === 'history.json') return false
-      const [top, app] = rel.split(path.sep)
-      return !(top === 'apps' && EXEMPT_APPS.includes(app ?? ''))
-    })
+    // The fingerprints `zbc update` reads are not copied anywhere.
+    const files = filesUnder(TEMPLATES).filter(
+      (f) => path.relative(TEMPLATES, f) !== 'history.json',
+    )
     expect(withEmDash(files, TEMPLATES)).toEqual([])
   })
 })
