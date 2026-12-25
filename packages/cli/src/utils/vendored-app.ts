@@ -28,7 +28,7 @@ import { assertStampReadable, readAppStamps, writeAppStamp } from './vendor-stam
  */
 export interface VendoredApp {
   name: string
-  /** The app's public copy: a repository CI splits from this one, never edited directly. */
+  /** The app's own public repository, where it is written and versioned. */
   url: string
   /** Where it lands in a project, relative to the project root. */
   prefix: string
