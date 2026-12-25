@@ -5,7 +5,7 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
-## Unreleased
+## 0.38.0
 
 **walgit is now pulled from [its own repository](https://github.com/Zabaca/walgit).**
 `zbc add walgit` pulls it into `packages/walgit` as a git subtree, and
