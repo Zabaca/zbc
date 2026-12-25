@@ -55,17 +55,17 @@ export default function Page() {
           <Container>
             <Stack gap="2xl">
               <Measure size="display" as="h2">
-                Five commands is the entire surface area.
+                One tool, from the first file to the teardown.
               </Measure>
 
-              {/* A ledger, not a card grid: five rows read down in order. */}
+              {/* A ledger, not a card grid: the rows read down in order. */}
               <div>
                 {COMMANDS.map((c, i) => (
                   <div
                     key={c.name}
                     className="grid grid-cols-[3rem_1fr] items-baseline gap-x-4 gap-y-2 border-t border-ink-4 py-5 wide:grid-cols-[3rem_12rem_1fr]"
                   >
-                    <span className="label-mono">{`0${i + 1}`}</span>
+                    <span className="label-mono">{String(i + 1).padStart(2, '0')}</span>
                     <code className="font-mono text-sm text-ink-0">{c.name}</code>
                     <p className="col-start-2 m-0 max-w-[56ch] text-sm leading-[1.55] wide:col-start-3">
                       {c.body}
@@ -304,23 +304,39 @@ export default function Page() {
 const COMMANDS = [
   {
     name: 'zbc init',
-    body: 'Scaffolds the infra skeleton, the SOPS config and your CI workflows. Skips anything that already exists; it will not clobber your repo.',
+    body: 'Scaffolds the infra skeleton, the SOPS config and, with --ci github, your CI workflows. Skips files that already exist, adding only a few lines to some; it will not clobber your repo.',
   },
   {
     name: 'zbc add',
-    body: 'Vendors a module, or a whole app, into your repo as source, installs its dependencies, and tells you which secrets to add and where to get them.',
+    body: 'Vendors a module, or a whole app, into your repo as source, installs its dependencies, and tells you which secrets to add and where to get them. A large app brings an install guide for that.',
+  },
+  {
+    name: 'zbc update',
+    body: 'Brings the engine, the built-in modules and your CLI pin up to a newer version, and reports what changed and what it kept. Name a pulled app to update that instead.',
+  },
+  {
+    name: 'zbc plan',
+    body: 'Shows what an apply would create, change or delete, and applies nothing. Where it can’t tell, it says so.',
   },
   {
     name: 'zbc apply',
     body: 'Sorts the graph from your imports, decrypts your secrets, converges every resource. Idempotent, so run it as often as you like.',
   },
   {
-    name: 'zbc destroy',
-    body: 'Tears an environment down in reverse dependency order, which is how per-PR previews clean up after themselves.',
+    name: 'zbc list',
+    body: 'Lists what an environment declares, in the order apply would run it. It calls no provider.',
+  },
+  {
+    name: 'zbc run',
+    body: 'Runs one action a module offers, such as minting a token; an apply never runs an action. One that cannot be undone needs --yes.',
   },
   {
     name: 'zbc secret',
-    body: 'request, list, edit. Reads and writes an environment’s encrypted secrets file without ever printing a value to your terminal.',
+    body: 'request, get, exec, open, list, edit, broker. Asks a human for a key, hands your secrets to a command, and prints a value only when you ask with get or open.',
+  },
+  {
+    name: 'zbc destroy',
+    body: 'Tears an environment down in reverse dependency order, which is how per-PR previews clean up after themselves.',
   },
 ]
 
