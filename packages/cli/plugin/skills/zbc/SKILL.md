@@ -187,8 +187,8 @@ difference, in the changed file's header comment. `zbc update` merges over it.
   the next apply.
 - A fix meant for every zbc project goes upstream first, as a pull request
   against `Zabaca/zbc` (`packages/cli/templates/infra/`), never against the
-  generated `Zabaca/zbc-core` or `Zabaca/zbc-space`. Ask the user before
-  opening it.
+  generated `Zabaca/zbc-core`. A fix to a vendored app goes to that app's own
+  repository (`Zabaca/space`, `Zabaca/walgit`). Ask the user before opening it.
 
 In copy mode, `zbc update` re-copies the engine and the built-in modules the
 project already uses (clean tree required). Copy mode never receives updates on

@@ -6,7 +6,7 @@ import agentgitZone from './agentgit-zone'
 // agentgit.co — the public git host: no account, no token, no key.
 //
 // A Durable-Object-bound Container running packages/walgit's Dockerfile behind
-// a thin Worker (docs/adr/0008), with the write-ahead log in its own R2 bucket.
+// a thin Worker (https://github.com/Zabaca/walgit/blob/main/docs/adr/0008-walgit-runs-on-a-cloudflare-container-without-ssh.md), with the write-ahead log in its own R2 bucket.
 // `git push https://agentgit.co/<name>.git` creates the repository;
 // everything is world-readable until a claimed name writes a Reader List and
 // world-writable until one writes a Signer List; refs are append-only, so
@@ -107,7 +107,7 @@ export default cloudflareModule.instance({
       // Signed pushes, and the whole of turning them on: `git-receive-pack`
       // advertises the `push-cert` capability if, and only if, the receiving
       // repository has `receive.certNonceSeed` set, so this one value is the
-      // flag (docs/adr/0011). With it unset a client asking to sign is refused
+      // flag (https://github.com/Zabaca/walgit/blob/main/docs/adr/0011-walgit-records-who-pushed-and-refuses-nothing.md). With it unset a client asking to sign is refused
       // by its OWN git, and both agent-facing documents render from the same
       // predicate, so neither offers a capability this host does not have.
       //
@@ -127,7 +127,7 @@ export default cloudflareModule.instance({
       // A claimed repository may also name the keys allowed to READ it, in a
       // `readers` file beside `signers` on the same ref, and while it has one
       // every clone, fetch, provenance read and event subscription is refused
-      // unless the reader signs the host's challenge (docs/adr/0026). No
+      // unless the reader signs the host's challenge (https://github.com/Zabaca/walgit/blob/main/docs/adr/0026-a-name-can-refuse-a-stranger-reading.md). No
       // account, no token: the credential is an ssh signature, and
       // `@zabaca/agentgit`'s helper makes it the thing git asks for.
       //
@@ -229,7 +229,7 @@ export default cloudflareModule.instance({
       // anything else is refused. Reads are untouched by THIS flag — closing
       // them is the second file and the second variable, `WALGIT_PRIVATE_REPOS`
       // in `workerSecrets` above. The mechanism, the
-      // format and the argument are docs/adr/0012; what belongs here is why
+      // format and the argument are https://github.com/Zabaca/walgit/blob/main/docs/adr/0012-a-name-can-refuse-a-stranger.md; what belongs here is why
       // agentgit runs it and what that costs whoever operates it.
       //
       // HERE rather than in the package, which is the whole reason this line
@@ -279,7 +279,7 @@ export default cloudflareModule.instance({
       // an agent believing it holds a name it does not. Those are refusals
       // about writing a list, not about who may push.
       { name: 'WALGIT_SIGNER_LISTS', value: '1' },
-      // Proposals (docs/adr/0018). The one push a CLAIMED name takes from
+      // Proposals (https://github.com/Zabaca/walgit/blob/main/docs/adr/0018-a-proposal-is-a-ref-and-merged-is-ancestry.md). The one push a CLAIMED name takes from
       // somebody not on its Signer List: a signed push to
       // `refs/walgit/proposals/<target>/<id>`, naming a commit its pusher wants
       // in `refs/heads/<target>`. Every other ref stays under the list above.
@@ -400,7 +400,7 @@ export default cloudflareModule.instance({
       // The browser half: `/repos` lists what this deployment holds, and
       // `/<name>` browses one — refs, a tree, a file, its raw bytes, the README
       // and the commit log. Everything it shows is behind the credential and
-      // the Private gate a clone is behind (docs/adr/0026), so turning it on
+      // the Private gate a clone is behind (https://github.com/Zabaca/walgit/blob/main/docs/adr/0026-a-name-can-refuse-a-stranger-reading.md), so turning it on
       // publishes nothing that `git clone` did not already hand out.
       //
       // ON HERE because agentgit is a host on the open internet, and the URL an

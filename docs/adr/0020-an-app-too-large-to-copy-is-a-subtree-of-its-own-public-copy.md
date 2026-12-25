@@ -1,5 +1,7 @@
 # An app too large to copy once is pulled as a subtree of its own public copy
 
+**Status:** replaced in part by [ADR-0032](./0032-an-app-is-written-in-its-own-repository.md): the app is no longer written in this repository and split out of it. What is said below about that folder and the split is history.
+
 An app template is copied into a consumer's repository once, by `zbc add`, and is the consumer's from then on: nothing flows after the copy. That suits a small Worker a project reads once and bends to itself. It does not suit `space`, a company's whole workspace (eight packages, a deploy kit, about a thousand files) that keeps changing: a consumer who copied it would be a version behind within the week, with no way to take a fix but a hand diff, which is the failure [ADR-0005](./0005-subtree-distribution-zbc-core.md) names for the engine.
 
 Decided: an app of that size is a **vendored app**. It lives in this repository at `packages/cli/templates/apps/<name>/`, a workflow splits that folder to a public repository of its own on every merge that touches it (`Zabaca/zbc-space`), and a consumer pulls that repository as a squashed git subtree at `vendor/<name>/`: `zbc add <name>` for the first pull, `zbc update <name>` for every later one. The app has versions of its own (a tag on the public copy when the folder's `package.json` version changes), unrelated to the CLI's. It is not in the npm package.

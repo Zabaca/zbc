@@ -116,8 +116,8 @@ export default function Page() {
                   and what the company knows, behind one sign-in. One Cloudflare Worker in the
                   company&rsquo;s own account, deployed from the company&rsquo;s own repo. Too large
                   to copy once, so it is pulled as a git subtree of{' '}
-                  <a href="https://github.com/Zabaca/zbc-space">its own public repo</a> and updated
-                  the same way. Your changes ride through every update.
+                  <a href="https://github.com/Zabaca/space">its own public repo</a> and updated the
+                  same way. Your changes ride through every update.
                 </Measure>
               </Stack>
 

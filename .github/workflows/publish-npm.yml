@@ -83,7 +83,7 @@ jobs:
             # macOS sandboxes with Seatbelt and never asks for them.
             #
             # First consumer outside the workspace is the Zabaca fork of
-            # claude-mem, which installs from npm — so unlike the CLI
+            # claude-mem, which installs from npm, so unlike the CLI
             # this is compiled with tsc, not bundled: it is a library, and the
             # consumer's own bundler wants the SDK as a real dependency.
             test: bun test packages/agent/src

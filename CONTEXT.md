@@ -2,7 +2,7 @@
 
 Zabaca's infrastructure-as-code system: modules provision/deploy resources, instances bind a module to config for one environment.
 
-One of four contexts — see [`CONTEXT-MAP.md`](./CONTEXT-MAP.md). This glossary stays at the root because the context spans `packages/cli/` and `packages/infra/`. The vocabulary below does not apply to `packages/agent/`, `packages/walgit/` or `packages/agentgit/`, each of which keeps its own.
+One of two contexts; see [`CONTEXT-MAP.md`](./CONTEXT-MAP.md). This glossary stays at the root because the context spans `packages/cli/` and `packages/infra/`. The vocabulary below does not apply to `packages/agent/`, which keeps its own, or to `packages/walgit/`, a pulled copy of an app with a glossary of its own.
 
 ## Principles
 
@@ -13,7 +13,7 @@ zbc is open source; consumers fork the repo or install just the CLI. Either way,
 CLI commands may automate as much as they like (vendor modules, copy templates, even generate instance files) — but everything they do must land as committed declarative files, and real-world convergence happens only via `zbc apply`. A fresh clone plus `zbc apply` must reproduce the world.
 
 **An app earns a template when most software companies would want it — or when the zbc workflow itself requires it**:
-`space` is here because a place for a company's mail, calls and documents is a near-universal need, not because Zabaca happened to need it. `secret-relay` is the second case: no company wants a relay for its own sake, but every zbc consumer needs one for `zbc secret request` to work at all ([ADR-0003](./docs/adr/0003-secret-request-relay.md)). `key-broker` is the same case for a project that wants no age key on any machine ([ADR-0024](./docs/adr/0024-the-private-key-of-a-recipient-can-live-in-a-broker.md)). Anything specific to one project belongs in that project, consuming zbc. This is the test to apply before adding a new `kind: "app"` template, the **App Template** entry below says what one *is*, not what earns one.
+`zbc add` offers `space` because a place for a company's mail, calls and documents is a near-universal need, not because Zabaca happened to need it. `secret-relay` is the second case: no company wants a relay for its own sake, but every zbc consumer needs one for `zbc secret request` to work at all ([ADR-0003](./docs/adr/0003-secret-request-relay.md)). `key-broker` is the same case for a project that wants no age key on any machine ([ADR-0024](./docs/adr/0024-the-private-key-of-a-recipient-can-live-in-a-broker.md)). Anything specific to one project belongs in that project, consuming zbc. This is the test to apply before adding a new `kind: "app"` template, the **App Template** entry below says what one *is*, not what earns one.
 
 ## Language
 
@@ -96,5 +96,9 @@ An Output a Module declares as a *credential* — `secretOutputs: { tokenValue: 
 _Avoid_: sensitive output (says it should be handled carefully; this says where it may go), ephemeral output (collides with the Instance-level `ephemeral`)
 
 **App Template**:
-A `kind: "app"` template that scaffolds a full package into the consumer's `packages/<name>/`, real application code (worker routes, business logic), not just a resource's config schema. Declares its module dependencies in `registry.json`, which `zbc add <app>` auto-vendors. `secret-relay`, `key-broker` and `walgit` are app templates. `space` is the same idea at a larger size, distributed differently: pulled as a git subtree of its own public copy rather than copied from the npm package (`zbc add space`, `zbc update space`). What earns a template is the third principle above, not this structural definition.
+A `kind: "app"` template that scaffolds a full package into the consumer's `packages/<name>/`, real application code (worker routes, business logic), not just a resource's config schema. Declares its module dependencies in `registry.json`, which `zbc add <app>` auto-vendors. `secret-relay` and `key-broker` are app templates. A **Vendored App** is the same idea at a larger size, distributed differently. What earns a template is the third principle above, not this structural definition.
 _Avoid_: app module (conflates with Provisioning/Deploy Module, which own only a resource's config, not a scaffolded package)
+
+**Vendored App**:
+A whole application written in a repository of its own ([ADR-0032](./docs/adr/0032-an-app-is-written-in-its-own-repository.md)) and pulled into the consumer's repo as a git subtree, not copied from the npm package: `zbc add <name>` the first time, `zbc update <name>` after. `space` and `walgit` are the two.
+_Avoid_: app template (copied once; nothing flows after the copy)

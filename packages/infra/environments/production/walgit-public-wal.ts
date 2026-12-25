@@ -1,7 +1,7 @@
 import { r2Module } from '../../modules/r2'
 
 // The write-ahead log for the PUBLIC walgit deployment — the source of truth
-// for every repository walgit.zabaca.com serves (docs/adr/0007). The bare repos
+// for every repository walgit.zabaca.com serves (https://github.com/Zabaca/walgit/blob/main/docs/adr/0007-walgit-object-storage-holds-the-log.md). The bare repos
 // on the container's disk are a cache rebuilt from what lands here, and that
 // disk is wiped on every container restart, so this bucket outliving the
 // container is the whole premise.

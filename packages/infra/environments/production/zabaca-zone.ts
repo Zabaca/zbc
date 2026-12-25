@@ -9,7 +9,7 @@ import zabacaDnsToken from './zabaca-dns-token'
 //
 // It was adopted for walgit's front door on Fly. That hostname
 // is retired: walgit dropped SSH and moved onto a Cloudflare Container
-// (docs/adr/0008), which removed the raw-TCP requirement that needed an
+// (https://github.com/Zabaca/walgit/blob/main/docs/adr/0008-walgit-runs-on-a-cloudflare-container-without-ssh.md), which removed the raw-TCP requirement that needed an
 // unproxied record pointing at a dedicated Fly IP. The A, AAAA and
 // ACME-challenge records were deleted from the zone along with the Fly app that
 // owned the address. What remains here is what Cloudflare was already serving
@@ -68,7 +68,7 @@ export default cloudflareZoneModule.instance({
       // at all: Cloudflare answers with its own anycast A and AAAA regardless of
       // the origin's address family, so v4 visitors are unaffected.
       //
-      // walgit — the public git host (docs/adr/0008), routed on `walgit-public`.
+      // walgit, the public git host (https://github.com/Zabaca/walgit/blob/main/docs/adr/0008-walgit-runs-on-a-cloudflare-container-without-ssh.md), routed on `walgit-public`.
       // Two names, one worker: `agentgit` is what the service launches as, and
       // `walgit` stays because a git remote is configuration on somebody else's
       // disk — retiring the hostname would break their next push silently.

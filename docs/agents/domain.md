@@ -37,7 +37,9 @@ If the concept you need isn't in the glossary yet, that's a signal — either yo
 
 ## One number per ADR
 
-Two branches that each take the next number collide when the second merges. Renumber the later one, repoint every link and every `ADR-00NN` or `docs/adr/00NN` mention of it (comments in the code and the walgit and agentgit docs included) in the same change, and say in its status line that it was renumbered. `packages/cli/src/adr-numbers.test.ts` fails the run on a number used twice in one folder.
+Two branches that each take the next number collide when the second merges. Renumber the later one, repoint every link and every `ADR-00NN` or `docs/adr/00NN` mention of it (comments in the code included) in the same change, and say in its status line that it was renumbered. `packages/cli/src/adr-numbers.test.ts` fails the run on a number used twice in one folder.
+
+0007 to 0012, 0018, 0021, 0022, 0026 and 0031 are walgit's decisions, now in [`docs/adr/` of Zabaca/walgit](https://github.com/Zabaca/walgit/tree/main/docs/adr). Do not use those numbers again here.
 
 ## Flag ADR conflicts
 

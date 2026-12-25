@@ -43,5 +43,5 @@ The project's vocabulary and decisions are written down as it goes, each file cr
 ## Changing zbc's code in this project
 
 - The engine, the modules and the apps zbc copied or pulled into this repository are yours to change when the need is your own or cannot wait. Commit a change that touches only the copy, say in the message what failed or was needed, and for a difference meant to last say why once in the changed file's header comment. `zbc update` merges over your change or names it and keeps it, and never discards it unasked; your own new files go outside the copy's folder.
-- A change meant for every zbc project goes upstream first, as a pull request against Zabaca/zbc, never against the generated Zabaca/zbc-core or Zabaca/zbc-space.
+- A change meant for every zbc project goes upstream first, as a pull request against Zabaca/zbc, never against the generated Zabaca/zbc-core. A change to a pulled app meant for every project goes to the app's own repository, Zabaca/space or Zabaca/walgit.
 - Why, and what an update does with your change: [ADR-0025](https://github.com/Zabaca/zbc/blob/main/docs/adr/0025-a-consumer-changes-its-own-copy-and-a-change-for-everyone-is-a-pull-request-here.md).

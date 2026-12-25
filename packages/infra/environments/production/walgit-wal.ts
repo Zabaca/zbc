@@ -1,7 +1,7 @@
 import { r2Module } from '../../modules/r2'
 
 // The write-ahead log itself — the source of truth for every repository walgit
-// serves (docs/adr/0007). The bare repos on the Fly machine's filesystem are a
+// serves (https://github.com/Zabaca/walgit/blob/main/docs/adr/0007-walgit-object-storage-holds-the-log.md). The bare repos on the Fly machine's filesystem are a
 // cache rebuilt from what lands here, so this bucket outliving the machine is
 // the whole premise: losing it is losing every repo, and losing the machine is
 // losing nothing.
