@@ -5,6 +5,13 @@ only add or fix things are described by their `release(cli): @zabaca/zbc <x.y.z>
 commit message and the PRs it names; this file exists for the ones a consumer
 has to read before upgrading.
 
+## Unreleased
+
+**The warehouse app template is gone.** [croft](https://github.com/Zabaca/croft)
+does that job. `zbc add warehouse` says so and changes nothing. A project that
+added it keeps its copy as its own: `zbc update` leaves it alone and says the
+same line, and its instance files and deployed resources are as they were.
+
 ## 0.37.2
 
 **`zbc plan` lets a file ask git, and names a file it cannot load.** An instance

@@ -60,9 +60,7 @@ each keeps its own glossary.
   reconcile them — Infrastructure's *Module* is a resource definition, while the
   Agent context's nearest equivalent is a Profile; Infrastructure's *ephemeral*
   means "destroyed and recreated on every apply", while a Workspace is disposable
-  in a different sense (thrown away after one run, never recreated); *Materialize*
-  means a `dlt` extract plus `dbt run` in the warehouse and rebuilding a git cache
-  from the log in walgit; and *Agent* is a Claude Agent SDK run in one context and
+  in a different sense (thrown away after one run, never recreated); and *Agent* is a Claude Agent SDK run in one context and
   agentgit's entire audience in another.
 
 ## Decisions

@@ -13,6 +13,7 @@ import {
   SubtreeConflict,
 } from '../utils/engine-pull'
 import { movePins } from '../utils/pins'
+import { removedAppsHeld } from '../utils/removed-apps'
 import { checkEnvironments } from '../utils/update-check'
 import {
   hiddenEdits,
@@ -615,6 +616,7 @@ export const updateCommand = defineCommand({
     }
     report.changes = readChanges(report.from)
     for (const line of renderReport(report)) console.log(line)
+    for (const app of await removedAppsHeld(projectRoot)) console.log(app.line)
     if (args.strict && ownInPrefix > 0) process.exit(1)
   },
 })

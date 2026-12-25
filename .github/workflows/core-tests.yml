@@ -19,13 +19,8 @@
 #
 # **Still scoped, and the narrowing is stated rather than left to be
 # discovered.** `bun test packages/cli` would also run walgit, which has its
-# own workflow (`walgit-e2e`) and takes minutes;
-# this one names its suites instead. The warehouse app was left out at first
-# because six of its auth tests were red (a gate that is red on arrival is a
-# gate people learn to ignore). They failed only when run from outside the
-# app's folder, where its bunfig preload of the `crypto.subtle.timingSafeEqual`
-# shim does not apply; `router.test.ts` now imports the shim itself, the suite
-# passes from the repository root, and it runs here as its own step.
+# own workflow (`walgit-e2e`) and takes minutes; this one names its suites
+# instead.
 name: core-tests
 
 on:
@@ -122,13 +117,6 @@ jobs:
       # publish. It rides along on this workflow instead of getting its own
       # because it shares the subject: what consumers receive, and under what
       # name.
-      # The warehouse app template: a Worker that answers mart reads behind a
-      # bearer token and the container that builds the marts. A consumer copies
-      # it whole with `zbc add warehouse`, so its suite gates it here like the
-      # modules above. Its tests run in under a second.
-      - name: Test the warehouse app template
-        run: bun test packages/cli/templates/apps/warehouse
-
       - name: Test the release tooling
         run: bun test scripts
 
