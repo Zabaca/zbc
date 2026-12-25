@@ -64,10 +64,14 @@ const SKIPPED = '.claude/skills/ui-ux-pro-max/data/'
 
 const hashes = new Map<string, string>()
 
+/** The most kept: the whole repository's runs of words are over a gigabyte. */
+const MOST_HASHES = 100_000
+
 function hash(word: string): string {
   let found = hashes.get(word)
   if (found === undefined) {
     found = createHash('sha256').update(word).digest('hex').slice(0, 16)
+    if (hashes.size >= MOST_HASHES) hashes.clear()
     hashes.set(word, found)
   }
   return found
