@@ -318,12 +318,16 @@ export async function addVendoredApp(
  * `zbc update <app>`: the squashed pull of the newest tag, or of the ref named
  * (a branch for the newest commit). A conflict with the project's own edits is
  * git's, left for the operator: it is the same merge any pull is.
+ *
+ * `state` is what happened: `pulled` a commit was made; `recorded` git already
+ * had the commit (a conflicted pull the operator finished) and only what follows
+ * it was written; `current` there was nothing new and nothing was written.
  */
 export async function updateVendoredApp(
   projectRoot: string,
   app: VendoredApp,
   opts: { ref?: string; url?: string },
-): Promise<VendorResult & { audit: AppAudit | null }> {
+): Promise<VendorResult & { state: 'pulled' | 'recorded' | 'current'; audit: AppAudit | null }> {
   if (!(await exists(path.join(projectRoot, app.prefix)))) {
     throw new Error(`${app.prefix}/ is not there. \`zbc add ${app.name}\` pulls it first.`)
   }
@@ -331,6 +335,7 @@ export async function updateVendoredApp(
   // A folder that was copied here has nothing to pull onto, and the edits in it
   // are the project's: it is left as it is, and the way across is printed.
   if (subtreeSplitCommit(projectRoot, app.prefix) === null) {
+    assertPullable(projectRoot, app, opts)
     throw new Error(neverPulled(projectRoot, app, opts))
   }
   await assertStampReadable(projectRoot)
@@ -338,9 +343,51 @@ export async function updateVendoredApp(
   const stamped = (await readAppStamps(projectRoot))[app.name]
   const url = opts.url ?? (stamped?.url || app.url)
   const ref = opts.ref ?? newestTag(url, projectRoot)
+  const head = git(projectRoot, ['rev-parse', 'HEAD'])
   subtreePull(projectRoot, { url, ref, prefix: app.prefix })
+  const pulled = git(projectRoot, ['rev-parse', 'HEAD']) !== head
+  const commit = subtreeSplitCommit(projectRoot, app.prefix)
+  // Nothing new, and the stamp already says so: a rewrite would change only its time.
+  // Another address is news: the next update pulls from the one recorded.
+  if (!pulled && commit !== null && stamped?.commit === commit && stamped.url === url) {
+    return {
+      state: 'current',
+      ref,
+      commit,
+      workspacesAdded: [],
+      starter: { written: [], kept: [] },
+      manifest: await readAppManifest(projectRoot, app),
+      audit: null,
+    }
+  }
   const result = await finishPull(projectRoot, app, { url, ref })
-  return { ...result, audit: auditVendoredApp(projectRoot, app, result.commit) }
+  return {
+    ...result,
+    state: pulled ? 'pulled' : 'recorded',
+    audit: auditVendoredApp(projectRoot, app, result.commit),
+  }
+}
+
+/**
+ * The printed steps remove the copy before `add` pulls, so they are printed only
+ * when `add` will find something: the address answers and, with no ref named, it
+ * has a version tag.
+ */
+function assertPullable(
+  projectRoot: string,
+  app: VendoredApp,
+  opts: { ref?: string; url?: string },
+): void {
+  const url = opts.url ?? app.url
+  try {
+    if (opts.ref === undefined) newestTag(url, projectRoot)
+    else git(projectRoot, ['ls-remote', url])
+  } catch (err) {
+    throw new Error(
+      `${app.prefix}/ was copied there, and there is nothing to replace it with yet, so no steps are printed. Nothing was changed.\n${(err as Error).message}`,
+      { cause: err },
+    )
+  }
 }
 
 /**
@@ -386,7 +433,22 @@ function neverPulled(
     `git commit -m "Remove the copied ${app.name}, to pull it instead"`,
     add,
     ...(edited ? [`git apply --3way ${patch}`] : []),
-    `git diff ${was} -- ${app.prefix}`,
+  ]
+  // `add` commits the pulled copy, so against HEAD only what the patch put back shows.
+  const review = [
+    ...(edited
+      ? [
+          '',
+          'Then, before you commit, this shows only what is yours on top of the new version:',
+          `    git diff HEAD -- ${app.prefix}`,
+        ]
+      : []),
+    '',
+    'This shows everything that changed from the old copy, the new version included. Look here',
+    `for an edit made before ${first} (the commit that added the folder):`,
+    `    git diff ${was} -- ${app.prefix}`,
+    '',
+    'Then commit what is there.',
   ]
   // `rm -rf` also takes what git ignores, which no commit holds. What an install makes again is not named.
   const ignored = git(projectRoot, [
@@ -412,9 +474,7 @@ function neverPulled(
     '',
     "To pull it instead, run these one at a time from the project's folder:",
     ...steps.map((step) => `    ${step}`),
-    '',
-    'The last line shows all that still differs from the old copy, so an edit made before',
-    `${first} (the commit that added the folder) is seen too. Then commit what is there.`,
+    ...review,
   ].join('\n')
 }
 

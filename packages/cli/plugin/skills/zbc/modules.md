@@ -137,4 +137,5 @@ tags, into `packages/walgit/`:
 - `bunx @zabaca/zbc update walgit` pulls a newer copy over it and keeps the
   project's edits. A `packages/walgit/` that an earlier CLI copied there is not
   touched: the command prints the steps that replace it with a pulled one and
-  carry the edits over.
+  carry the edits over. It prints none while walgit's repository cannot be
+  reached or, with no `--ref`, has no version tag.

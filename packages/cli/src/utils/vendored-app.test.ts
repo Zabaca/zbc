@@ -333,6 +333,38 @@ describe('zbc update <vendored app>', () => {
     expect(describeAppAudit(app, result.audit).join('\n')).toContain('file for file')
   })
 
+  test('with nothing new it writes nothing, the stamp byte for byte the same', async () => {
+    const { upstream, project, app } = await added()
+    // An annotated tag, as a released version may be.
+    write(upstream, 'packages/one/src/index.ts', 'export const one = 2\n')
+    commit(upstream, 'newer')
+    sh(upstream, 'git config user.name t && git tag -a v0.2.0 -m v0.2.0')
+    expect((await updateVendoredApp(project, app, {})).state).toBe('pulled')
+    commit(project, 'what the update left')
+    const stamp = fs.readFileSync(path.join(project, '.zbc-vendor.json'))
+    const head = sh(project, 'git rev-parse HEAD')
+
+    const result = await updateVendoredApp(project, app, {})
+    expect(result.state).toBe('current')
+    expect(result.ref).toBe('v0.2.0')
+    expect(fs.readFileSync(path.join(project, '.zbc-vendor.json')).equals(stamp)).toBe(true)
+    expect(sh(project, 'git rev-parse HEAD')).toBe(head)
+    expect(sh(project, 'git status --porcelain')).toBe('')
+  })
+
+  test('a pull git already has but the stamp does not is recorded', async () => {
+    const { upstream, project, app } = await added()
+    write(upstream, 'packages/one/src/index.ts', 'export const one = 2\n')
+    commit(upstream, 'newer')
+    sh(upstream, 'git tag v0.2.0')
+    // As a pull the operator finished by hand leaves it: committed, not stamped.
+    sh(project, `git subtree pull --prefix=vendor/demo ${upstream} v0.2.0 --squash -q`)
+
+    const result = await updateVendoredApp(project, app, {})
+    expect(result.state).toBe('recorded')
+    expect((await readAppStamps(project)).demo?.ref).toBe('v0.2.0')
+  })
+
   test('a dirty tree is refused', async () => {
     const { project, app } = await added()
     write(project, 'wip.txt', 'x')
@@ -429,15 +461,21 @@ describe('zbc update on a folder that was copied, never pulled', () => {
   }
 
   /** The commands as printed, with the CLI's `add` done by its function: there is no registry here. */
-  async function follow(project: string, app: VendoredApp, message: string): Promise<void> {
+  async function follow(
+    project: string,
+    app: VendoredApp,
+    message: string,
+  ): Promise<Record<string, string>> {
+    const shown: Record<string, string> = {}
     const steps = message.split('\n').filter((line) => /^ {4}(git|rm|bunx) /.test(line))
     for (const step of steps.map((line) => line.trim())) {
       if (step === `bunx @zabaca/zbc@${cliPackage.version} add walgit`) {
         await addVendoredApp(project, app, { env: 'production' })
       } else {
-        sh(project, step)
+        shown[step] = sh(project, step)
       }
     }
+    return shown
   }
 
   test('changes nothing and prints the steps, which keep the edit on the new version', async () => {
@@ -456,11 +494,20 @@ describe('zbc update on a folder that was copied, never pulled', () => {
     expect(message).toContain(`git diff --binary ${first} ${was} -- packages/walgit > `)
     expect(message).toContain(`git apply --3way ../walgit-edits.patch`)
     expect(message).toContain(`git diff ${was} -- packages/walgit\n`)
+    expect(message.indexOf('git diff HEAD -- packages/walgit')).toBeGreaterThan(-1)
+    expect(message.indexOf('git diff HEAD --')).toBeLessThan(message.indexOf(`git diff ${was} --`))
     expect(message).toContain('    packages/walgit/.dev.vars')
 
     // The patch lands beside the project, which is in the temporary folder.
     roots.push(path.join(project, '../walgit-edits.patch'))
-    await follow(project, app, message)
+    const shown = await follow(project, app, message)
+    // The first step shows the edit and nothing of the new version.
+    const own = shown['git diff HEAD -- packages/walgit']!
+    expect(own).toContain('+export const port = 8080')
+    expect(own.match(/^[+-](?![+-]).*$/gm)).toEqual([
+      '-export const port = 1',
+      '+export const port = 8080',
+    ])
     const server = () =>
       fs.readFileSync(path.join(project, 'packages/walgit/src/server.ts'), 'utf8')
     expect(server()).toContain('port = 8080')
@@ -478,12 +525,43 @@ describe('zbc update on a folder that was copied, never pulled', () => {
     expect(fs.existsSync(path.join(project, 'packages/walgit/src/later.ts'))).toBe(true)
   })
 
+  test('a repository with no version tag gets no steps', async () => {
+    const { upstream, project, app } = await copied()
+    sh(upstream, 'git tag -d v0.1.0')
+    const message = await refusal(project, app)
+    expect(message).toContain('Nothing was changed')
+    expect(message).toMatch(/no version tag.*--ref main/)
+    expect(message).not.toContain('git rm')
+  })
+
+  test('with a ref named, a repository with no version tag gets the steps', async () => {
+    const { upstream, project, app } = await copied()
+    sh(upstream, 'git tag -d v0.1.0')
+    await expect(updateVendoredApp(project, app, { ref: 'main' })).rejects.toThrow(/git rm -rq/)
+  })
+
+  test('an address that cannot be reached gets no steps, with a ref named or not', async () => {
+    const { project, app } = await copied()
+    const gone = { ...app, url: path.join(tmpdir('zbc-gone-'), 'nothing-here') }
+    for (const opts of [{}, { ref: 'main' }]) {
+      const message = await updateVendoredApp(project, gone, opts).then(
+        () => '',
+        (err: Error) => err.message,
+      )
+      expect(message).toContain('Nothing was changed')
+      expect(message).toContain('nothing-here')
+      expect(message).not.toContain('git rm')
+    }
+    expect(sh(project, 'git status --porcelain')).toBe('')
+  })
+
   test('an unedited copy gets no patch lines', async () => {
     const { project, app } = await copied()
     const message = await refusal(project, app)
     expect(message).toContain('git rm -rq packages/walgit')
     expect(message).not.toContain('git apply')
     expect(message).not.toContain('--binary')
+    expect(message).not.toContain('git diff HEAD')
     await follow(project, app, message)
     expect((await readAppStamps(project)).walgit?.ref).toBe('v0.1.0')
   })

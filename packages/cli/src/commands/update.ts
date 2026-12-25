@@ -317,11 +317,18 @@ export const updateCommand = defineCommand({
         console.error(`✗ ${(err as Error).message}`)
         process.exit(1)
       }
-      console.log(`✓ ${app.prefix} is on ${result.ref} (${result.commit.slice(0, 12)})`)
+      const version = `${result.ref} (${result.commit.slice(0, 12)})`
+      if (result.state === 'current') {
+        console.log(`✓ ${app.prefix} already has the newest: ${version}. Nothing was written.`)
+        return
+      }
+      console.log(`✓ ${app.prefix} is on ${version}`)
       for (const pattern of result.workspacesAdded) console.log(`  workspace added: ${pattern}`)
       for (const line of describeAppAudit(app, result.audit)) console.log(line)
       console.log(
-        '  Review the squash merge commit, commit .zbc-vendor.json, and run `bun install`.',
+        result.state === 'pulled'
+          ? '  Review the squash merge commit, commit .zbc-vendor.json, and run `bun install`.'
+          : '  git already had that commit, so none was made. Commit .zbc-vendor.json, and run `bun install`.',
       )
       return
     }
