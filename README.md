@@ -369,7 +369,7 @@ export default tursoModule.instance({
 
 ## Environments
 
-- **production**: `zbc apply production`, dispatched deliberately (`gh workflow run production.yml -f instances=…`). A merge to main deploys nothing; a [release](#releasing) dispatches it for zbc's website alone
+- **production**: `zbc apply production`, dispatched deliberately (`gh workflow run production.yml -f instances=…`). A merge to main deploys nothing; a [release](#releasing) dispatches it for zbc's website, which also applies what `landing` imports (zabaca.com's DNS)
 - **preview** — `zbc apply preview`, ephemeral per-PR resources, triggered on PR open/push, cleaned up on PR close via `zbc destroy preview`
 
 ## Secrets Management
@@ -422,7 +422,7 @@ CI has its own age keypair. The private key is stored as a single GitHub Actions
 
 A release is one change on main: raise `version` in `packages/cli/package.json` (with its CHANGELOG notes), or in `packages/agent/package.json` for `@zabaca/agent`. When the tests pass, GitHub does the rest: the tag `zbc-cli-v<version>`, the tag `zbc-core-v<version>`, npm and zbc's website (`agent-v<version>` and npm for the agent). Nothing else releases.
 
-**A release needs the owner's yes.** An agent or a Toolroom Worker raises a version only where its ticket says the owner gave it.
+**A release needs the owner's yes.** An agent raises a version only where its ticket says the owner gave it.
 
 A failed run, a dry run and the reasons are in the release skill (`.claude/skills/release/SKILL.md`).
 

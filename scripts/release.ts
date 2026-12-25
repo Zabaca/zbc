@@ -6,9 +6,10 @@
 // are still missing: the release tag, the zbc-core tag, the npm upload. It
 // reads and never writes; the workflow's jobs do the rest.
 //
-// It answers from what exists, not from what the last push changed, so a run
-// that stopped part way is finished by any later run and nothing is done twice.
-// Once the release tag exists, every later part is built from the tagged commit.
+// It answers from what exists, not from what the last push changed, so a tag or
+// an upload that a run did not reach is made by any later run, and nothing is
+// done twice. Once the release tag exists, every later part is built from the
+// tagged commit. (The website is not asked about: the workflow's own matter.)
 
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -65,7 +66,8 @@ export interface Step {
   dir: string
   version: string
   releaseTag: string
-  /** What the jobs that build check out. */
+  /** What the jobs that build check out: in full, as a branch would win over a
+   *  tag of the same short name. */
   ref: string
   tag: boolean
   core: boolean
@@ -120,7 +122,7 @@ export function step(pkg: Package, state: State, run: Run): Step {
     dir: pkg.dir,
     version,
     releaseTag,
-    ref: releaseTag,
+    ref: `refs/tags/${releaseTag}`,
     tag: false,
     core: false,
     publish: false,

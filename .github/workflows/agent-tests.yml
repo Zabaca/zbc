@@ -18,10 +18,10 @@ on:
   workflow_dispatch:
   workflow_call:
 
-# By workflow too, so that a release's call and the push that started it do not
-# cancel each other.
+# A newer run on a ref cancels an older one. A release's call is a group of its
+# own, so that neither the push that started it nor a dry run cancels it.
 concurrency:
-  group: agent-tests-${{ github.workflow }}-${{ github.ref }}
+  group: agent-tests-${{ github.workflow == 'agent-tests' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

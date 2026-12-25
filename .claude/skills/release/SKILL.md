@@ -5,8 +5,7 @@ user-invocable: true
 ---
 
 A release is one change on main: a raised `version`. A release needs the
-owner's yes: an agent or a Toolroom Worker raises one only where its ticket says
-the owner gave it.
+owner's yes: an agent raises one only where its ticket says the owner gave it.
 
 ## Make one
 
@@ -30,7 +29,8 @@ and `npm view` does not show it then.
 ## A run that failed
 
 Read the failed job, fix the cause, then "Re-run failed jobs" (`gh run rerun
-<id> --failed`) or push the fix: the next run does whatever is still missing.
+<id> --failed`) or push the fix: the next run does whatever tag or upload is
+still missing. It does not do a website that failed (below).
 
 - A failed test: nothing was tagged. The fix goes to main and its run releases.
 - After the release tag exists, every part is built from the tagged commit. A
@@ -68,8 +68,11 @@ previously staged version`; 0.16.2 and 0.16.3 are burned that way).
 
 ## Deploying anything else
 
-A release deploys `landing` and no other instance. The rest of production is a
-dispatch by hand, on the owner's word:
+A release dispatches production for `landing`, and `--only` applies what an
+instance imports: the run also converges zabaca.com's DNS (`zabaca-zone`, with
+`zabaca-dns-token`) from main's head. A DNS edit merged and not yet applied goes
+live with the release. The rest of production is a dispatch by hand, on the
+owner's word:
 
 ```sh
 bun scripts/affected-instances.ts production $(git diff --name-only <from>..origin/main)

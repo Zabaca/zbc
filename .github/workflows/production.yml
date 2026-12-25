@@ -1,8 +1,11 @@
 # Converges the production environment. **Dispatch only**: a merge says the code
 # is right, a deploy says now is the moment to move production.
 #
-# A release dispatches it for `landing` alone, zbc's website (publish-npm.yml).
-# Anything else is a dispatch by hand, on the owner's word.
+# A release dispatches it for `landing`, zbc's website (publish-npm.yml). What
+# `landing` imports is applied with it: `zabaca-zone`, which converges
+# zabaca.com's DNS from main's head, and `zabaca-dns-token`. So a DNS edit
+# merged and not yet applied goes live with a release. Anything else is a
+# dispatch by hand, on the owner's word.
 #
 # For a dispatch by hand, `instances` is what `scripts/affected-instances.ts`
 # prints for the files that changed; `ALL` (the default) converges the whole
@@ -20,9 +23,12 @@ on:
         default: 'ALL'
         type: string
 
+# `queue: max`: every dispatch waits its turn. By default only one waits, and a
+# release's and a hand dispatch would cancel each other.
 concurrency:
   group: production
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:

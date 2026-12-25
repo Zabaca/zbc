@@ -60,10 +60,10 @@ on:
   workflow_dispatch:
   workflow_call: # a release runs these before it tags (publish-npm.yml)
 
-# By workflow too: a release calls this on the push that also starts it, and a
-# shared group would have one cancel the other.
+# A newer run on a ref cancels an older one. A release's call is a group of its
+# own, so that neither the push that started it nor a dry run cancels it.
 concurrency:
-  group: core-tests-${{ github.workflow }}-${{ github.ref }}
+  group: core-tests-${{ github.workflow == 'core-tests' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

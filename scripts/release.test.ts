@@ -26,7 +26,7 @@ describe('step', () => {
     expect(step(ZBC, raised, main)).toMatchObject({
       version: '0.39.0',
       releaseTag: 'zbc-cli-v0.39.0',
-      ref: 'zbc-cli-v0.39.0',
+      ref: 'refs/tags/zbc-cli-v0.39.0',
       ...everything,
     })
   })
@@ -42,7 +42,7 @@ describe('step', () => {
       tag: false,
       core: false,
       publish: true,
-      ref: 'zbc-cli-v0.39.0',
+      ref: 'refs/tags/zbc-cli-v0.39.0',
     })
   })
 
