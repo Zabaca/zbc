@@ -18,6 +18,20 @@ instance files and what you deployed stay as they are. To get newer versions,
 run `zbc update walgit`. It changes nothing in a copied folder; it prints the
 steps that replace it with a pulled one and carry your edits over.
 
+One exception to carrying on as usual: a walgit server set up from an old copy
+(zbc 0.22 or older) that still runs the older `WalgitContainer` (`wrangler
+containers list` shows `walgit-walgitcontainer` and no application for
+`WalgitDurableContainer`) must not deploy the new version over it, because the
+in-between release that moves a deployment across is not in it and every git
+request would fail, so stay on the copy you have
+([walgit's install guide, "If you already run walgit"](https://github.com/Zabaca/walgit/blob/main/docs/install.md#if-you-already-run-walgit)).
+
+**The agentgit plugin now comes from walgit's own repository.** An installed one
+stays enabled.
+
+**`zbc init` now keeps `.dev.vars*` files out of git**; `.dev.vars.example`
+still goes in.
+
 **The warehouse app template is gone.** [croft](https://github.com/Zabaca/croft)
 does that job. `zbc add warehouse` says so and changes nothing. A project that
 added it keeps its copy as its own: `zbc update` leaves it alone and says the
