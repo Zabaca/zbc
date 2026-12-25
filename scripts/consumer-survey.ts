@@ -29,14 +29,19 @@
  * Only `divergent` and `novel` are material. Everything else is noise this
  * exists to remove, and on the first run it removes most of the corpus.
  *
- * A vendored app (`space`, pulled into `vendor/<app>`) gets the same question
- * file by file: see "Vendored apps" below. Its material is a consumer's edits
- * and its own files, grouped per package in `appCases`.
+ * A vendored app (`space`, `walgit`) gets the same question file by file, against
+ * the history of its own repository: see "Vendored apps" below. Its material is
+ * a consumer's edits and its own files, grouped per package in `appCases`.
  */
 import { spawnSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import {
+  APP_MANIFEST,
+  VENDORED_APPS,
+  type VendoredApp,
+} from '../packages/cli/src/utils/vendored-app'
 
 // ---------------------------------------------------------------------------
 // Pure core
@@ -658,9 +663,10 @@ export function gitBlobHash(bytes: Uint8Array): string {
   return crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 }
 
-/** `git ls-tree -r` of the app's folder at a revision: path in the folder → blob id. */
+/** `git ls-tree -r` of the app's folder at a revision: path in the folder → blob id. `''` is the top. */
 function appTree(rev: string, prefix: string, repoRoot: string): Map<string, string> {
-  const listing = tryRun('git', ['ls-tree', '-r', '-z', rev, '--', prefix], repoRoot) ?? ''
+  const under = prefix ? ['--', prefix] : []
+  const listing = tryRun('git', ['ls-tree', '-r', '-z', rev, ...under], repoRoot) ?? ''
   const tree = new Map<string, string>()
   for (const entry of listing.split('\0')) {
     const match = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(entry)
@@ -669,10 +675,9 @@ function appTree(rev: string, prefix: string, repoRoot: string): Map<string, str
   return tree
 }
 
-/** Every revision of every file the app's folder has had on this branch. */
-export function buildAppIndex(app: string, repoRoot = REPO_ROOT): AppIndex {
-  const prefix = `${TEMPLATE_APPS}/${app}`
-  const newest = appTree('HEAD', prefix, repoRoot)
+/** Every revision of every file the folder `prefix` has had up to `tip`. */
+function indexHistory(repoRoot: string, tip: string, prefix: string): AppIndex {
+  const newest = appTree(tip, prefix, repoRoot)
   const ever = new Map<string, Set<string>>()
   const add = (tree: Map<string, string>) => {
     for (const [file, blob] of tree) {
@@ -681,9 +686,61 @@ export function buildAppIndex(app: string, repoRoot = REPO_ROOT): AppIndex {
     }
   }
   add(newest)
-  const revs = run('git', ['log', '--format=%H', '--', prefix], repoRoot).split('\n')
+  const under = prefix ? ['--', prefix] : []
+  const revs = run('git', ['log', '--format=%H', tip, ...under], repoRoot).split('\n')
   for (const rev of revs.filter(Boolean)) add(appTree(rev, prefix, repoRoot))
   return { newest, ever }
+}
+
+/** Every revision of every file an app template's folder has had on this branch. */
+export function buildAppIndex(app: string, repoRoot = REPO_ROOT): AppIndex {
+  return indexHistory(repoRoot, 'HEAD', `${TEMPLATE_APPS}/${app}`)
+}
+
+/**
+ * A vendored app is written in its own repository, so its history is read from a
+ * clone of that, kept in the survey's work folder and fetched on each run. A
+ * fetch that fails throws: an old clone would call a current copy edited.
+ */
+function buildRepositoryIndex(app: VendoredApp, work: string): AppIndex {
+  const clone = path.join(work, 'apps', app.name)
+  if (!fs.existsSync(path.join(clone, '.git'))) {
+    fs.rmSync(clone, { recursive: true, force: true })
+    fs.mkdirSync(path.dirname(clone), { recursive: true })
+    run('git', ['clone', '--no-checkout', app.url, clone])
+  }
+  run('git', ['remote', 'set-url', 'origin', app.url], clone)
+  run('git', ['fetch', 'origin', '+refs/heads/main:refs/remotes/origin/main'], clone)
+  return indexHistory(clone, 'refs/remotes/origin/main', '')
+}
+
+export interface AppSources {
+  /** The apps that have a repository of their own, by name. */
+  apps: Record<string, VendoredApp>
+  /** What one of our apps has ever shipped; empty for a name that is none of ours. */
+  indexOf: (name: string) => AppIndex
+}
+
+/** Where each app's history is read from, built once per run and only for apps a consumer holds. */
+export function appSources(
+  repoRoot = REPO_ROOT,
+  apps: Record<string, VendoredApp> = VENDORED_APPS,
+  work = WORK,
+): AppSources {
+  const built = new Map<string, AppIndex>()
+  return {
+    apps,
+    indexOf(name) {
+      let index = built.get(name)
+      if (!index) {
+        index = Object.hasOwn(apps, name)
+          ? buildRepositoryIndex(apps[name]!, work)
+          : buildAppIndex(name, repoRoot)
+        built.set(name, index)
+      }
+      return index
+    },
+  }
 }
 
 export function classifyAppFile(file: string, blob: string, index: AppIndex): AppFileVerdict {
@@ -703,8 +760,8 @@ export function appPackageOf(file: string): string {
 export interface AppFinding {
   app: string
   /**
-   * `pulled`: a subtree of the app's public copy (`vendor/<app>`, stamped under
-   * `apps`). `template`: copied once by `zbc add` into the project's own folder
+   * `pulled`: a subtree of the app's repository (at the folder `VENDORED_APPS`
+   * names, stamped under `apps`). `template`: copied once by `zbc add` into the project's own folder
    * (stamped under `templates`). Absent reads as `pulled`.
    */
   copied?: 'pulled' | 'template'
@@ -765,10 +822,14 @@ export function surveyApp(
         walk(full)
         continue
       }
-      if (!entry.isFile()) continue
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue
       const file = path.relative(appDir, full).split(path.sep).join('/')
       seen.add(file)
-      const verdict = classifyAppFile(file, gitBlobHash(fs.readFileSync(full)), index)
+      // git's blob for a symbolic link is the path it points to.
+      const bytes = entry.isSymbolicLink()
+        ? Buffer.from(fs.readlinkSync(full))
+        : fs.readFileSync(full)
+      const verdict = classifyAppFile(file, gitBlobHash(bytes), index)
       if (verdict === 'current') current++
       else if (verdict === 'stale') stale.push(file)
       else if (verdict === 'edited') edited.push(file)
@@ -866,39 +927,53 @@ export function sourcesOf(dir: string, apps: AppFinding[]): SourceRecord[] {
 }
 
 /**
- * Every app of ours the consumer holds a copy of: pulled into `vendor/<app>` as
- * a subtree, or copied once into a folder of its own (the stamp's `templates`).
- * Each is read file by file against everything the app's folder ever shipped.
+ * Every app of ours the consumer holds a copy of: pulled as a subtree (a vendored
+ * app into the folder `VENDORED_APPS` names, any other into `vendor/<app>`), or
+ * copied once into a folder of its own (the stamp's `templates`). Each is read
+ * file by file against everything the app ever shipped.
  */
-export function surveyApps(dir: string, repoRoot = REPO_ROOT): AppFinding[] {
+export function surveyApps(
+  dir: string,
+  repoRoot = REPO_ROOT,
+  from: AppSources = appSources(repoRoot),
+): AppFinding[] {
   const stamp = readStampFile(dir)
   const findings: AppFinding[] = []
 
   const vendor = path.join(dir, 'vendor')
-  if (fs.existsSync(vendor)) {
-    for (const entry of fs.readdirSync(vendor, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      // An app is a folder with the app's manifest; `vendor/zbc` is the engine and has none.
-      if (!fs.existsSync(path.join(vendor, entry.name, 'zbc-app.json'))) continue
-      const index = buildAppIndex(entry.name, repoRoot)
-      if (index.newest.size === 0) continue // not an app this repository ships
-      const stamped = stamp.apps?.[entry.name]
-      findings.push({
-        app: entry.name,
-        copied: 'pulled',
-        path: `vendor/${entry.name}`,
+  const underVendor = fs.existsSync(vendor)
+    ? fs
+        .readdirSync(vendor, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !Object.hasOwn(from.apps, e.name))
+        .map((e) => ({ name: e.name, prefix: `vendor/${e.name}` }))
+    : []
+  for (const { name, prefix } of [...Object.values(from.apps), ...underVendor]) {
+    const where = path.join(dir, prefix)
+    if (!fs.existsSync(where)) continue
+    const stamped = stamp.apps?.[name]
+    // A folder the stamp says was copied there is read below, unless a pull came after.
+    const copied = stamp.templates?.[name]?.path
+    if (!stamped && copied && path.join(dir, copied) === where) continue
+    // An app is a folder with the app's manifest, or one the stamp says was pulled;
+    // `vendor/zbc` is the engine and has neither.
+    if (!stamped && !fs.existsSync(path.join(where, APP_MANIFEST))) continue
+    const index = from.indexOf(name)
+    if (index.newest.size === 0) continue // not an app of ours
+    findings.push({
+      app: name,
+      copied: 'pulled',
+      path: prefix,
+      ...(stamped?.ref && { ref: stamped.ref }),
+      ...(stamped?.commit && { commit: stamped.commit }),
+      source: {
+        copy: `app:${name}`,
+        recorded: Boolean(stamped?.ref && stamped.commit),
+        ...(stamped?.url && { repository: stamped.url }),
         ...(stamped?.ref && { ref: stamped.ref }),
         ...(stamped?.commit && { commit: stamped.commit }),
-        source: {
-          copy: `app:${entry.name}`,
-          recorded: Boolean(stamped?.ref && stamped.commit),
-          ...(stamped?.url && { repository: stamped.url }),
-          ...(stamped?.ref && { ref: stamped.ref }),
-          ...(stamped?.commit && { commit: stamped.commit }),
-        },
-        ...surveyApp(path.join(vendor, entry.name), index),
-      })
-    }
+      },
+      ...surveyApp(where, index),
+    })
   }
 
   // A template copied once is read where its stamp says it landed, as a pulled app is.
@@ -915,8 +990,10 @@ export function surveyApps(dir: string, repoRoot = REPO_ROOT): AppFinding[] {
       continue
     }
     if (!fs.existsSync(where)) continue
-    const index = buildAppIndex(name, repoRoot)
-    if (index.newest.size === 0) continue // not an app template this repository ships
+    // Pulled over the copied folder: already read above.
+    if (findings.some((f) => f.app === name && path.join(dir, f.path!) === where)) continue
+    const index = from.indexOf(name)
+    if (index.newest.size === 0) continue // not an app of ours
     findings.push({
       app: name,
       copied: 'template',
@@ -1004,6 +1081,7 @@ function main() {
   const index = buildAncestorIndex()
   const shipped = shippedModules()
   const ours = workflowLines()
+  const apps = appSources()
 
   const rollup: Record<string, unknown>[] = []
   for (const c of consumers) {
@@ -1016,7 +1094,7 @@ function main() {
         ...m,
         path: path.posix.join(c.root ?? '', m.path),
       }))
-      const apps = surveyApps(dir)
+      const held = surveyApps(dir, REPO_ROOT, apps)
       survey = {
         id: c.id,
         repo: c.repo,
@@ -1027,8 +1105,8 @@ function main() {
         surveyedAt: new Date().toISOString(),
         environments: surveyEnvironments(dir),
         modules,
-        apps,
-        sources: sourcesOf(dir, apps),
+        apps: held,
+        sources: sourcesOf(dir, held),
         escapeHatches: findEscapeHatches(readTextFiles(checkout, hatchDirs(c.root)), ours),
       }
     } catch (err) {

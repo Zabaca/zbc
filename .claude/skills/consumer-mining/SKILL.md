@@ -57,9 +57,10 @@ bun scripts/consumer-survey.ts crux        # or named ones, while iterating
 ```
 
 Pull `main` first. The survey reads this checkout's history as "ours", so a
-checkout behind its remote scores a consumer's newer copy of a vendored app as
-`edited`: on 2026-11-29 both copies of the space came back edited from a
-checkout ten commits behind, and were current and stale once it was pulled.
+checkout behind its remote scores a consumer's newer copy of a module or an app
+template as `edited`. The vendored apps (`space`, `walgit`) are written in
+repositories of their own: the survey keeps a clone of each in
+`.consumer-survey/apps/`, fetches it on each run and reads its `main`.
 
 Every copy a consumer holds is reported with whether it says which revision it
 came from (`sources` in each consumer's file, and `copies.unrecorded` in

@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { VENDORED_APPS } from '../packages/cli/src/utils/vendored-app'
 import {
+  appSources,
   allConsumers,
   appCases,
   appPackageOf,
@@ -908,5 +910,115 @@ describe('isTestOrFixture', () => {
       'packages/infra/contest/a.ts',
     ])
       expect(isTestOrFixture(file)).toBe(false)
+  })
+})
+
+describe('a vendored app is compared with its own repository', () => {
+  /** An app's own repository, the app at its top, at two revisions. */
+  function appRepository() {
+    const repo = scratchRepo()
+    repo.write('zbc-app.json', '{ "name": "demo" }\n')
+    repo.write('src/a.ts', 'export const a = 1\n')
+    repo.git('add', '-A')
+    repo.git('commit', '-qm', 'the app')
+    repo.write('src/a.ts', 'export const a = 2\n')
+    repo.git('add', '-A')
+    repo.git('commit', '-qm', 'a newer app')
+    return repo
+  }
+
+  const copies = {
+    current: 'export const a = 2\n',
+    stale: 'export const a = 1\n',
+    edited: 'export const a = 3 // ours\n',
+  } as const
+
+  const copyAt = (prefix: string, a: string) => ({
+    [`${prefix}/zbc-app.json`]: '{ "name": "demo" }\n',
+    [`${prefix}/src/a.ts`]: a,
+  })
+
+  /** Both real apps, so their folders are the real ones, pointed at local repositories. */
+  function sources(url: string, work: string) {
+    return appSources(
+      '/nowhere',
+      {
+        space: { ...VENDORED_APPS.space!, url },
+        walgit: { ...VENDORED_APPS.walgit!, url },
+      },
+      work,
+    )
+  }
+
+  const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'survey-work-'))
+
+  for (const name of ['space', 'walgit']) {
+    const { prefix } = VENDORED_APPS[name]!
+    for (const [verdict, content] of Object.entries(copies)) {
+      test(`a ${verdict} pulled copy at ${prefix} reads as ${verdict}`, () => {
+        const up = appRepository()
+        const work = scratch()
+        const dir = project(copyAt(prefix, content))
+        try {
+          expect(surveyApps(dir, '/nowhere', sources(up.dir, work))).toMatchObject([
+            { app: name, copied: 'pulled', path: prefix, verdict },
+          ])
+        } finally {
+          for (const d of [up.dir, work, dir]) fs.rmSync(d, { recursive: true, force: true })
+        }
+      })
+    }
+  }
+
+  test('the clone is fetched on each run', () => {
+    const up = appRepository()
+    const work = scratch()
+    const dir = project(copyAt('vendor/space', 'export const a = 4\n'))
+    try {
+      expect(surveyApps(dir, '/nowhere', sources(up.dir, work))[0]?.verdict).toBe('edited')
+      up.write('src/a.ts', 'export const a = 4\n')
+      up.git('commit', '-qam', 'newer still')
+      expect(surveyApps(dir, '/nowhere', sources(up.dir, work))[0]?.verdict).toBe('current')
+      // A repository that cannot be fetched is a failure, not a reading of the old clone.
+      const gone = path.join(work, 'gone')
+      expect(() => surveyApps(dir, '/nowhere', sources(gone, work))).toThrow('git fetch')
+    } finally {
+      for (const d of [up.dir, work, dir]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('a copied walgit is read once, against the repository, without its registry.json and tests', () => {
+    const up = appRepository()
+    up.write('registry.json', '{}\n')
+    up.write('src/a.test.ts', 'test\n')
+    up.git('add', '-A')
+    up.git('commit', '-qm', 'the manifest and a test')
+    const work = scratch()
+    const dir = project(copyAt('packages/walgit', copies.current), {
+      templates: { walgit: { cliVersion: '0.33.0', path: 'packages/walgit' } },
+    })
+    try {
+      expect(surveyApps(dir, '/nowhere', sources(up.dir, work))).toMatchObject([
+        { app: 'walgit', copied: 'template', verdict: 'current', removed: [] },
+      ])
+    } finally {
+      for (const d of [up.dir, work, dir]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('a walgit pulled after it was copied is read once, as pulled', () => {
+    const up = appRepository()
+    const work = scratch()
+    const dir = project(copyAt('packages/walgit', copies.current), {
+      templates: { walgit: { cliVersion: '0.33.0', path: 'packages/walgit' } },
+      apps: { walgit: { url: up.dir, ref: 'v1.0.0', commit: 'd'.repeat(40) } },
+    })
+    try {
+      expect(surveyApps(dir, '/nowhere', sources(up.dir, work))).toMatchObject([
+        { app: 'walgit', copied: 'pulled', verdict: 'current' },
+      ])
+    } finally {
+      for (const d of [up.dir, work, dir]) fs.rmSync(d, { recursive: true, force: true })
+    }
   })
 })
