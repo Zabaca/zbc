@@ -56,9 +56,11 @@ permissions:
   contents: read
 
 # One release at a time. GitHub drops all but the newest waiting run, which
-# loses nothing: that run releases whatever is missing.
+# loses nothing: that run releases whatever is missing. A dry run waits in a
+# line of its own, so it never takes a release's place. `== true`, because a
+# push has no inputs and must share the line of a dispatch without `dry_run`.
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.dry_run }}
+  group: release-${{ github.ref }}-${{ inputs.dry_run == true }}
   cancel-in-progress: false
 
 env:
