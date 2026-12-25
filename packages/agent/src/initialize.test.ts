@@ -3,7 +3,7 @@
 // against missing dependencies looks like an agent having a bad day.
 import { execFile as execFileCb } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -58,13 +58,64 @@ test('the installer is chosen by lockfile, not by package.json', async () => {
   expect(INSTALL_STEPS.filter((s) => s.needed(ws)).map((s) => s.name)).toEqual(['bun install'])
 })
 
-test('it is idempotent — already-installed workspaces are skipped', async () => {
+/**
+ * A workspace's two directories and a stand-in for the sandboxed installer, so
+ * that what decides an install is tested on a machine with no sandbox.
+ */
+async function lockedWorkspace() {
+  const root = await mkdtemp(join(tmpdir(), 'zbc-init-ws-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const ws = { dir: join(root, 'repo'), home: join(root, 'home') } as Workspace
+  await mkdir(ws.dir)
+  await mkdir(ws.home)
+  await writeFile(join(ws.dir, 'bun.lock'), 'first')
+
+  const install = async () => {
+    await mkdir(join(ws.dir, 'node_modules'), { recursive: true })
+    return { stdout: '', stderr: '' }
+  }
+  const cut = async () => {
+    await install()
+    throw new Error('cut half way')
+  }
+  return { ws, install, cut }
+}
+
+test('a node_modules that no whole install left behind is installed over', async () => {
+  const { ws, install } = await lockedWorkspace()
+  await mkdir(join(ws.dir, 'node_modules'))
+  expect((await initialize(ws, INSTALL_STEPS, install)).steps).toEqual(['bun install'])
+})
+
+test('it is idempotent — a whole install of the same lockfile is skipped', async () => {
   // It cannot tell a cold workspace from a restored one, so every step has to
   // be safe to repeat.
-  const ws = await workspace()
-  await writeFile(join(ws.dir, 'bun.lock'), '')
-  await execFile('mkdir', ['-p', join(ws.dir, 'node_modules')])
-  expect((await initialize(ws)).steps).toEqual([])
+  const { ws, install } = await lockedWorkspace()
+  await initialize(ws, INSTALL_STEPS, install)
+  expect((await initialize(ws, INSTALL_STEPS, install)).steps).toEqual([])
+})
+
+test('a changed lockfile is installed again', async () => {
+  const { ws, install } = await lockedWorkspace()
+  await initialize(ws, INSTALL_STEPS, install)
+  await writeFile(join(ws.dir, 'bun.lock'), 'second')
+  expect((await initialize(ws, INSTALL_STEPS, install)).steps).toEqual(['bun install'])
+})
+
+test('a whole install whose node_modules is gone is installed again', async () => {
+  const { ws, install } = await lockedWorkspace()
+  await initialize(ws, INSTALL_STEPS, install)
+  await rm(join(ws.dir, 'node_modules'), { recursive: true })
+  expect((await initialize(ws, INSTALL_STEPS, install)).steps).toEqual(['bun install'])
+})
+
+test('a cut install is run again, even back at a lockfile that once installed whole', async () => {
+  const { ws, install, cut } = await lockedWorkspace()
+  await initialize(ws, INSTALL_STEPS, install)
+  await writeFile(join(ws.dir, 'bun.lock'), 'second')
+  await expect(initialize(ws, INSTALL_STEPS, cut)).rejects.toThrow(/cut half way/)
+  await writeFile(join(ws.dir, 'bun.lock'), 'first')
+  expect((await initialize(ws, INSTALL_STEPS, install)).steps).toEqual(['bun install'])
 })
 
 test('a failing step throws, naming the step and the workspace', async () => {
