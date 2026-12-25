@@ -68,6 +68,28 @@ async function hoists(bunfig: string): Promise<boolean> {
   return (await file.exists()) && /^\s*linker\s*=\s*["']hoisted["']/m.test(await file.text())
 }
 
+/** Wrangler's local secrets stay out of git; the example beside them goes in. */
+const DEV_VARS = '.dev.vars*'
+const DEV_VARS_EXAMPLE = '!.dev.vars.example'
+
+/** Add what `.gitignore` lacks of the two lines, at its end: the exception has to come last. */
+async function ignoreDevVars(gitignore: string): Promise<void> {
+  const file = Bun.file(gitignore)
+  const text = (await file.exists()) ? await file.text() : ''
+  const lines = text.split('\n').map((line) => line.trim())
+  const ignored = Math.max(lines.lastIndexOf(DEV_VARS), lines.lastIndexOf(`**/${DEV_VARS}`))
+  const missing =
+    ignored === -1
+      ? [DEV_VARS, DEV_VARS_EXAMPLE]
+      : lines.lastIndexOf(DEV_VARS_EXAMPLE) > ignored
+        ? []
+        : [DEV_VARS_EXAMPLE]
+  if (missing.length === 0) return
+  const gap = text === '' || text.endsWith('\n') ? '' : '\n'
+  await Bun.write(gitignore, `${text}${gap}${missing.join('\n')}\n`)
+  console.log(`  add ${missing.join(' and ')} to ${path.relative(process.cwd(), gitignore)}`)
+}
+
 /** The CLI version a scaffold names, so a release reaches no unattended run by itself. */
 const PIN = { ZBC_VERSION: pkg.version }
 
@@ -222,6 +244,9 @@ export const initCommand = defineCommand({
     } else {
       await pinExisting(path.join(cwd, 'package.json'))
     }
+    // A greenfield template has the lines already; a .gitignore that was there
+    // first, or a workspace with none, gets them here.
+    await ignoreDevVars(path.join(cwd, '.gitignore'))
     // packages/infra/tsconfig.json extends the root's, so a workspace without
     // one gets it too.
     await copyTemplateFile(

@@ -5,5 +5,7 @@ dist
 out
 .env
 .env.*
+.dev.vars*
+!.dev.vars.example
 *.dec.yaml
 .DS_Store

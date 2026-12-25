@@ -18,7 +18,7 @@ import {
   unwrapDataKey,
 } from './key-broker'
 import { differences, exact, outline, yamlForSops } from './faithful'
-import { findSopsConfig } from './recipients'
+import { awaitsAgeKey, findSopsConfig } from './recipients'
 import { datePaths, plainPaths, unreadablePattern, unsealed, whyPlain } from './sealed'
 
 export async function loadSecrets(envDir: string): Promise<Record<string, string>> {
@@ -655,8 +655,25 @@ const encryptByRule = (
   config: string,
   secretsPath: string,
   plaintext: string,
-): Uint8Array | undefined =>
-  encrypt(projectRoot, ['--config', config, '--filename-override', secretsPath], plaintext)
+): Uint8Array | undefined => {
+  if (awaitsAgeKey(config, secretsPath)) throw new Error(noKey(projectRoot, config))
+  return encrypt(projectRoot, ['--config', config, '--filename-override', secretsPath], plaintext)
+}
+
+/** What to do about a rule with no key in it. The rule's own words are not repeated. */
+function noKey(projectRoot: string, config: string): string {
+  const keys =
+    process.platform === 'darwin'
+      ? '"$HOME/Library/Application Support/sops/age/keys.txt"'
+      : '~/.config/sops/age/keys.txt'
+  const file = path.relative(projectRoot, config)
+  return (
+    `nothing was written, because ${file} has no age public key yet: make one with ` +
+    `\`mkdir -p ${keys.replace('/keys.txt', '')} && age-keygen -o ${keys}\` (if that file exists, ` +
+    `\`age-keygen -y\` on it prints the public key), then put the "age1..." public key in place ` +
+    `of the placeholder line in ${file}.`
+  )
+}
 
 /** What a rule must say to encrypt a file the way it already is. */
 const KEPT_SETTINGS = [

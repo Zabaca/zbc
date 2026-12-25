@@ -116,3 +116,38 @@ test('--no-sops writes no .sops.yaml, and no next step points at one', () => {
   expect(said).not.toContain('.sops.yaml')
   expect(said).toContain('2. bunx @zabaca/zbc add turso')
 })
+
+/** Whether git would leave `file` out of a commit in `cwd`. */
+function ignores(cwd: string, file: string): boolean {
+  return spawnSync('git', ['check-ignore', '-q', '--no-index', file], { cwd }).status === 0
+}
+
+function expectDevVarsIgnored(cwd: string): void {
+  spawnSync('git', ['init', '-q'], { cwd })
+  expect(ignores(cwd, '.dev.vars')).toBe(true)
+  expect(ignores(cwd, 'packages/web/.dev.vars')).toBe(true)
+  expect(ignores(cwd, 'packages/web/.dev.vars.production')).toBe(true)
+  expect(ignores(cwd, 'packages/web/.dev.vars.example')).toBe(false)
+}
+
+describe("wrangler's local secrets", () => {
+  test('a new project keeps them out of git, and commits the example', () => {
+    const cwd = tmpdir('zbc-init-dev-vars-')
+    init(cwd)
+    expectDevVarsIgnored(cwd)
+  })
+
+  test('a .gitignore that was there gets the lines, once, and init says so', () => {
+    const cwd = tmpdir('zbc-init-dev-vars-')
+    // No newline at its end: the last line must survive.
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'node_modules\n.dev.vars')
+    const read = () => fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8')
+
+    expect(init(cwd)).toContain('add .dev.vars* and !.dev.vars.example to .gitignore')
+    expect(read()).toBe('node_modules\n.dev.vars\n.dev.vars*\n!.dev.vars.example\n')
+    expectDevVarsIgnored(cwd)
+
+    expect(init(cwd)).not.toContain('to .gitignore')
+    expect(read()).toBe('node_modules\n.dev.vars\n.dev.vars*\n!.dev.vars.example\n')
+  })
+})

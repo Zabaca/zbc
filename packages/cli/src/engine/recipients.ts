@@ -83,6 +83,40 @@ function ruleFor(rules: CreationRule[], file: string): CreationRule | undefined 
 const keyOf = (recipient: string): string =>
   recipient.startsWith('ssh-') ? recipient.split(/\s+/).slice(0, 2).join(' ') : recipient
 
+/** Keys of a rule that name something to encrypt to, other than `age:`. */
+const OTHER_RECIPIENTS = [
+  'pgp',
+  'kms',
+  'gcp_kms',
+  'azure_keyvault',
+  'hc_vault_transit_uri',
+  'hckms',
+  'key_groups',
+]
+
+/**
+ * Whether the rule `configPath` has for `secretsPath` still waits for its age
+ * key: it names none, or names something that is not one. The `.sops.yaml`
+ * `init` writes is the second: its placeholder sits inside a block scalar, so
+ * sops reads it as recipients and says only "unknown recipient type".
+ */
+export function awaitsAgeKey(configPath: string, secretsPath: string): boolean {
+  try {
+    const config = parseYaml(fs.readFileSync(configPath, 'utf8'))
+    const rule = ruleFor(
+      config?.creation_rules ?? [],
+      path.relative(path.dirname(configPath), path.resolve(secretsPath)).split(path.sep).join('/'),
+    )
+    if (!rule) return false
+    const keys = rule.key_groups ? rule.key_groups.flatMap(groupKeys) : listed(rule.age)
+    if (keys.some((key) => !/^(age1|ssh-)/.test(key))) return true
+    return keys.length === 0 && 'age' in rule && !OTHER_RECIPIENTS.some((kind) => kind in rule)
+  } catch {
+    // A file that cannot be read is sops's to report.
+    return false
+  }
+}
+
 /**
  * How `envDir`'s secrets.yaml differs from its rule, or undefined: the two
  * agree, or there is nothing to compare (no .sops.yaml, a file that is not

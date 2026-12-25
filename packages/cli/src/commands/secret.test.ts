@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYamlDoc } from 'yaml'
 
@@ -12,6 +13,7 @@ import { parse as parseYamlDoc } from 'yaml'
  * handler running in-process via Bun.serve — only the browser is simulated.
  */
 
+import { awaitsAgeKey } from '../engine/recipients'
 import { createRelay } from '../../templates/apps/secret-relay/src/relay'
 import { cleanupProjects, makeProject, runCli, spawnCli } from './fixtures'
 import { execEnvironment, forwardedSignals, parseExecArgs } from './secret'
@@ -1241,5 +1243,63 @@ describe('forwardedSignals', () => {
   test('SIGINT goes on to the child only when no terminal delivers it already', () => {
     expect(forwardedSignals(true)).toEqual(['SIGTERM', 'SIGHUP'])
     expect(forwardedSignals(false)).toEqual(['SIGTERM', 'SIGHUP', 'SIGINT'])
+  })
+})
+
+describe('the first secret of a new project', () => {
+  const PLACEHOLDER = '# add public keys here, comma-separated'
+  const CLI = path.resolve(import.meta.dir, '../index.ts')
+  const made: string[] = []
+  afterEach(() => {
+    for (const root of made.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  function newProject(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zbc-first-secret-'))
+    made.push(root)
+    const res = Bun.spawnSync(['bun', CLI, 'init', 'testproj'], { cwd: root })
+    expect(res.exitCode).toBe(0)
+    return root
+  }
+
+  // Needs neither sops nor a relay: it stops before both.
+  test('stops before asking for a value, saying how to make a key and where it goes', async () => {
+    const root = newProject()
+    const result = await runCli(root, [
+      'secret',
+      'request',
+      'API_TOKEN',
+      '--relay',
+      'http://127.0.0.1:1',
+    ])
+
+    const said = result.stdout + result.stderr
+    expect(result.exitCode).not.toBe(0)
+    const line = said.split('\n').find((l) => l.includes('has no age public key yet'))!
+    expect(line).toContain('age-keygen -o')
+    expect(line).toContain('in place of the placeholder line in .sops.yaml')
+    expect(said).not.toContain('unknown recipient type')
+    expect(said).not.toContain('/channels/')
+    expect(
+      fs.existsSync(path.join(root, 'packages/infra/environments/production/secrets.yaml')),
+    ).toBe(false)
+  })
+
+  test('the rule waits for a key until a public key replaces the placeholder', () => {
+    const root = newProject()
+    const config = path.join(root, '.sops.yaml')
+    const secrets = path.join(root, 'packages/infra/environments/production/secrets.yaml')
+    const template = fs.readFileSync(config, 'utf8')
+    const waits = (line: string) => {
+      fs.writeFileSync(config, template.replace(PLACEHOLDER, line))
+      return awaitsAgeKey(config, secrets)
+    }
+
+    expect(template).toContain(PLACEHOLDER)
+    expect(waits(PLACEHOLDER)).toBe(true)
+    expect(waits('')).toBe(true)
+    // A private key pasted by mistake is not a recipient either.
+    expect(waits('AGE-SECRET-KEY-1EXAMPLE')).toBe(true)
+    expect(waits('age1example,age1another')).toBe(false)
   })
 })
