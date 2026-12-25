@@ -8,7 +8,7 @@ import { loadConfig } from '../utils/load-config'
 import { cliBehindEngine, engineIsLinked, readStamp } from '../utils/vendor-stamp'
 import pkg from '../../package.json' with { type: 'json' }
 
-/** What `deploy` and `live` are asked for. */
+/** What `deploy`, `live` and `back` are asked for. */
 export const appArgs = {
   env: {
     type: 'positional',
@@ -19,12 +19,12 @@ export const appArgs = {
 } as const
 
 /**
- * The frame of `zbc deploy` and `zbc live`: the last line on stdout is one
+ * The frame of `zbc deploy`, `zbc live` and `zbc back`: the last line on stdout is one
  * sentence that says what came of it, also when the command stops, because a
  * workflow quotes it. Everything else goes to stderr.
  */
 export async function runAppCommand(
-  command: 'deploy' | 'live',
+  command: 'deploy' | 'live' | 'back',
   args: { env: string; app: string; _?: readonly unknown[] },
   body: (projectRoot: string, envDir: string) => Promise<string>,
 ): Promise<void> {
@@ -77,10 +77,17 @@ export const deployCommand = defineCommand({
     name: 'deploy',
     description: "Put the checkout's commit live in an app that is there, changing nothing else",
   },
-  args: appArgs,
+  args: {
+    ...appArgs,
+    built: {
+      type: 'boolean',
+      description: 'Put live what an earlier step built, and run no build',
+      default: false,
+    },
+  },
   async run({ args }) {
     await runAppCommand('deploy', args, (projectRoot, envDir) =>
-      deployInstance(projectRoot, envDir, { env: args.env, app: args.app }),
+      deployInstance(projectRoot, envDir, { env: args.env, app: args.app }, { built: args.built }),
     )
   },
 })

@@ -93,6 +93,10 @@ describe('zbc deploy refuses', () => {
     [['deploy', 'production', 'web', '--only', 'db'], 'Nothing was deployed'],
     [['live', 'production', 'web', '--nope'], 'Nothing was read'],
     [['live', 'production', 'web'], 'CLOUDFLARE_API_TOKEN is not in'],
+    [['back', 'production'], 'Nothing was switched'],
+    [['back', 'production', 'web', '--from', ''], 'Nothing was switched'],
+    [['back', 'production', 'web', '--from'], 'Nothing was switched'],
+    [['back', 'production', 'web'], 'CLOUDFLARE_API_TOKEN is not in'],
   ])('%p, on a last line of stdout', async (argv, said) => {
     expect(await refused(project(), argv)).toContain(said)
   })

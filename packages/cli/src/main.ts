@@ -2,6 +2,7 @@ import { defineCommand } from 'citty'
 import pkg from '../package.json' with { type: 'json' }
 import { addCommand } from './commands/add'
 import { applyCommand } from './commands/apply'
+import { backCommand } from './commands/back'
 import { deployCommand } from './commands/deploy'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
@@ -24,6 +25,7 @@ export const main = defineCommand({
     apply: applyCommand,
     deploy: deployCommand,
     live: liveCommand,
+    back: backCommand,
     destroy: destroyCommand,
     init: initCommand,
     add: addCommand,

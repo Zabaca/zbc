@@ -1,4 +1,5 @@
-// New code for one app, and what is live (ADR-0033): `zbc deploy`, `zbc live`.
+// New code for one app, what is live, and going back (ADR-0033): `zbc deploy`,
+// `zbc live`, `zbc back`.
 //
 // The whole point is what this does NOT do. It opens no secrets file, asks no
 // Key Broker, applies no import and runs no instance's `apply`: the one
@@ -6,6 +7,8 @@
 
 import { createApplyContext } from '../../templates/infra/src/context'
 import type {
+  AppBackOptions,
+  AppDeployOptions,
   AppLive,
   AppTarget,
   ApplyContext,
@@ -54,9 +57,21 @@ export async function deployInstance(
   projectRoot: string,
   envDir: string,
   target: AppTarget,
+  options?: AppDeployOptions,
 ): Promise<string> {
   const { app, config, context } = await open(projectRoot, envDir, target)
-  return app.deploy(config, context, target)
+  return app.deploy(config, context, target, options)
+}
+
+/** Put the version that was live before live again. Answers with one sentence. */
+export async function backInstance(
+  projectRoot: string,
+  envDir: string,
+  target: AppTarget,
+  options?: AppBackOptions,
+): Promise<string> {
+  const { app, config, context } = await open(projectRoot, envDir, target)
+  return app.back(config, context, target, options)
 }
 
 /** What is live. Reads only. */

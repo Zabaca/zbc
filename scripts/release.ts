@@ -9,7 +9,7 @@
 // It answers from what exists, not from what the last push changed, so a tag or
 // an upload that a run did not reach is made by any later run, and nothing is
 // done twice. Once the release tag exists, every later part is built from the
-// tagged commit. (The website is not asked about: the workflow's own matter.)
+// tagged commit.
 
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'

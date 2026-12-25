@@ -1,0 +1,224 @@
+# zbc's website (`landing`). A change to it that is on main goes live by
+# `zbc deploy` (ADR-0033): new code for its one Worker, and nothing else. No
+# environment's secrets, no DNS and no route are touched; what `landing` is
+# made of is converged by production.yml. To go back to the version before:
+#
+#   gh api repos/<owner>/<repo>/dispatches -f event_type=back \
+#     -f 'client_payload[place]=production' -f 'client_payload[commit]=<40 hex>'
+#
+# It goes back only while that commit is what is live.
+#
+# ── Why two jobs ────────────────────────────────────────────────────────────
+# Cloudflare refuses the website's key every other Worker's code, every
+# database, DNS and routes. That is a guard against mistakes and not a wall: by
+# a version of its own Worker the key can still tie any database or bucket of
+# the account to it, and by an upload that carries a migration take over another
+# Worker's Durable Object. So what builds the website can ask for no key, and
+# the job that has the key runs zbc's own command and no build or script of the
+# website's. scripts/deploy-workflow.test.ts holds this file to that.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/landing/**'
+      # Where the Worker is tied to things: a change there is infrastructure.
+      - '!packages/landing/wrangler.jsonc'
+      - 'packages/design-system/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'turbo.json'
+      - '.github/workflows/deploy.yml'
+  repository_dispatch:
+    types: [back]
+
+permissions:
+  contents: read
+
+# The group is production.yml's, so that nothing else changes production
+# meanwhile. It stands on the jobs, so that a run that waits its turn already
+# shows on its commit.
+jobs:
+  build:
+    name: build production (run)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # No `id-token`: nothing in this job can ask the Key Broker for anything.
+    permissions:
+      contents: read
+    concurrency:
+      group: production
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      commit: ${{ steps.built.outputs.commit }}
+    steps:
+      # main as it is now, not the commit that started the run.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+
+      # Frozen: a plain install rewrites bun.lock, and `zbc deploy` refuses a
+      # changed checkout.
+      - run: bun install --frozen-lockfile
+
+      # What packages/infra/environments/production/landing.ts names.
+      - name: Build the website
+        run: bun run build -- --filter=@zbc/landing
+
+      - name: Say which commit was built
+        id: built
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: website
+          path: packages/landing/out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  live:
+    name: ${{ github.event_name == 'repository_dispatch' && 'back production (run)' || 'deploy production (run)' }}
+    needs: build
+    # Also after a failed build, so that the last step can say so.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # to ask the Key Broker for the website's key, as this run
+      checks: write # to say on the commit what came of it
+    concurrency:
+      group: production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Stop where the build failed
+        id: built
+        if: github.event_name == 'push' && needs.build.result != 'success'
+        run: exit 1
+
+      - name: Check what was asked
+        id: asked
+        if: github.event_name == 'repository_dispatch'
+        env:
+          PLACE: ${{ github.event.client_payload.place }}
+          COMMIT: ${{ github.event.client_payload.commit }}
+        run: |
+          if [ "$PLACE" != production ]; then
+            echo "::error::the place to go back in is production"
+            exit 1
+          fi
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the commit is 40 hex characters"
+            exit 1
+          fi
+
+      # The commit that was built, with its history: the newest main stays.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        id: checkout
+        with:
+          ref: ${{ needs.build.outputs.commit || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: latest
+
+      - name: Install, running no script of any package
+        id: install
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        id: fetch
+        if: github.event_name == 'push'
+        with:
+          name: website
+          path: packages/landing/out
+
+      # The key lives in this one shell, and reaches zbc's commands alone.
+      - name: Put it live, or go back
+        id: zbc
+        env:
+          EVENT: ${{ github.event_name }}
+          COMMIT: ${{ github.event.client_payload.commit }}
+        run: |
+          set -euo pipefail
+          said="$RUNNER_TEMP/said"
+          zbc() { bun run --cwd packages/cli src/index.ts "$@"; }
+          key=$(zbc secret open "$GITHUB_WORKSPACE/packages/infra/app-keys/landing.yaml" --extract CLOUDFLARE_API_TOKEN)
+          echo "::add-mask::$key"
+          keyed() { CLOUDFLARE_API_TOKEN="$key" zbc "$@"; }
+
+          if [ "$EVENT" = repository_dispatch ]; then
+            keyed back production landing --from "$COMMIT" | tee "$said"
+            exit 0
+          fi
+
+          # An older commit never replaces a newer one.
+          built=$(git rev-parse HEAD)
+          keyed live production landing --json | tee "$said"
+          live=$(tail -n 1 "$said" | jq -r 'if (.live | length) == 1 then .live[0].commit // "" else "" end')
+          if [ -n "$live" ] && git merge-base --is-ancestor "$built" "$live"; then
+            echo "Commit ${built:0:12} is live: what is live, commit ${live:0:12}, holds it, so nothing was changed." | tee "$said"
+            exit 0
+          fi
+          keyed deploy production landing --built | tee "$said"
+
+      - name: Say on the commit what came of it
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ github.event_name == 'repository_dispatch' && 'back production' || 'deploy production' }}
+          ASKED: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.commit || github.sha }}
+          STATUS: ${{ job.status }}
+          BUILD: ${{ steps.built.outcome }}
+          ASKING: ${{ steps.asked.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          SETUP: ${{ steps.bun.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          FETCH: ${{ steps.fetch.outcome }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$ASKED" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no commit to say it on"
+            exit 1
+          fi
+          conclusion=failure
+          if [ "$STATUS" = success ]; then conclusion=success; fi
+
+          summary=
+          if [ -s "$RUNNER_TEMP/said" ]; then
+            summary=$(tail -n 1 "$RUNNER_TEMP/said")
+          elif [ "$BUILD" = failure ]; then
+            summary='The website did not build, so zbc did not run.'
+          elif [ "$ASKING" = failure ]; then
+            summary='What was asked is not a place and a commit, so zbc did not run.'
+          elif [ "$CHECKOUT" = failure ]; then
+            summary='The checkout failed, so zbc did not run.'
+          elif [ "$SETUP" = failure ]; then
+            summary='Bun could not be set up, so zbc did not run.'
+          elif [ "$INSTALL" = failure ]; then
+            summary='The install failed, so zbc did not run.'
+          elif [ "$FETCH" = failure ]; then
+            summary='What was built could not be fetched, so zbc did not run.'
+          else
+            summary='The key could not be had, or zbc stopped before it said anything: see the run.'
+          fi
+
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name="$NAME" \
+            -f head_sha="$ASKED" \
+            -f status=completed \
+            -f conclusion="$conclusion" \
+            -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -f "output[title]=$NAME" \
+            -f "output[summary]=$summary"

@@ -1,3 +1,5 @@
 {
-  "checks": ["bun test ./packages/cli/src/private-names.test.ts"]
+  "checks": ["bun test ./packages/cli/src/private-names.test.ts"],
+  "places": [{ "name": "production", "address": "https://zbc.zabaca.com", "by_itself": true }],
+  "infra": ["packages/infra/environments/production/", "packages/landing/wrangler.jsonc"]
 }

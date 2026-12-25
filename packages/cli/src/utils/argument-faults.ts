@@ -53,6 +53,7 @@ export const NOTHING_DONE: Record<string, string> = {
   run: 'Nothing was run.',
   deploy: 'Nothing was deployed.',
   live: 'Nothing was read.',
+  back: 'Nothing was switched.',
   list: 'Nothing was listed.',
   add: 'Nothing was added.',
   init: 'Nothing was scaffolded.',

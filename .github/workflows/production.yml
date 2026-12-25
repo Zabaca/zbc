@@ -1,13 +1,12 @@
 # Converges the production environment. **Dispatch only**: a merge says the code
 # is right, a deploy says now is the moment to move production.
 #
-# A release dispatches it for `landing`, zbc's website (publish-npm.yml). What
-# `landing` imports is applied with it: `zabaca-zone`, which converges
-# zabaca.com's DNS from main's head, and `zabaca-dns-token`. So a DNS edit
-# merged and not yet applied goes live with a release. Anything else is a
-# dispatch by hand, on the owner's word.
+# Nothing dispatches it by itself: every run is by hand, on the owner's word. New
+# code of zbc's website goes live without it (deploy.yml). An apply of `landing`
+# also applies what it imports: `zabaca-zone`, which converges zabaca.com's DNS
+# from main's head, and `zabaca-dns-token`.
 #
-# For a dispatch by hand, `instances` is what `scripts/affected-instances.ts`
+# `instances` is what `scripts/affected-instances.ts`
 # prints for the files that changed; `ALL` (the default) converges the whole
 # environment. Pass a narrower list only when you know what a change touched:
 # the script is built to answer ALL whenever it is unsure, and hand-narrowing
@@ -24,7 +23,7 @@ on:
         type: string
 
 # `queue: max`: every dispatch waits its turn. By default only one waits, and a
-# release's and a hand dispatch would cancel each other.
+# second would cancel it. deploy.yml waits in the same group.
 concurrency:
   group: production
   cancel-in-progress: false

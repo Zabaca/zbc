@@ -17,6 +17,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { bundledRegistryNames } from './commands/add'
 import { applyCommand } from './commands/apply'
+import { backCommand } from './commands/back'
 import { deployCommand } from './commands/deploy'
 import { destroyCommand } from './commands/destroy'
 import { initCommand } from './commands/init'
@@ -43,6 +44,7 @@ interface CommandShape {
 const COMMANDS: Record<string, CommandShape> = {
   add: addCommand,
   apply: applyCommand,
+  back: backCommand,
   deploy: deployCommand,
   destroy: destroyCommand,
   init: initCommand,

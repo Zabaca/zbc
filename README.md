@@ -105,6 +105,7 @@ zbc apply <env> --json <path>               # …and write the result (instance 
 zbc plan <env> [instance] [--json]          # show what an apply would do, applying nothing
 zbc deploy <env> <app>                      # put the checkout's commit live in an app that is there, changing nothing else
 zbc live <env> <app> [--json]               # say which commit of an app is live, since when, and the one before
+zbc back <env> <app> [--from <commit>]      # switch an app to the version that was live before, with no build
 zbc list <env>                              # list what an environment declares, in dependency order
 zbc run <env> <instance> <action>           # run one operator-invoked module action (--yes if irreversible)
 zbc destroy <env>                           # tear down every instance that defines destroy
@@ -136,7 +137,7 @@ zbc update walgit                           # the same for walgit; a copied fold
 
 **A consumer changes its own copy** ([ADR-0025](./docs/adr/0025-a-consumer-changes-its-own-copy-and-a-change-for-everyone-is-a-pull-request-here.md)): when the need is its own or cannot wait, in a commit that touches only the copy, with what failed or was needed in the message and, for a difference meant to last, in the changed file's header comment. A change meant for every consumer is a pull request against this repository, never against zbc-core, which CI generates; a change to a pulled app goes to that app's repository. Commits stay purely inside or purely outside `vendor/zbc/` so that a change to the copy is one commit with one reason. Consumer-owned modules belong outside the prefix (`packages/infra/modules/`), committed normally.
 
-**New code, and nothing else.** `zbc apply` is for infrastructure, and for an app's first deploy. `zbc deploy <env> <app>` puts the checkout's commit (`git rev-parse HEAD`) live in a Worker that is there already: it builds without the keys, uploads a version that serves nobody (`wrangler versions upload`), checks that it is tied to what the live one is tied to (bindings, vars, secret names, compatibility date and flags, crons), and only then switches, with one call ([ADR-0033](./docs/adr/0033-new-code-goes-live-by-a-verb-that-can-change-nothing-else.md)). It opens no secrets file and applies no import; `CLOUDFLARE_API_TOKEN` in the environment is the only key it uses. It refuses a Worker with containers, uncommitted changes to tracked files, and a var, binding or `deployCheck` header that comes from `secrets.yaml` or an import. `zbc live <env> <app>` says which commit is live, since when, by which command, and the same of the one before. The last line either prints on stdout is one sentence that says what came of it; they exit `0` or `1`.
+**New code, and nothing else.** `zbc apply` is for infrastructure, and for an app's first deploy. `zbc deploy <env> <app>` puts the checkout's commit (`git rev-parse HEAD`) live in a Worker that is there already: it builds without the keys, uploads a version that serves nobody (`wrangler versions upload`), checks that it is tied to what the live one is tied to (bindings, vars, secret names, compatibility date and flags, crons), and only then switches, with one call ([ADR-0033](./docs/adr/0033-new-code-goes-live-by-a-verb-that-can-change-nothing-else.md)). It opens no secrets file and applies no import; `CLOUDFLARE_API_TOKEN` in the environment is the only key it uses. It refuses a Worker with containers, uncommitted changes to tracked files, and a var, binding or `deployCheck` header that comes from `secrets.yaml` or an import. `zbc live <env> <app>` says which commit is live, since when, by which command, and the same of the one before. `--built` puts live what an earlier step built: no build runs, and it stops with nothing uploaded where the assets folder the wrangler config names is missing or empty. `zbc back <env> <app>` switches to the version `zbc live` names as the one before, with the same one call and no build; it changes nothing where that version is tied to something else than the live one, where none earlier is listed, and where a secret changed in between. With `--from <commit>` it goes back only while that commit is live, and otherwise says what is and exits `0`. The last line each prints on stdout is one sentence that says what came of it; they exit `0` or `1`.
 
 **See a deploy before it runs.** `zbc plan <env> [instance] [--only a,b] [--json]` shows, in apply's order, what an apply would create, change (from what to what), delete, redeploy or leave alone, and applies nothing ([ADR-0029](./docs/adr/0029-a-plan-is-a-verb-that-cannot-write.md)). Differences are named first, apart from what every apply does anyway (a minted token rolled, a Worker deployed again). It exits `0` when an apply would do nothing, `2` when it would do something, `3` when something could not be told and `1` when it did not run. A module without a plan is reported "can't tell", never "no change".
 
@@ -373,7 +374,7 @@ export default tursoModule.instance({
 
 ## Environments
 
-- **production**: `zbc apply production`, dispatched deliberately (`gh workflow run production.yml -f instances=…`). A merge to main deploys nothing; a [release](#releasing) dispatches it for zbc's website, which also applies what `landing` imports (zabaca.com's DNS)
+- **production**: `zbc apply production`, dispatched deliberately (`gh workflow run production.yml -f instances=…`). A merge to main applies nothing. New code of zbc's website is the one thing that goes live by itself: `deploy.yml` puts a change to it live with `zbc deploy`, and goes back on a `repository_dispatch` of type `back`
 - **preview** — `zbc apply preview`, ephemeral per-PR resources, triggered on PR open/push, cleaned up on PR close via `zbc destroy preview`
 
 ## Secrets Management
@@ -424,7 +425,7 @@ CI has its own age keypair. The private key is stored as a single GitHub Actions
 
 ## Releasing
 
-A release is one change on main: raise `version` in `packages/cli/package.json` (with its CHANGELOG notes), or in `packages/agent/package.json` for `@zabaca/agent`. When the tests pass, GitHub does the rest: the tag `zbc-cli-v<version>`, the tag `zbc-core-v<version>`, npm and zbc's website (`agent-v<version>` and npm for the agent). Nothing else releases.
+A release is one change on main: raise `version` in `packages/cli/package.json` (with its CHANGELOG notes), or in `packages/agent/package.json` for `@zabaca/agent`. When the tests pass, GitHub does the rest: the tag `zbc-cli-v<version>`, the tag `zbc-core-v<version>` and npm (`agent-v<version>` and npm for the agent). Nothing else releases.
 
 **A release needs the owner's yes.** An agent raises a version only where its ticket says the owner gave it.
 

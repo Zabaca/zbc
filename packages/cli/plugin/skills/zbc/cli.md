@@ -279,8 +279,9 @@ and `zbc destroy <env> ""`. `secret exec --only` and `update --overwrite-module`
 may be repeated. `apply` has no `--dry-run`: that is `zbc plan`.
 
 ```bash
-zbc deploy <env> <app>
+zbc deploy <env> <app> [--built]
 zbc live <env> <app> [--json]
+zbc back <env> <app> [--from <commit>]
 ```
 
 `<app>` is the instance that deploys a Worker (the `cloudflare` module).
@@ -296,8 +297,23 @@ to tracked files, and a var, binding or `deployCheck` header that comes from
 `secrets.yaml` or an import. Routes, queue consumers and logging settings are
 not part of a version and are not compared.
 
+`--built` is for a build an earlier step made: it runs none, and stops with
+nothing uploaded where the assets folder the wrangler config names is missing or
+empty, or where that config has a `build.command` of its own. All else is the
+same.
+
 `live` says which commit is live, since when and by which command, and the same
 of the version that was live before that one first went live. It only reads.
+
+`back` switches to that version with the same one call, and no build. It changes
+nothing, and says why, where the version is tied to something else than the live
+one (the comparison of `deploy`, without the crons, which are not a version's),
+where no earlier one is listed (so run again it never returns to the one that
+was left), and where Cloudflare refuses because a secret changed in between
+(code 10220; it is not forced). `--from <commit>` (at least 7 characters) goes
+back only while that commit is what is live; otherwise it says what is, changes
+nothing and exits 0. `deployCheck` is not run.
+
 The last line each prints on stdout is one sentence saying what came of it
 (`--json`: the data, with that sentence as `summary`); exit 0 or 1.
 

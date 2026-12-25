@@ -12,7 +12,13 @@ checkout's commit live in a Worker that is there already and changes nothing
 else; `live` says which commit is live and which one was before it. `zbc apply`
 now writes the commit down on the version it deploys (`--tag`, `--message`),
 where the project is a git checkout and its wrangler has those flags. A project
-needs `zbc update` for the module to take the two new commands.
+needs `zbc update` for the module to take the new commands.
+
+**`zbc back <env> <app>` and `zbc deploy --built`.** `back` switches the app to
+the version that was live before, with no build, and changes nothing where that
+version is tied to something else, where none is listed, or where a secret
+changed in between; `--from <commit>` goes back only while that commit is live.
+`deploy --built` puts live what an earlier step built and runs no build.
 
 ## 0.38.0
 

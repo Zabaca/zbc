@@ -30,7 +30,7 @@ and `npm view` does not show it then.
 
 Read the failed job, fix the cause, then "Re-run failed jobs" (`gh run rerun
 <id> --failed`) or push the fix: the next run does whatever tag or upload is
-still missing. It does not do a website that failed (below).
+still missing.
 
 - A failed test: nothing was tagged. The fix goes to main and its run releases.
 - After the release tag exists, every part is built from the tagged commit. A
@@ -38,8 +38,6 @@ still missing. It does not do a website that failed (below).
   workflow is fixed on main.
 - A warning that npm already holds the version: it took the upload earlier. If
   the version never appears, look at the versions tab on npmjs.com.
-- The website failed after npm took the version: re-run the failed job, or
-  `gh workflow run production.yml -f instances=landing`.
 
 ## A change to the release itself
 
@@ -49,7 +47,7 @@ Never publish a version to test something. Run it dry from your branch:
 gh workflow run publish-npm.yml --ref <branch> -f dry_run=true
 ```
 
-It does everything but the last upload, tag and deploy. The same dispatch
+It does everything but the last upload and tag. The same dispatch
 without `dry_run` shows what a version that did not move does: nothing.
 
 ## Why the two old failures do not come back
@@ -66,13 +64,13 @@ publish from a machine. A local `bun publish` stages a version that never
 commits and npm then refuses it from every credential (`409 Cannot publish over
 previously staged version`; 0.16.2 and 0.16.3 are burned that way).
 
-## Deploying anything else
+## Deploying
 
-A release dispatches production for `landing`, and `--only` applies what an
-instance imports: the run also converges zabaca.com's DNS (`zabaca-zone`, with
-`zabaca-dns-token`) from main's head. A DNS edit merged and not yet applied goes
-live with the release. The rest of production is a dispatch by hand, on the
-owner's word:
+A release deploys nothing. New code of zbc's website goes live by itself when it
+is on main (`.github/workflows/deploy.yml`, whose header says how to go back).
+The rest of production is a dispatch by hand, on the owner's word; `--only`
+applies what an instance imports, so `landing` brings zabaca.com's DNS
+(`zabaca-zone`, with `zabaca-dns-token`) from main's head with it:
 
 ```sh
 bun scripts/affected-instances.ts production $(git diff --name-only <from>..origin/main)

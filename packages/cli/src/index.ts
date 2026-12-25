@@ -18,17 +18,19 @@ const argv = splitPassthrough(process.argv.slice(2))
 
 // Before citty, which takes a flag nobody declares without a word.
 const fault = argumentFault(main, argv)
-// `deploy` and `live` end on a sentence on stdout, which a workflow quotes.
+// `deploy`, `live` and `back` end on a sentence on stdout, which a workflow quotes.
+const APP_VERBS = ['deploy', 'live', 'back']
 const verb = argv.find((word) => !word.startsWith('-'))
 if (fault) {
   console.error(fault)
-  if (verb === 'deploy' || verb === 'live') console.log(`zbc ${fault.split('\n')[0]!.slice(4)}`)
+  if (APP_VERBS.includes(verb!)) console.log(`zbc ${fault.split('\n')[0]!.slice(4)}`)
   process.exit(1)
 }
 
 // citty would answer a missing name with the usage, on stdout.
 if (
-  (verb === 'deploy' || verb === 'live') &&
+  verb !== undefined &&
+  APP_VERBS.includes(verb) &&
   !argv.some((word) => word === '--help' || word === '-h') &&
   readArguments(argv.slice(argv.indexOf(verb) + 1), appArgs).positionals.length < 2
 ) {
