@@ -61,7 +61,13 @@ describe('production.yml', () => {
   })
 
   test('plans what was declared, on the newest main, and changes nothing', () => {
-    expect(code(plan)).toContain('affected-instances.ts --declared production')
+    // The two commits of the push, so that a change of words only is not planned.
+    expect(code(plan)).toContain('affected-instances.ts --declared --between "$BEFORE" "$AFTER"')
+    const planning = plan.steps.find((s) => s.run?.includes('affected-instances.ts'))!
+    expect(planning.env).toEqual({
+      BEFORE: '${{ github.event.before }}',
+      AFTER: '${{ github.sha }}',
+    })
     expect(code(plan)).toContain('plan production --only "$INSTANCES" --json')
     expect(code(plan)).toContain('> "$RUNNER_TEMP/plan.json"')
     expect(code(plan)).toContain('0 | 2 | 3) ;;')

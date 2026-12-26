@@ -1,9 +1,13 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import {
   type InstancePaths,
   affectedInstances,
   declaredInstances,
+  onlyWordsChanged,
+  onlyWordsDiffer,
   readEnvironment,
 } from './affected-instances'
 
@@ -148,6 +152,129 @@ describe('declaredInstances', () => {
     expect(declaredInstances(['packages/landing/wrangler.jsonc'], instances)).toEqual({
       kind: 'declared',
       instances: ['landing'],
+    })
+  })
+})
+
+describe('a change of words only', () => {
+  const declaration = `import zone from './zone'
+
+// The site.
+export default cloudflare.instance({
+  name: 'web',
+  imports: [zone],
+  config: { routes: ['a.example.com/*'] },
+})
+`
+  const differs = (after: string) => !onlyWordsDiffer('web.ts', declaration, after)
+
+  test('a changed comment', () => {
+    expect(differs(declaration.replace('// The site.', '/* Our site,\n   in two lines. */'))).toBe(
+      false,
+    )
+    expect(differs(declaration.replace("name: 'web',", "name: 'web', // as ever"))).toBe(false)
+  })
+
+  test('changed spacing', () => {
+    const spread = declaration
+      .replace(
+        "{ routes: ['a.example.com/*'] }",
+        "{\n    routes: [\n      'a.example.com/*',\n    ],\n  }",
+      )
+      .replace('\n\n', '\n\n\n')
+    expect(differs(spread)).toBe(false)
+  })
+
+  test('a changed value, also inside a string', () => {
+    expect(differs(declaration.replace('a.example.com', 'b.example.com'))).toBe(true)
+    expect(differs(declaration.replace('a.example.com/*', 'a.example.com/ *'))).toBe(true)
+    expect(differs(declaration.replace('imports: [zone]', 'imports: []'))).toBe(true)
+  })
+
+  test('a comment and a value together', () => {
+    const both = declaration.replace('The site', 'Our site').replace('a.example', 'b.example')
+    expect(differs(both)).toBe(true)
+  })
+
+  test('a file that does not compile cannot be told', () => {
+    const broken = declaration.replace('})', '')
+    expect(differs(broken)).toBe(true)
+    expect(onlyWordsDiffer('web.ts', broken, broken)).toBe(false)
+  })
+
+  test('nor can one with a macro, which compiling would run', () => {
+    const macro = "import a from './a' with { type: 'macro' }\nexport default a()\n"
+    expect(onlyWordsDiffer('web.ts', macro, `// c\n${macro}`)).toBe(false)
+  })
+
+  const wrangler = `{
+  // The site's Worker.
+  "name": "web",
+  "vars": { "URL": "https://a.example.com" }
+}
+`
+  const same = (after: string) => onlyWordsDiffer('wrangler.jsonc', wrangler, after)
+
+  test('a comment in wrangler.jsonc, and not a value', () => {
+    expect(same(wrangler.replace("The site's Worker.", 'Another word.'))).toBe(true)
+    expect(same(wrangler.replace('a.example', 'b.example'))).toBe(false)
+    expect(same(wrangler.replace('//', '// new\n  //').replace('a.example', 'b.example'))).toBe(
+      false,
+    )
+  })
+
+  test('a wrangler.jsonc that does not parse cannot be told', () => {
+    expect(same(`${wrangler}x`)).toBe(false)
+    expect(same(wrangler.replace('"name"', 'name'))).toBe(false)
+  })
+
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'words-'))
+  afterAll(() => fs.rmSync(repo, { recursive: true, force: true }))
+
+  const git = (...args: string[]): string => {
+    const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.com']
+    const done = Bun.spawnSync(['git', ...who, '-c', 'commit.gpgsign=false', ...args], {
+      cwd: repo,
+    })
+    expect(done.success).toBe(true)
+    return done.stdout.toString().trim()
+  }
+  const commit = (files: Record<string, string>): string => {
+    for (const [file, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(repo, file), content)
+    }
+    git('add', '-A')
+    git('commit', '-m', 'c')
+    return git('rev-parse', 'HEAD')
+  }
+
+  test('between two commits, where a new file and a gone one are not', () => {
+    git('init')
+    const before = commit({ 'web.ts': declaration, 'gone.ts': declaration })
+    fs.rmSync(path.join(repo, 'gone.ts'))
+    const after = commit({ 'web.ts': `// More.\n${declaration}`, 'new.ts': declaration })
+
+    expect(onlyWordsChanged(repo, before, after, 'web.ts')).toBe(true)
+    expect(onlyWordsChanged(repo, before, after, 'new.ts')).toBe(false)
+    expect(onlyWordsChanged(repo, before, after, 'gone.ts')).toBe(false)
+    expect(onlyWordsChanged(repo, '0'.repeat(40), after, 'web.ts')).toBe(false)
+  })
+
+  test('its instance is not planned for, and a stranger is still by hand', () => {
+    const own = [{ ...web, declaration: ['web.ts', 'wrangler.jsonc'] }]
+    const onlyWords = (file: string) => file !== 'wrangler.jsonc'
+
+    expect(declaredInstances(['web.ts'], own, onlyWords)).toEqual({
+      kind: 'declared',
+      instances: [],
+    })
+    expect(declaredInstances(['web.ts', 'wrangler.jsonc'], own, onlyWords)).toEqual({
+      kind: 'declared',
+      instances: ['web'],
+    })
+    expect(declaredInstances(['helper.ts'], own, onlyWords)).toEqual({
+      kind: 'by-hand',
+      files: ['helper.ts'],
     })
   })
 })

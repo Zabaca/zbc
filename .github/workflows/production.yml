@@ -6,7 +6,9 @@
 #    plans the instances whose own declaration it changed, changes nothing, and
 #    says on the commit what an apply would do: the check `plan production`,
 #    with `{ kind, instances, digest }` as its text (scripts/plan-words.ts). An
-#    importer or a changed module is not planned for. A change to a file that is
+#    importer or a changed module is not planned for, and neither is an instance
+#    whose declaration changed only in its comments or spacing: where that is all
+#    a push changed, the check says `nothing`. A change to a file that is
 #    no instance's (secrets.yaml, a deleted one) fails the check: apply it by
 #    hand.
 # 2. **Done when told to.** The yes is a dispatch that sends that back:
@@ -104,8 +106,8 @@ jobs:
             packages/infra/environments/production packages/landing/wrangler.jsonc \
             > "$RUNNER_TEMP/changed"
           mapfile -t changed < "$RUNNER_TEMP/changed"
-          if ! INSTANCES=$(bun scripts/affected-instances.ts --declared production "${changed[@]}" \
-            2> "$RUNNER_TEMP/why"); then
+          if ! INSTANCES=$(bun scripts/affected-instances.ts --declared --between "$BEFORE" "$AFTER" \
+            production "${changed[@]}" 2> "$RUNNER_TEMP/why"); then
             cat "$RUNNER_TEMP/why" >&2
             exit 1
           fi

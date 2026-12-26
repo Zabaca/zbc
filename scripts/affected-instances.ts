@@ -15,6 +15,9 @@
  * instance — a new package, a moved directory, anything the map below does not
  * know — widens the run instead of being dropped. Only two categories narrow
  * it: files owned by a specific instance, and files on an explicit inert list.
+ *
+ * `--declared --between <before> <after>`, what production.yml asks after a
+ * push, also leaves out a declaration in which only comments or spacing changed.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -147,20 +150,71 @@ export type Declared =
  * Whose own declaration did a push change? The narrow question beside
  * `affectedInstances`: no importer and no module counts, and where it cannot
  * say, it hands the change to a person instead of widening it. Prose and tests
- * declare nothing.
+ * declare nothing, and neither does a declaration that `onlyWords` says changed
+ * in its comments or spacing alone.
  */
-export function declaredInstances(changed: string[], instances: InstancePaths[]): Declared {
+export function declaredInstances(
+  changed: string[],
+  instances: InstancePaths[],
+  onlyWords: (file: string) => boolean = () => false,
+): Declared {
   const owners = new Set<string>()
   const strangers: string[] = []
   for (const file of changed) {
     if (INERT_SUFFIXES.some((s) => file.endsWith(s))) continue
     const matched = instances.filter((inst) => inst.declaration?.includes(file))
     if (matched.length === 0) strangers.push(file)
-    for (const inst of matched) owners.add(inst.name)
+    else if (!onlyWords(file)) for (const inst of matched) owners.add(inst.name)
   }
   return strangers.length > 0
     ? { kind: 'by-hand', files: strangers }
     : { kind: 'declared', instances: Array.from(owners).toSorted() }
+}
+
+const compiler = new Bun.Transpiler({
+  loader: 'ts',
+  minifyWhitespace: true,
+  // Either would leave out code that was written, and hide a change of it.
+  trimUnusedImports: false,
+  deadCodeElimination: false,
+})
+
+/** The code without its comments and spacing, or nothing where that cannot be told. */
+function bare(file: string, source: string): string | undefined {
+  // Compiling a macro's import runs it, and nothing here is to be run.
+  if (/macro|\\[ux]/.test(source)) return undefined
+  try {
+    if (file.endsWith('.ts')) return compiler.transformSync(source)
+    if (!/\.jsonc?$/.test(file)) return undefined
+    // Each refuses what the other lets by: JavaScript that is no JSON, and words
+    // after the end of the JSON.
+    Bun.JSONC.parse(source)
+    return compiler.transformSync(`export default (\n${source}\n)`)
+  } catch {
+    return undefined
+  }
+}
+
+/** Are these two texts of `file` the same but for comments and spacing? */
+export function onlyWordsDiffer(file: string, before: string, after: string): boolean {
+  const was = bare(file, before)
+  return was !== undefined && was === bare(file, after)
+}
+
+/** The same of a file at two commits. A file that one of them lacks is not. */
+export function onlyWordsChanged(
+  repoRoot: string,
+  before: string,
+  after: string,
+  file: string,
+): boolean {
+  const at = (commit: string): string | undefined => {
+    const shown = Bun.spawnSync(['git', 'cat-file', 'blob', `${commit}:${file}`], { cwd: repoRoot })
+    return shown.success ? shown.stdout.toString() : undefined
+  }
+  const was = at(before)
+  const is = at(after)
+  return was !== undefined && is !== undefined && onlyWordsDiffer(file, was, is)
 }
 
 /**
@@ -216,9 +270,13 @@ export async function readEnvironment(
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const declaredOnly = args[0] === '--declared'
-  const [env, ...changed] = declaredOnly ? args.slice(1) : args
+  const rest = declaredOnly ? args.slice(1) : args
+  const between = declaredOnly && rest[0] === '--between' ? rest.splice(0, 3).slice(1) : undefined
+  const [env, ...changed] = rest
   if (!env) {
-    console.error('usage: affected-instances.ts [--declared] <env> <changed file>...')
+    console.error(
+      'usage: affected-instances.ts [--declared [--between <before> <after>]] <env> <changed file>...',
+    )
     process.exit(2)
   }
 
@@ -231,7 +289,12 @@ if (import.meta.main) {
       console.error((err as Error).message)
       process.exit(1)
     })
-    const found = declaredInstances(changed, instances)
+    const [before, after] = between ?? []
+    const found = declaredInstances(
+      changed,
+      instances,
+      (file) => !!before && !!after && onlyWordsChanged(projectRoot, before, after, file),
+    )
     if (found.kind === 'by-hand') {
       console.error(
         `${found.files.join(', ')}: no instance's own declaration, so this one is applied by hand`,
