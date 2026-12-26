@@ -289,9 +289,12 @@ zbc back <env> <app> [--from <commit>]
 code and can change nothing else. It puts the checkout's commit live: it builds
 without the keys (so a database migration inside `build.command` fails), uploads
 a version that serves nobody, compares its bindings, vars, secret names,
-compatibility date and flags and crons with the live one's, and switches only if
-they match. What differs is named, and `zbc apply <env> <app>` is what changes
-it. It needs `CLOUDFLARE_API_TOKEN` in the environment, opens no secrets file
+compatibility date and flags, crons and `assets` options with the live one's,
+and switches only if they match. What differs is named, and
+`zbc apply <env> <app>` is what changes it. The `assets` options (`not_found_handling`,
+`html_handling`, `run_worker_first`, not the folder or its files) are compared
+with what the last `apply` or `deploy` wrote down with the live version; where
+nothing is written down, it says it cannot tell and goes on. `deploy` needs `CLOUDFLARE_API_TOKEN` in the environment, opens no secrets file
 and applies no import. It refuses a Worker with containers, uncommitted changes
 to tracked files, and a var, binding or `deployCheck` header that comes from
 `secrets.yaml` or an import. Routes, queue consumers and logging settings are

@@ -20,6 +20,11 @@ version is tied to something else, where none is listed, or where a secret
 changed in between; `--from <commit>` goes back only while that commit is live.
 `deploy --built` puts live what an earlier step built and runs no build.
 
+**`zbc deploy` stops where the way static files are served would change**
+(`not_found_handling`, `html_handling`, `run_worker_first`). `apply` and
+`deploy` now write these down with each version. After `zbc update`, the first
+deploy says it cannot tell, unless an apply came before it.
+
 ## 0.38.0
 
 **walgit is now pulled from [its own repository](https://github.com/Zabaca/walgit).**
