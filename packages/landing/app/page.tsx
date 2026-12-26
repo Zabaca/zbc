@@ -185,10 +185,12 @@ export default function Page() {
 
               <Columns count={2} gap="2xl" collapseAt="wide">
                 <p className="m-0 text-sm leading-prose">
-                  No dashboard, no vault, no password manager. <code>.sops.yaml</code> lists the
-                  public age keys; private keys never leave a laptop, and the ciphertext sits in the
-                  same pull request as the code that reads it. Onboarding a developer is a PR.
-                  Offboarding is a PR.
+                  No dashboard, no password manager. <code>.sops.yaml</code> lists the public age
+                  keys, and no private key is in the repo: each developer keeps their own, CI has
+                  its own, and a Key Broker you deploy yourself can hold them instead. The
+                  ciphertext sits in the same pull request as the code that reads it. Onboarding a
+                  developer is a PR. Offboarding is a PR too, then new values for the secrets they
+                  could read.
                 </p>
                 <p className="m-0 text-sm leading-prose">
                   <code>zbc secret request</code> opens a link a non-technical human can paste an
