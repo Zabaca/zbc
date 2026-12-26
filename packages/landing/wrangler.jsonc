@@ -26,6 +26,8 @@
   // signing seed is unset the demo degrades to `unavailable`.
   "vars": {
     "NATS_URL": "wss://zbc-nats.james-99a.workers.dev",
-    "NATS_ACCOUNT_ID": "AA6BNVOHHP572B64NQNFOB7DK5WYABBYZGEJWI5A4VHITMAQTREOL2E7"
+    "NATS_ACCOUNT_ID": "AA6BNVOHHP572B64NQNFOB7DK5WYABBYZGEJWI5A4VHITMAQTREOL2E7",
+    // A trial: nothing reads this, and it comes out again.
+    "TRIAL_OF_A_NO": "nothing reads this"
   }
 }
