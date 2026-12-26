@@ -16,7 +16,13 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./out",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    // A path with no asset gets the export's own 404.html, with status 404.
+    // Unset, a mistyped address showed the browser's error page instead. The
+    // Worker still gets /api/nats-token from the page's script; a browser that
+    // opens an unmatched path (/api/hello too) as an address gets the 404 page
+    // without the Worker running.
+    "not_found_handling": "404-page"
   },
   // NATS config sourced directly (the generic cloudflare module can't emit the
   // nats instance's structured outputs). NATS_ACCOUNT_SIGNING_SEED is a worker
