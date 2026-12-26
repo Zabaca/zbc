@@ -6,8 +6,9 @@ import zabacaZone from './zabaca-zone'
 // A change to packages/landing, other than that wrangler.jsonc, goes live by
 // `zbc deploy` at GitHub once it is on main (.github/workflows/deploy.yml).
 // An apply of this instance is for its route, its secret and its other settings:
-// a changed declaration is planned at GitHub and applied only after a yes, and a
-// changed secrets.yaml is applied by hand (.github/workflows/production.yml).
+// a changed declaration is planned at GitHub and applied only after a yes (a
+// change of comments or spacing only needs no plan and no yes), and a changed
+// secrets.yaml is applied by hand (.github/workflows/production.yml).
 //
 // NATS config is sourced directly, NOT via `imports: [nats]` — the generic
 // cloudflare module can't emit nats's structured outputs. NATS_URL /
