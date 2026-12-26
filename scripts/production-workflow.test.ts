@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ACCOUNT_ID, LIFETIME_MINUTES, mintPlanToken, PLAN_PERMISSIONS } from './plan-token'
 
 /**
  * `.github/workflows/production.yml` read as data. It plans with production's
@@ -91,7 +92,8 @@ describe('production.yml', () => {
     for (const job of [plan, apply]) {
       const checked = at(job, 'bun test ./scripts/declares-only.test.ts')
       expect(checked).toBeGreaterThan(-1)
-      for (const load of ['affected-instances.ts', 'plan-words.ts', 'src/index.ts']) {
+      const loads = ['affected-instances.ts', 'plan-words.ts', 'plan-token.ts', 'src/index.ts']
+      for (const load of loads) {
         const first = at(job, load)
         if (first !== -1) expect(first).toBeGreaterThan(checked)
       }
@@ -154,5 +156,100 @@ describe('production.yml', () => {
     expect(asked.run).toContain('^[0-9a-f]{64}$')
     expect(asked.run).toContain('^[a-z0-9-]+(,[a-z0-9-]+)*$')
     expect(code(apply)).toContain('plan-words.ts known production "$INSTANCES"')
+  })
+})
+
+const planStep = (job: Job) =>
+  job.steps.find((step) => step.run?.includes('plan production --only'))!.run!
+
+describe('the key a plan reads with', () => {
+  test('is made in the step that plans, in both jobs that plan, and goes to the plan alone', () => {
+    for (const job of [plan, apply]) {
+      const run = planStep(job)
+      const minted = run.indexOf('plan-token.ts mint')
+      const masked = run.indexOf('::add-mask::$token')
+      expect(minted).toBeGreaterThan(-1)
+      expect(masked).toBeGreaterThan(minted)
+      expect(run.indexOf('CLOUDFLARE_PLAN_TOKEN="$token" bun run')).toBeGreaterThan(masked)
+      expect(run).not.toContain('GITHUB_ENV')
+      expect(run).not.toContain('GITHUB_OUTPUT')
+      expect(code(job).match(/\$token/g)).toHaveLength(2)
+    }
+    expect(code(deploy)).not.toContain('plan-token')
+    expect(TEXT).not.toContain('secrets.CLOUDFLARE')
+  })
+
+  test('is deleted when the job ends, also when it failed', () => {
+    for (const job of [plan, apply]) {
+      const step = job.steps.at(-2)!
+      expect(step.if).toBe('always()')
+      expect(step.run).toContain('plan-token.ts delete "$RUNNER_TEMP/plan-token-id"')
+    }
+  })
+
+  test('where none can be had, the plan still runs, and the check says so', () => {
+    for (const job of [plan, apply]) {
+      const run = planStep(job)
+      expect(run).toContain('if token=$(bun scripts/plan-token.ts mint')
+      expect(run).toContain("token=''")
+      expect(run).toContain('No read-only key could be made')
+      expect(job.steps.at(-1)!.run).toContain('summary+=$\'\\n\'$(cat "$RUNNER_TEMP/unread")')
+    }
+  })
+
+  test('may only read', () => {
+    for (const { name, modules } of PLAN_PERMISSIONS) {
+      expect(name).toEndWith(' Read')
+      expect(name).not.toMatch(/(Write|Edit)$/)
+      expect(modules.length).toBeGreaterThan(0)
+    }
+  })
+
+  test('covers every module production declares, in its one account', () => {
+    const dir = path.join(ROOT, 'packages/infra/environments/production')
+    const files = fs.readdirSync(dir).filter((file) => file.endsWith('.ts'))
+    const covered = new Set(PLAN_PERMISSIONS.flatMap((each) => each.modules))
+    for (const file of files) {
+      const text = fs.readFileSync(path.join(dir, file), 'utf8')
+      const module = /modules\/([a-z0-9-]+)'/.exec(text)![1]!
+      if (module !== 'cloudflare-token') expect([...covered]).toContain(module)
+      expect(/accountId: '([0-9a-f]+)'/.exec(text)![1]).toBe(ACCOUNT_ID)
+    }
+  })
+
+  test('ends by itself within the hour, and holds what Cloudflare offers of the list', async () => {
+    const offered = PLAN_PERMISSIONS.filter((each) => each.name !== 'Email Sending Read').map(
+      (each, i) => ({
+        id: `g${i}`,
+        name: each.name,
+        scopes: ['com.cloudflare.api.account'],
+      }),
+    )
+    offered.push({ id: 'write', name: 'DNS Write', scopes: ['com.cloudflare.api.account'] })
+    let sent: Record<string, any> = {}
+    const before = globalThis.fetch
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      if (init.method === 'GET') return Response.json({ success: true, result: offered })
+      sent = JSON.parse(String(init.body))
+      return Response.json({ success: true, result: { id: 'made-id', value: 'made-value' } })
+    }) as unknown as typeof fetch
+    try {
+      const ids: string[] = []
+      const now = new Date('2026-01-01T00:00:00.500Z')
+      const made = await mintPlanToken('root', 'zbc-plan-1', (id) => ids.push(id), now)
+      expect(made).toEqual({ value: 'made-value', missing: ['Email Sending Read'] })
+      expect(ids).toEqual(['made-id'])
+      expect(LIFETIME_MINUTES).toBeLessThanOrEqual(60)
+      expect(sent.expires_on).toBe('2026-01-01T00:55:00Z')
+      const granted = sent.policies.flatMap((p: any) => p.permission_groups.map((g: any) => g.id))
+      expect(granted.toSorted()).toEqual(
+        offered
+          .filter((group) => group.id !== 'write')
+          .map((group) => group.id)
+          .toSorted(),
+      )
+    } finally {
+      globalThis.fetch = before
+    }
   })
 })

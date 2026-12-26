@@ -30,6 +30,12 @@
 # `zabaca-dns-token`. New code of zbc's website goes live without any of this
 # (deploy.yml).
 #
+# A plan reads Cloudflare with a token of its own that can only read, made for
+# the run from the root the Key Broker holds and deleted when the job ends
+# (scripts/plan-token.ts). Both jobs that plan use one: were their reads not
+# alike, the digest sent back would never match. Where none can be had, the
+# plan reads as `zbc plan` does without one, and the check says so.
+#
 # Working out a plan runs the declarations with production's keys before anyone
 # said yes, so scripts/declares-only.test.ts holds them to declaring only, and
 # runs before anything loads them. scripts/production-workflow.test.ts holds
@@ -115,8 +121,18 @@ jobs:
             bun scripts/plan-words.ts check production '' > "$RUNNER_TEMP/plan-check.json"
             exit 0
           fi
+          # A read-only key for this plan alone (scripts/plan-token.ts). It stays in
+          # this shell and goes to the plan and nothing else.
+          if token=$(bun scripts/plan-token.ts mint "$RUNNER_TEMP/plan-token-id" "$RUNNER_TEMP/unread"); then
+            echo "::add-mask::$token"
+          else
+            token=''
+            echo 'No read-only key could be made for this plan, so it read as it did before (see the run).' \
+              > "$RUNNER_TEMP/unread"
+            echo "::warning::$(cat "$RUNNER_TEMP/unread")"
+          fi
           code=0
-          bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
+          CLOUDFLARE_PLAN_TOKEN="$token" bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
             > "$RUNNER_TEMP/plan.json" || code=$?
           case "$code" in
             0 | 2 | 3) ;;
@@ -125,6 +141,13 @@ jobs:
           bun scripts/plan-words.ts check production "$INSTANCES" "$RUNNER_TEMP/plan.json" \
             > "$RUNNER_TEMP/plan-check.json"
           [ "$(jq -r .conclusion "$RUNNER_TEMP/plan-check.json")" = success ]
+
+      - name: Delete the key the plan read with
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/plan-token-id" ]; then
+            bun scripts/plan-token.ts delete "$RUNNER_TEMP/plan-token-id"
+          fi
 
       - name: Say on the commit what it would do
         if: always()
@@ -149,8 +172,10 @@ jobs:
           }
           check="$RUNNER_TEMP/plan-check.json"
           planned() {
-            post 'plan production' "$(jq -r .conclusion "$check")" \
-              "$(jq -r .summary "$check")" "$(jq -r .text "$check")"
+            local summary
+            summary=$(jq -r .summary "$check")
+            if [ -s "$RUNNER_TEMP/unread" ]; then summary+=$'\n'$(cat "$RUNNER_TEMP/unread"); fi
+            post 'plan production' "$(jq -r .conclusion "$check")" "$summary" "$(jq -r .text "$check")"
           }
           if [ -s "$check" ]; then
             planned
@@ -232,8 +257,18 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/plan-words.ts known production "$INSTANCES"
+          # A read-only key for this plan alone (scripts/plan-token.ts). It stays in
+          # this shell and goes to the plan and nothing else.
+          if token=$(bun scripts/plan-token.ts mint "$RUNNER_TEMP/plan-token-id" "$RUNNER_TEMP/unread"); then
+            echo "::add-mask::$token"
+          else
+            token=''
+            echo 'No read-only key could be made for this plan, so it read as it did before (see the run).' \
+              > "$RUNNER_TEMP/unread"
+            echo "::warning::$(cat "$RUNNER_TEMP/unread")"
+          fi
           code=0
-          bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
+          CLOUDFLARE_PLAN_TOKEN="$token" bun run --cwd packages/cli src/index.ts plan production --only "$INSTANCES" --json \
             > "$RUNNER_TEMP/plan.json" || code=$?
           case "$code" in
             0 | 2 | 3) ;;
@@ -259,6 +294,13 @@ jobs:
             | tee "$RUNNER_TEMP/applied" || code=$?
           bun scripts/plan-words.ts applied "$RUNNER_TEMP/applied" "$code" > "$RUNNER_TEMP/said"
           exit "$code"
+
+      - name: Delete the key the plan read with
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/plan-token-id" ]; then
+            bun scripts/plan-token.ts delete "$RUNNER_TEMP/plan-token-id"
+          fi
 
       - name: Say on the commit what came of it
         if: always()
@@ -287,8 +329,10 @@ jobs:
           }
           check="$RUNNER_TEMP/plan-check.json"
           planned() {
-            post 'plan production' "$(jq -r .conclusion "$check")" \
-              "$(jq -r .summary "$check")" "$(jq -r .text "$check")"
+            local summary
+            summary=$(jq -r .summary "$check")
+            if [ -s "$RUNNER_TEMP/unread" ]; then summary+=$'\n'$(cat "$RUNNER_TEMP/unread"); fi
+            post 'plan production' "$(jq -r .conclusion "$check")" "$summary" "$(jq -r .text "$check")"
           }
           if [ -e "$RUNNER_TEMP/differs" ]; then planned; fi
           conclusion=failure
