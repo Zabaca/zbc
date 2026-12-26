@@ -158,12 +158,14 @@ export default function Page() {
                   first, dependencies after.
                 </p>
                 <p className="m-0 text-sm leading-prose">
-                  Four modules ship today: <strong>turso</strong> provisions the libSQL database,
-                  mints its token and runs your migrations; <strong>cloudflare</strong> builds and
-                  deploys the Worker or Container; <strong>r2</strong> provisions object storage;{' '}
-                  <strong>cloudflare-email</strong> onboards a sending domain and routes inbound
-                  mail. <code>zbc add</code> vendors any of them into your repo as source you can
-                  read and change.
+                  Most projects begin with these modules: <strong>turso</strong> provisions the
+                  libSQL database, mints its token and runs your migrations;{' '}
+                  <strong>cloudflare</strong> builds and deploys the Worker or Container;{' '}
+                  <strong>r2</strong> provisions object storage; <strong>cloudflare-email</strong>{' '}
+                  onboards a sending domain and routes inbound mail.{' '}
+                  <code className="whitespace-nowrap">zbc add --list</code> shows all there are.{' '}
+                  <code>zbc add</code> vendors any of them into your repo as source you can read and
+                  change.
                 </p>
                 <a href={REPO} className="font-ui text-sm font-medium text-ink-0">
                   Read the source →
